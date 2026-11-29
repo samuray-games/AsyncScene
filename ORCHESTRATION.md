@@ -17,6 +17,12 @@ Every task records its baseline, branch, exact read/write scope, stable-read dep
 
 The disabled Control Room's slots, scheduled preflights, sender assignments and automation receipts are historical procedures. Ordinary work uses repository-native task handoffs. Preserve unique task identity, ownership, atomic reservation and evidence of actual execution. R56 remains subject to its no-duplicate rule.
 
+### Shared game-server handoff (R292)
+
+For each shared-server task, record the exact paths and stable-read dependencies, current refs, worktree and reservation state, and the recoverable checkpoint for any unfinished work. Preserve existing reservations and unfinished work until their ownership and release are verified. Unknown or conflicting claims block writes in the affected scope. R56 remains reserved while dispatch is `UNKNOWN`.
+
+Once the R292 policy is in `main`, verify the handoff for the task, record the previous owner's release where applicable, and acquire the task's atomic write reservation before editing. Apply the high-risk review and recovery requirements and obtain the applicable separate owner authorization for the operation.
+
 ## Risk and independent review
 
 Classify risk before implementation and update it when scope changes.
