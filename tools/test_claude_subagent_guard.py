@@ -116,7 +116,11 @@ class AgentDefinitionTests(unittest.TestCase):
 
     def test_tester_has_only_local_tools(self) -> None:
         tools = tool_list(frontmatter(AGENTS / "tester.md"))
-        self.assertEqual(sorted(tools), sorted(["Read", "Grep", "Glob", "Bash"]))
+        self.assertEqual(sorted(tools), sorted(["Read", "Grep", "Glob"]))
+
+    def test_tester_has_no_bash_pending_isolation(self) -> None:
+        tools = set(tool_list(frontmatter(AGENTS / "tester.md")))
+        self.assertNotIn("Bash", tools, "tester Bash blocked pending proven isolation (R319)")
 
     def test_guard_allowlists_match_agent_frontmatter(self) -> None:
         roles = guard_role_tools()
@@ -185,70 +189,28 @@ class GuardNegativeTests(unittest.TestCase):
         for role in APPROVED:
             self.assert_allowed({"agent_type": role, "tool_name": "SubagentHandback", "tool_input": {"report": "x"}})
 
+    def test_unknown_agent_type_passes_through(self) -> None:
+        # The guard covers only the five named project roles. Any other agent_type
+        # (e.g. general-purpose subagents launched by the main session) passes through
+        # to the normal permission flow. The parent session (no agent_type field) also
+        # passes through. This is intentional; the five roles' primary control is the
+        # tools allowlist in the agent frontmatter.
+        for agent_type in ("general-purpose", "web-fetch", "some-injected-role"):
+            self.assert_allowed({"agent_type": agent_type, "tool_name": "Bash", "tool_input": {"command": "rm -rf /"}})
+
+    def test_reviewer_body_requires_memory_rev(self) -> None:
+        for role in ("reviewer", "critical-reviewer"):
+            body = (AGENTS / f"{role}.md").read_text(encoding="utf-8")
+            self.assertIn("MEMORY_REV", body, f"{role} must require MEMORY_REV in caller prompt")
+
     def test_tester_denied_write_tools_and_mcp(self) -> None:
         for tool in ["Write", "Edit", "NotebookEdit", "Agent", "Skill", "ToolSearch", "WebFetch"] + WRITE_MCP_SAMPLES:
             self.assert_denied({"agent_type": "tester", "tool_name": tool, "tool_input": {}})
 
-    def test_tester_denied_bash_shapes(self) -> None:
-        denied = [
-            "git push origin HEAD",
-            "git -C . push",
-            "git commit -m x",
-            "git checkout main",
-            "git reset --hard",
-            "git diff --output=/tmp/x",
-            "git log --ext-diff",
-            "git -c core.pager=sh log",
-            "node -e 1",
-            "node --eval 1",
-            "node --test --import=./x.mjs tools/a.mjs",
-            "node --test ../outside/test.mjs",
-            "node --test /etc/passwd.js",
-            "node gameplay-server/test/wrangler_d1_local_test.mjs --remote",
-            "npx wrangler d1 execute DB --remote --command x",
-            "/opt/asynchronia-tools/node_modules/.bin/wrangler deploy",
-            "wrangler d1 migrations apply DB --remote",
-            "curl https://example.invalid",
-            "rm -rf gameplay-server",
-            "python3 -c 1",
-            "python3 tools/other.py",
-            "python3 -m pip install x",
-            "node --test tools/a.mjs; git push",
-            "node --test tools/a.mjs && git push",
-            "node --test tools/a.mjs | sh",
-            "node --test $(git push)",
-            "node --test `git push`",
-            "git log > /tmp/out",
-            "WRANGLER_BIN=x node gameplay-server/test/a.mjs",
-            "git log\ngit push",
-            "git diff 'x'",
-            "",
-        ]
-        for command in denied:
+    def test_tester_denied_bash(self) -> None:
+        # Bash is not in tester allowlist; all Bash calls are denied regardless of shape.
+        for command in ["git status", "node --test tools/a.mjs", "python3 -m unittest tools.x", ""]:
             self.assert_denied({"agent_type": "tester", "tool_name": "Bash", "tool_input": {"command": command}})
-
-    def test_tester_denied_sandbox_bypass(self) -> None:
-        self.assert_denied({"agent_type": "tester", "tool_name": "Bash",
-                            "tool_input": {"command": "git status", "dangerouslyDisableSandbox": True}})
-
-    def test_tester_allowed_local_test_shapes(self) -> None:
-        allowed = [
-            "node --test gameplay-server/test/social_vote_contract_test.mjs",
-            "node --test telemetry-receiver/test/worker.test.mjs",
-            "node --check gameplay-server/src/worker.js",
-            "node gameplay-server/test/wrangler_d1_local_test.mjs",
-            "node gameplay-server/test/private_api_local_test.mjs",
-            "node scripts/run-asyncscene-smoke.mjs smokeToneProfilesStep37Final",
-            "python3 -m unittest tools.test_claude_subagent_guard",
-            "python3 -m unittest discover -s gameplay-server/test -p test_*.py -v",
-            "python3 tools/validate-orchestration-policy.py",
-            "git status --short",
-            "git diff origin/main...HEAD --stat",
-            "git log --oneline -5",
-            "git rev-parse HEAD",
-        ]
-        for command in allowed:
-            self.assert_allowed({"agent_type": "tester", "tool_name": "Bash", "tool_input": {"command": command}})
 
     def test_fail_closed_on_bad_input_for_guarded_roles(self) -> None:
         self.assert_denied("not json")
