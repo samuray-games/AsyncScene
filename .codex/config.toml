@@ -1,6 +1,4 @@
 # Project-scoped agent roles, model defaults, and concurrency settings.
-model = "gpt-6.2-sol"
-model_reasoning_effort = "medium"
 default_permissions = ":workspace"
 
 [features]
@@ -21,7 +19,6 @@ extends = ":read-only"
 
 [permissions.tester-read-only-loopback.filesystem]
 ":tmpdir" = "write"
-":slash_tmp" = "write"
 
 [permissions.tester-read-only-loopback.network]
 enabled = true
