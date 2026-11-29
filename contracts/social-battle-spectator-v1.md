@@ -239,12 +239,13 @@ colors for spectators (after reveal only).
 - Spectator payloads (network, not DOM) never contain actorIds, personIds, voteId, other ballots, intermediate
   counts, human/NPC split, tactic types, resolution numbers, or anything about choices before reveal.
 - Waiting (K1 `created`, `waiting` or `committed` — zero, one or both sides committed, not yet revealed):
-  spectator projection has `phase: waiting`, no dialogue, no vote data, no per-side commit indicator, and the
-  same `projectionVersion` across all three K1 phases (ETag may differ per viewer by their own fields, but not
-  by any commit event).
-- Expired (one side committed before deadline, other did not): spectator projection has `phase: expired`, no
-  outcome fields, no per-side commit indicator, and the same `projectionVersion` as neither side having
-  committed.
+  spectator projection has `phase: waiting`, no dialogue, `vote: {status: none, eligible: false}` (no
+  `myBallot`, no `deadlineAt`), no per-side commit indicator, and the same `projectionVersion` across all
+  three K1 phases (ETag may differ per viewer by their own fields, but not by any commit event).
+- Expired (one side committed before deadline, other did not): spectator projection has `phase: expired`,
+  `vote: {status: none, eligible: false}` (no `myBallot`, no `deadlineAt`), no outcome fields
+  (`socialOutcome`, `recognizedOutcome`, `finalScore` absent), no per-side commit indicator, and the same
+  `projectionVersion` as neither side having committed.
 - Revealed, no vote, awaiting finalization (trigger NONE, before K1 `final`): `phase: revealed`, dialogue visible,
   `mechanicalOutcome` present, `vote.status: none`, `eligible: false`, no `socialOutcome`, `recognizedOutcome`,
   `finalScore` or narrative; projection must not include any finalization outcome before K1 reaches `final`.
