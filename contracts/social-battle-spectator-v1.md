@@ -32,14 +32,15 @@ Privacy and voting are high-risk: this contract needs independent critical revie
 - How the final outcomes are produced depends on whether a vote was triggered (§1.1). The client never infers
   a final state from timing or from another field.
 
-### 1.1 Seven projection states
+### 1.1 Eight projection states
 
-The table covers all seven projection states; `phase` (§3) is listed for context.
+The table covers all eight projection states; `phase` (§3) is listed for context.
 
 | State | `phase` | When | `vote.status` | `eligible` | `socialOutcome` | `recognizedOutcome` | `finalScore` |
 |---|---|---|---|---|---|---|---|
 | **Waiting** | `waiting` | battle not yet revealed; K1 internal phases `created`, `waiting` or `committed` (per-side commit state is not shown) | `none` | `false` | absent | absent | absent |
 | **Revealed, no vote, awaiting finalization** | `revealed` | battle revealed with `socialVoteTrigger = NONE`; finalization not yet complete | `none` | `false` | absent | absent | absent |
+| **Revealed, vote trigger active, sidecar not yet created** | `revealed` | trigger `DRAW`/`AUTHORED_TEXT`/`BOTH`; 05B sidecar not yet created (unbound battle, or 05B not yet deployed/backfilled) | `none` | `false` | absent | absent | absent |
 | **Vote open** | `revealed` | trigger `DRAW`/`AUTHORED_TEXT`/`BOTH`, 05B sidecar open | `open` | server decides (§4) | absent | absent | absent |
 | **Closed, awaiting finalization** | `revealed` | 05B close committed (immutable), no 05C final record yet | `closed` | `false` | absent | absent | absent |
 | **Vote final** | `final` | 05C final record consumed the closed vote | `closed` | `false` | `A_SUPPORT`/`B_SUPPORT` from 05C | from 05C | from 05C |
@@ -81,19 +82,21 @@ socialOutcome      NONE (no-vote final) | A_SUPPORT | B_SUPPORT (05C)
 recognizedOutcome  A_WIN | B_WIN | DRAW
 finalScore {A, B, total}                         // 05C final record only: confirmed aggregate, e.g. 4:3 of 7
 narrative?                                       // safe editorial text from 04.5 (R296); terminal states only
-                                                 // (no-vote final or vote-final); absent in waiting, vote-open,
+                                                 // (no-vote final or vote-final); absent in waiting,
+                                                 // revealed-trigger-sidecar-not-created, vote-open,
                                                  // closed-awaiting-finalization and expired; built only from
                                                  // fields allowed in that terminal state
 ```
 
 - `phase` for spectators is coarse: `waiting` / `revealed` / `final` / `expired`. Whether one side has committed is
   not shown. The server derives spectator `phase` from the §1.1 state, not from the raw K1 phase value:
-  §1.1 "waiting" → `waiting`; §1.1 "revealed, no vote, awaiting finalization" or "vote open" or "closed, awaiting
-  finalization" → `revealed`; §1.1 "vote final" or "no vote" → `final`; §1.1 "expired" → `expired`. K1 internal
+  §1.1 "waiting" → `waiting`; §1.1 "revealed, no vote, awaiting finalization" or "revealed, vote trigger active,
+  sidecar not yet created" or "vote open" or "closed, awaiting finalization" → `revealed`; §1.1 "vote final" or
+  "no vote" → `final`; §1.1 "expired" → `expired`. K1 internal
   phases `created`, `waiting` and `committed` all map to §1.1 "waiting"; they are never forwarded to clients
   (§9 test below). Computing the §1.1 state is §6 work for the server.
 - `vote.status` is `none` without a trigger; otherwise it mirrors the 05B sidecar, and `closed` is set only by the
-  05B close transition. The seven states of §1.1 are the only allowed combinations.
+  05B close transition. The eight states of §1.1 are the only allowed combinations.
 - `socialOutcome`/`recognizedOutcome` appear only in the "no vote" path (K1 rule) or with the 05C final record.
 - `finalScore` is present only together with the 05C final record, never in the "no vote" path, never while open
   and never in "closed, awaiting finalization". The quorum size is a server setting (the 7 in the example is not
@@ -167,7 +170,10 @@ eligible is an operator/owner decision, not "every invited player".
 5. Vote state from the 05B sidecar (`status`, `deadlineAt`, `eligible`, `myBallot`).
 6. **No-vote path**: `socialOutcome = NONE` and `recognizedOutcome = mechanicalOutcome` from the authoritative battle finalization directly (K1 §6); no 05B or 05C involvement.
    **Vote-final path**: `socialOutcome`, `recognizedOutcome` and `finalScore` only from the 05C final record (after 05B closes); never from the open vote and never from the in-flight 05B sidecar.
-7. K2 definitions in `contracts/social-battle-api-v1.schema.json` after K1 merges (one schema file, no copy).
+7. 05B sidecar creation at reveal for triggered battles; for battles already revealed before 05B deploys, a
+   server-side backfill plan is required before runtime (open vs. absent sidecar must be distinguishable); the
+   no-trigger finalization path (§1.1 "No vote") must not wait for a sidecar that will never exist.
+8. K2 definitions in `contracts/social-battle-api-v1.schema.json` after K1 merges (one schema file, no copy).
 
 ## 7. Client UX (first version)
 
@@ -176,6 +182,7 @@ eligible is an operator/owner decision, not "every invited player".
 - Spectator card keeps the V5 chess order of the four replies. Before reveal: grey plates and
   «Бой идёт. Реплики откроются после ходов обоих». After reveal: real colors and texts, names, «Атака»/«Защита».
 - Under the dialogue, as separate lines: «Механически: победа Ани» / «Механически: ничья»; then the vote:
+  - revealed, vote trigger active, sidecar not yet created: «Голосование ожидается.» (no buttons, no outcome, no score; the vote has not yet opened and may not open automatically);
   - revealed, no vote trigger, awaiting finalization: «Бой завершается. Итог будет признан автоматически.» (no crowd line, no score, no buttons);
   - open and `eligible`: «Поддержать Аню» / «Поддержать Борю»; after voting «Твой голос учтён: за Аню»;
   - open, not eligible: «Толпа решает» without buttons;
@@ -193,9 +200,10 @@ eligible is an operator/owner decision, not "every invited player".
   account; whether a deleted-then-re-registered person may cast a new ballot in the same vote (ballots are keyed
   by person). R293 requires a separate erasure/anonymization design and owner approval before this is defined.
 
-Accepted residual risk: a voter who has not yet cast a ballot can probe quorum-full status by receiving
-`VOTE_CLOSED` on a new-ballot attempt during an open vote. This one bit of intermediate count information is
-accepted; the K1 §7 / OPEN-4 owner decisions on eligibility may further limit it.
+- OPEN-7: quorum-full probe — a voter who has not yet cast a ballot can probe quorum-full status by receiving
+  `VOTE_CLOSED` on a new-ballot attempt during an open vote. This one bit of intermediate count information is
+  a residual risk; the K1 §7 / OPEN-4 owner decisions on eligibility may further limit it. Owner decision needed
+  to accept or mitigate.
 
 Closed by R316: battle visibility (public by default), final score display (confirmed aggregate after close only),
 colors for spectators (after reveal only).
@@ -221,9 +229,9 @@ colors for spectators (after reveal only).
   `vote.status = closed`, `eligible = false` and no `socialOutcome`, `recognizedOutcome`, `finalScore` or leaning;
   a new ballot is rejected.
 - No `finalScore`, `socialOutcome` or `recognizedOutcome` in a vote path before the 05C final record.
-- `narrative` is absent in the waiting, vote-open, closed-awaiting-finalization and expired states; it may appear
-  only once the battle reaches a terminal state (no-vote final or vote-final) and only if a 04.5 record exists
-  for that state.
+- `narrative` is absent in the waiting, revealed-trigger-sidecar-not-created, vote-open,
+  closed-awaiting-finalization and expired states; it may appear only once the battle reaches a terminal state
+  (no-vote final or vote-final) and only if a 04.5 record exists for that state.
 - Ballot branches, each after close, after the deadline and with a full quorum: exact replay returns the stored
   receipt with `replayed = true` and no count change; changed choice → `BALLOT_IMMUTABLE`; new ballot → rejected
   with no row. Also while open: exact replay, changed choice and a new ballot each behave as §4.
@@ -236,12 +244,16 @@ colors for spectators (after reveal only).
 - ETag is per-viewer: voter X's ETag changes after X casts a ballot; voter Y's ETag does not change because
   X voted. After X votes on device 1, device 2's request with the pre-vote ETag gets `200` with the current
   projection including `myBallot`, never a `304`. Responses are never served from a shared cache.
+- Revealed, vote trigger active, sidecar not yet created: `phase: revealed`, `vote.status: none`,
+  `eligible: false`, no `socialOutcome`, `recognizedOutcome`, `finalScore` or `narrative`; a ballot request
+  returns `409 VOTE_NOT_OPEN`; the response is indistinguishable from "revealed, no vote, awaiting finalization"
+  except that the trigger field is non-NONE.
 - Spectator `phase` is never `created` or `committed`; a projection response carrying either raw K1 phase is a
   server bug.
 
 ## 10. Client development before the server
 
 The client is built against the test-only mock (`tools/mock_social_battle_server.mjs`, PR C1), extended with these
-routes and a simulated no-vote final, 05B close and 05C final record (all seven states of §1.1), behind the same
+routes and a simulated no-vote final, 05B close and 05C final record (all eight states of §1.1), behind the same
 default-off flag. Mock results are rule
 evidence only, not D1 or 05B/05C evidence. Runtime client work starts only after K1/C1/K2 pass exact-HEAD review.
