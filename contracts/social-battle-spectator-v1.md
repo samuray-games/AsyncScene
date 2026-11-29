@@ -192,8 +192,8 @@ eligible is an operator/owner decision, not "every invited player".
 - Under the dialogue, as separate lines: «Механически: победа Ани» / «Механически: ничья»; then the vote:
   - revealed, `vote.status: none` (states 2 and 3 — no trigger, or trigger active but sidecar not yet created):
     «Результат ожидается.» (no crowd line, no buttons, no outcome, no score; for non-DRAW battles the client
-    cannot distinguish these two states without a trigger field — see OPEN-8; for DRAW battles the trigger is
-    already inferable from `mechanicalOutcome`);
+    cannot distinguish these two states without a trigger field — see OPEN-8; for DRAW battles the presence of
+    a trigger is inferable from `mechanicalOutcome`, though the exact trigger value is not);
   - open and `eligible`: «Поддержать Аню» / «Поддержать Борю»; after voting «Твой голос учтён: за Аню»;
   - open, not eligible: «Толпа решает» without buttons;
   - closed, awaiting finalization: «Голосование закрыто. Итог подводится.» without buttons, score or leaning;
@@ -218,10 +218,18 @@ eligible is an operator/owner decision, not "every invited player".
   is not currently in the §3 allowlist. R294 must classify whether the trigger value may appear in a spectator
   response. Note: a `DRAW` trigger is already inferable from `mechanicalOutcome` (K1 §6: a draw always produces
   trigger `DRAW` or `BOTH`). For non-draw voted battles, once the vote opens (state 4, `vote.status: open`),
-  `AUTHORED_TEXT` is inferable from `open` + non-DRAW `mechanicalOutcome`, so keeping the trigger out of state 3
-  only delays disclosure by one state transition — the R294 decision should be made with that in mind. Until the
-  owner decides, non-DRAW states 2 and 3 produce identical spectator payloads and the client shows the same text
-  for both (§7).
+  `AUTHORED_TEXT` is inferable from `open` + non-DRAW `mechanicalOutcome`, so for battles that reach state 4
+  keeping the trigger out of state 3 only delays disclosure by one state transition — the R294 decision should
+  be made with that in mind (unbound battles and battles that never get a sidecar may never reach state 4 and
+  for them the trigger stays hidden unless the §6.7(a) terminal transition reveals it). Until the owner decides,
+  non-DRAW states 2 and 3 produce identical spectator payloads for viewers without a ballot, and the client shows
+  the same text for both (§7); a 05A voter in state 3 additionally receives `myBallot` (see OPEN-9/OPEN-10).
+- OPEN-9 (deferred to §6.7 scope): `myBallot` source in state 3 — §6.5 derives `myBallot` from the 05B sidecar,
+  but state 3 has no sidecar; a 05A voter's ballot must come from 05A ballot storage. §6.5 must be amended when
+  the §6.7(b) reconciliation plan is defined.
+- OPEN-10 (deferred to §6.7 scope): UX for a state-3 viewer who holds a 05A ballot — §7 shows «Результат
+  ожидается.», but §4 says the client uses `myBallot` to show «Твой голос учтён». Which line wins is not yet
+  defined; resolution requires the §6.7(b) reconciliation plan and owner approval.
 
 Closed by R316: battle visibility (public by default), final score display (confirmed aggregate after close only),
 colors for spectators (after reveal only).
@@ -263,12 +271,13 @@ colors for spectators (after reveal only).
   X voted. After X votes on device 1, device 2's request with the pre-vote ETag gets `200` with the current
   projection including `myBallot`, never a `304`. Responses are never served from a shared cache.
 - Revealed, vote trigger active, sidecar not yet created: `phase: revealed`, `vote.status: none`,
-  `eligible: false`, no `socialOutcome`, `recognizedOutcome`, `finalScore` or `narrative`; a ballot request
-  returns `409 VOTE_NOT_OPEN`. For non-DRAW battles the spectator projection is identical to "revealed, no vote,
-  awaiting finalization" — no trigger field in the §3 allowlist (OPEN-8). For DRAW battles the trigger is
-  inferable from `mechanicalOutcome = DRAW`. A 05A voter who already holds a ballot in this state receives
-  `myBallot` under the same rule as §3 (returned only to the voter who cast it); the exact-replay branch of §4
-  still applies.
+  `eligible: false`, no `socialOutcome`, `recognizedOutcome`, `finalScore` or `narrative`; a **new** ballot
+  request returns `409 VOTE_NOT_OPEN`. For non-DRAW battles the spectator projection is identical to "revealed,
+  no vote, awaiting finalization" for viewers without a ballot — no trigger field in the §3 allowlist (OPEN-8).
+  For DRAW battles the presence of a trigger is inferable from `mechanicalOutcome = DRAW`, though `DRAW` vs
+  `BOTH` is not distinguishable. A 05A voter who already holds a ballot in this state receives `myBallot` under
+  the same rule as §3 (returned only to the voter who cast it); the exact-replay and changed-choice branches of
+  §4 still apply (open/deadline/quorum conditions apply only to new ballots).
 - Spectator `phase` is never `created` or `committed`; a projection response carrying either raw K1 phase is a
   server bug.
 
