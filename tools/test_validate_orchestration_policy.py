@@ -20,5 +20,87 @@ class OrchestrationPolicyRetirementTests(unittest.TestCase):
                 self.assertNotIn(alias, text, f"{path} still contains {alias}")
 
 
+class FiveBScopeRecoveryPolicyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        root = Path(__file__).resolve().parents[1]
+        text = (root / "ORCHESTRATION.md").read_text(encoding="utf-8")
+        start = text.index("### Recovering orphaned shared-server scope 05B (R333)")
+        end = text.index("\n## Risk and independent review", start)
+        cls.section = text[start:end]
+
+    def test_exact_05b_scope_and_historical_state_are_preserved(self):
+        for path in (
+            "gameplay-server/CHAT05B_CONTRACT.md",
+            "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql",
+            "gameplay-server/src/worker.js",
+            "gameplay-server/test/private_api_local_test.mjs",
+            "gameplay-server/test/test_chat05a_vote_registry_sql.py",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(path, self.section)
+        self.assertIn("previous claim owner and release remain `UNKNOWN`", self.section)
+        self.assertIn("Migration 0011 remains immutable", self.section)
+        self.assertIn("whether it is applied remains `UNKNOWN`", self.section)
+        self.assertIn("candidate 0012", self.section)
+        for path in ("AGENTS.md", "AGENTS.override.md", "TASKS.md", "PROJECT_MEMORY.md", "ORCHESTRATION.md"):
+            with self.subTest(stable_read=path):
+                self.assertIn(f"`{path}`", self.section)
+
+    def test_old_data_and_private_checkpoints_must_be_preserved_and_read_back(self):
+        self.assertIn("Retain old refs, worktrees and all accessible dirty data in place", self.section)
+        self.assertIn("raw bytes", self.section)
+        self.assertIn("independently read the copy back against its manifest", self.section)
+        self.assertIn("Do not reset, clean, stash, rebase, delete, overwrite", self.section)
+        self.assertIn("Keep candidate 0012 and its recovery material owner-private", self.section)
+
+    def test_no_absence_or_age_claim_substitutes_for_writer_fencing(self):
+        self.assertIn("Lack of a local worktree", self.section)
+        self.assertIn("is not proof that a writer is excluded", self.section)
+        self.assertIn("enforceable single-writer control", self.section)
+        self.assertIn("including an unidentifiable old generation", self.section)
+        self.assertIn("rejects every prior, absent, or stale generation across every in-scope write and publication surface", self.section)
+        self.assertIn("without enforcement by writers and publishers, is insufficient", self.section)
+        self.assertIn("BLOCKED_NO_ENFORCEABLE_FENCE", self.section)
+
+    def test_reservation_is_atomic_fenced_and_non_overwriting(self):
+        for required in (
+            "monotonically increasing reservation generation",
+            "atomic create-if-absent or compare-and-swap",
+            "current base/source SHAs",
+            "Preserve prior reservation records append-only",
+            "All writers and publishers must validate the current generation",
+            "Expiry alone does not release a generation",
+            "without overwrite or write",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, self.section)
+
+    def test_negative_scenarios_fail_closed(self):
+        cases = (
+            "UNKNOWN_OLD_CLAIM",
+            "ACTIVE_COMPETITOR",
+            "MISSING_CHECKPOINT",
+            "STALE_CLAIM",
+            "R56_OVERLAP",
+            "STALE_HEAD",
+            "DUPLICATE_RESERVATION",
+        )
+        for case in cases:
+            with self.subTest(case=case):
+                self.assertIn(f"`{case}`", self.section)
+        self.assertIn("preserve R56 `UNKNOWN` and its reservation", self.section)
+        self.assertIn("Only the atomic compare-and-swap winner", self.section)
+
+    def test_separate_authorization_review_and_non_goals_remain_explicit(self):
+        self.assertIn("owner records a new succession decision", self.section)
+        self.assertIn("A valid reservation is necessary but not sufficient", self.section)
+        self.assertIn("independent high-risk critical review on the exact HEAD", self.section)
+        self.assertIn("No gameplay change", self.section)
+        self.assertIn("merge, or deploy is authorized here", self.section)
+        self.assertNotIn("#480", self.section)
+
+
+
 if __name__ == "__main__":
     unittest.main()
