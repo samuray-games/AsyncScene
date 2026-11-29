@@ -2,7 +2,7 @@
 
 STATUS: CONTRACT_DRAFT_FOR_REVIEW. Design only. No runtime, UI or server change is made or authorized by this file.
 EXTENDS: K1 `contracts/social-battle-api-v1.md`, merged in `main@8067955d8a7cb903c970740f283b6de7d4776ab4` (#472).
-BASELINE: branch base `main@d4dc39f55c6dd771b470bff08fd2c0c00a95b913`, checked against `main@f8710f26` (current); MEMORY_REV `2026-11-29-C1-PASS-CRITICAL-REVIEW-K2-R325` (R316 decisions applied and recorded). #484 merged in `main@50a30b0` — R320 policy recorded; R320 handoff verification for K2 server scope (previous-owner release, reservation, owner authorization) not yet recorded.
+BASELINE: branch base `main@d4dc39f55c6dd771b470bff08fd2c0c00a95b913`, checked against `main@f8710f26`; MEMORY_REV `2026-11-29-C1-PASS-CRITICAL-REVIEW-K2-R325` (R316 decisions applied and recorded). #484 merged in `main@50a30b0` — R320 policy recorded; R320 handoff verification for K2 server scope (previous-owner release, reservation, owner authorization) not yet recorded.
 CANON SOURCES: R316 (public battle display), R294, R293, R295/R296, Chat04.0 PASS_DESIGN §2–§3,
 Chat01 §4–§5, Tactical V1 design §16–§19 (V5–V11), Chat05A as merged in #460, Chat05B draft #461
 (`gameplay-server/CHAT05B_CONTRACT.md`), Chat09B V123–V129 offline models (#478).
@@ -81,15 +81,15 @@ recognizedOutcome  A_WIN | B_WIN | DRAW
 finalScore {A, B, total}                         // 05C final record only: confirmed aggregate, e.g. 4:3 of 7
 narrative?                                       // safe editorial text from 04.5 (R296); terminal states only
                                                  // (no-vote final or vote-final); absent in waiting, vote-open,
-                                                 // closed-awaiting-finalization; built only from fields allowed
-                                                 // in that terminal state
+                                                 // closed-awaiting-finalization and expired; built only from
+                                                 // fields allowed in that terminal state
 ```
 
 - `phase` for spectators is coarse: `waiting` / `revealed` / `final` / `expired`. Whether one side has committed is
-  not shown. The server maps K1 internal phases as follows: K1 `created`, `waiting` or `committed` → spectator
-  `waiting`; K1 `revealed` → `revealed`; K1 `final` → `final`; K1 `expired` → `expired`. The raw K1 phase is
-  never forwarded. A NONE-trigger battle transitions directly from K1 `committed` (both sides committed) to K1
-  `final` in one operation; no intermediate K1 `revealed` phase is exposed to spectators.
+  not shown. The server derives spectator `phase` from the §1.1 state, not from the raw K1 phase value:
+  §1.1 "waiting" → `waiting`; §1.1 "vote open" or "closed, awaiting finalization" → `revealed`; §1.1 "vote
+  final" or "no vote" → `final`; §1.1 "expired" → `expired`. K1 internal values (`created`, `committed`) are
+  never forwarded (§9 test below). Computing the §1.1 state is §6 work for the server.
 - `vote.status` is `none` without a trigger; otherwise it mirrors the 05B sidecar, and `closed` is set only by the
   05B close transition. The six states of §1.1 are the only allowed combinations.
 - `socialOutcome`/`recognizedOutcome` appear only in the "no vote" path (K1 rule) or with the 05C final record.
@@ -97,10 +97,14 @@ narrative?                                       // safe editorial text from 04.
   and never in "closed, awaiting finalization". The quorum size is a server setting (the 7 in the example is not
   a canon value).
 - `myBallot` is returned only to the voter who cast it.
-- `projectionVersion` in the spectator projection increments only when a spectator-visible field changes. It must
-  not change on a single-side commit, a ballot insert, or an NPC ballot fill during the vote. HTTP caching headers
-  (ETag, Last-Modified) follow the same rule: a spectator's cache entry must not become stale merely because one
-  side committed or a ballot was inserted.
+- `projectionVersion` is a battle-level version that covers only fields identical for every viewer. It increments
+  only when a publicly-visible field changes and must not change on a single-side commit, a ballot insert, or an
+  NPC ballot fill during the vote.
+- `ETag` is per-viewer: derived from `projectionVersion` plus the viewer's own `myBallot` and `eligible` values.
+  All spectator responses must carry `Cache-Control: private` (or `no-store`) and `Vary` by authorization; they
+  must never be stored or served by a shared or CDN cache.
+- `eligible` reflects whether the server will accept a ballot from this viewer. It does not encode the current
+  ballot count or quorum-fill state; that check happens inside the ballot transaction.
 - The participant projection (K1 §5) gains the same post-reveal `vote.status`, `socialOutcome`,
   `recognizedOutcome` and `finalScore` fields under the same §1.1 states; participants have `eligible: false`.
   K1 §5–§6 values `PENDING` remain valid for the participant view while a vote is open or awaiting finalization;
@@ -124,9 +128,8 @@ from the session, §6). Then exactly one of three branches applies (05A + 05B ru
 
 The open/deadline/quorum conditions apply only to the new-ballot branch.
 
-K2 writes no economy or REP effects. Ballot receipts carry no economy. Voter settlement (majority +2 REP/+1,
-minority −2 REP/+0, participation +1/−1) is deferred to the 05C final record under the K1 §7 open owner
-decision; the moneyLog entry for each voter is Codex's responsibility after 05C, not part of this contract.
+K2 writes no economy or REP effects. Ballot receipts carry no economy. Whether and when canon voter economy
+applies is the K1 §7 OPEN owner decision; K2 neither applies nor schedules it.
 
 Chat09B: the existing offline models (V123–V129) cover battle cancellation, anti-farm on cancel, occupancy and
 terminal receipts. They define **no** voter-eligibility rule. Additional limits (newcomers, alternate accounts,
@@ -153,11 +156,13 @@ eligible is an operator/owner decision, not "every invited player".
 
 1. Session-based voter identity (K1 session → person) in place of client-held spectator capabilities.
 2. Visibility (public by default) and the `scope=public` list with opaque cursors.
-3. Spectator projection with a field-level allowlist (§3); colors only after reveal.
-4. Vote state from the 05B sidecar (`status`, `deadlineAt`, `eligible`, `myBallot`).
-5. **No-vote path**: `socialOutcome = NONE` and `recognizedOutcome = mechanicalOutcome` from the authoritative battle finalization directly (K1 §6); no 05B or 05C involvement.
+3. §1.1 state computation from K1 battle state + vote trigger + 05B sidecar state + 05C record existence;
+   spectator `phase` derived from the §1.1 state (§3 mapping), never from the raw K1 phase value.
+4. Spectator projection with a field-level allowlist (§3); colors only after reveal.
+5. Vote state from the 05B sidecar (`status`, `deadlineAt`, `eligible`, `myBallot`).
+6. **No-vote path**: `socialOutcome = NONE` and `recognizedOutcome = mechanicalOutcome` from the authoritative battle finalization directly (K1 §6); no 05B or 05C involvement.
    **Vote-final path**: `socialOutcome`, `recognizedOutcome` and `finalScore` only from the 05C final record (after 05B closes); never from the open vote and never from the in-flight 05B sidecar.
-6. K2 definitions in `contracts/social-battle-api-v1.schema.json` after K1 merges (one schema file, no copy).
+7. K2 definitions in `contracts/social-battle-api-v1.schema.json` after K1 merges (one schema file, no copy).
 
 ## 7. Client UX (first version)
 
@@ -178,6 +183,9 @@ eligible is an operator/owner decision, not "every invited player".
 
 - OPEN-4: additional voter limits (newcomers, alternate accounts, vote farming) — Chat09B; not defined in current artifacts.
 - OPEN-5: UX for choosing a non-public battle and its consent (R316 §1 leaves it unapproved).
+- OPEN-6 (R293): account deletion and `participantNames` — what a spectator sees if a participant deletes their
+  account; whether a deleted-then-re-registered person may cast a new ballot in the same vote (ballots are keyed
+  by person). R293 requires a separate erasure/anonymization design and owner approval before this is defined.
 
 Closed by R316: battle visibility (public by default), final score display (confirmed aggregate after close only),
 colors for spectators (after reveal only).
@@ -187,9 +195,10 @@ colors for spectators (after reveal only).
 - Spectator payloads (network, not DOM) never contain actorIds, personIds, voteId, other ballots, intermediate
   counts, human/NPC split, tactic types, resolution numbers, or anything about choices before reveal.
 - Waiting (one side committed, one not): spectator projection has `phase: waiting`, no dialogue, no vote data, no
-  per-side commit indicator, and the same `projectionVersion` and ETag as neither side having committed.
+  per-side commit indicator, and the same `projectionVersion` as neither side having committed (ETag may differ
+  per viewer by their own fields, but not by the commit event).
 - Expired (one side committed before deadline, other did not): spectator projection has `phase: expired`, no
-  outcome fields, no per-side commit indicator, and the same `projectionVersion` and ETag as neither side having
+  outcome fields, no per-side commit indicator, and the same `projectionVersion` as neither side having
   committed.
 - No-vote final: a battle finalized with `socialVoteTrigger = NONE` and no vote record yields `vote.status = none`,
   `eligible = false`, `socialOutcome = NONE`, `recognizedOutcome = mechanicalOutcome`, no `finalScore`, and does not
@@ -198,8 +207,9 @@ colors for spectators (after reveal only).
   `vote.status = closed`, `eligible = false` and no `socialOutcome`, `recognizedOutcome`, `finalScore` or leaning;
   a new ballot is rejected.
 - No `finalScore`, `socialOutcome` or `recognizedOutcome` in a vote path before the 05C final record.
-- `narrative` is absent in the waiting, vote-open and closed-awaiting-finalization states; it may appear only once
-  the battle reaches a terminal state (no-vote final or vote-final) and only if a 04.5 record exists for that state.
+- `narrative` is absent in the waiting, vote-open, closed-awaiting-finalization and expired states; it may appear
+  only once the battle reaches a terminal state (no-vote final or vote-final) and only if a 04.5 record exists
+  for that state.
 - Ballot branches, each after close, after the deadline and with a full quorum: exact replay returns the stored
   receipt with `replayed = true` and no count change; changed choice → `BALLOT_IMMUTABLE`; new ballot → rejected
   with no row. Also while open: exact replay, changed choice and a new ballot each behave as §4.
@@ -209,6 +219,9 @@ colors for spectators (after reveal only).
   after close returns the stored receipt with `replayed = true` and no count change.
 - A revoked session cannot vote even if the ballot request was signed before revoke.
 - Reload or a second device shows the same `myBallot`; no other viewer sees it.
+- ETag is per-viewer: voter X's ETag changes after X casts a ballot; voter Y's ETag does not change because
+  X voted. A `304 Not Modified` on voter X's second device returns the correct `myBallot` (ETag includes ballot
+  state). Responses are never served from a shared cache (`Cache-Control: private` / `no-store`).
 - Spectator `phase` is never `created` or `committed`; a projection response carrying either raw K1 phase is a
   server bug.
 
