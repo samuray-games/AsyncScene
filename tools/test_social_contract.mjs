@@ -211,6 +211,59 @@ test("person-wide ACTIVE reservation for both persons until a terminal phase", a
   assert.equal((await env.raw(c, "POST", "/v1/battles", { opponentActorId: "actor-b", clientOperationId: "r4" })).status, 200);
 });
 
+test("dispose: in-flight request is aborted; no subsequent request is sent", async (t) => {
+  const env = await setup();
+  t.after(() => env.mock.close());
+  const a = await env.session("actor-a");
+  const { data: { battleId } } = await env.raw(a, "POST", "/v1/battles",
+    { opponentActorId: "actor-b", clientOperationId: "dis-setup" });
+
+  let resolveHold;
+  const held = new Promise((r) => { resolveHold = r; });
+  let reqCount = 0;
+  const api = SocialApi.create({ apiOrigin: env.mock.origin, sessionId: a.sessionId, session: a.signer,
+    fetchImpl: async (url, init) => {
+      reqCount++;
+      if (url.endsWith("/commit")) await held;
+      return fetch(url, init);
+    }
+  });
+
+  const body = commitBody("cmd-d1");
+  const commitPromise = api.commit(battleId, body.commandId, body.selection, body.textIntent);
+  await new Promise((r) => setTimeout(r, 20));
+  api.dispose();
+  resolveHold();
+  await assert.rejects(commitPromise,
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "DISPOSED",
+    "in-flight commit → DISPOSED after dispose");
+  assert.equal(reqCount, 1, "no retry after dispose");
+});
+
+test("dispose: withRetry does not retry after dispose", async (t) => {
+  const env = await setup();
+  t.after(() => env.mock.close());
+  const a = await env.session("actor-a");
+  const { data: { battleId } } = await env.raw(a, "POST", "/v1/battles",
+    { opponentActorId: "actor-b", clientOperationId: "dis-retry-setup" });
+
+  let attempt = 0;
+  const api = SocialApi.create({ apiOrigin: env.mock.origin, sessionId: a.sessionId, session: a.signer,
+    fetchImpl: async (url, init) => {
+      attempt++;
+      api.dispose();
+      throw new TypeError("network down");
+    }
+  });
+
+  const body = commitBody("cmd-d2");
+  await assert.rejects(
+    api.commit(battleId, body.commandId, body.selection, body.textIntent),
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "DISPOSED"
+  );
+  assert.equal(attempt, 1, "withRetry stops after dispose");
+});
+
 test("privacy and schema: every mock response matches the wire schema", async (t) => {
   const env = await setup();
   t.after(() => env.mock.close());

@@ -11,19 +11,25 @@
   }
 
   function create({ apiOrigin, sessionId, session = root.Game.SocialSession, fetchImpl = root.fetch.bind(root) }) {
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    let disposed = false;
+
     async function request(method, path, body) {
+      if (disposed) throw new SocialApiError("DISPOSED", 0);
       const bodyText = body === undefined ? "" : JSON.stringify(body);
       const headers = await session.signRequest({ method, path, bodyText, sessionId });
+      if (disposed) throw new SocialApiError("DISPOSED", 0);
       if (body !== undefined) headers["Content-Type"] = "application/json";
       let response;
       try {
-        response = await fetchImpl(apiOrigin + path, {
-          method, headers, body: body === undefined ? undefined : bodyText,
-          credentials: "omit", cache: "no-store", mode: "cors"
-        });
+        const opts = { method, headers, body: body === undefined ? undefined : bodyText,
+          credentials: "omit", cache: "no-store", mode: "cors" };
+        if (ctrl) opts.signal = ctrl.signal;
+        response = await fetchImpl(apiOrigin + path, opts);
       } catch (_) {
-        throw new SocialApiError("NETWORK_ERROR", 0);
+        throw new SocialApiError(ctrl && ctrl.signal.aborted ? "DISPOSED" : "NETWORK_ERROR", 0);
       }
+      if (disposed) throw new SocialApiError("DISPOSED", 0);
       let payload = null;
       try { payload = await response.json(); } catch (_) { payload = null; }
       if (!response.ok) {
@@ -37,6 +43,7 @@
     async function withRetry(fn, attempts = 3) {
       let last;
       for (let i = 0; i < attempts; i++) {
+        if (disposed) throw new SocialApiError("DISPOSED", 0);
         try { return await fn(); } catch (error) {
           last = error;
           if (!(error instanceof SocialApiError) || error.code !== "NETWORK_ERROR") throw error;
@@ -54,7 +61,8 @@
       createBattle: (opponentActorId, clientOperationId) =>
         withRetry(() => request("POST", "/v1/battles", { opponentActorId, clientOperationId })),
       commit: (battleId, commandId, selection, textIntent) =>
-        withRetry(() => request("POST", "/v1/battles/" + enc(battleId) + "/commit", { commandId, selection, textIntent }))
+        withRetry(() => request("POST", "/v1/battles/" + enc(battleId) + "/commit", { commandId, selection, textIntent })),
+      dispose() { disposed = true; if (ctrl) ctrl.abort(); }
     });
   }
 

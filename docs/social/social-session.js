@@ -70,7 +70,7 @@
   // in this tab (event) and in other tabs of the same origin (BroadcastChannel).
   const SESSION_EVENT = "asynchronia:social-session-changed";
   let channel = null;
-  try { channel = typeof root.BroadcastChannel === "function" ? new root.BroadcastChannel("asynchronia-social-session") : null; } catch (_) { channel = null; }
+  try { channel = typeof window === "object" && typeof root.BroadcastChannel === "function" ? new root.BroadcastChannel("asynchronia-social-session") : null; } catch (_) { channel = null; }
   function announce() {
     try { root.dispatchEvent(new root.CustomEvent(SESSION_EVENT)); } catch (_) {}
     try { if (channel) channel.postMessage("changed"); } catch (_) {}

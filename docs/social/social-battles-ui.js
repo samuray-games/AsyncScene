@@ -167,7 +167,7 @@
     // After dispose() nothing of this controller may touch the DOM, drafts or the network result:
     // late responses of the previous session are dropped here.
     let disposed = false;
-    const api = Object.fromEntries(Object.keys(rawApi).map((name) => [name, (...args) => rawApi[name](...args).then(
+    const api = Object.fromEntries(Object.keys(rawApi).filter((name) => name !== "dispose").map((name) => [name, (...args) => rawApi[name](...args).then(
       (value) => { if (disposed) throw DISPOSED; return value; },
       (error) => { throw disposed ? DISPOSED : error; })]));
     const state = {
@@ -474,6 +474,7 @@
       root.clearInterval(pollTimer);
       root.clearInterval(listTimer);
       state.editing = 0;
+      if (typeof rawApi.dispose === "function") rawApi.dispose();
     }
 
     return { start, render, refresh: refreshAll, state, dispose, get disposed() { return disposed; } };
