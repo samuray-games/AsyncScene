@@ -2,12 +2,12 @@
 
 STATUS: CONTRACT_DRAFT_FOR_REVIEW. Design only. No runtime, UI or server change is made or authorized by this file.
 EXTENDS: K1 `contracts/social-battle-api-v1.md`, merged in `main@8067955d8a7cb903c970740f283b6de7d4776ab4` (#472).
-BASELINE: branch base `main@d4dc39f55c6dd771b470bff08fd2c0c00a95b913`, checked against `main@8067955d`; MEMORY_REV `2026-11-28-OWNER-CLAUDE-CLOUD-BRIGADE-APPROVED-R319` (R316 decisions unchanged).
+BASELINE: branch base `main@d4dc39f55c6dd771b470bff08fd2c0c00a95b913`, checked against `main@8067955d`; MEMORY_REV `2026-11-29-HANDOFF-REVIEW-PASS-C1-K2-NEXT-R322` (R316 decisions unchanged). #484 merged in `main@50a30b0` — R320 handoff for gameplay-server scope verified.
 CANON SOURCES: R316 (public battle display), R294, R293, R295/R296, Chat04.0 PASS_DESIGN §2–§3,
 Chat01 §4–§5, Tactical V1 design §16–§19 (V5–V11), Chat05A as merged in #460, Chat05B draft #461
 (`gameplay-server/CHAT05B_CONTRACT.md`), Chat09B V123–V129 offline models (#478).
 
-Server owner: Codex (gameplay-server, single writer, R292). Client owner: Claude Code.
+Server owner: Codex (gameplay-server, sole writer, R292/R320; handoff verified — #484 merged in `main@50a30b0`). Client owner: Claude Code.
 Privacy and voting are high-risk: this contract needs independent critical review before any runtime work.
 
 ## 0. What exists today (checked 2026-11-28)
@@ -34,12 +34,16 @@ Privacy and voting are high-risk: this contract needs independent critical revie
 
 ### 1.1 Three terminal paths and one in-between state
 
-| State | When | `vote.status` | `eligible` | `socialOutcome` | `recognizedOutcome` | `finalScore` |
-|---|---|---|---|---|---|---|
-| **No vote** | battle final, `socialVoteTrigger = NONE`; no 05B sidecar exists | `none` | `false` | `NONE` | `= mechanicalOutcome` (K1 §6), from the authoritative battle finalization | absent |
-| **Vote open** | trigger `DRAW`/`AUTHORED_TEXT`/`BOTH`, 05B sidecar open | `open` | server decides (§4) | absent | absent | absent |
-| **Closed, awaiting finalization** | 05B close committed (immutable), no 05C final record yet | `closed` | `false` | absent | absent | absent |
-| **Vote final** | 05C final record consumed the closed vote | `closed` | `false` | `A_SUPPORT`/`B_SUPPORT` from 05C | from 05C | from 05C |
+The table covers all six projection states; `phase` (§3) is listed for context.
+
+| State | `phase` | When | `vote.status` | `eligible` | `socialOutcome` | `recognizedOutcome` | `finalScore` |
+|---|---|---|---|---|---|---|---|
+| **Waiting** | `waiting` | battle created, neither side has committed | `none` | `false` | absent | absent | absent |
+| **Vote open** | `revealed` | trigger `DRAW`/`AUTHORED_TEXT`/`BOTH`, 05B sidecar open | `open` | server decides (§4) | absent | absent | absent |
+| **Closed, awaiting finalization** | `revealed` | 05B close committed (immutable), no 05C final record yet | `closed` | `false` | absent | absent | absent |
+| **Vote final** | `final` | 05C final record consumed the closed vote | `closed` | `false` | `A_SUPPORT`/`B_SUPPORT` from 05C | from 05C | from 05C |
+| **No vote** | `final` | battle final, `socialVoteTrigger = NONE`; no 05B sidecar exists | `none` | `false` | `NONE` | `= mechanicalOutcome` (K1 §6), from the authoritative battle finalization | absent |
+| **Expired** | `expired` | neither side committed before the deadline | `none` | `false` | absent | absent | absent |
 
 - "No vote" never waits for 05B or 05C: K1 already defines its result. It needs no vote record, and the
   projection must not expect one.
@@ -80,7 +84,7 @@ narrative?                                       // safe editorial text from 04.
 
 - `phase` for spectators is coarse: `waiting` / `revealed` / `final` / `expired`. Whether one side has committed is not shown.
 - `vote.status` is `none` without a trigger; otherwise it mirrors the 05B sidecar, and `closed` is set only by the
-  05B close transition. The four states of §1.1 are the only allowed combinations.
+  05B close transition. The six states of §1.1 are the only allowed combinations.
 - `socialOutcome`/`recognizedOutcome` appear only in the "no vote" path (K1 rule) or with the 05C final record.
 - `finalScore` is present only together with the 05C final record, never in the "no vote" path, never while open
   and never in "closed, awaiting finalization". The quorum size is a server setting (the 7 in the example is not
@@ -130,13 +134,14 @@ eligible is an operator/owner decision, not "every invited player".
 - Ballot insert, nonce consumption and session/revoke re-check happen in one D1 transaction (K1 §0, §1.2).
 - `A`/`B` are battle sides; the UI labels them with participant names only.
 
-## 6. Server work required (Codex, after K1 and in R292 order)
+## 6. Server work required (Codex, sole server owner per R292/R320 — #484 merged; after K1 and in R292 order)
 
 1. Session-based voter identity (K1 session → person) in place of client-held spectator capabilities.
 2. Visibility (public by default) and the `scope=public` list with opaque cursors.
 3. Spectator projection with a field-level allowlist (§3); colors only after reveal.
 4. Vote state from the 05B sidecar (`status`, `deadlineAt`, `eligible`, `myBallot`).
-5. Final outcomes and `finalScore` only from the 05C final record (after 05B closes); never from the open vote.
+5. **No-vote path**: `socialOutcome = NONE` and `recognizedOutcome = mechanicalOutcome` from the authoritative battle finalization directly (K1 §6); no 05B or 05C involvement.
+   **Vote-final path**: `socialOutcome`, `recognizedOutcome` and `finalScore` only from the 05C final record (after 05B closes); never from the open vote and never from the in-flight 05B sidecar.
 6. K2 definitions in `contracts/social-battle-api-v1.schema.json` after K1 merges (one schema file, no copy).
 
 ## 7. Client UX (first version)
@@ -178,13 +183,14 @@ colors for spectators (after reveal only).
   with no row. Also while open: exact replay, changed choice and a new ballot each behave as §4.
 - A non-public battle and a missing battle give identical responses to a non-recipient.
 - A participant and a non-eligible person cannot vote; a second different ballot conflicts; a replayed ballot does not
-  double count; concurrent duplicate ballots produce one row; a ballot after close is rejected.
+  double count; concurrent duplicate ballots produce one row; a **new** ballot after close is rejected; exact replay
+  after close returns the stored receipt with `replayed = true` and no count change.
 - A revoked session cannot vote even if the ballot request was signed before revoke.
 - Reload or a second device shows the same `myBallot`; no other viewer sees it.
 
 ## 10. Client development before the server
 
 The client is built against the test-only mock (`tools/mock_social_battle_server.mjs`, PR C1), extended with these
-routes and a simulated no-vote final, 05B close and 05C final record (all four states of §1.1), behind the same
+routes and a simulated no-vote final, 05B close and 05C final record (all six states of §1.1), behind the same
 default-off flag. Mock results are rule
 evidence only, not D1 or 05B/05C evidence. Runtime client work starts only after K1/C1/K2 pass exact-HEAD review.
