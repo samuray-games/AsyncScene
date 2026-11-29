@@ -1,8 +1,8 @@
 # K2 — Social battle spectator and crowd-vote API v1
 
 STATUS: CONTRACT_DRAFT_FOR_REVIEW. Design only. No runtime, UI or server change is made or authorized by this file.
-EXTENDS: K1 `contracts/social-battle-api-v1.md` (PR #472; not merged at time of writing). K2 must be re-checked after K1 merges.
-BASELINE: `main@d4dc39f55c6dd771b470bff08fd2c0c00a95b913`, MEMORY_REV `2026-11-28-OWNER-PUBLIC-BATTLE-DISPLAY-K2-R316`.
+EXTENDS: K1 `contracts/social-battle-api-v1.md`, merged in `main@8067955d8a7cb903c970740f283b6de7d4776ab4` (#472).
+BASELINE: branch base `main@d4dc39f55c6dd771b470bff08fd2c0c00a95b913`, checked against `main@8067955d`; MEMORY_REV `2026-11-28-OWNER-CLAUDE-CLOUD-BRIGADE-APPROVED-R319` (R316 decisions unchanged).
 CANON SOURCES: R316 (public battle display), R294, R293, R295/R296, Chat04.0 PASS_DESIGN §2–§3,
 Chat01 §4–§5, Tactical V1 design §16–§19 (V5–V11), Chat05A as merged in #460, Chat05B draft #461
 (`gameplay-server/CHAT05B_CONTRACT.md`), Chat09B V123–V129 offline models (#478).
@@ -29,8 +29,23 @@ Privacy and voting are high-risk: this contract needs independent critical revie
   The crowd vote is part of that battle item, not a separate item and not a message.
 - Three results stay separate fields and are never derived from one another, in server or client:
   `mechanicalOutcome` (resolver, immutable), `socialOutcome` (crowd support), `recognizedOutcome` (accepted result).
-- Final `socialOutcome`, `recognizedOutcome` and the final score come only from the authoritative 05C final record,
-  which consumes a vote closed by 05B. Until that record exists the item shows the vote as pending.
+- How the final outcomes are produced depends on whether a vote was triggered (§1.1). The client never infers
+  a final state from timing or from another field.
+
+### 1.1 Three terminal paths and one in-between state
+
+| State | When | `vote.status` | `eligible` | `socialOutcome` | `recognizedOutcome` | `finalScore` |
+|---|---|---|---|---|---|---|
+| **No vote** | battle final, `socialVoteTrigger = NONE`; no 05B sidecar exists | `none` | `false` | `NONE` | `= mechanicalOutcome` (K1 §6), from the authoritative battle finalization | absent |
+| **Vote open** | trigger `DRAW`/`AUTHORED_TEXT`/`BOTH`, 05B sidecar open | `open` | server decides (§4) | absent | absent | absent |
+| **Closed, awaiting finalization** | 05B close committed (immutable), no 05C final record yet | `closed` | `false` | absent | absent | absent |
+| **Vote final** | 05C final record consumed the closed vote | `closed` | `false` | `A_SUPPORT`/`B_SUPPORT` from 05C | from 05C | from 05C |
+
+- "No vote" never waits for 05B or 05C: K1 already defines its result. It needs no vote record, and the
+  projection must not expect one.
+- In "closed, awaiting finalization" the closed 05B counts and `final_choice` stay server-internal: no score,
+  no leaning, no outcome is sent until the 05C final record exists.
+- Expired battles (no commits in time) have no outcome fields at all.
 
 ## 2. Who sees which battle (R316 §1)
 
@@ -56,32 +71,43 @@ participantNames {A, B}                          // confirmed current game names
 dialogue {A:{attack:{text, color}, defense:{text, color}}, B:{…}}
 mechanicalOutcome  A_WIN | B_WIN | DRAW          // a draw has no winner
 vote { status: none | open | closed, deadlineAt?, eligible: boolean, myBallot?: A | B }
-// only after the 05C final record exists (R316 §2):
-socialOutcome      A_SUPPORT | B_SUPPORT
+// only in the terminal paths of §1.1 — no-vote final (K1 §6) or 05C final record (R316 §2):
+socialOutcome      NONE (no-vote final) | A_SUPPORT | B_SUPPORT (05C)
 recognizedOutcome  A_WIN | B_WIN | DRAW
-finalScore {A, B, total}                         // confirmed aggregate of the closed vote, e.g. 4:3 of 7
+finalScore {A, B, total}                         // 05C final record only: confirmed aggregate, e.g. 4:3 of 7
 narrative?                                       // safe editorial text from 04.5 (R296), when available
 ```
 
 - `phase` for spectators is coarse: `waiting` / `revealed` / `final` / `expired`. Whether one side has committed is not shown.
-- `vote.status` mirrors the 05B sidecar; `closed` is set only by the 05B close transition.
-- `finalScore` is present only together with the 05C final record. No score or partial count is ever sent while
-  the vote is open. The quorum size is a server setting (the 7 in the example is not a canon value).
+- `vote.status` is `none` without a trigger; otherwise it mirrors the 05B sidecar, and `closed` is set only by the
+  05B close transition. The four states of §1.1 are the only allowed combinations.
+- `socialOutcome`/`recognizedOutcome` appear only in the "no vote" path (K1 rule) or with the 05C final record.
+- `finalScore` is present only together with the 05C final record, never in the "no vote" path, never while open
+  and never in "closed, awaiting finalization". The quorum size is a server setting (the 7 in the example is not
+  a canon value).
 - `myBallot` is returned only to the voter who cast it.
 - The participant projection (K1 §5) gains the same post-reveal `vote.status`, `socialOutcome`,
-  `recognizedOutcome` and `finalScore` fields under the same 05C rule; participants have `eligible: false`.
+  `recognizedOutcome` and `finalScore` fields under the same §1.1 states; participants have `eligible: false`.
+  K1 §5–§6 values `PENDING` remain valid for the participant view while a vote is open or awaiting finalization;
+  the spectator projection omits those fields instead of sending `PENDING`.
 
 ## 4. Voting eligibility (R316 §4)
 
 The server decides eligibility per vote and re-checks it inside the ballot transaction. The client only shows
-buttons when `vote.eligible` is true; it never assumes that an invited player may vote.
+buttons when `vote.eligible` is true; it never assumes that an invited player may vote. `eligible` is `false`
+whenever `vote.status` is not `open`.
 
-A human ballot is accepted only when all of these hold (05A + 05B rules as they exist today):
-1. Valid K1 session and server-side voter authorization for this battle (today: 05A spectator authorization;
-   K2 proposes deriving it from the session, §6).
-2. The voter is not a participant of the battle.
-3. The voter has no ballot in this vote (one person, one ballot; immutable).
-4. The 05B sidecar is open, the trusted timestamp is before `deadlineAt`, and human + NPC ballots are below quorum.
+Every ballot request first needs, fresh for this request: a valid K1 session (signature, epochs, revoke checked)
+and server-side voter authorization for this battle (today: 05A spectator authorization; K2 proposes deriving it
+from the session, §6). Then exactly one of three branches applies (05A + 05B rules):
+
+| Branch | Condition | Result |
+|---|---|---|
+| **Exact replay** | this person already has a ballot in this vote with the **same** choice | `200 {choice, replayed: true}`, the stored receipt; no new row, no count change. Allowed also after close, after the deadline and with a full quorum. |
+| **Changed choice** | this person already has a ballot with a **different** choice | `409 BALLOT_IMMUTABLE`, nothing changes (also after close). |
+| **New ballot** | this person has no ballot in this vote | accepted only if: not a participant; sidecar open; trusted timestamp before `deadlineAt`; human + NPC ballots below quorum. Otherwise the matching error and no row. |
+
+The open/deadline/quorum conditions apply only to the new-ballot branch.
 
 Chat09B: the existing offline models (V123–V129) cover battle cancellation, anti-farm on cancel, occupancy and
 terminal receipts. They define **no** voter-eligibility rule. Additional limits (newcomers, alternate accounts,
@@ -96,9 +122,11 @@ eligible is an operator/owner decision, not "every invited player".
 | `GET /v1/battles/{battleId}` | participant → K1 projection; anyone else, public battle → §3 projection; else `404` |
 | `POST /v1/battles/{battleId}/votes` | existing body `{"choice":"A"|"B"}` → `{choice, replayed}` (voteId is not returned to clients) |
 
-- Same choice again → original receipt, `replayed: true`, no second ballot. Different choice → `409 BALLOT_IMMUTABLE`.
-  Every HTTP attempt is freshly signed (K1 §1.2).
-- Errors: `409 PARTICIPANT_CANNOT_VOTE`, `409 NOT_ELIGIBLE`, `409 VOTE_NOT_OPEN`, `409 VOTE_CLOSED`, `409 BALLOT_IMMUTABLE`.
+- The three ballot branches of §4 decide the response. Every HTTP attempt is freshly signed (K1 §1.2); the replay
+  is recognised by person + vote, not by nonce.
+- Errors, new-ballot branch: `409 PARTICIPANT_CANNOT_VOTE`, `409 NOT_ELIGIBLE`, `409 VOTE_NOT_OPEN` (no vote or
+  battle not revealed), `409 VOTE_CLOSED` (closed, deadline passed or quorum full). Changed choice:
+  `409 BALLOT_IMMUTABLE`. Failed session/authorization: `401`/`404` as in K1.
 - Ballot insert, nonce consumption and session/revoke re-check happen in one D1 transaction (K1 §0, §1.2).
 - `A`/`B` are battle sides; the UI labels them with participant names only.
 
@@ -120,7 +148,9 @@ eligible is an operator/owner decision, not "every invited player".
 - Under the dialogue, as separate lines: «Механически: победа Ани» / «Механически: ничья»; then the vote:
   - open and `eligible`: «Поддержать Аню» / «Поддержать Борю»; after voting «Твой голос учтён: за Аню»;
   - open, not eligible: «Толпа решает» without buttons;
-  - closed, 05C final present: «Толпа поддержала Аню · 4:3» and «Признанный итог: победа Ани».
+  - closed, awaiting finalization: «Голосование закрыто. Итог подводится.» without buttons, score or leaning;
+  - closed, 05C final present: «Толпа поддержала Аню · 4:3» and «Признанный итог: победа Ани»;
+  - no vote (battle final without trigger): only «Признанный итог: победа Ани» (or «ничья»), no crowd line, no score.
 - Participants see the same crowd lines in their card, never vote buttons.
 - All text via `textContent`; the client renders the projection as given and computes no outcome.
 
@@ -136,7 +166,16 @@ colors for spectators (after reveal only).
 
 - Spectator payloads (network, not DOM) never contain actorIds, personIds, voteId, other ballots, intermediate
   counts, human/NPC split, tactic types, resolution numbers, or anything about choices before reveal.
-- No `finalScore`, `socialOutcome` or `recognizedOutcome` while the vote is open or before the 05C final record.
+- No-vote final: a battle finalized with `socialVoteTrigger = NONE` and no vote record yields `vote.status = none`,
+  `eligible = false`, `socialOutcome = NONE`, `recognizedOutcome = mechanicalOutcome`, no `finalScore`, and does not
+  wait for 05B/05C.
+- Closed, awaiting finalization: after the 05B close and before a 05C final record the projection has
+  `vote.status = closed`, `eligible = false` and no `socialOutcome`, `recognizedOutcome`, `finalScore` or leaning;
+  a new ballot is rejected.
+- No `finalScore`, `socialOutcome` or `recognizedOutcome` in a vote path before the 05C final record.
+- Ballot branches, each after close, after the deadline and with a full quorum: exact replay returns the stored
+  receipt with `replayed = true` and no count change; changed choice → `BALLOT_IMMUTABLE`; new ballot → rejected
+  with no row. Also while open: exact replay, changed choice and a new ballot each behave as §4.
 - A non-public battle and a missing battle give identical responses to a non-recipient.
 - A participant and a non-eligible person cannot vote; a second different ballot conflicts; a replayed ballot does not
   double count; concurrent duplicate ballots produce one row; a ballot after close is rejected.
@@ -146,5 +185,6 @@ colors for spectators (after reveal only).
 ## 10. Client development before the server
 
 The client is built against the test-only mock (`tools/mock_social_battle_server.mjs`, PR C1), extended with these
-routes and a simulated 05B close plus 05C final record, behind the same default-off flag. Mock results are rule
+routes and a simulated no-vote final, 05B close and 05C final record (all four states of §1.1), behind the same
+default-off flag. Mock results are rule
 evidence only, not D1 or 05B/05C evidence. Runtime client work starts only after K1/C1/K2 pass exact-HEAD review.
