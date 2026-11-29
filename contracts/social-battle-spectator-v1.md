@@ -2,7 +2,7 @@
 
 STATUS: CONTRACT_DRAFT_FOR_REVIEW. Design only. No runtime, UI or server change is made or authorized by this file.
 EXTENDS: K1 `contracts/social-battle-api-v1.md`, merged in `main@8067955d8a7cb903c970740f283b6de7d4776ab4` (#472).
-BASELINE: branch base `main@d4dc39f55c6dd771b470bff08fd2c0c00a95b913`, checked against `main@f8710f26`; MEMORY_REV `2026-11-29-C1-PASS-CRITICAL-REVIEW-K2-R325` (R316 decisions applied and recorded). #484 merged in `main@50a30b0` — R320 policy recorded; R320 handoff verification for K2 server scope (previous-owner release, reservation, owner authorization) not yet recorded.
+BASELINE: branch base `main@d4dc39f55c6dd771b470bff08fd2c0c00a95b913`, checked against `main@f8710f26`; MEMORY_REV `2026-11-29-R332-K2-S9-FIX-PASS-CRITICAL-REVIEW` (R316 decisions applied and recorded; §9 contradiction fixed and independently reviewed — HEAD 696a94b5). #484 merged in `main@50a30b0` — R320 policy recorded; R320 handoff verification for K2 server scope (previous-owner release, reservation, owner authorization) not yet recorded.
 CANON SOURCES: R316 (public battle display), R294, R293, R295/R296, Chat04.0 PASS_DESIGN §2–§3,
 Chat01 §4–§5, Tactical V1 design §16–§19 (V5–V11), Chat05A as merged in #460, Chat05B draft #461
 (`gameplay-server/CHAT05B_CONTRACT.md`), Chat09B V123–V129 offline models (#478).
