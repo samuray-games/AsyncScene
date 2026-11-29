@@ -7,10 +7,13 @@ commands are never executed, and nothing contacts a remote resource.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
+import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,14 +133,24 @@ class AgentDefinitionTests(unittest.TestCase):
 
 
 class SettingsTests(unittest.TestCase):
-    def test_guard_registered_for_every_tool(self) -> None:
+    def guard_hooks(self) -> list[dict]:
         settings = json.loads(SETTINGS.read_text(encoding="utf-8"))
-        entries = settings["hooks"]["PreToolUse"]
-        commands = [
-            (entry.get("matcher"), hook["command"])
-            for entry in entries for hook in entry["hooks"] if hook.get("type") == "command"
+        return [
+            hook for entry in settings["hooks"]["PreToolUse"] if entry.get("matcher") == "*"
+            for hook in entry["hooks"]
+            if hook.get("type") == "command"
+            and hook.get("command") == 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/subagent-guard.mjs"'
         ]
-        self.assertIn(("*", 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/subagent-guard.mjs"'), commands)
+
+    def test_guard_registered_for_every_tool(self) -> None:
+        self.assertEqual(len(self.guard_hooks()), 1)
+
+    def test_guard_hook_fails_closed(self) -> None:
+        # Live probe on Claude Code 2.1.332: without onFailure a missing executable,
+        # import error, exit 1 and timeout all let the tool run; with "block" all deny.
+        hook = self.guard_hooks()[0]
+        self.assertEqual(hook.get("onFailure"), "block")
+        self.assertIsInstance(hook.get("timeout"), int)
 
     def test_session_wide_remote_and_publish_denies(self) -> None:
         deny = set(json.loads(SETTINGS.read_text(encoding="utf-8"))["permissions"]["deny"])
@@ -145,6 +158,33 @@ class SettingsTests(unittest.TestCase):
                      "Bash(*wrangler secret*)", "Bash(*wrangler login*)", "Bash(npm publish*)"):
             self.assertIn(rule, deny)
         self.assertNotIn("allow", json.loads(SETTINGS.read_text(encoding="utf-8"))["permissions"])
+
+
+def child(role: object, tool: str, tool_input: object | None = None, agent_id: object = "a0123456789abcdef") -> dict:
+    return {"agent_id": agent_id, "agent_type": role, "tool_name": tool, "tool_input": tool_input or {}}
+
+
+def iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def receipt(excerpts: str = "R319 excerpt line\nR332 excerpt line", *, age_s: float = 60,
+            memory_rev: str | None = None, run_id: str = "probe-run-0001", sha: str | None = None,
+            edited_age_s: float | None = None) -> str:
+    now = time.time()
+    fetched = now - age_s
+    edited = fetched - 600 if edited_age_s is None else now - edited_age_s
+    rev = memory_rev or datetime.fromtimestamp(fetched, timezone.utc).strftime("%Y-%m-%d") + "-TEST-REV-R999"
+    digest = sha or hashlib.sha256(excerpts.encode("utf-8")).hexdigest()
+    return "\n".join([
+        "CANON_RECEIPT", f"MEMORY_REV: {rev}", f"PAGE_LAST_EDITED_AT: {iso(edited)}",
+        f"FETCHED_AT: {iso(fetched)}", f"RUN_ID: {run_id}", f"EXCERPTS_SHA256: {digest}",
+        "CANON_EXCERPTS_BEGIN", excerpts, "CANON_EXCERPTS_END",
+    ])
+
+
+def dispatch(target: object, prompt: object, tool: str = "Agent") -> dict:
+    return {"tool_name": tool, "tool_input": {"description": "d", "subagent_type": target, "prompt": prompt}}
 
 
 class GuardNegativeTests(unittest.TestCase):
@@ -158,65 +198,134 @@ class GuardNegativeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, f"{payload!r} -> {result.stderr}")
         self.assertEqual(result.stdout, "")
 
-    def test_main_session_and_other_agents_pass_through(self) -> None:
-        self.assert_allowed({"tool_name": "Bash", "tool_input": {"command": "git push"}})
-        self.assert_allowed({"agent_type": "general-purpose", "tool_name": "Write", "tool_input": {}})
+    def test_parent_session_passes_through(self) -> None:
+        # Parent calls carry neither agent_id nor agent_type (observed live).
+        self.assert_allowed({"tool_name": "Bash", "tool_input": {"command": "git status"}})
+        self.assert_allowed({"tool_name": "Write", "tool_input": {}})
+        self.assert_allowed(dispatch("general-purpose", "no receipt needed"))
+        self.assert_allowed(dispatch("explorer", "no receipt needed"))
+        self.assert_allowed({"tool_name": "Agent", "tool_input": {"prompt": "default agent"}})
+
+    def test_wellformed_builtin_child_keeps_normal_permission_flow(self) -> None:
+        for agent_type in ("general-purpose", "Explore", "Plan", "fork", "web-fetch"):
+            self.assert_allowed(child(agent_type, "Bash", {"command": "git status"}))
+
+    def test_malformed_child_identity_denied(self) -> None:
+        payloads = [
+            {"agent_id": "a0123456789abcdef", "tool_name": "Bash", "tool_input": {}},
+            {"agent_type": "general-purpose", "tool_name": "Bash", "tool_input": {}},
+            {"agent_type": "tester", "tool_name": "Read", "tool_input": {}},
+            child(None, "Bash"), child("", "Bash"), child("   ", "Bash"), child(7, "Bash"),
+            child(["tester"], "Read"), child("general-purpose", "Bash", agent_id=None),
+            child("general-purpose", "Bash", agent_id=""), child("explorer", "Read", agent_id=5),
+        ]
+        for payload in payloads:
+            self.assert_denied(payload)
+
+    def test_non_object_input_denied(self) -> None:
+        for payload in ("not json", "[]", "null", "7", '"x"', "{}"):
+            self.assert_denied(payload)
+
+    def test_guarded_role_name_variants_denied(self) -> None:
+        for name in ("Tester", "TESTER", "asynchronia:tester", "plugin:critical-reviewer", "Reviewer"):
+            self.assert_denied(child(name, "Read"))
+            self.assert_denied(dispatch(name, receipt()))
 
     def test_readers_denied_everything_outside_allowlist(self) -> None:
         for role in READ_ONLY_ROLES:
             for tool in sorted(NEVER_FOR_READERS) + WRITE_MCP_SAMPLES:
-                self.assert_denied({"agent_type": role, "tool_name": tool, "tool_input": {}})
+                self.assert_denied(child(role, tool))
 
-    def test_readers_allowed_their_read_tools(self) -> None:
+    def test_roles_allowed_their_read_tools(self) -> None:
         for role, tools in guard_role_tools().items():
             for tool in tools:
-                if tool != "Bash":
-                    self.assert_allowed({"agent_type": role, "tool_name": tool, "tool_input": {}})
+                self.assert_allowed(child(role, tool))
 
     def test_explorer_has_no_network_or_mcp(self) -> None:
         for tool in ("WebFetch", "WebSearch", "mcp__github__get_file_contents", "mcp__Notion__notion-fetch"):
-            self.assert_denied({"agent_type": "explorer", "tool_name": tool, "tool_input": {}})
+            self.assert_denied(child("explorer", tool))
 
     def test_no_role_has_session_dependent_notion_tools(self) -> None:
         for role in APPROVED:
-            self.assert_denied({"agent_type": role, "tool_name": "mcp__Notion__notion-fetch", "tool_input": {}})
+            self.assert_denied(child(role, "mcp__Notion__notion-fetch"))
             self.assertFalse([t for t in tool_list(frontmatter(AGENTS / f"{role}.md")) if "Notion" in t], role)
 
     def test_every_role_can_hand_back_its_report(self) -> None:
-        # Regression: fresh-session probe showed the guard denied SubagentHandback,
-        # so no guarded subagent could return a report.
         self.assertEqual(guard_harness_return_tools(), ["SubagentHandback"])
         for role in APPROVED:
-            self.assert_allowed({"agent_type": role, "tool_name": "SubagentHandback", "tool_input": {"report": "x"}})
-
-    def test_unknown_agent_type_passes_through(self) -> None:
-        # The guard covers only the five named project roles. Any other agent_type
-        # (e.g. general-purpose subagents launched by the main session) passes through
-        # to the normal permission flow. The parent session (no agent_type field) also
-        # passes through. This is intentional; the five roles' primary control is the
-        # tools allowlist in the agent frontmatter.
-        for agent_type in ("general-purpose", "web-fetch", "some-injected-role"):
-            self.assert_allowed({"agent_type": agent_type, "tool_name": "Bash", "tool_input": {"command": "rm -rf /"}})
-
-    def test_reviewer_body_requires_memory_rev(self) -> None:
-        for role in ("reviewer", "critical-reviewer"):
-            body = (AGENTS / f"{role}.md").read_text(encoding="utf-8")
-            self.assertIn("MEMORY_REV", body, f"{role} must require MEMORY_REV in caller prompt")
+            self.assert_allowed(child(role, "SubagentHandback", {"report": "x"}))
 
     def test_tester_denied_write_tools_and_mcp(self) -> None:
         for tool in ["Write", "Edit", "NotebookEdit", "Agent", "Skill", "ToolSearch", "WebFetch"] + WRITE_MCP_SAMPLES:
-            self.assert_denied({"agent_type": "tester", "tool_name": tool, "tool_input": {}})
+            self.assert_denied(child("tester", tool))
 
     def test_tester_denied_bash(self) -> None:
-        # Bash is not in tester allowlist; all Bash calls are denied regardless of shape.
         for command in ["git status", "node --test tools/a.mjs", "python3 -m unittest tools.x", ""]:
-            self.assert_denied({"agent_type": "tester", "tool_name": "Bash", "tool_input": {"command": command}})
+            self.assert_denied(child("tester", "Bash", {"command": command}))
 
     def test_fail_closed_on_bad_input_for_guarded_roles(self) -> None:
-        self.assert_denied("not json")
-        self.assert_denied({"agent_type": "explorer"})
-        self.assert_denied({"agent_type": "tester", "tool_name": "Bash", "tool_input": {"command": 7}})
-        self.assert_denied({"agent_type": "tester", "tool_name": "Bash"})
+        self.assert_denied({"agent_id": "a0123456789abcdef", "agent_type": "explorer"})
+        self.assert_denied(child("explorer", ""))
+        self.assert_denied({"tool_input": {}})
+
+    def test_guard_comment_has_no_stale_bash_claims(self) -> None:
+        source = GUARD.read_text(encoding="utf-8")
+        for stale in ("limits Bash", "guarded Bash", "no supported onFailure", "local test command shapes"):
+            self.assertNotIn(stale, source)
+
+
+class CanonReceiptTests(unittest.TestCase):
+    assert_denied = GuardNegativeTests.assert_denied
+    assert_allowed = GuardNegativeTests.assert_allowed
+
+    def test_fresh_valid_receipt_allows_reviewer_dispatch(self) -> None:
+        for role in ("reviewer", "critical-reviewer"):
+            for tool in ("Agent", "Task"):
+                self.assert_allowed(dispatch(role, "Review PR.\n" + receipt() + "\nEnd.", tool))
+
+    def test_missing_receipt_denied(self) -> None:
+        for prompt in ("Review PR. MEMORY_REV: 2026-11-29-X-R1", "", None, 7, ["CANON_RECEIPT"]):
+            for role in ("reviewer", "critical-reviewer"):
+                self.assert_denied(dispatch(role, prompt))
+
+    def test_stale_or_future_receipt_denied(self) -> None:
+        self.assert_denied(dispatch("reviewer", receipt(age_s=61 * 60)))
+        self.assert_denied(dispatch("reviewer", receipt(age_s=-10 * 60)))
+        self.assert_denied(dispatch("reviewer", receipt(edited_age_s=0, age_s=120)))
+
+    def test_tampered_or_malformed_receipt_denied(self) -> None:
+        good = receipt()
+        self.assert_denied(dispatch("critical-reviewer", good.replace("R332 excerpt line", "R332 excerpt edited")))
+        self.assert_denied(dispatch("critical-reviewer", receipt(sha="0" * 64)))
+        self.assert_denied(dispatch("critical-reviewer", receipt(memory_rev="R333")))
+        self.assert_denied(dispatch("critical-reviewer", receipt(memory_rev="2099-01-01-FUTURE-R1")))
+        self.assert_denied(dispatch("critical-reviewer", receipt(run_id="x")))
+        self.assert_denied(dispatch("critical-reviewer", receipt(excerpts="   ")))
+        self.assert_denied(dispatch("critical-reviewer", good + "\n" + good))
+        self.assert_denied(dispatch("critical-reviewer", good.replace("CANON_EXCERPTS_END", "")))
+        self.assert_denied(dispatch("critical-reviewer", good.replace("RUN_ID", "RUNID")))
+
+    def test_malformed_dispatch_input_denied(self) -> None:
+        self.assert_denied({"tool_name": "Agent", "tool_input": "x"})
+        self.assert_denied({"tool_name": "Agent", "tool_input": {"subagent_type": "", "prompt": "p"}})
+        self.assert_denied({"tool_name": "Agent", "tool_input": {"subagent_type": 3, "prompt": "p"}})
+
+    def test_make_canon_receipt_roundtrip(self) -> None:
+        now = time.time()
+        args = ["node", str(GUARD), "--make-canon-receipt",
+                "--memory-rev", datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d") + "-TEST-R1",
+                "--page-last-edited-at", iso(now - 300), "--fetched-at", iso(now - 60), "--run-id", "roundtrip-0001"]
+        out = subprocess.run(args, input="line one\nline two\n", capture_output=True, text=True, timeout=20, check=True)
+        self.assertIn("EXCERPTS_SHA256: " + hashlib.sha256(b"line one\nline two").hexdigest(), out.stdout)
+        self.assert_allowed(dispatch("critical-reviewer", out.stdout))
+        bad = subprocess.run(args[:-1] + ["x"], input="a", capture_output=True, text=True, timeout=20, check=False)
+        self.assertEqual(bad.returncode, 1)
+
+    def test_reviewer_bodies_require_receipt(self) -> None:
+        for role in ("reviewer", "critical-reviewer"):
+            body = (AGENTS / f"{role}.md").read_text(encoding="utf-8")
+            for needle in ("CANON_RECEIPT", "MISSING_CANON_RECEIPT", "RUN_ID", "EXCERPTS_SHA256"):
+                self.assertIn(needle, body, f"{role} missing {needle}")
 
 
 if __name__ == "__main__":
