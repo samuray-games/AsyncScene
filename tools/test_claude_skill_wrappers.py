@@ -93,6 +93,34 @@ class SkillWrapperParityTests(unittest.TestCase):
         _, body = split(SOURCE / "model-selector" / "SKILL.md")
         self.assertIn("Codex", body)
 
+    def test_wrappers_use_verify_effective_permissions_language(self) -> None:
+        # All 14 wrappers must acknowledge that effective permissions depend on
+        # session/managed settings, not only repository files.
+        for name in source_names():
+            _, body = split(WRAPPERS / name / "SKILL.md")
+            self.assertIn("verify effective permissions", body, f"{name} missing verify effective permissions language")
+
+    def test_wrappers_do_not_claim_restrictions_come_only_from_repo(self) -> None:
+        # The old inaccurate claim "come only from .claude/agents/*.md" must be absent.
+        for name in source_names():
+            text = (WRAPPERS / name / "SKILL.md").read_text(encoding="utf-8")
+            self.assertNotIn("come only from", text, f"{name} still uses 'come only from' claim")
+
+    def test_failure_routing_documents_ownership_gap(self) -> None:
+        # The wrapper must document the corrective-action owner schema gap and
+        # the minimal delta needed, without claiming the fix is already applied.
+        _, body = split(WRAPPERS / "failure-routing-and-corrective-loop" / "SKILL.md")
+        self.assertIn("PENDING_SCHEMA_DELTA", body)
+        self.assertIn("claude-implementer", body)
+        self.assertIn("separate", body.lower())
+
+    def test_failure_routing_does_not_assign_codex_or_controller(self) -> None:
+        # The wrapper must not say to use Codex or controller as the owner value.
+        _, body = split(WRAPPERS / "failure-routing-and-corrective-loop" / "SKILL.md")
+        # The gap note says "Do not assign `Codex`, `controller`..." — confirm
+        # it carries that prohibition rather than a recommendation to use those values.
+        self.assertIn("Do not assign", body)
+
 
 if __name__ == "__main__":
     unittest.main()
