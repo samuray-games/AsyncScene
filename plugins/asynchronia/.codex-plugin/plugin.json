@@ -1,6 +1,6 @@
 {
   "name": "asynchronia",
-  "version": "1.0.18",
+  "version": "1.0.19",
   "description": "Asynchronia task routing, repository policy references, optional model inventory and cost analysis, scope checks, and evidence workflows.",
   "author": {
     "name": "Asynchronia Project"

@@ -298,7 +298,7 @@ The routing boundary between restart and resume is explicit.
 ### Corrective-action ownership
 
 - Each corrective action must have a clear owner.
-- The owner must be one of: controller, Codex, user, external dependency, or approval gate.
+- The owner must be one of: controller, Codex, claude-implementer, user, external dependency, or approval gate.
 - The contract must identify what completion evidence is required for the corrective action to be considered complete.
 
 ### Completion criteria

@@ -106,20 +106,20 @@ class SkillWrapperParityTests(unittest.TestCase):
             text = (WRAPPERS / name / "SKILL.md").read_text(encoding="utf-8")
             self.assertNotIn("come only from", text, f"{name} still uses 'come only from' claim")
 
-    def test_failure_routing_documents_ownership_gap(self) -> None:
-        # The wrapper must document the corrective-action owner schema gap and
-        # the minimal delta needed, without claiming the fix is already applied.
-        _, body = split(WRAPPERS / "failure-routing-and-corrective-loop" / "SKILL.md")
-        self.assertIn("PENDING_SCHEMA_DELTA", body)
-        self.assertIn("claude-implementer", body)
-        self.assertIn("separate", body.lower())
+    def test_failure_routing_ownership_uses_claude_implementer(self) -> None:
+        # R331: schema extended. Wrapper must instruct use of claude-implementer,
+        # must not contain PENDING_SCHEMA_DELTA, and canonical must list it.
+        _, wrap_body = split(WRAPPERS / "failure-routing-and-corrective-loop" / "SKILL.md")
+        self.assertIn("claude-implementer", wrap_body, "wrapper must name claude-implementer as the correct owner value")
+        self.assertNotIn("PENDING_SCHEMA_DELTA", wrap_body, "PENDING_SCHEMA_DELTA must be removed after R331 fix")
+        _, canon_body = split(SOURCE / "failure-routing-and-corrective-loop" / "SKILL.md")
+        self.assertIn("claude-implementer", canon_body, "canonical schema must list claude-implementer")
 
     def test_failure_routing_does_not_assign_codex_or_controller(self) -> None:
-        # The wrapper must not say to use Codex or controller as the owner value.
+        # The wrapper must prohibit using Codex or controller as the owner value.
         _, body = split(WRAPPERS / "failure-routing-and-corrective-loop" / "SKILL.md")
-        # The gap note says "Do not assign `Codex`, `controller`..." — confirm
-        # it carries that prohibition rather than a recommendation to use those values.
-        self.assertIn("Do not assign", body)
+        # Wrapper says "Do not use `Codex`, `controller`..." — confirm prohibition is present.
+        self.assertIn("Do not use", body)
 
 
 if __name__ == "__main__":
