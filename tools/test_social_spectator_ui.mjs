@@ -89,7 +89,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // All browser contexts must have loopback-only network isolation applied before navigation.
 async function newGuardedContext(browser) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
   await context.route("**/*", (route) => {
     const host = new URL(route.request().url()).hostname;
     if (host === "127.0.0.1") return route.continue();
@@ -180,6 +180,8 @@ test("K2 spectator: visibility and pre-reveal privacy", async (t) => {
   // actor-f/g: used in the privacy test to avoid RESERVATION_CONFLICT with actor-a
   await mock.seedActor({ actorId: "actor-f", displayName: "Федя", allowedColors: ["y"] });
   await mock.seedActor({ actorId: "actor-g", displayName: "Гоша", allowedColors: ["y"] });
+  // actor-h: account-switch target for R364 regression matrix
+  await mock.seedActor({ actorId: "actor-h", displayName: "Хиль", allowedColors: ["y"] });
 
   const browser = await chromium.launch();
   t.after(async () => { await browser.close(); await mock.close(); await site.close(); });
@@ -485,6 +487,96 @@ test("K2 spectator: visibility and pre-reveal privacy", async (t) => {
     assert.equal(await hidden.count(), 0, "no hidden plates in a finalized battle");
     // Must show outcome text
     assert.match(cardText, /Механически:|Признанный итог:/, "outcome text present");
+    await spec.context.close();
+  });
+
+  await t.test("R364 account-switch: DOM cleared synchronously when session changes to a different account", async () => {
+    const spec = await newSpectator(browser, { pageOrigin: site.origin, apiOrigin: mock.origin, k1Flag: true, k2Flag: true });
+    await login(spec.page, mock, "actor-c");
+    const items = spec.page.locator("#socialSpectatorRoot .sp-item");
+    await items.first().waitFor({ timeout: 5000 });
+    assert.ok(await items.count() >= 1, "battles rendered for actor-c");
+
+    // Register actor-h's session using the browser's own device key so signed requests succeed.
+    const { publicJwk } = await spec.page.evaluate(() => window.Game.SocialSession.ensureDeviceKey());
+    const hRes = await fetch(mock.origin + "/__test__/sessions", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ actorId: "actor-h", publicJwk })
+    });
+    const { sessionId: hSessionId } = await hRes.json();
+
+    // Add 500 ms route delay so we can observe the synchronous clear before the new poll completes.
+    await spec.page.route("**/v1/battles?scope=public*", async (route) => {
+      await sleep(500);
+      await route.fallback();
+    });
+
+    // Switch accounts: inject actor-h session, then fire SESSION_EVENT.
+    await spec.page.evaluate(([sid, api]) => window.Game.SocialSession.setSession(sid, api),
+      [hSessionId, mock.origin]);
+    const eventName = await spec.page.evaluate(() => window.Game.SocialSession.SESSION_EVENT);
+    assert.ok(eventName, "SESSION_EVENT name defined");
+    await spec.page.evaluate((ev) => window.dispatchEvent(new CustomEvent(ev)), eventName);
+
+    // Synchronous clear must have run before the new poll's route delay expires.
+    await sleep(50);
+    const childCount = await spec.page.locator("#socialSpectatorRoot").evaluate((el) => el.children.length);
+    assert.equal(childCount, 0,
+      "R364 account-switch: DOM cleared synchronously on account change (previous account data must not remain visible)");
+
+    // After the route delay, battles restore for actor-h.
+    await sleep(700);
+    assert.ok(await items.count() >= 1, "battles restored after account switch to actor-h");
+    await spec.context.close();
+  });
+
+  await t.test("R364 disabled-flag: DOM cleared and pending enabled boot invalidated when feature flag turned off", async () => {
+    const spec = await newSpectator(browser, { pageOrigin: site.origin, apiOrigin: mock.origin, k1Flag: true, k2Flag: true });
+    await login(spec.page, mock, "actor-c");
+    const items = spec.page.locator("#socialSpectatorRoot .sp-item");
+    await items.first().waitFor({ timeout: 5000 });
+    assert.ok(await items.count() >= 1, "battles rendered before flag disable");
+
+    // Disable the K2 flag in localStorage (simulates runtime flag-off / logout scenario).
+    await spec.page.evaluate(() => localStorage.removeItem("asynchronia.spectator.v1"));
+
+    // Fire SESSION_EVENT: boot() reads disabled config, must clear DOM and increment bootSeq.
+    const eventName = await spec.page.evaluate(() => window.Game.SocialSession.SESSION_EVENT);
+    await spec.page.evaluate((ev) => window.dispatchEvent(new CustomEvent(ev)), eventName);
+
+    // DOM must be synchronously cleared in the disabled branch before any return.
+    await sleep(50);
+    const childCount = await spec.page.locator("#socialSpectatorRoot").evaluate((el) => el.children.length);
+    assert.equal(childCount, 0,
+      "R364 disabled-flag: DOM must be cleared synchronously when feature flag is turned off");
+
+    // No new spectator API calls should be made after flag is disabled.
+    const callsBefore = mock.log.filter((e) => e.path.includes("scope=public")).length;
+    await sleep(400);
+    const callsAfter = mock.log.filter((e) => e.path.includes("scope=public")).length;
+    assert.equal(callsAfter, callsBefore, "R364 disabled-flag: no scope=public calls after flag disabled");
+    await spec.context.close();
+  });
+
+  await t.test("R364 failed-poll: poll HTTP failure is swallowed; page survives and shows no stale data", async () => {
+    const spec = await newSpectator(browser, { pageOrigin: site.origin, apiOrigin: mock.origin, k1Flag: true, k2Flag: true });
+    await login(spec.page, mock, "actor-c");
+    // Abort the very first scope=public request (simulates network failure on initial poll).
+    await spec.page.route("**/v1/battles?scope=public*", (route) => route.abort("failed"), { times: 1 });
+    // Reload to trigger a fresh boot with the aborted first poll.
+    await spec.page.reload();
+    await enterGame(spec.page);
+    await sleep(600); // let the aborted poll settle
+    // Page must have no uncaught errors from the failed poll.
+    assert.deepEqual(spec.errors, [], "no page errors after failed initial poll");
+    // The DOM must be in a clean empty state (not stale data from before reload).
+    const root = spec.page.locator("#socialSpectatorRoot");
+    // Block may or may not have mounted; if mounted, root must be empty or show login message.
+    const mounted = await spec.page.locator("#socialSpectatorBlock").count();
+    if (mounted) {
+      const hasStaleItem = await root.locator(".sp-item").count();
+      assert.equal(hasStaleItem, 0, "R364 failed-poll: no stale items in DOM after first-poll failure");
+    }
     await spec.context.close();
   });
 

@@ -207,7 +207,10 @@
   async function boot() {
     const config = readConfig();
     if (!config.enabled) {
+      bootSeq++; // invalidate any pending enabled boot before this return
       if (active) { active.dispose(); active = null; }
+      const existingBody = doc.getElementById("socialSpectatorRoot");
+      if (existingBody) existingBody.replaceChildren(); // synchronous DOM clear
       return;
     }
     const mount = ensureMount();
