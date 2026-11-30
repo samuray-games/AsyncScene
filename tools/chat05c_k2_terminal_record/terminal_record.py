@@ -79,7 +79,7 @@ def install(db: sqlite3.Connection) -> None:
       social_outcome TEXT CHECK(social_outcome IS NULL OR social_outcome IN ('A_SUPPORT','B_SUPPORT','NONE')),
       recognized_outcome TEXT CHECK(recognized_outcome IS NULL OR recognized_outcome IN ('A_WIN','B_WIN','DRAW')),
       final_score_record_json TEXT CHECK(final_score_record_json IS NULL OR json_valid(final_score_record_json))
-    );
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS votes(
       vote_id TEXT PRIMARY KEY,
       battle_id TEXT NOT NULL REFERENCES battles(battle_id),
@@ -94,7 +94,7 @@ def install(db: sqlite3.Connection) -> None:
       closed_at_ms,
       sidecar_digest TEXT NOT NULL,
       UNIQUE(vote_id,battle_id)
-    );
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS ballots(
       ballot_id TEXT PRIMARY KEY,
       vote_id TEXT NOT NULL,
@@ -102,14 +102,14 @@ def install(db: sqlite3.Connection) -> None:
       source TEXT NOT NULL CHECK(source IN ('human','npc')),
       choice TEXT NOT NULL CHECK(choice IN ('A','B')),
       FOREIGN KEY(vote_id,battle_id) REFERENCES votes(vote_id,battle_id)
-    );
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS terminal_records(
       battle_id TEXT PRIMARY KEY REFERENCES battles(battle_id),
       terminal_kind TEXT NOT NULL CHECK(terminal_kind IN ('K2_DRAW_VOTE_FINAL','K1_DIRECT_NO_VOTE')),
       canonical_event_id TEXT NOT NULL UNIQUE,
       receipt_sha256 TEXT NOT NULL UNIQUE,
       record_json TEXT NOT NULL CHECK(json_valid(record_json))
-    );
+    ) WITHOUT ROWID;
     CREATE TRIGGER IF NOT EXISTS battles_no_replace_after_terminal BEFORE INSERT ON battles
       WHEN EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=NEW.battle_id)
       BEGIN SELECT RAISE(ABORT,'BATTLE_TERMINAL_FIELDS_IMMUTABLE'); END;
@@ -131,8 +131,9 @@ def install(db: sqlite3.Connection) -> None:
                      OR prior.canonical_event_id=NEW.canonical_event_id
                      OR prior.receipt_sha256=NEW.receipt_sha256)
       BEGIN SELECT RAISE(ABORT,'TERMINAL_RECORD_IMMUTABLE'); END;
-    CREATE TRIGGER IF NOT EXISTS battle_terminal_fields_no_update BEFORE UPDATE OF version,mechanical_outcome,tactical_snapshot_json,snapshot_sha256,confirmation_signature,social_outcome,recognized_outcome,final_score_record_json ON battles
+    CREATE TRIGGER IF NOT EXISTS battle_terminal_fields_no_update BEFORE UPDATE ON battles
       WHEN EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=OLD.battle_id)
+        OR EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=NEW.battle_id)
       BEGIN SELECT RAISE(ABORT,'BATTLE_TERMINAL_FIELDS_IMMUTABLE'); END;
     CREATE TRIGGER IF NOT EXISTS votes_no_insert_after_terminal BEFORE INSERT ON votes
       WHEN EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=NEW.battle_id)
@@ -140,6 +141,8 @@ def install(db: sqlite3.Connection) -> None:
     CREATE TRIGGER IF NOT EXISTS votes_no_update_after_terminal BEFORE UPDATE ON votes
       WHEN EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=OLD.battle_id)
         OR EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=NEW.battle_id)
+        OR EXISTS(SELECT 1 FROM votes prior JOIN terminal_records t ON t.battle_id=prior.battle_id
+                  WHERE prior.vote_id=NEW.vote_id AND prior.vote_id<>OLD.vote_id)
       BEGIN SELECT RAISE(ABORT,'VOTE_SET_IMMUTABLE_AFTER_TERMINAL'); END;
     CREATE TRIGGER IF NOT EXISTS votes_no_delete_after_terminal BEFORE DELETE ON votes
       WHEN EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=OLD.battle_id)
@@ -153,6 +156,10 @@ def install(db: sqlite3.Connection) -> None:
         OR EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=NEW.battle_id)
         OR EXISTS(SELECT 1 FROM votes v JOIN terminal_records t ON t.battle_id=v.battle_id WHERE v.vote_id=OLD.vote_id)
         OR EXISTS(SELECT 1 FROM votes v JOIN terminal_records t ON t.battle_id=v.battle_id WHERE v.vote_id=NEW.vote_id)
+        OR EXISTS(SELECT 1 FROM ballots prior LEFT JOIN votes v ON v.vote_id=prior.vote_id
+                  WHERE prior.ballot_id=NEW.ballot_id AND prior.ballot_id<>OLD.ballot_id
+                    AND (EXISTS(SELECT 1 FROM terminal_records t WHERE t.battle_id=prior.battle_id)
+                      OR EXISTS(SELECT 1 FROM terminal_records t WHERE t.battle_id=v.battle_id)))
       BEGIN SELECT RAISE(ABORT,'BALLOT_SET_IMMUTABLE_AFTER_TERMINAL'); END;
     CREATE TRIGGER IF NOT EXISTS ballots_no_delete_after_terminal BEFORE DELETE ON ballots
       WHEN EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=OLD.battle_id)

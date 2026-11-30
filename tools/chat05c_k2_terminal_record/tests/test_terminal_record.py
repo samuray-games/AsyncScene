@@ -221,6 +221,44 @@ class TerminalRecordTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
         self.assertEqual(before, self.snapshot_state())
 
+    def test_identity_tables_have_no_rowid_replace_escape(self):
+        self.run_k2()
+        before = self.snapshot_state()
+        rowid_replacements = [
+            ("terminal record", "INSERT OR REPLACE INTO terminal_records(rowid,battle_id,terminal_kind,canonical_event_id,receipt_sha256,record_json) SELECT rowid,'b2','K1_DIRECT_NO_VOTE','fresh-event','fresh-receipt','{}' FROM terminal_records WHERE battle_id='b1'"),
+            ("ballot", "INSERT OR REPLACE INTO ballots(rowid,ballot_id,vote_id,battle_id,source,choice) SELECT rowid,'fresh-ballot','v2','b2','human','B' FROM ballots WHERE ballot_id='ballot-1'"),
+            ("battle", "INSERT OR REPLACE INTO battles(rowid,battle_id,version,mechanical_outcome,tactical_snapshot_json,snapshot_sha256,confirmation_signature,social_outcome,recognized_outcome,final_score_record_json) SELECT rowid,'b2',3,'A_WIN','{}',printf('%064d',0),'forged',NULL,NULL,NULL FROM battles WHERE battle_id='b1'"),
+            ("vote", "INSERT OR REPLACE INTO votes(rowid,vote_id,battle_id,status,final_choice,count_a,count_b,human_count,npc_count,quorum,deadline_at_ms,closed_at_ms,sidecar_digest) SELECT rowid,'v2','b2','open',NULL,0,0,0,0,7,1000,1001,'forged' FROM votes WHERE vote_id='v1'"),
+        ]
+        for label, sql in rowid_replacements:
+            with self.subTest(table=label), self.assertRaisesRegex(sqlite3.OperationalError, "no column named rowid"):
+                self.db.execute(sql)
+            self.assertEqual(before, self.snapshot_state())
+        for table in ("battles", "votes", "ballots", "terminal_records"):
+            sql = self.db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()[0]
+            self.assertIn("WITHOUT ROWID", sql.upper())
+
+    def test_update_or_replace_cannot_delete_terminal_conflict_victims(self):
+        self.run_k2()
+        tactical_json, snap_sha, snap_sig = battle_fixture(battle="b2")
+        self.db.execute("INSERT INTO battles VALUES(?,?,?,?,?,?,?,?,?)",
+            ("b2", 3, "DRAW", tactical_json, snap_sha, snap_sig, None, None, None))
+        self.db.execute("INSERT INTO votes VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("v2", "b2", "open", None, 0, 0, 0, 0, 7, 1000, 1001, "digest-v2"))
+        self.db.execute("INSERT INTO ballots VALUES('b2-ballot','v2','b2','human','B')")
+        replacements = [
+            ("battle identity", "UPDATE OR REPLACE battles SET battle_id='b1' WHERE battle_id='b2'", "BATTLE_TERMINAL_FIELDS_IMMUTABLE"),
+            ("vote identity", "UPDATE OR REPLACE votes SET vote_id='v1' WHERE vote_id='v2'", "VOTE_SET_IMMUTABLE_AFTER_TERMINAL"),
+            ("ballot identity", "UPDATE OR REPLACE ballots SET ballot_id='ballot-1' WHERE ballot_id='b2-ballot'", "BALLOT_SET_IMMUTABLE_AFTER_TERMINAL"),
+        ]
+        for label, sql, error in replacements:
+            with self.subTest(identity=label):
+                before = self.snapshot_state()
+                with self.assertRaisesRegex(sqlite3.IntegrityError, error):
+                    self.db.execute(sql)
+                self.assertEqual(before, self.snapshot_state())
+        self.assertEqual((self.run_k2()["finalScore"]), {"A": 4, "B": 3, "total": 7})
+
     def test_persisted_sidecar_digest_tampering_rejects_without_mutation(self):
         self.db.execute("UPDATE votes SET sidecar_digest=? WHERE vote_id='v1'", ("0" * 64,))
         before = self.snapshot_state()

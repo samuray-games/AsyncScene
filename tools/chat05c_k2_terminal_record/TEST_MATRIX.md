@@ -11,6 +11,8 @@
 | Replay and conflict | exact replay stable; conflicting terminal receipt rejects without mutation |
 | Atomicity | runtime and BaseException failures roll back all terminal and outcome writes |
 | Immutability and REPLACE | reject same-key and cross-battle INSERT OR REPLACE for terminal, battle, vote and ballot rows; reject canonical-event and receipt unique conflicts; preserve original rows with recursive_triggers=0 |
+| Hidden rowid surface | all identity tables are WITHOUT ROWID; explicit rowid replacement attempts fail without changing records |
+| UPDATE OR REPLACE victims | reject battle, vote and ballot identity updates that would replace a terminal conflict victim; preserve records and K2 replay |
 | Replacement rollback | a REPLACE conflict inside terminalization aborts the transaction and restores all original rows |
 | Scope boundary | CANCEL, DRAW via K1, vote-present K1, and non-DRAW K2 mappings reject |
 
