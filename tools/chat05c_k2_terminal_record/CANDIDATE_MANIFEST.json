@@ -1,32 +1,38 @@
 {
-  "baseline_main": "d88665854f7c6225e07846525d60161afa523875",
   "candidate": "CHAT05C-K2-TERMINAL-RECORD",
+  "original_base_main": "d88665854f7c6225e07846525d60161afa523875",
+  "current_main_at_correction": "bd0bea69bdc7ceea2bf30bceebc3174e67bf7089",
+  "source_pr474": "f241914284637970eefd1e542dc2feae8e0b361a",
+  "source_blobs": {
+    "bridge.py": "10113115df5052c6b57fd977978dc836b5c5c0be",
+    "BRIDGE_CONTRACT.md": "a33d6d8e82e3101eb59b73a8f481c0b07c962dc2"
+  },
+  "test_run": "CPython 3.12.10; 14/14 unittest cases PASS; py_compile PASS; exact source snapshot pretest-snapshot-r377-v5",
   "files": [
     {
-      "bytes": 12541,
       "path": "terminal_record.py",
-      "sha256": "734bc53592bba36ab55f9e601ba77fb9a5c0f197a8114487c756576baf6983f3"
+      "bytes": 16353,
+      "sha256": "7af548d4b03baca2aa18133e69a79a093c1b22c0255fa5845af8956938112842"
     },
     {
-      "bytes": 2090,
       "path": "README.md",
-      "sha256": "00481146f51d11643d2ac57715dd139f1bda9e511a12630d8d4739950c25f26f"
+      "bytes": 1768,
+      "sha256": "78d5ba546d1d036a91e5fb37d526f863e9f12db0b63d0dfd7fa179171ad46ae9"
     },
     {
-      "bytes": 1489,
       "path": "PROVENANCE.md",
-      "sha256": "3f5b53acedae43f9e933e339432f5c09a854ee0fcbaa7ab1719cbf95e0e1e125"
+      "bytes": 1974,
+      "sha256": "dc4f48d9290a41441ec5dffdcf38c2be9f1cd0eeae30c94f57caed7262304dd0"
     },
     {
-      "bytes": 1281,
       "path": "TEST_MATRIX.md",
-      "sha256": "02be3414c4f5de1e79ffa3d94e1d5d499ea7078014a15509515e244d36192890"
+      "bytes": 1294,
+      "sha256": "a97cde16320c498fb5a09ad6ee991cf6edc8ce7c8b36787bf47e8bc8ba3fec44"
     },
     {
-      "bytes": 10980,
       "path": "tests/test_terminal_record.py",
-      "sha256": "439cf4278348ba2c3a4b53684a79bb3c6b5c399b602c00ae89d8985940cdc6ff"
+      "bytes": 14704,
+      "sha256": "621f222de0837f32cbff134da04f63659c808a70a6e62d70104ee8b921ebfe37"
     }
-  ],
-  "source_pr474": "f241914284637970eefd1e542dc2feae8e0b361a"
+  ]
 }

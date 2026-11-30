@@ -2,16 +2,15 @@
 
 | Case | Assertion |
 |---|---|
-| DRAW + closed V129 FINAL | mechanical DRAW unchanged; social support and recognized winner recorded; exact confirmed finalScore preserved |
-| Snapshot integrity | wrong score digest and rehashed but unsigned score reject before mutation |
-| Exact replay | returns stable record; vote rows cannot be changed, deleted, or transferred into a terminal battle after terminalization |
-| Conflicting terminal receipt | rejected; prior state remains byte-identical |
-| Mid-transaction failure | RuntimeError, KeyboardInterrupt, and SystemExit roll back terminal row and battle fields |
-| Untrusted or incomplete authority | rejected before mutation |
-| Open or mismatched sidecar | rejected before mutation |
-| CANCEL and non-DRAW mapping | fail closed |
-| K1 direct no-vote | separate non-DRAW record, social NONE, recognized mechanical result, exact score, stable replay; vote insertion blocked after terminalization |
-| K1 with DRAW or vote present | rejected |
-| Record/source mutation | terminal row, score and outcome fields cannot be updated or deleted |
+| K2 A-majority and B-majority finals | `finalScore` is `{A, B, total}` from closed vote; mechanical DRAW remains unchanged |
+| Sidecar integrity | exact sidecar fields are hashed; stored and receipt digests bind; exactly one sidecar is required |
+| Aggregate shape | reject non-integer/negative counts, even/tied quorum, inconsistent total counts, and winner mismatch |
+| Receipt binding | reject different vote, choice, mechanical result, recognized result, or sidecar digest |
+| Ballot recount | reject a sidecar aggregate that differs from persisted synthetic ballot rows |
+| K1 no-vote | direct non-DRAW path omits `finalScore`, keeps database score NULL, and replays stably |
+| Replay and conflict | exact replay stable; conflicting terminal receipt rejects without mutation |
+| Atomicity | runtime and BaseException failures roll back all terminal and outcome writes |
+| Immutability | terminal/outcome/tactical, vote and ballot records cannot change after terminalization |
+| Scope boundary | CANCEL, DRAW via K1, vote-present K1, and non-DRAW K2 mappings reject |
 
-All cases are synthetic offline SQLite tests. They do not exercise native D1, real V129 trust providers, real 05B vote closure, or production server integration.
+All cases are synthetic offline SQLite tests. They do not exercise native D1, real V129 trust providers, production server integration, or deployed behavior.

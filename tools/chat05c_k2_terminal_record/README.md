@@ -1,18 +1,17 @@
 # Chat05C K2 DRAW terminal-record candidate
 
-`SYNTHETIC_OFFLINE_ONLY`. This is an isolated executable model for the K2 terminal record. It is not wired into `gameplay-server`, Worker, D1, runtime authority, economy, or deployment.
+`SYNTHETIC_OFFLINE_ONLY`. This isolated executable model is not wired into gameplay-server, Worker, D1, runtime authority, economy, or deployment.
 
 ## Contract covered
 
-- The K2 path accepts only a verified V129 `FINAL` receipt for a confirmed mechanical `DRAW` and matching closed sidecar.
-- It preserves `mechanicalOutcome=DRAW`, records the immutable social signal (`A_SUPPORT` or `B_SUPPORT`), derives the recognized DRAW winner (`A_WIN` or `B_WIN`), and copies the exact opaque `finalScore` from the frozen confirmed battle snapshot.
-- The snapshot's version, mechanical outcome, exact score digest, snapshot digest, and injected confirmation proof are checked in the same transaction as terminalization. The hash alone is not treated as authentication.
-- One SQLite transaction writes the terminal record and outcome fields. Exact replay returns the same record; conflicting event/receipt/snapshot inputs reject without mutation.
-- The vote set and terminal fields become immutable after terminalization. Updates are blocked when either the old or new battle is terminal, preserving exact-replay evidence across battle references.
-- The separate K1 direct no-vote path records `socialOutcome=NONE`, copies a non-DRAW mechanical result to `recognizedOutcome`, and preserves the confirmed score. A DRAW cannot use K1 because it requires the K2 vote-final path.
-- Incomplete/untrusted inputs, `CANCEL`, and non-DRAW vote mappings fail closed. This package defines no such mapping.
+- K2 accepts only a verified V129 `FINAL` for a confirmed mechanical `DRAW` and exactly one matching closed 05B sidecar.
+- K2 `finalScore` is exactly `{A, B, total}` from the closed-vote aggregate. It is never copied from the tactical battle snapshot. The model validates integer field shape, nonnegative counts, odd quorum, count totals, majority winner, receipt binding, canonical sidecar SHA-256, and a ballot recount against the persisted aggregate.
+- K2 stores the aggregate together with immutable `socialOutcome`, `recognizedOutcome`, receipt, sidecar digest, and snapshot reference. Mechanical DRAW remains unchanged.
+- The separate K1 direct no-vote path records `socialOutcome=NONE` and `recognizedOutcome=mechanicalOutcome` for non-DRAW results. It omits `finalScore` from the terminal record and leaves its database field NULL.
+- Exact replay is stable; conflicting terminal inputs reject. Terminal rows, outcomes, tactical context, sidecar, and ballots are immutable after terminalization. One SQLite transaction covers the terminal row and battle fields; `BaseException` failures roll back.
+- No CANCEL or non-DRAW vote mapping is defined.
 
-V129 receipt verification and battle-snapshot confirmation are injected boundaries. The included tests use synthetic verifier callbacks only; they do not authenticate a real issuer or establish that V129 can be safely wired into production. `finalScore` is treated as opaque canonical JSON because this candidate does not own or redefine the tactical score schema.
+The sidecar digest fixture follows the V129 source field set. Receipt and snapshot verification are injected boundaries; included tests use synthetic callbacks and HMAC fixtures only. This does not authenticate a real issuer or establish native D1, production, or runtime behavior.
 
 ## Run
 
@@ -20,4 +19,4 @@ V129 receipt verification and battle-snapshot confirmation are injected boundari
 python3 -m unittest discover -s tests -v
 ```
 
-The tests use only in-memory SQLite and synthetic inputs. PASS applies only to this candidate.
+The tests use in-memory SQLite and synthetic data only.
