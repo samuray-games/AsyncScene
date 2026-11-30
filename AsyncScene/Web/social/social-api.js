@@ -57,6 +57,7 @@
       me: () => request("GET", "/v1/me"),
       players: () => request("GET", "/v1/players?scope=challengeable"),
       listBattles: () => request("GET", "/v1/battles?scope=mine"),
+      listPublicBattles: (cursor) => request("GET", "/v1/battles?scope=public" + (cursor ? "&cursor=" + enc(cursor) : "")),
       getBattle: (battleId) => request("GET", "/v1/battles/" + enc(battleId)),
       createBattle: (opponentActorId, clientOperationId) =>
         withRetry(() => request("POST", "/v1/battles", { opponentActorId, clientOperationId })),
