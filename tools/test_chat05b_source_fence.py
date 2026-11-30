@@ -113,8 +113,8 @@ class FenceTests(unittest.TestCase):
             "scope_id": "chat05b", "historical_claim": "UNKNOWN",
             "status": "active", "generation": 7,
             "reservation": {
-                "generation": 7, "target_pr": 461, "base_sha": BASE,
-                "source_sha": HEAD, "checkpoint_sha256": CHECKPOINT,
+                "generation": 7, "target_pr": 461, "owner": OWNER_LOGIN,
+                "base_sha": BASE, "source_sha": HEAD, "checkpoint_sha256": CHECKPOINT,
                 "paths": sorted(PATHS),
             },
         }
@@ -133,8 +133,8 @@ class FenceTests(unittest.TestCase):
             "scope_id": "chat05b", "historical_claim": "UNKNOWN",
             "status": "active", "generation": 7,
             "reservation": {
-                "generation": 7, "target_pr": 461, "base_sha": BASE,
-                "source_sha": HEAD, "checkpoint_sha256": CHECKPOINT,
+                "generation": 7, "target_pr": 461, "owner": OWNER_LOGIN,
+                "base_sha": BASE, "source_sha": HEAD, "checkpoint_sha256": CHECKPOINT,
                 "paths": sorted(PATHS),
             },
         }
@@ -161,8 +161,8 @@ class FenceTests(unittest.TestCase):
             "scope_id": "chat05b", "historical_claim": "UNKNOWN",
             "status": "active", "generation": 1,
             "reservation": {
-                "generation": 1, "target_pr": 461, "base_sha": BASE,
-                "source_sha": HEAD, "checkpoint_sha256": CHECKPOINT,
+                "generation": 1, "target_pr": 461, "owner": OWNER_LOGIN,
+                "base_sha": BASE, "source_sha": HEAD, "checkpoint_sha256": CHECKPOINT,
                 "paths": ["gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql"],
             },
         }
@@ -186,8 +186,9 @@ class FenceTests(unittest.TestCase):
             [{**good[0], "commit_id": BASE}],
             [{**good[0], "user": {"login": "another-user"}}],
             [{**good[0], "body": "approved"}],
+            [good[0], {**good[0], "state": "CHANGES_REQUESTED", "body": "stop"}],
         ):
-            with self.assertRaisesRegex(FenceRejected, "exact-HEAD owner approval"):
+            with self.assertRaises(FenceRejected):
                 require_owner_approval(
                     bad, head_sha=HEAD,
                     marker="05B-TASK-GO: chat05b generation 7",
@@ -203,7 +204,7 @@ class FenceTests(unittest.TestCase):
             "scope_id": "chat05b", "historical_claim": "UNKNOWN",
             "status": "active", "generation": 1, "history_request_ids": ["claim-A"],
             "reservation": {
-                "request_id": "claim-A", "owner": "owner", "target_pr": 461,
+                "request_id": "claim-A", "owner": OWNER_LOGIN, "target_pr": 461,
                 "generation": 1, "base_sha": BASE, "source_sha": HEAD,
                 "checkpoint_sha256": CHECKPOINT, "paths": sorted(PATHS),
                 "succession_decision_id": "owner-decision",
@@ -221,7 +222,7 @@ class FenceTests(unittest.TestCase):
         active = {
             "scope_id": "chat05b", "historical_claim": "UNKNOWN",
             "status": "active", "generation": 3, "history_request_ids": ["req-3"],
-            "reservation": {"request_id": "req-3", "generation": 3},
+            "reservation": {"request_id": "req-3", "generation": 3, "checkpoint_sha256": CHECKPOINT},
         }
         lost = {
             **active, "status": "fence_lost", "generation": 4,
@@ -232,7 +233,7 @@ class FenceTests(unittest.TestCase):
             "scope_id": "chat05b", "historical_claim": "UNKNOWN",
             "status": "active", "generation": 5, "history_request_ids": ["req-3", "req-5"],
             "reservation": {
-                "request_id": "req-5", "owner": "owner", "target_pr": 461,
+                "request_id": "req-5", "owner": OWNER_LOGIN, "target_pr": 461,
                 "generation": 5, "base_sha": BASE, "source_sha": HEAD,
                 "checkpoint_sha256": CHECKPOINT, "paths": sorted(PATHS),
                 "recovery_decision_id": "new-owner-decision",
@@ -241,6 +242,8 @@ class FenceTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(FenceRejected, "readback does not match"):
             validate_manifest_transition(lost, {**recovered, "reservation": dict(recovered["reservation"], recovery_readback_sha256="b" * 64)}, {MANIFEST_PATH})
+        with self.assertRaisesRegex(FenceRejected, "preserve the prior checkpoint"):
+            validate_manifest_transition(lost, {**recovered, "reservation": dict(recovered["reservation"], checkpoint_sha256="b" * 64, recovery_readback_sha256="b" * 64)}, {MANIFEST_PATH})
         validate_manifest_transition(lost, recovered, {MANIFEST_PATH})
 
     def test_manifest_rejects_scope_expansion_expiry_and_duplicate_request(self):

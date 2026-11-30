@@ -223,6 +223,8 @@ def validate_manifest_for_source_pr(
         raise FenceRejected("full base and source SHAs are required")
     if not HEX64.fullmatch(reservation.get("checkpoint_sha256", "")):
         raise FenceRejected("verified checkpoint digest is required")
+    if reservation.get("owner") != OWNER_LOGIN:
+        raise FenceRejected("reservation must identify the verified repository owner")
 
 
 
@@ -230,13 +232,10 @@ def require_owner_approval(reviews: list[dict], *, head_sha: str, marker: str) -
     """Require an owner approval tied to this exact PR head and operation marker."""
     for review in reversed(reviews):
         user = review.get("user") or {}
-        if (
-            user.get("login") == OWNER_LOGIN
-            and review.get("state") == "APPROVED"
-            and review.get("commit_id") == head_sha
-            and marker in (review.get("body") or "")
-        ):
-            return
+        if user.get("login") == OWNER_LOGIN and review.get("commit_id") == head_sha:
+            if review.get("state") == "APPROVED" and marker in (review.get("body") or ""):
+                return
+            raise FenceRejected("latest exact-HEAD owner review does not approve the required 05B decision")
     raise FenceRejected("missing exact-HEAD owner approval for the required 05B decision")
 
 
@@ -296,14 +295,17 @@ def validate_manifest_transition(previous: dict, proposed: dict, changed_paths: 
         raise FenceRejected("reservation requires a verified checkpoint digest")
     if (not isinstance(reservation.get("target_pr"), int)
             or isinstance(reservation.get("target_pr"), bool)
-            or reservation.get("target_pr", 0) < 1
-            or not isinstance(reservation.get("owner"), str)
-            or not reservation.get("owner").strip()):
-        raise FenceRejected("reservation owner and target PR are required")
+            or reservation.get("target_pr", 0) < 1):
+        raise FenceRejected("reservation target PR is required")
+    if reservation.get("owner") != OWNER_LOGIN:
+        raise FenceRejected("reservation must identify the verified repository owner")
     if old_status == "fence_lost":
         if not reservation.get("recovery_decision_id"):
             raise FenceRejected("fence-loss recovery requires a fresh owner decision")
-        if reservation.get("recovery_readback_sha256") != reservation.get("checkpoint_sha256"):
+        old_checkpoint = (old_claim or {}).get("checkpoint_sha256") if isinstance(old_claim, dict) else None
+        if reservation.get("checkpoint_sha256") != old_checkpoint:
+            raise FenceRejected("fence-loss recovery must preserve the prior checkpoint identity")
+        if reservation.get("recovery_readback_sha256") != old_checkpoint:
             raise FenceRejected("fence-loss recovery checkpoint readback does not match")
     elif old_status in ("blocked", "idle"):
         if not reservation.get("succession_decision_id"):
