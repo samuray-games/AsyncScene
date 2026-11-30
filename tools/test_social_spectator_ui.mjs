@@ -219,6 +219,28 @@ test("K2 spectator: visibility and pre-reveal privacy", async (t) => {
     await ctx.close();
   });
 
+  await t.test("clicking multiple times does not accumulate extra polling loops", async () => {
+    const spec = await newSpectator(browser, { pageOrigin: site.origin, apiOrigin: mock.origin, k1Flag: true, k2Flag: true });
+    await login(spec.page, mock, "actor-c");
+    await spec.page.locator("#socialSpectatorBlock").waitFor({ timeout: 5000 });
+    await sleep(1500); // let one poll cycle settle
+    // Record calls before rapid-clicking
+    const before = mock.log.filter((e) => e.path.includes("scope=public")).length;
+    // Rapidly click to trigger multiple click handlers before any poll completes
+    const items = spec.page.locator("#socialSpectatorBlock .sp-item");
+    if (await items.count() >= 1) {
+      await items.first().click();
+      await items.first().click();
+      await items.first().click();
+    }
+    await sleep(1200); // one poll cycle (POLL_MS is 10 s in production, but clicks fire immediately)
+    const after = mock.log.filter((e) => e.path.includes("scope=public")).length;
+    // 3 clicks + 1 poll cycle should produce at most 4 scope=public requests (one per click + one poll)
+    // not 6+ (one per click spawning its own independent loop)
+    assert.ok(after - before <= 4, "rapid clicks do not accumulate extra loops: " + (after - before) + " requests");
+    await spec.context.close();
+  });
+
   // Create a battle that stays in "waiting" (only A commits) for pre-reveal privacy test.
   const { webcrypto } = await import("node:crypto");
   const { subtle } = webcrypto;
@@ -416,7 +438,7 @@ test("K2 spectator: visibility and pre-reveal privacy", async (t) => {
     const item = spec.page.locator("#socialSpectatorBlock .sp-item")
       .filter({ has: spec.page.locator(".sp-item-phase", { hasText: /Результат|Итог/ }) }).first();
     const revealedCount = await item.count();
-    if (revealedCount === 0) { await spec.context.close(); return; } // battle not yet revealed; skip
+    assert.ok(revealedCount >= 1, "at least one revealed/final battle must be in the list (d/e committed above)");
     await item.click();
     // Wait for the card to load
     await spec.page.locator("#socialSpectatorBlock .sp-card").waitFor({ timeout: 5000 });

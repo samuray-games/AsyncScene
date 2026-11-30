@@ -129,20 +129,24 @@
     let disposed = false;
     let timer = null;
     let expandedId = null;
+    let pollGen = 0; // incremented to invalidate in-flight polls on click or dispose
 
     function dispose() {
       disposed = true;
+      pollGen++;
       if (timer) { clearTimeout(timer); timer = null; }
       api.dispose();
     }
 
     async function poll() {
+      const gen = pollGen;
       if (disposed) return;
       try {
         const result = await api.listPublicBattles();
-        if (!disposed) render(result.battles || []);
+        if (disposed || pollGen !== gen) return; // stale: a newer poll was started
+        render(result.battles || []);
       } catch (_) {}
-      if (!disposed) timer = setTimeout(poll, POLL_MS);
+      if (!disposed && pollGen === gen) timer = setTimeout(poll, POLL_MS);
     }
 
     function render(list) {
@@ -157,7 +161,7 @@
         item.setAttribute("data-battle-id", summary.battleId);
         item.append(el("span", "sp-item-names", names.A + " vs " + names.B));
         item.append(el("span", "sp-item-phase", PHASE_LABEL[summary.phase] || summary.phase));
-        item.addEventListener("click", () => { expandedId = expandedId === summary.battleId ? null : summary.battleId; if (timer) { clearTimeout(timer); timer = null; } poll(); });
+        item.addEventListener("click", () => { expandedId = expandedId === summary.battleId ? null : summary.battleId; pollGen++; if (timer) { clearTimeout(timer); timer = null; } poll(); });
         mount.body.append(item);
         if (expandedId === summary.battleId) {
           const slot = el("div", "sp-card-slot");
