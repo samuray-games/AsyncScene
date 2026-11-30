@@ -168,6 +168,24 @@ class TerminalRecordTests(unittest.TestCase):
             self.run_k2()
         self.assertEqual(before, self.snapshot_state())
 
+    def test_ballots_cannot_cross_into_or_out_of_terminal_vote(self):
+        first = self.run_k2()
+        tactical_json, snap_sha, snap_sig = battle_fixture(battle="b2")
+        self.db.execute("INSERT INTO battles VALUES(?,?,?,?,?,?,?,?,?)",
+            ("b2", 3, "DRAW", tactical_json, snap_sha, snap_sig, None, None, None))
+        self.db.execute("INSERT INTO votes VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("v2", "b2", "open", None, 0, 0, 0, 0, 7, 1000, 1001, "digest-v2"))
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "BALLOT_SET_IMMUTABLE_AFTER_TERMINAL"):
+            self.db.execute("INSERT INTO ballots VALUES('cross-in','v1','b2','human','A')")
+        self.db.execute("INSERT INTO ballots VALUES('b2-ballot','v2','b2','human','B')")
+        before = self.snapshot_state()
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "BALLOT_SET_IMMUTABLE_AFTER_TERMINAL"):
+            self.db.execute("UPDATE ballots SET vote_id='v1' WHERE ballot_id='b2-ballot'")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "BALLOT_SET_IMMUTABLE_AFTER_TERMINAL"):
+            self.db.execute("UPDATE ballots SET battle_id='b1' WHERE ballot_id='b2-ballot'")
+        self.assertEqual(first, self.run_k2())
+        self.assertEqual(before, self.snapshot_state())
+
     def test_persisted_sidecar_digest_tampering_rejects_without_mutation(self):
         self.db.execute("UPDATE votes SET sidecar_digest=? WHERE vote_id='v1'", ("0" * 64,))
         before = self.snapshot_state()

@@ -6,7 +6,7 @@
 | Sidecar integrity | exact sidecar fields are hashed; stored and receipt digests bind; exactly one sidecar is required |
 | Aggregate shape | reject non-integer/negative counts, even/tied quorum, inconsistent total counts, and winner mismatch |
 | Receipt binding | reject different vote, choice, mechanical result, recognized result, or sidecar digest |
-| Ballot recount | reject a sidecar aggregate that differs from persisted synthetic ballot rows |
+| Ballot recount and ownership | reject a sidecar aggregate that differs from persisted synthetic ballots; block cross-battle insertion and vote reassignment touching terminal vote |
 | K1 no-vote | direct non-DRAW path omits `finalScore`, keeps database score NULL, and replays stably |
 | Replay and conflict | exact replay stable; conflicting terminal receipt rejects without mutation |
 | Atomicity | runtime and BaseException failures roll back all terminal and outcome writes |
