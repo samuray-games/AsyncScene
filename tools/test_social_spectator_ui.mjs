@@ -39,13 +39,7 @@ const blocked = [];
 const allPageErrors = [];
 
 async function newSpectator(browser, { pageOrigin, apiOrigin, k1Flag = true, k2Flag = true }) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  await context.route("**/*", (route) => {
-    const host = new URL(route.request().url()).hostname;
-    if (host === "127.0.0.1") return route.continue();
-    blocked.push(route.request().url());
-    return route.abort("blockedbyclient");
-  });
+  const context = await newGuardedContext(browser);
   if (k1Flag) {
     await context.addInitScript((api) => {
       localStorage.setItem("asynchronia.socialBattles.v1", JSON.stringify({ enabled: true, apiOrigin: api }));
@@ -92,6 +86,18 @@ async function login(page, mock, actorId) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// All browser contexts must have loopback-only network isolation applied before navigation.
+async function newGuardedContext(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await context.route("**/*", (route) => {
+    const host = new URL(route.request().url()).hostname;
+    if (host === "127.0.0.1") return route.continue();
+    blocked.push(route.request().url());
+    return route.abort("blockedbyclient");
+  });
+  return context;
+}
 
 // ---- Helper: create a full two-party battle via the K1 API ----
 // Returns battleId.
@@ -180,7 +186,7 @@ test("K2 spectator: visibility and pre-reveal privacy", async (t) => {
 
   await t.test("both flags off: no spectator block and no public API calls", async () => {
     const before = mock.log.length;
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const ctx = await newGuardedContext(browser);
     const page = await ctx.newPage();
     await page.goto(site.origin + "/AsyncScene/index.html");
     await enterGame(page);
@@ -204,7 +210,7 @@ test("K2 spectator: visibility and pre-reveal privacy", async (t) => {
 
   await t.test("k1 flag off: spectator block stays hidden even if k2 flag is on", async () => {
     const before = mock.log.length;
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const ctx = await newGuardedContext(browser);
     await ctx.addInitScript(() => {
       localStorage.setItem("asynchronia.spectator.v1", JSON.stringify({ enabled: true }));
       // k1 flag NOT set
@@ -305,9 +311,10 @@ test("K2 spectator: visibility and pre-reveal privacy", async (t) => {
     const spec = await newSpectator(browser, { pageOrigin: site.origin, apiOrigin: mock.origin, k1Flag: true, k2Flag: true });
 
     // 400 ms delay on scope=public forces polls to still be in flight when we click.
+    // Use route.fallback() so the context-level loopback guard remains in effect.
     await spec.page.route("**/v1/battles?scope=public*", async (route) => {
       await sleep(400);
-      await route.continue();
+      await route.fallback();
     });
 
     // Install fake clock before navigation so setTimeout is controlled from boot.
@@ -478,6 +485,39 @@ test("K2 spectator: visibility and pre-reveal privacy", async (t) => {
     assert.equal(await hidden.count(), 0, "no hidden plates in a finalized battle");
     // Must show outcome text
     assert.match(cardText, /Механически:|Признанный итог:/, "outcome text present");
+    await spec.context.close();
+  });
+
+  await t.test("P2-1 regression: DOM cleared synchronously on SESSION_EVENT before new poll completes", async () => {
+    const spec = await newSpectator(browser, { pageOrigin: site.origin, apiOrigin: mock.origin, k1Flag: true, k2Flag: true });
+    await login(spec.page, mock, "actor-c");
+    // Wait for battles to render (finalBattleId must appear)
+    const items = spec.page.locator("#socialSpectatorRoot .sp-item");
+    await items.first().waitFor({ timeout: 5000 });
+    assert.ok(await items.count() >= 1, "battles rendered before session event");
+
+    // Delay the next scope=public poll by 500 ms so we can observe the synchronous clear.
+    // route.fallback() keeps the context-level loopback guard in effect.
+    await spec.page.route("**/v1/battles?scope=public*", async (route) => {
+      await sleep(500);
+      await route.fallback();
+    });
+
+    // Fire SESSION_EVENT to simulate account switch / session change.
+    const eventName = await spec.page.evaluate(() => window.Game.SocialSession.SESSION_EVENT);
+    assert.ok(eventName, "SESSION_EVENT name must be defined on Game.SocialSession");
+    await spec.page.evaluate((ev) => window.dispatchEvent(new CustomEvent(ev)), eventName);
+
+    // The synchronous DOM clear in boot() must have run before the first await (getSession).
+    // 50 ms is well within the 500 ms route delay window.
+    await sleep(50);
+    const childCount = await spec.page.locator("#socialSpectatorRoot").evaluate((el) => el.children.length);
+    assert.equal(childCount, 0,
+      "P2-1: DOM must be synchronously cleared on session event (previous account data must not remain visible during session lookup)");
+
+    // After the route delay, the new poll completes and battles are restored.
+    await sleep(700);
+    assert.ok(await items.count() >= 1, "battles restored after new poll completes post-event");
     await spec.context.close();
   });
 

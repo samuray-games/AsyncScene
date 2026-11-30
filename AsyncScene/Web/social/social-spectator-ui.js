@@ -218,6 +218,7 @@
     }
     const seq = ++bootSeq;
     if (active) { active.dispose(); active = null; }
+    mount.body.replaceChildren(); // synchronous clear: prevents stale account data from persisting during session lookup
     const session = await root.Game.SocialSession.getSession(config.apiOrigin).catch(() => null);
     if (seq !== bootSeq) return;
     if (!session) {
