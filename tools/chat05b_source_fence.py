@@ -1,463 +1,418 @@
-"""Fail-closed reference logic for the narrowly scoped Chat05B source fence.
+"""Fail-closed 05B source publication validator.
 
-This module is a deterministic transition model and PR validator. Its in-memory
-lock demonstrates state-machine behavior only; GitHub enforcement still
-requires this check to be mandatory on protected main and an authoritative
-reservation transition on main.
+GitHub serializes reservation changes as commits to protected main. This check
+validates those commits and later source PRs. A required, fresh check on protected
+main is necessary for enforcement; this program alone is not a lock.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import argparse
 import hashlib
 import json
 import re
-from threading import Lock
-from typing import Iterable
+import subprocess
+import time
+from pathlib import Path
 
 SCOPE_ID = "chat05b"
 OWNER_LOGIN = "samuray-games"
 MANIFEST_PATH = ".github/05b-source-fence.json"
-ALLOWED_PATHS = frozenset({
+WRITE_PATHS = frozenset({
     "gameplay-server/CHAT05B_CONTRACT.md",
     "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql",
     "gameplay-server/src/worker.js",
     "gameplay-server/test/private_api_local_test.mjs",
     "gameplay-server/test/test_chat05a_vote_registry_sql.py",
-    "tools/test_validate_orchestration_policy.py",
 })
 IMMUTABLE_PATHS = frozenset({
     "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql",
 })
-REQUIRED_STABLE_READ_PATHS = frozenset({
-    "AGENTS.md",
-    "AGENTS.override.md",
-    "TASKS.md",
-    "PROJECT_MEMORY.md",
-    "ORCHESTRATION.md",
-    ".github/05b-source-fence.json",
-    ".github/workflows/chat05b-source-fence.yml",
-    ".github/workflows/orchestration-policy.yml",
-    "tools/chat05b_source_fence.py",
-    "tools/test_chat05b_source_fence.py",
-    "tools/test_validate_orchestration_policy.py",
-    "gameplay-server/CHAT05B_CONTRACT.md",
-    "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql",
-    "gameplay-server/src/worker.js",
+REQUIRED_STABLE_READS = frozenset({
+    "AGENTS.md", "AGENTS.override.md", "TASKS.md", "PROJECT_MEMORY.md",
+    "ORCHESTRATION.md", ".github/workflows/orchestration-policy.yml",
+    "tools/test_validate_orchestration_policy.py", "gameplay-server/src/worker.js",
     "gameplay-server/test/private_api_local_test.mjs",
     "gameplay-server/test/test_chat05a_vote_registry_sql.py",
+})
+FENCE_CONTROL_PATHS = frozenset({
+    MANIFEST_PATH, ".github/workflows/chat05b-source-fence.yml",
+    "tools/chat05b_source_fence.py", "tools/test_chat05b_source_fence.py",
+})
+CONTROL_PATHS = FENCE_CONTROL_PATHS | frozenset({
+    "ORCHESTRATION.md", ".github/workflows/orchestration-policy.yml",
+    "tools/test_validate_orchestration_policy.py",
 })
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
 class FenceRejected(ValueError):
-    """An unsafe, stale, or ambiguous operation was rejected."""
+    pass
 
 
-@dataclass(frozen=True)
-class Claim:
-    request_id: str
-    owner: str
-    target_pr: int
-    generation: int
-    base_sha: str
-    source_sha: str
-    checkpoint_sha256: str
-    paths: frozenset[str]
-    stable_reads: dict[str, str]
-    recovery_decision_id: str | None = None
-    recovery_readback_sha256: str | None = None
-
-    def fingerprint(self) -> str:
-        payload = {
-            "request_id": self.request_id,
-            "owner": self.owner,
-            "target_pr": self.target_pr,
-            "generation": self.generation,
-            "base_sha": self.base_sha,
-            "source_sha": self.source_sha,
-            "checkpoint_sha256": self.checkpoint_sha256,
-            "paths": sorted(self.paths),
-            "stable_reads": dict(sorted(self.stable_reads.items())),
-            "recovery_decision_id": self.recovery_decision_id,
-            "recovery_readback_sha256": self.recovery_readback_sha256,
-        }
-        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+def git(repo: str | Path, *args: str, check: bool = True) -> str:
+    result = subprocess.run(["git", "-C", str(repo), *args], text=True,
+                            capture_output=True)
+    if check and result.returncode:
+        raise FenceRejected(result.stderr.strip() or "git operation failed")
+    return result.stdout.strip()
 
 
-@dataclass
-class State:
-    generation: int = 0
-    status: str = "idle"
-    claim: Claim | None = None
-    request_fingerprints: dict[str, str] = field(default_factory=dict)
-    request_claims: dict[str, Claim] = field(default_factory=dict)
-    invalidated_generation: int | None = None
+def is_ancestor(repo: str | Path, older: str, newer: str) -> bool:
+    return subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor",
+                           older, newer], capture_output=True).returncode == 0
 
 
-def _validate_stable_reads(stable_reads: dict) -> None:
-    if not isinstance(stable_reads, dict) or set(stable_reads) != REQUIRED_STABLE_READ_PATHS:
-        raise FenceRejected("reservation must pin every exact R333 stable-read dependency")
-    if any(not isinstance(sha, str) or not HEX40.fullmatch(sha) for sha in stable_reads.values()):
-        raise FenceRejected("stable-read dependencies require full Git blob SHAs")
+def blob_at(repo: str | Path, commit: str, path: str) -> str | None:
+    exists = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{commit}^{{commit}}"],
+                            text=True, capture_output=True)
+    if exists.returncode:
+        raise FenceRejected(f"authoritative commit is unavailable: {commit}")
+    result = subprocess.run(["git", "-C", str(repo), "rev-parse",
+                             f"{commit}:{path}"], text=True, capture_output=True)
+    if result.returncode:
+        return None
+    return result.stdout.strip()
 
 
-def validate_stable_read_snapshot(expected: dict, actual: dict) -> None:
-    _validate_stable_reads(expected)
-    if actual != expected:
-        raise FenceRejected("a stable-read dependency changed after reservation")
+def path_state(repo: str | Path, commit: str, paths=WRITE_PATHS) -> dict[str, str | None]:
+    return {p: blob_at(repo, commit, p) for p in sorted(paths)}
 
 
-def _git_stable_read_snapshot(base_sha: str) -> dict[str, str]:
-    import subprocess
-    snapshot = {}
-    for path in sorted(REQUIRED_STABLE_READ_PATHS):
-        result = subprocess.run(
-            ["git", "rev-parse", f"{base_sha}:{path}"],
-            check=False, capture_output=True, text=True,
-        )
-        if result.returncode != 0:
-            raise FenceRejected(f"stable-read dependency is unavailable: {path}")
-        snapshot[path] = result.stdout.strip()
-    return snapshot
+def stable_snapshot(repo: str | Path, commit: str) -> dict[str, str | None]:
+    # The manifest is mutable state and deliberately is not a stable dependency.
+    return {p: blob_at(repo, commit, p) for p in sorted(REQUIRED_STABLE_READS)}
 
 
-def _validate_claim(claim: Claim) -> None:
-    if not claim.request_id.strip() or not claim.owner.strip():
-        raise FenceRejected("request id and owner are required")
-    if claim.target_pr < 1:
-        raise FenceRejected("target PR is required")
-    if not HEX40.fullmatch(claim.base_sha) or not HEX40.fullmatch(claim.source_sha):
-        raise FenceRejected("base and source commit SHAs must be full 40-character hashes")
-    if not HEX64.fullmatch(claim.checkpoint_sha256):
-        raise FenceRejected("checkpoint SHA-256 must be present")
-    if not claim.paths or not claim.paths <= ALLOWED_PATHS or claim.paths & IMMUTABLE_PATHS:
-        raise FenceRejected("claim paths are empty or outside the writable 05B scope")
-    _validate_stable_reads(claim.stable_reads)
-    if (claim.recovery_readback_sha256 is not None
-            and not HEX64.fullmatch(claim.recovery_readback_sha256)):
-        raise FenceRejected("recovery readback hash must be a full SHA-256")
+def changed_paths(repo: str | Path, base: str, head: str) -> frozenset[str]:
+    names = git(repo, "diff", "--name-only", "--no-renames", base, head)
+    return frozenset(line for line in names.splitlines() if line)
 
 
-class AtomicReservationModel:
-    """Thread-safe reference model; not a GitHub-backed lock or enforcement."""
-
-    def __init__(self, checkpoint_sha256: str):
-        if not HEX64.fullmatch(checkpoint_sha256):
-            raise FenceRejected("checkpoint SHA-256 must be present")
-        self.state = State()
-        self.checkpoint_sha256 = checkpoint_sha256
-        self._lock = Lock()
-
-    def acquire(self, claim: Claim, expected_generation: int) -> Claim:
-        _validate_claim(claim)
-        with self._lock:
-            if not isinstance(expected_generation, int) or isinstance(expected_generation, bool):
-                raise FenceRejected("expected generation is missing or invalid")
-            if claim.generation != expected_generation:
-                raise FenceRejected("claim generation is missing or stale")
-            prior = self.state.request_fingerprints.get(claim.request_id)
-            if prior is not None:
-                if prior != claim.fingerprint():
-                    raise FenceRejected("duplicate request id has conflicting contents")
-                return self.state.request_claims[claim.request_id]
-            if claim.checkpoint_sha256 != self.checkpoint_sha256:
-                raise FenceRejected("claim checkpoint differs from verified checkpoint")
-            if expected_generation != self.state.generation:
-                raise FenceRejected("stale or missing generation")
-            if self.state.status == "active":
-                raise FenceRejected("a competing claim is already active")
-            if self.state.status == "fence_lost":
-                if not claim.recovery_decision_id:
-                    raise FenceRejected("fence loss requires a fresh owner succession decision")
-                if claim.recovery_readback_sha256 != self.checkpoint_sha256:
-                    raise FenceRejected("fence loss requires verified checkpoint raw-byte readback")
-            elif self.state.status != "idle":
-                raise FenceRejected("reservation state is not recoverable")
-            next_claim = Claim(
-                request_id=claim.request_id,
-                owner=claim.owner,
-                target_pr=claim.target_pr,
-                generation=self.state.generation + 1,
-                base_sha=claim.base_sha,
-                source_sha=claim.source_sha,
-                checkpoint_sha256=claim.checkpoint_sha256,
-                paths=claim.paths,
-                stable_reads=claim.stable_reads,
-                recovery_decision_id=claim.recovery_decision_id,
-                recovery_readback_sha256=claim.recovery_readback_sha256,
-            )
-            self.state.generation = next_claim.generation
-            self.state.status = "active"
-            self.state.claim = next_claim
-            self.state.request_fingerprints[claim.request_id] = claim.fingerprint()
-            self.state.request_claims[claim.request_id] = next_claim
-            return next_claim
-
-    def validate_publication(
-        self, *, generation: int | None, target_pr: int, base_sha: str,
-        source_sha: str, changed_paths: Iterable[str],
-    ) -> None:
-        with self._lock:
-            current = self.state.claim
-            if generation is None:
-                raise FenceRejected("generation is missing")
-            if self.state.status != "active" or current is None:
-                raise FenceRejected("there is no active reservation")
-            if generation != self.state.generation or generation != current.generation:
-                raise FenceRejected("stale generation")
-            if target_pr != current.target_pr or base_sha != current.base_sha or source_sha != current.source_sha:
-                raise FenceRejected("PR, base, or source SHA does not match the reservation")
-            paths = frozenset(changed_paths)
-            if not paths or not paths <= current.paths:
-                raise FenceRejected("publication exceeds the reserved write scope")
-
-    def invalidate_on_fence_loss(self, generation: int) -> None:
-        with self._lock:
-            if self.state.status != "active" or self.state.claim is None:
-                raise FenceRejected("no active generation to invalidate")
-            if generation != self.state.generation:
-                raise FenceRejected("cannot invalidate a non-current generation")
-            self.state.invalidated_generation = generation
-            self.state.generation += 1
-            self.state.status = "fence_lost"
-            # Keep the old claim and checkpoint identity for preservation/audit.
-
-    def snapshot(self) -> dict:
-        with self._lock:
-            claim = self.state.claim
-            return {
-                "scope_id": SCOPE_ID,
-                "generation": self.state.generation,
-                "status": self.state.status,
-                "invalidated_generation": self.state.invalidated_generation,
-                "claim": None if claim is None else {
-                    "request_id": claim.request_id,
-                    "owner": claim.owner,
-                    "target_pr": claim.target_pr,
-                    "generation": claim.generation,
-                    "base_sha": claim.base_sha,
-                    "source_sha": claim.source_sha,
-                    "checkpoint_sha256": claim.checkpoint_sha256,
-                    "paths": sorted(claim.paths),
-                    "stable_reads": dict(sorted(claim.stable_reads.items())),
-                },
-                "history_request_ids": sorted(self.state.request_fingerprints),
-            }
+def read_manifest(repo: str | Path, commit: str) -> dict:
+    raw = git(repo, "show", f"{commit}:{MANIFEST_PATH}")
+    try:
+        return json.loads(raw)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise FenceRejected("manifest is missing or invalid") from exc
 
 
-def validate_manifest_for_source_pr(
-    manifest: dict, *, target_pr: int, base_sha: str, source_sha: str,
-    generation: int | None, changed_paths: Iterable[str],
-) -> None:
-    """Validate a source PR against the reservation snapshot on its base."""
-    paths = frozenset(changed_paths)
-    if not paths or not paths <= ALLOWED_PATHS or paths & IMMUTABLE_PATHS:
-        raise FenceRejected("PR changes paths outside the writable 05B scope or changes immutable migration 0011")
-    if generation is None:
-        raise FenceRejected("PR does not declare a generation")
+def validate_shape(manifest: dict) -> None:
     if manifest.get("scope_id") != SCOPE_ID or manifest.get("historical_claim") != "UNKNOWN":
-        raise FenceRejected("manifest scope or historical UNKNOWN state is invalid")
-    reservation = manifest.get("reservation")
-    if manifest.get("status") != "active" or not isinstance(reservation, dict):
-        raise FenceRejected("no authoritative active reservation exists")
-    if generation != manifest.get("generation") or generation != reservation.get("generation"):
-        raise FenceRejected("PR generation is missing or stale")
-    if target_pr != reservation.get("target_pr"):
-        raise FenceRejected("PR is not the reservation's designated publication")
-    if base_sha != reservation.get("base_sha") or source_sha != reservation.get("source_sha"):
-        raise FenceRejected("base or source SHA changed after reservation")
-    reserved = frozenset(reservation.get("paths", []))
-    if not reserved or not paths <= reserved or not reserved <= ALLOWED_PATHS or reserved & IMMUTABLE_PATHS:
-        raise FenceRejected("PR paths exceed or disagree with the exact writable reservation scope")
-    _validate_stable_reads(reservation.get("stable_reads"))
-    if not HEX40.fullmatch(base_sha) or not HEX40.fullmatch(source_sha):
-        raise FenceRejected("full base and source SHAs are required")
-    if not HEX64.fullmatch(reservation.get("checkpoint_sha256", "")):
-        raise FenceRejected("verified checkpoint digest is required")
-    if reservation.get("owner") != OWNER_LOGIN:
-        raise FenceRejected("reservation must identify the verified repository owner")
+        raise FenceRejected("scope or historical UNKNOWN changed")
+    if not isinstance(manifest.get("generation"), int) or isinstance(manifest.get("generation"), bool):
+        raise FenceRejected("generation is missing or invalid")
+    if manifest.get("status") not in {"blocked", "active", "fence_lost", "completed"}:
+        raise FenceRejected("invalid reservation status")
+    if manifest.get("reservation") is not None and not isinstance(manifest["reservation"], dict):
+        raise FenceRejected("reservation must be an object or null")
 
 
-
-def normalize_review_pages(payload) -> list[dict]:
-    if not isinstance(payload, list):
-        raise FenceRejected("GitHub review data is malformed")
-    if all(isinstance(item, dict) for item in payload):
-        return payload
-    if all(isinstance(page, list) for page in payload):
-        return [review for page in payload for review in page if isinstance(review, dict)]
-    raise FenceRejected("GitHub review pages are malformed")
-
-
-def require_owner_approval(reviews: list[dict], *, head_sha: str, marker: str) -> None:
-    """Require an owner approval tied to this exact PR head and operation marker."""
-    for review in reversed(reviews):
-        user = review.get("user") or {}
-        if user.get("login") == OWNER_LOGIN and review.get("commit_id") == head_sha:
-            if review.get("state") == "APPROVED" and marker in (review.get("body") or ""):
-                return
-            raise FenceRejected("latest exact-HEAD owner review does not approve the required 05B decision")
-    raise FenceRejected("missing exact-HEAD owner approval for the required 05B decision")
+def require_owner_review(reviews: list[dict], *, author: str, head_sha: str,
+                         markers: tuple[str, ...]) -> None:
+    if author == OWNER_LOGIN:
+        raise FenceRejected("owner cannot approve their own PR; use a distinct authorized author")
+    exact = [r for r in reviews if (r.get("user") or {}).get("login") == OWNER_LOGIN
+             and r.get("commit_id") == head_sha]
+    if not exact:
+        raise FenceRejected("missing authenticated owner approval on exact PR HEAD")
+    review = exact[-1]
+    if review.get("state") != "APPROVED" or review.get("dismissed_at"):
+        raise FenceRejected("latest exact-HEAD owner review is not active approval")
+    body = review.get("body") or ""
+    if any(marker not in body for marker in markers):
+        raise FenceRejected("owner review lacks the required task/checkpoint decision markers")
 
 
-def validate_manifest_transition(previous: dict, proposed: dict, changed_paths: Iterable[str]) -> None:
-    """Validate one serialized reservation or fence-loss transition.
-
-    GitHub main's merged commit is the serialization point. This validator is
-    enforceable only when its check is required by the active ruleset.
-    """
-    paths = frozenset(changed_paths)
-    if paths != {MANIFEST_PATH}:
-        raise FenceRejected("reservation transitions must be isolated to the manifest")
-    if previous.get("scope_id") != SCOPE_ID or proposed.get("scope_id") != SCOPE_ID:
-        raise FenceRejected("manifest scope mismatch")
-    if previous.get("historical_claim") != "UNKNOWN" or proposed.get("historical_claim") != "UNKNOWN":
+def validate_transition(previous: dict, proposed: dict, *, changed: set[str],
+                        repo: str | Path, base_sha: str, head_sha: str) -> None:
+    validate_shape(previous)
+    validate_shape(proposed)
+    if changed != {MANIFEST_PATH}:
+        raise FenceRejected("reservation transition must change only the manifest")
+    if not is_ancestor(repo, base_sha, head_sha):
+        raise FenceRejected("PR head is not based on current main")
+    if proposed["historical_claim"] != "UNKNOWN":
         raise FenceRejected("historical claim must remain UNKNOWN")
-    old_generation = previous.get("generation")
-    if not isinstance(old_generation, int) or isinstance(old_generation, bool):
-        raise FenceRejected("base generation is missing or invalid")
-    if not isinstance(proposed.get("generation"), int) or isinstance(proposed.get("generation"), bool) or proposed.get("generation") != old_generation + 1:
+    old, new = previous["generation"], proposed["generation"]
+    if new != old + 1:
         raise FenceRejected("transition must advance exactly one generation")
-    old_status = previous.get("status")
-    new_status = proposed.get("status")
-    old_history = previous.get("history_request_ids", [])
-    new_history = proposed.get("history_request_ids", [])
-    if not isinstance(old_history, list) or len(set(old_history)) != len(old_history):
-        raise FenceRejected("base request history is malformed")
-    if not isinstance(new_history, list) or len(set(new_history)) != len(new_history):
-        raise FenceRejected("request history must be unique")
+    old_status, new_status = previous["status"], proposed["status"]
     old_claim = previous.get("reservation")
-    if new_status == "fence_lost":
+    new_claim = proposed.get("reservation")
+    old_ids = previous.get("history_request_ids", [])
+    new_ids = proposed.get("history_request_ids", [])
+    if not isinstance(old_ids, list) or len(set(old_ids)) != len(old_ids):
+        raise FenceRejected("malformed request history")
+    if not isinstance(new_ids, list) or len(set(new_ids)) != len(new_ids):
+        raise FenceRejected("request IDs must be unique")
+    if new_status == "active":
+        if old_status not in {"blocked", "completed", "fence_lost"}:
+            raise FenceRejected("an active reservation already exists")
+        if not isinstance(new_claim, dict):
+            raise FenceRejected("reservation is missing")
+        if new_claim.get("generation") != new:
+            raise FenceRejected("reservation generation mismatch")
+        request = new_claim.get("request_id")
+        if not isinstance(request, str) or not request.strip() or request in old_ids:
+            raise FenceRejected("duplicate or missing request ID")
+        if new_ids != old_ids + [request]:
+            raise FenceRejected("request history must append exactly one ID")
+        if frozenset(new_claim.get("paths", [])) != WRITE_PATHS:
+            raise FenceRejected("reservation must name the exact authorized #461 path set")
+        if new_claim.get("base_sha") != base_sha:
+            raise FenceRejected("reservation base must be the exact acquisition PR base")
+        if new_claim.get("stable_reads") != stable_snapshot(repo, base_sha):
+            raise FenceRejected("stable-read snapshot differs from authoritative Git blobs")
+        if new_claim.get("main_path_state") != path_state(repo, base_sha):
+            raise FenceRejected("main presence/absence snapshot differs from authoritative Git")
+        source_sha = new_claim.get("source_sha")
+        if not isinstance(source_sha, str) or not HEX40.fullmatch(source_sha):
+            raise FenceRejected("exact source-start SHA is required")
+        if new_claim.get("source_path_state") != path_state(repo, source_sha):
+            raise FenceRejected("source candidate bytes differ from the recorded source SHA")
+        if new_claim.get("immutable_blobs") != {
+            p: blob_at(repo, source_sha, p) for p in sorted(IMMUTABLE_PATHS)
+        }:
+            raise FenceRejected("immutable migration bytes must be pinned from source SHA")
+        if new_claim.get("owner") != OWNER_LOGIN:
+            raise FenceRejected("reservation owner is not the authorized repository owner")
+        expires_at = new_claim.get("expires_at")
+        if not isinstance(expires_at, int) or isinstance(expires_at, bool) or expires_at <= int(time.time()):
+            raise FenceRejected("reservation requires a future expiry timestamp")
+        if old_status == "fence_lost":
+            if not new_claim.get("recovery_decision_id"):
+                raise FenceRejected("fence-loss recovery requires a fresh owner decision")
+            if new_claim.get("recovery_readback_attested") is not True:
+                raise FenceRejected("recovery requires owner review of private checkpoint raw-byte readback")
+        else:
+            if old_status in {"blocked", "completed"} and not new_claim.get("succession_decision_id"):
+                raise FenceRejected("new acquisition requires owner succession record")
+    elif new_status == "fence_lost":
         if old_status != "active" or not isinstance(old_claim, dict):
-            raise FenceRejected("fence loss can invalidate only an active reservation")
-        if proposed.get("invalidated_generation") != old_generation:
-            raise FenceRejected("fence loss must name the invalidated generation")
-        if proposed.get("reservation") != old_claim or new_history != old_history:
-            raise FenceRejected("fence loss must preserve claim and request history")
-        return
-    if new_status != "active":
-        raise FenceRejected("expiry or direct release cannot advance a reservation")
-    if old_status == "active":
-        raise FenceRejected("a competing reservation already owns this scope")
-    reservation = proposed.get("reservation")
-    if not isinstance(reservation, dict) or reservation.get("generation") != old_generation + 1:
-        raise FenceRejected("new reservation generation is missing")
-    request_id = reservation.get("request_id")
-    if not isinstance(request_id, str) or not request_id.strip() or request_id in old_history:
-        raise FenceRejected("duplicate or missing request id")
-    if sorted(set(old_history) | {request_id}) != new_history or len(new_history) != len(old_history) + 1:
-        raise FenceRejected("acquisition must append exactly one unique request")
-    claim_paths = frozenset(reservation.get("paths", []))
-    if not claim_paths or not claim_paths <= ALLOWED_PATHS or claim_paths & IMMUTABLE_PATHS:
-        raise FenceRejected("reservation paths exceed the recorded writable 05B scope")
-    _validate_stable_reads(reservation.get("stable_reads"))
-    if not HEX40.fullmatch(reservation.get("base_sha", "")) or not HEX40.fullmatch(reservation.get("source_sha", "")):
-        raise FenceRejected("reservation requires exact full base and source SHAs")
-    if not HEX64.fullmatch(reservation.get("checkpoint_sha256", "")):
-        raise FenceRejected("reservation requires a verified checkpoint digest")
-    if (not isinstance(reservation.get("target_pr"), int)
-            or isinstance(reservation.get("target_pr"), bool)
-            or reservation.get("target_pr", 0) < 1):
-        raise FenceRejected("reservation target PR is required")
-    if reservation.get("owner") != OWNER_LOGIN:
-        raise FenceRejected("reservation must identify the verified repository owner")
-    if old_status == "fence_lost":
-        if not reservation.get("recovery_decision_id"):
-            raise FenceRejected("fence-loss recovery requires a fresh owner decision")
-        old_checkpoint = (old_claim or {}).get("checkpoint_sha256") if isinstance(old_claim, dict) else None
-        if reservation.get("checkpoint_sha256") != old_checkpoint:
-            raise FenceRejected("fence-loss recovery must preserve the prior checkpoint identity")
-        if reservation.get("recovery_readback_sha256") != old_checkpoint:
-            raise FenceRejected("fence-loss recovery checkpoint readback does not match")
-    elif old_status in ("blocked", "idle"):
-        if not reservation.get("succession_decision_id"):
-            raise FenceRejected("new succession requires an owner decision record")
-        if reservation.get("recovery_readback_sha256") != reservation.get("checkpoint_sha256"):
-            raise FenceRejected("succession requires checkpoint raw-byte readback")
+            raise FenceRejected("only an active fence can be invalidated")
+        if proposed.get("invalidated_generation") != old:
+            raise FenceRejected("lost generation must be recorded")
+        if new_claim != old_claim or new_ids != old_ids:
+            raise FenceRejected("fence loss must preserve claim and history")
+    elif new_status == "completed":
+        if old_status != "active" or new_claim != old_claim or new_ids != old_ids:
+            raise FenceRejected("completion must preserve reservation audit record")
+        if proposed.get("invalidated_generation") != old:
+            raise FenceRejected("completion must invalidate the published generation")
+        published_head = proposed.get("published_head_sha")
+        if not isinstance(published_head, str) or not HEX40.fullmatch(published_head):
+            raise FenceRejected("completion must identify the exact reviewed source head")
     else:
-        raise FenceRejected("base reservation state is not recoverable")
+        raise FenceRejected("direct release or idle state is forbidden")
+
+
+def validate_source_publication(repo: str | Path, *, base_sha: str, head_sha: str,
+                                generation: int | None, target_pr: int,
+                                changed: set[str], manifest: dict) -> None:
+    validate_shape(manifest)
+    if manifest["status"] != "active" or not isinstance(manifest.get("reservation"), dict):
+        raise FenceRejected("there is no active reservation on current main")
+    claim = manifest["reservation"]
+    if generation != manifest["generation"] or generation != claim.get("generation"):
+        raise FenceRejected("generation is missing or stale")
+    expires_at = claim.get("expires_at")
+    if not isinstance(expires_at, int) or isinstance(expires_at, bool) or int(time.time()) >= expires_at:
+        raise FenceRejected("reservation expired; invalidate its generation before reacquiring")
+    if target_pr != claim.get("target_pr"):
+        raise FenceRejected("PR does not match the reserved publication")
+    if frozenset(claim.get("paths", [])) != WRITE_PATHS:
+        raise FenceRejected("reservation scope differs from exact authorized paths")
+    reserved_base = claim.get("base_sha")
+    source_start = claim.get("source_sha")
+    if not (isinstance(reserved_base, str) and HEX40.fullmatch(reserved_base)
+            and is_ancestor(repo, reserved_base, base_sha)):
+        raise FenceRejected("current main is not descended from reservation base")
+    intervening = changed_paths(repo, reserved_base, base_sha)
+    if intervening != {MANIFEST_PATH}:
+        raise FenceRejected("main changed beyond the reservation manifest")
+    if stable_snapshot(repo, reserved_base) != claim.get("stable_reads"):
+        raise FenceRejected("reservation stable-read evidence is invalid")
+    if path_state(repo, reserved_base) != claim.get("main_path_state"):
+        raise FenceRejected("main path presence/absence baseline is invalid")
+    if not (isinstance(source_start, str) and HEX40.fullmatch(source_start)
+            and is_ancestor(repo, source_start, head_sha)):
+        raise FenceRejected("source head does not descend from reserved source SHA")
+    if not is_ancestor(repo, base_sha, head_sha):
+        raise FenceRejected("source PR branch is stale; update it to current main")
+    if not changed:
+        raise FenceRejected("empty source publication")
+    extra = changed - WRITE_PATHS
+    if extra:
+        raise FenceRejected("full PR changed-path set contains out-of-scope paths: " + ", ".join(sorted(extra)))
+    for path in IMMUTABLE_PATHS:
+        if path in changed:
+            if claim.get("main_path_state", {}).get(path) is not None:
+                raise FenceRejected("immutable migration already exists on main; do not replace it")
+            expected = claim.get("immutable_blobs", {}).get(path)
+            if expected is None or blob_at(repo, head_sha, path) != expected:
+                raise FenceRejected("migration 0011 must be published byte-for-byte from reserved source")
+    # No other path may be introduced if the authoritative main snapshot said absent
+    # unless that exact path is part of the authorized task and present in source.
+    for path in WRITE_PATHS - IMMUTABLE_PATHS:
+        if claim.get("main_path_state", {}).get(path) is None and path in changed:
+            if blob_at(repo, source_start, path) is None:
+                raise FenceRejected(f"new path was not present in reserved source candidate: {path}")
+
+
+def validate_pull(repo: str | Path, *, event: dict, reviews: list[dict],
+                  manifest_path: str, proposed_manifest_path: str,
+                  changed_path_file: str, merged_target: dict | None = None) -> str:
+    pr = event.get("pull_request") or {}
+    base_sha = (pr.get("base") or {}).get("sha")
+    head_sha = (pr.get("head") or {}).get("sha")
+    author = (pr.get("user") or {}).get("login")
+    pr_number = pr.get("number")
+    body = pr.get("body") or ""
+    if not all([base_sha, head_sha, author, pr_number]):
+        raise FenceRejected("incomplete pull request event")
+    changed = {x.strip() for x in Path(changed_path_file).read_text().splitlines() if x.strip()}
+    source_paths = changed & WRITE_PATHS
+    control_paths = changed & CONTROL_PATHS
+    manifest = json.loads(Path(manifest_path).read_text())
+    reservation = manifest.get("reservation") or {}
+    designated_source = manifest.get("status") == "active" and reservation.get("target_pr") == int(pr_number)
+    if designated_source or source_paths:
+        if control_paths:
+            raise FenceRejected("gameplay publication cannot modify its validator, workflow, manifest, or tests")
+        if not changed or not changed <= WRITE_PATHS:
+            raise FenceRejected("designated source PR must contain only the complete authorized write scope")
+        m = re.search(r"(?m)^05B-SOURCE-GENERATION:\s*(\d+)\s*$", body)
+        gen = int(m.group(1)) if m else None
+        target = merged_target or {}
+        if (target.get("number") != int(pr_number) or target.get("state") != "open"
+                or (target.get("head") or {}).get("sha") != head_sha):
+            raise FenceRejected("GitHub source PR state/head differs from checked event")
+        validate_source_publication(repo, base_sha=base_sha, head_sha=head_sha,
+                                    generation=gen, target_pr=int(pr_number),
+                                    changed=changed, manifest=manifest)
+        require_owner_review(
+            reviews, author=author, head_sha=head_sha,
+            markers=(f"05B-TASK-GO: {SCOPE_ID} generation {gen}",),
+        )
+        return "source"
+    if MANIFEST_PATH in changed and blob_at(repo, base_sha, MANIFEST_PATH) is None:
+        proposed = json.loads(Path(manifest_path).read_text())
+        validate_shape(proposed)
+        if (proposed.get("status") != "blocked" or proposed.get("generation") != 0
+                or proposed.get("reservation") is not None
+                or proposed.get("history_request_ids") != []):
+            raise FenceRejected("bootstrap manifest must begin blocked at generation zero")
+        if any(blob_at(repo, base_sha, p) is not None for p in FENCE_CONTROL_PATHS):
+            raise FenceRejected("bootstrap is only valid before fence control files exist")
+        allowed_bootstrap = CONTROL_PATHS
+        if not changed <= allowed_bootstrap:
+            raise FenceRejected("bootstrap contains unrelated changes")
+        return "bootstrap-candidate"
+    if MANIFEST_PATH in changed:
+        if changed != {MANIFEST_PATH}:
+            raise FenceRejected("manifest transition must be the complete PR diff")
+        previous = read_manifest(repo, base_sha)
+        proposed = json.loads(Path(proposed_manifest_path).read_text())
+        validate_transition(previous, proposed, changed=changed, repo=repo,
+                            base_sha=base_sha, head_sha=head_sha)
+        if proposed.get("status") == "active":
+            c = proposed["reservation"]
+            target = merged_target or {}
+            target_head = (target.get("head") or {}).get("sha")
+            if (target.get("number") != c.get("target_pr") or target.get("state") != "open"
+                    or target_head != c.get("source_sha")):
+                raise FenceRejected("reserved source PR is not open at the exact captured source SHA")
+            request_id = c.get("request_id")
+            markers = [f"05B-SUCCESSION-APPROVED: {request_id}",
+                       f"05B-CHECKPOINT-READBACK: {request_id}"]
+            if previous.get("status") == "fence_lost":
+                markers.append(f"05B-FENCE-RECOVERY: {request_id}")
+            require_owner_review(reviews, author=author, head_sha=head_sha,
+                                 markers=tuple(markers))
+        elif proposed.get("status") == "fence_lost":
+            require_owner_review(
+                reviews, author=author, head_sha=head_sha,
+                markers=(f"05B-FENCE-LOST: generation {previous['generation']}",),
+            )
+        elif proposed.get("status") == "completed":
+            target = merged_target or {}
+            claim = previous.get("reservation") or {}
+            merge_sha = target.get("merge_commit_sha")
+            if (not target.get("merged") or target.get("number") != claim.get("target_pr")
+                    or (target.get("head") or {}).get("sha") != proposed.get("published_head_sha")
+                    or not isinstance(merge_sha, str) or not HEX40.fullmatch(merge_sha)
+                    or not is_ancestor(repo, merge_sha, base_sha)):
+                raise FenceRejected("completion requires exact authoritative merged target source PR in current main")
+            require_owner_review(
+                reviews, author=author, head_sha=head_sha,
+                markers=(f"05B-COMPLETE: {claim.get('request_id')}",),
+            )
+        return "manifest"
+    if control_paths:
+        # Bootstrap may add control files only while none existed in the trusted base.
+        preexisting = {p for p in FENCE_CONTROL_PATHS if blob_at(repo, base_sha, p) is not None}
+        if preexisting:
+            raise FenceRejected("validator/control-path modification is fail-closed")
+        return "bootstrap-candidate"
+    return "unrelated"
+
+
+def normalize_reviews(payload) -> list[dict]:
+    if not isinstance(payload, list):
+        raise FenceRejected("review response is malformed")
+    if payload and all(isinstance(x, list) for x in payload):
+        return [r for page in payload for r in page if isinstance(r, dict)]
+    if all(isinstance(x, dict) for x in payload):
+        return payload
+    raise FenceRejected("review response is malformed")
 
 
 def main() -> int:
-    import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument("--manifest")
-    parser.add_argument("--proposed-manifest")
-    parser.add_argument("--event")
-    parser.add_argument("--changed-paths")
-    parser.add_argument("--reviews")
+    parser.add_argument("--event", required=True)
+    parser.add_argument("--reviews", required=True)
+    parser.add_argument("--manifest", required=True)
+    parser.add_argument("--changed-paths", required=True)
+    parser.add_argument("--base-sha", required=True)
+    parser.add_argument("--head-sha", required=True)
+    parser.add_argument("--repo", default=".")
     args = parser.parse_args()
-    if args.manifest:
-        with open(args.manifest, encoding="utf-8") as f:
-            manifest = json.load(f)
-        if manifest.get("scope_id") != SCOPE_ID or manifest.get("historical_claim") != "UNKNOWN":
-            raise SystemExit("invalid 05B manifest or historical UNKNOWN was changed")
-        if not isinstance(manifest.get("generation"), int):
-            raise SystemExit("05B generation is missing")
-        changed = set()
-        if args.changed_paths:
-            with open(args.changed_paths, encoding="utf-8") as f:
-                changed = {line.strip() for line in f if line.strip()}
-        if MANIFEST_PATH in changed:
-            if not args.proposed_manifest:
-                raise SystemExit("proposed reservation manifest is unavailable")
-            with open(args.proposed_manifest, encoding="utf-8") as f:
-                proposed = json.load(f)
-            validate_manifest_transition(manifest, proposed, changed)
-            if proposed.get("status") == "active":
-                if not args.event or not args.reviews:
-                    raise SystemExit("owner approval evidence is unavailable")
-                with open(args.event, encoding="utf-8") as f:
-                    event = json.load(f)
-                with open(args.reviews, encoding="utf-8") as f:
-                    reviews = normalize_review_pages(json.load(f))
-                pr = event.get("pull_request", {})
-                new_reservation = proposed["reservation"]
-                base_sha = pr.get("base", {}).get("sha", "")
-                if new_reservation.get("base_sha") != base_sha:
-                    raise SystemExit("reservation base SHA differs from the PR base")
-                validate_stable_read_snapshot(
-                    new_reservation["stable_reads"],
-                    _git_stable_read_snapshot(base_sha),
-                )
-                request_id = new_reservation["request_id"]
-                require_owner_approval(
-                    reviews, head_sha=pr.get("head", {}).get("sha", ""),
-                    marker=f"05B-SUCCESSION-APPROVED: {request_id}",
-                )
-        source_paths = changed & ALLOWED_PATHS
-        if source_paths:
-            if MANIFEST_PATH in changed or not args.event:
-                raise SystemExit("source publication cannot acquire/change its reservation in the same PR")
-            with open(args.event, encoding="utf-8") as f:
-                event = json.load(f)
-            pr = event.get("pull_request", {})
-            body = pr.get("body") or ""
-            match = re.search(r"(?m)^05B-SOURCE-GENERATION:\s*(\d+)\s*$", body)
-            generation = int(match.group(1)) if match else None
-            validate_manifest_for_source_pr(
-                manifest, target_pr=pr.get("number", 0),
-                base_sha=pr.get("base", {}).get("sha", ""),
-                source_sha=pr.get("head", {}).get("sha", ""),
-                generation=generation, changed_paths=source_paths,
-            )
-            reservation = manifest["reservation"]
-            validate_stable_read_snapshot(
-                reservation["stable_reads"],
-                _git_stable_read_snapshot(pr.get("base", {}).get("sha", "")),
-            )
-            if not args.reviews:
-                raise SystemExit("owner task-GO review evidence is unavailable")
-            with open(args.reviews, encoding="utf-8") as f:
-                reviews = normalize_review_pages(json.load(f))
-            require_owner_approval(
-                reviews, head_sha=pr.get("head", {}).get("sha", ""),
-                marker=f"05B-TASK-GO: {SCOPE_ID} generation {generation}",
-            )
-        print("PASS: 05B reservation transition/source metadata is structurally valid")
-        print("LIMIT: this check is advisory until required by the active main ruleset")
+    try:
+        event = json.loads(Path(args.event).read_text())
+        reviews = normalize_reviews(json.loads(Path(args.reviews).read_text()))
+        pr = event.get("pull_request") or {}
+        base_sha = (pr.get("base") or {}).get("sha")
+        head_sha = (pr.get("head") or {}).get("sha")
+        if base_sha != args.base_sha or head_sha != args.head_sha:
+            raise FenceRejected("event refs differ from checked refs")
+        event_paths = {x.strip() for x in Path(args.changed_paths).read_text().splitlines() if x.strip()}
+        actual_paths = set(changed_paths(args.repo, args.base_sha, args.head_sha))
+        if event_paths != actual_paths:
+            raise FenceRejected("supplied changed-path list differs from complete Git diff")
+        # Acquisition reads prior state on base and proposed state on head.
+        # Source publication reads the active state on base.
+        proposed_path = Path(args.manifest).with_name("05b-proposed-manifest.json")
+        head_manifest = blob_at(args.repo, args.head_sha, MANIFEST_PATH)
+        if head_manifest is not None:
+            proposed_path.write_text(git(args.repo, "show", f"{args.head_sha}:{MANIFEST_PATH}"))
+        else:
+            proposed_path.write_text("{}")
+        # target merge status is separately fetched read-only by the trusted workflow.
+        merged_target_path = Path(args.reviews).with_name("05b-target-pr.json")
+        merged_target = json.loads(merged_target_path.read_text()) if merged_target_path.exists() else None
+        outcome = validate_pull(args.repo, event=event, reviews=reviews,
+                                manifest_path=args.manifest,
+                                proposed_manifest_path=str(proposed_path),
+                                changed_path_file=args.changed_paths,
+                                merged_target=merged_target)
+    except (FenceRejected, OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"BLOCKED: {exc}")
+    print(f"PASS: {outcome}")
+    if outcome == "bootstrap-candidate":
+        print("LIMIT: bootstrap candidate is not enforcement until the check is required by protected main")
     return 0
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
