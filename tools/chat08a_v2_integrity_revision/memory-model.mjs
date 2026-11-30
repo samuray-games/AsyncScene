@@ -63,11 +63,13 @@ export function createMemoryModel() {
       if (knowledge.some(r => r.knowledgeKey === kKey)) return conflict('DUPLICATE_KNOWLEDGE_KEY');
 
       // F5 fix: validate effectAuthorization before writing the record.
+      // Bind to complete exact sourceRef including sourceEventVersion.
       const effectAuth = verifier.effect(effectTicket);
       if (!effectAuth) return failClosed('INVALID_EFFECT_AUTHORIZATION');
       if (effectAuth.npcId !== data.npcId
         || effectAuth.sourceRef.sourceSystem !== data.sourceRef.sourceSystem
-        || effectAuth.sourceRef.canonicalSourceEventId !== data.sourceRef.canonicalSourceEventId) {
+        || effectAuth.sourceRef.canonicalSourceEventId !== data.sourceRef.canonicalSourceEventId
+        || effectAuth.sourceRef.sourceEventVersion !== data.sourceRef.sourceEventVersion) {
         return failClosed('EFFECT_AUTHORIZATION_MISMATCH');
       }
 
@@ -135,10 +137,16 @@ export function createMemoryModel() {
     if (!validId(npcId)) return failClosed('INVALID_NPC_ID');
     const vis = verifier.visibility(visibilityTicket);
     if (!vis) return failClosed('INVALID_VISIBILITY_TICKET');
+    // Recipient binding: ticket must be issued for this exact npcId.
+    if (vis.npcId !== npcId) return failClosed('VISIBILITY_RECIPIENT_MISMATCH');
     if (!vis.allowed) return failClosed('VISIBILITY_DENIED');
-
+    // Per-record enforcement: return only records matching the ticket's exact sourceRef.
+    const { sourceSystem, canonicalSourceEventId, sourceEventVersion } = vis.sourceRef;
     const records = knowledge
-      .filter(r => r.npcId === npcId)
+      .filter(r => r.npcId === npcId
+        && r.sourceRef.sourceSystem === sourceSystem
+        && r.sourceRef.canonicalSourceEventId === canonicalSourceEventId
+        && r.sourceRef.sourceEventVersion === sourceEventVersion)
       .map(r => Object.freeze({ ...r }));
 
     return { status: 'OK', records };

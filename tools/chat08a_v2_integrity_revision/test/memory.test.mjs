@@ -181,12 +181,12 @@ describe('P01-P14 core memory-model paths', () => {
     assert.equal(r2.reason, 'DUPLICATE_KNOWLEDGE_KEY');
   });
 
-  it('P06: readForRecipient with valid allowed ticket returns records', () => {
+  it('P06: readForRecipient with valid allowed ticket returns matching records', () => {
     const m = createMemoryModel();
     const ref = makeRef('s', 'e006');
     const npc = 'fixture-v2:npc-1';
     m.commitKnowledge('VERIFIED_UTTERANCE', m.issuer.utterance(ref, npc, 'fixture-v2:author-a', { text: 'x' }));
-    const vt = m.issuer.visibility(ref, true);
+    const vt = m.issuer.visibility(npc, ref, true);
     const r = m.readForRecipient(npc, vt);
     assert.equal(r.status, 'OK');
     assert.equal(r.records.length, 1);
@@ -198,19 +198,18 @@ describe('P01-P14 core memory-model paths', () => {
     const ref = makeRef('s', 'e007');
     const npc = 'fixture-v2:npc-1';
     m.commitKnowledge('VERIFIED_UTTERANCE', m.issuer.utterance(ref, npc, 'fixture-v2:author-a', { text: 'x' }));
-    const vt = m.issuer.visibility(ref, false);
+    const vt = m.issuer.visibility(npc, ref, false);
     const r = m.readForRecipient(npc, vt);
     assert.equal(r.status, 'DENIED');
     assert.equal(r.reason, 'VISIBILITY_DENIED');
   });
 
-  it('P08: readForRecipient with invalid ticket returns DENIED', () => {
+  it('P08: readForRecipient with invalid (alien authority) ticket returns DENIED', () => {
     const m = createMemoryModel();
     const ref = makeRef('s', 'e008');
     const npc = 'fixture-v2:npc-1';
-    // Use a ticket from a different authority — not registered in this model's WeakMap.
     const { issuer: otherIssuer } = createTicketAuthority();
-    const alienTicket = otherIssuer.visibility(ref, true);
+    const alienTicket = otherIssuer.visibility(npc, ref, true);
     const r = m.readForRecipient(npc, alienTicket);
     assert.equal(r.status, 'DENIED');
     assert.equal(r.reason, 'INVALID_VISIBILITY_TICKET');
@@ -226,18 +225,12 @@ describe('P01-P14 core memory-model paths', () => {
     const m = createMemoryModel();
     const ref = makeRef('s', 'e010');
     const npc = 'fixture-v2:npc-1';
-    // First outcome
     const r1 = m.commitKnowledge('VERIFIED_OUTCOME', {
       finalTicket: m.issuer.final(ref, npc, makeOutcome()),
       effectTicket: m.issuer.effect(ref, npc),
     });
     assert.equal(r1.effectStatus, 'APPLIED');
-
-    // Different knowledge (different sourceRef), same effectKey would require same eventId.
-    // For true duplicate effectKey we'd need same eventId, different sourceEventVersion →
-    // but then knowledgeKey uses canonicalSourceEventId so the keys match → CONFLICT_QUARANTINE.
-    // Confirm the first record was stored.
-    const vt = m.issuer.visibility(ref, true);
+    const vt = m.issuer.visibility(npc, ref, true);
     const read = m.readForRecipient(npc, vt);
     assert.equal(read.records.length, 1);
   });
@@ -263,7 +256,7 @@ describe('P01-P14 core memory-model paths', () => {
     const r = m.commitKnowledge('VERIFIED_OUTCOME', { finalTicket: myFinal, effectTicket: alienEffect });
     assert.equal(r.status, 'DENIED');
     // State must be unchanged — no record committed.
-    const vt = m.issuer.visibility(ref, true);
+    const vt = m.issuer.visibility(npc, ref, true);
     const read = m.readForRecipient(npc, vt);
     assert.equal(read.records.length, 0, 'no record must have been committed');
   });
@@ -302,7 +295,7 @@ describe('F5 fail-closed effect semantics', () => {
     assert.equal(r.status, 'DENIED', 'must be DENIED when effectTicket is null');
 
     // Verify no phantom record committed.
-    const vt = m.issuer.visibility(ref, true);
+    const vt = m.issuer.visibility(npc, ref, true);
     const read = m.readForRecipient(npc, vt);
     assert.equal(read.records.length, 0, 'state must be unchanged after DENIED');
   });
@@ -314,7 +307,7 @@ describe('F5 fail-closed effect semantics', () => {
     const ft = m.issuer.final(ref, npc, makeOutcome());
     const r = m.commitKnowledge('VERIFIED_OUTCOME', { finalTicket: ft, effectTicket: undefined });
     assert.equal(r.status, 'DENIED');
-    const vt = m.issuer.visibility(ref, true);
+    const vt = m.issuer.visibility(npc, ref, true);
     const read = m.readForRecipient(npc, vt);
     assert.equal(read.records.length, 0, 'no phantom record after DENIED');
   });
@@ -329,7 +322,7 @@ describe('F5 fail-closed effect semantics', () => {
     const r = m.commitKnowledge('VERIFIED_OUTCOME', { finalTicket: ft, effectTicket: et });
     assert.equal(r.status, 'DENIED');
     assert.equal(r.reason, 'EFFECT_AUTHORIZATION_MISMATCH');
-    const vt = m.issuer.visibility(ref, true);
+    const vt = m.issuer.visibility(npc1, ref, true);
     const read = m.readForRecipient(npc1, vt);
     assert.equal(read.records.length, 0);
   });
@@ -361,7 +354,7 @@ describe('F5 fail-closed effect semantics', () => {
     const foreignEffect = foreign.effect(ref, npc);
     const r = m.commitKnowledge('VERIFIED_OUTCOME', { finalTicket: ft, effectTicket: foreignEffect });
     assert.equal(r.status, 'DENIED');
-    const vt = m.issuer.visibility(ref, true);
+    const vt = m.issuer.visibility(npc, ref, true);
     const read = m.readForRecipient(npc, vt);
     assert.equal(read.records.length, 0);
   });
@@ -403,7 +396,7 @@ describe('F7 utterance author immutability', () => {
     const npc = 'fixture-v2:npc-1';
     m.commitKnowledge('VERIFIED_UTTERANCE', m.issuer.utterance(ref, npc, 'fixture-v2:author-a', { text: 'msg' }));
     m.commitKnowledge('VERIFIED_UTTERANCE', m.issuer.utterance(ref, npc, 'fixture-v2:author-b', { text: 'msg' }));
-    const vt = m.issuer.visibility(ref, true);
+    const vt = m.issuer.visibility(npc, ref, true);
     const read = m.readForRecipient(npc, vt);
     assert.equal(read.records.length, 1);
     assert.equal(read.records[0].authorId, 'fixture-v2:author-a');
@@ -451,13 +444,8 @@ describe('S01-S06 snapshot seal and restore', () => {
     const ref = makeRef('s', 'es02');
     const npc = 'fixture-v2:npc-1';
     m.commitKnowledge('VERIFIED_UTTERANCE', m.issuer.utterance(ref, npc, 'fixture-v2:author-a', { text: 'x' }));
-    // Capture snapshot manually.
     const { ticket } = m.sealState();
-    // For restoreState we need to pass clockSnapshot and knowledgeSnapshot.
-    // The sealState only seals the current digest; to restore we need the raw state.
-    // This tests that a valid ticket (from same process, same authority) is accepted.
-    // We call restoreState with clock=1 and the single utterance record.
-    const vt = m.issuer.visibility(ref, true);
+    const vt = m.issuer.visibility(npc, ref, true);
     const existing = m.readForRecipient(npc, vt);
     const r = m.restoreState(ticket, 1, existing.records.map(r => ({ ...r })));
     assert.equal(r.status, 'OK');
@@ -503,13 +491,159 @@ describe('S01-S06 snapshot seal and restore', () => {
     const npc = 'fixture-v2:npc-1';
     m.commitKnowledge('VERIFIED_UTTERANCE', m.issuer.utterance(ref, npc, 'fixture-v2:author-a', { text: 'msg' }));
     const { ticket } = m.sealState();
-    const vt = m.issuer.visibility(ref, true);
+    const vt = m.issuer.visibility(npc, ref, true);
     const { records } = m.readForRecipient(npc, vt);
-    // Restore to same state.
     m.restoreState(ticket, 1, records.map(r => ({ ...r })));
-    // After restore, attempt to add same event with conflicting author → CONFLICT_QUARANTINE.
     const r = m.commitKnowledge('VERIFIED_UTTERANCE', m.issuer.utterance(ref, npc, 'fixture-v2:author-b', { text: 'msg' }));
     assert.equal(r.status, 'CONFLICT_QUARANTINE', 'author lock must be rebuilt after restore');
     assert.equal(r.reason, 'UTTERANCE_AUTHOR_CONFLICT');
+  });
+});
+
+// ---- V: Visibility binding regressions ----
+
+describe('V01-V10 visibility binding (cross-version, cross-source, cross-recipient, per-record)', () => {
+  it('V01: visibility ticket for version v1 does not expose record stored at version v2', () => {
+    const m = createMemoryModel();
+    const npc = 'fixture-v2:npc-1';
+    const refV1 = makeRef('sys', 'evX', 'fixture-v2:v1');
+    const refV2 = makeRef('sys', 'evX', 'fixture-v2:v2');
+    // Commit a record at version v2.
+    m.commitKnowledge('VERIFIED_UTTERANCE', m.issuer.utterance(refV2, npc, 'fixture-v2:author-a', { text: 'msg' }));
+    // Request read with ticket bound to version v1.
+    const vt = m.issuer.visibility(npc, refV1, true);
+    const r = m.readForRecipient(npc, vt);
+    assert.equal(r.status, 'OK');
+    assert.equal(r.records.length, 0, 'v1 ticket must not expose v2 record');
+  });
+
+  it('V02: visibility ticket for version v2 returns record stored at version v2', () => {
+    const m = createMemoryModel();
+    const npc = 'fixture-v2:npc-1';
+    const refV2 = makeRef('sys', 'evX', 'fixture-v2:v2');
+    m.commitKnowledge('VERIFIED_UTTERANCE', m.issuer.utterance(refV2, npc, 'fixture-v2:author-a', { text: 'msg' }));
+    const vt = m.issuer.visibility(npc, refV2, true);
+    const r = m.readForRecipient(npc, vt);
+    assert.equal(r.status, 'OK');
+    assert.equal(r.records.length, 1);
+  });
+
+  it('V03: visibility ticket for source-A does not expose records from source-B', () => {
+    const m = createMemoryModel();
+    const npc = 'fixture-v2:npc-1';
+    const refA = makeRef('sys-a', 'evY');
+    const refB = makeRef('sys-b', 'evY');
+    m.commitKnowledge('VERIFIED_UTTERANCE', m.issuer.utterance(refA, npc, 'fixture-v2:author-a', { text: 'a' }));
+    m.commitKnowledge('VERIFIED_UTTERANCE', m.issuer.utterance(refB, npc, 'fixture-v2:author-b', { text: 'b' }));
+    // Ticket for sys-b only.
+    const vt = m.issuer.visibility(npc, refB, true);
+    const r = m.readForRecipient(npc, vt);
+    assert.equal(r.status, 'OK');
+    assert.equal(r.records.length, 1);
+    assert.equal(r.records[0].sourceRef.sourceSystem, 'fixture-v2:sys-b');
+  });
+
+  it('V04: cross-recipient — visibility ticket bound to npc-1 rejected when reading as npc-2', () => {
+    const m = createMemoryModel();
+    const npc1 = 'fixture-v2:npc-1';
+    const npc2 = 'fixture-v2:npc-2';
+    const ref = makeRef('sys', 'evZ');
+    // Store record for npc-1.
+    m.commitKnowledge('VERIFIED_UTTERANCE', m.issuer.utterance(ref, npc1, 'fixture-v2:author-a', { text: 'x' }));
+    // Ticket bound to npc-1 presented by npc-2 → DENIED.
+    const vt = m.issuer.visibility(npc1, ref, true);
+    const r = m.readForRecipient(npc2, vt);
+    assert.equal(r.status, 'DENIED');
+    assert.equal(r.reason, 'VISIBILITY_RECIPIENT_MISMATCH');
+  });
+
+  it('V05: cross-recipient — npc-2 cannot read npc-1 records even with their own allowed ticket', () => {
+    const m = createMemoryModel();
+    const npc1 = 'fixture-v2:npc-1';
+    const npc2 = 'fixture-v2:npc-2';
+    const ref = makeRef('sys', 'evW');
+    m.commitKnowledge('VERIFIED_UTTERANCE', m.issuer.utterance(ref, npc1, 'fixture-v2:author-a', { text: 'secret' }));
+    // npc-2 has a valid ticket bound to themselves for the same event.
+    const vt2 = m.issuer.visibility(npc2, ref, true);
+    const r = m.readForRecipient(npc2, vt2);
+    assert.equal(r.status, 'OK');
+    assert.equal(r.records.length, 0, 'npc-2 ticket must not expose npc-1 records');
+  });
+
+  it('V06: unauthorized-record — visibility for event-X does not expose event-Y records', () => {
+    const m = createMemoryModel();
+    const npc = 'fixture-v2:npc-1';
+    const refX = makeRef('sys', 'ev-x');
+    const refY = makeRef('sys', 'ev-y');
+    m.commitKnowledge('VERIFIED_UTTERANCE', m.issuer.utterance(refX, npc, 'fixture-v2:author-a', { text: 'x-msg' }));
+    m.commitKnowledge('VERIFIED_UTTERANCE', m.issuer.utterance(refY, npc, 'fixture-v2:author-a', { text: 'y-msg' }));
+    // Ticket for event-X only.
+    const vt = m.issuer.visibility(npc, refX, true);
+    const r = m.readForRecipient(npc, vt);
+    assert.equal(r.status, 'OK');
+    assert.equal(r.records.length, 1);
+    assert.equal(r.records[0].sourceRef.canonicalSourceEventId, 'fixture-v2:ev-x');
+  });
+
+  it('V07: visibility ticket from a different model authority is rejected', () => {
+    const m1 = createMemoryModel();
+    const m2 = createMemoryModel();
+    const npc = 'fixture-v2:npc-1';
+    const ref = makeRef('sys', 'ev-alien');
+    m1.commitKnowledge('VERIFIED_UTTERANCE', m1.issuer.utterance(ref, npc, 'fixture-v2:author-a', { text: 'x' }));
+    const alienVt = m2.issuer.visibility(npc, ref, true);
+    const r = m1.readForRecipient(npc, alienVt);
+    assert.equal(r.status, 'DENIED');
+    assert.equal(r.reason, 'INVALID_VISIBILITY_TICKET');
+  });
+
+  it('V08: effect auth cross-version — effect ticket for version v2 rejected when committing version v1', () => {
+    const m = createMemoryModel();
+    const npc = 'fixture-v2:npc-1';
+    const refV1 = makeRef('sys', 'evEff', 'fixture-v2:v1');
+    const refV2 = makeRef('sys', 'evEff', 'fixture-v2:v2');
+    // finalTicket for v1, effectTicket for v2 → version mismatch.
+    const ft = m.issuer.final(refV1, npc, makeOutcome());
+    const et = m.issuer.effect(refV2, npc);
+    const r = m.commitKnowledge('VERIFIED_OUTCOME', { finalTicket: ft, effectTicket: et });
+    assert.equal(r.status, 'DENIED');
+    assert.equal(r.reason, 'EFFECT_AUTHORIZATION_MISMATCH');
+    // No record committed.
+    const vt = m.issuer.visibility(npc, refV1, true);
+    const read = m.readForRecipient(npc, vt);
+    assert.equal(read.records.length, 0, 'no phantom record when version mismatch');
+  });
+
+  it('V09: effect auth cross-version — matching versions succeed', () => {
+    const m = createMemoryModel();
+    const npc = 'fixture-v2:npc-1';
+    const refV2 = makeRef('sys', 'evEffOk', 'fixture-v2:v2');
+    const ft = m.issuer.final(refV2, npc, makeOutcome());
+    const et = m.issuer.effect(refV2, npc);
+    const r = m.commitKnowledge('VERIFIED_OUTCOME', { finalTicket: ft, effectTicket: et });
+    assert.equal(r.status, 'OK');
+    assert.equal(r.effectStatus, 'APPLIED');
+  });
+
+  it('V10: mixed-version records — each version visible only with its exact ticket', () => {
+    const m = createMemoryModel();
+    const npc = 'fixture-v2:npc-1';
+    const refV1 = makeRef('sys', 'evMix', 'fixture-v2:v1');
+    const refV2 = makeRef('sys', 'evMix', 'fixture-v2:v2');
+    // Store two utterances: one at v1 (different relay), one at v2.
+    // knowledgeKey includes canonicalSourceEventId (not version), so they differ only in
+    // sourceEventVersion stored on the record. We use HEARD_CLAIM to get distinct knowledgeKeys.
+    m.commitKnowledge('HEARD_CLAIM', m.issuer.claim(refV1, npc, 'fixture-v2:relay-r1', 'fixture-v2:sender-s1'));
+    m.commitKnowledge('HEARD_CLAIM', m.issuer.claim(refV2, npc, 'fixture-v2:relay-r2', 'fixture-v2:sender-s2'));
+    // Ticket for v1 returns only the v1 record.
+    const vtV1 = m.issuer.visibility(npc, refV1, true);
+    const rV1 = m.readForRecipient(npc, vtV1);
+    assert.equal(rV1.records.length, 1);
+    assert.equal(rV1.records[0].sourceRef.sourceEventVersion, 'fixture-v2:v1');
+    // Ticket for v2 returns only the v2 record.
+    const vtV2 = m.issuer.visibility(npc, refV2, true);
+    const rV2 = m.readForRecipient(npc, vtV2);
+    assert.equal(rV2.records.length, 1);
+    assert.equal(rV2.records[0].sourceRef.sourceEventVersion, 'fixture-v2:v2');
   });
 });

@@ -62,11 +62,13 @@ export function createTicketAuthority() {
       return t;
     },
     // Authorization ticket for a visibility grant (read authorization).
-    visibility(sourceRef, allowed) {
+    // Binds to exact recipient npcId and exact sourceRef (all three fields).
+    visibility(npcId, sourceRef, allowed) {
+      if (!validId(npcId)) throw new TypeError('INVALID_NPC_ID');
       if (!sourceRefValid(sourceRef)) throw new TypeError('INVALID_SOURCE_REF');
       if (typeof allowed !== 'boolean') throw new TypeError('INVALID_ALLOWED');
       const t = mkTicket();
-      visibilityMap.set(t, { sourceRef: cloneSourceRef(sourceRef), allowed });
+      visibilityMap.set(t, { sourceRef: cloneSourceRef(sourceRef), npcId, allowed });
       return t;
     },
     // Process-local HMAC snapshot seal ticket. NOT anti-rollback; NOT persisted.
