@@ -1,4 +1,5 @@
 import json
+import re
 import unittest
 from pathlib import Path
 
@@ -9,6 +10,8 @@ MANIFEST_PATH = PLUGIN / ".codex-plugin/plugin.json"
 SELECTOR_PATH = PLUGIN / "skills/model-selector/SKILL.md"
 ROUTER_PATH = PLUGIN / "skills/task-router/SKILL.md"
 CONTROLLER_PATH = PLUGIN / "skills/acceptance-pipeline-controller/SKILL.md"
+SELECTOR_PY_PATH = PLUGIN / "model_selector.py"
+RUNTIME_PY_PATH = PLUGIN / "model_selector_runtime.py"
 
 
 class AsynchroniaPluginModelRoutingPolicyTests(unittest.TestCase):
@@ -73,6 +76,63 @@ class AsynchroniaPluginModelRoutingPolicyTests(unittest.TestCase):
         self.assertEqual(self.manifest["name"], "asynchronia")
         self.assertEqual(self.manifest["skills"], "./skills/")
         self.assertEqual(self.manifest["interface"]["displayName"], "Asynchronia")
+
+
+class PluginVersionConsistencyTests(unittest.TestCase):
+    """Regression guard: manifest, selector and runtime must all declare the same version."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+        cls.selector_py = SELECTOR_PY_PATH.read_text(encoding="utf-8")
+        cls.runtime_py = RUNTIME_PY_PATH.read_text(encoding="utf-8")
+
+    def _extract_plugin_version(self, text: str, label: str) -> str:
+        m = re.search(r'^PLUGIN_VERSION\s*=\s*"([^"]+)"', text, re.M)
+        self.assertIsNotNone(m, f"PLUGIN_VERSION not found in {label}")
+        return m.group(1)  # type: ignore[union-attr]
+
+    def test_manifest_version_matches_selector_core(self):
+        selector_ver = self._extract_plugin_version(self.selector_py, "model_selector.py")
+        self.assertEqual(
+            self.manifest["version"], selector_ver,
+            "plugin.json version must match model_selector.py PLUGIN_VERSION",
+        )
+
+    def test_manifest_version_matches_runtime_facade(self):
+        runtime_ver = self._extract_plugin_version(self.runtime_py, "model_selector_runtime.py")
+        self.assertEqual(
+            self.manifest["version"], runtime_ver,
+            "plugin.json version must match model_selector_runtime.py PLUGIN_VERSION",
+        )
+
+    def test_selector_and_runtime_versions_agree(self):
+        selector_ver = self._extract_plugin_version(self.selector_py, "model_selector.py")
+        runtime_ver = self._extract_plugin_version(self.runtime_py, "model_selector_runtime.py")
+        self.assertEqual(
+            selector_ver, runtime_ver,
+            "model_selector.py and model_selector_runtime.py PLUGIN_VERSION must agree",
+        )
+
+    def test_runtime_docstring_mentions_current_version(self):
+        manifest_ver = self.manifest["version"]
+        first_line = self.runtime_py.splitlines()[0]
+        self.assertIn(
+            manifest_ver, first_line,
+            "model_selector_runtime.py module docstring (line 1) must mention the current version",
+        )
+
+    def test_selector_rejects_manifest_version_mismatch(self):
+        self.assertIn(
+            'raise AuthorizationError("installed plugin manifest version is inconsistent with the executing package")',
+            self.selector_py,
+            "model_selector.py must raise AuthorizationError on version mismatch",
+        )
+        self.assertIn(
+            "if version != PLUGIN_VERSION:",
+            self.selector_py,
+            "model_selector.py must compare manifest version against PLUGIN_VERSION",
+        )
 
 
 if __name__ == "__main__":
