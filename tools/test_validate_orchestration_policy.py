@@ -94,7 +94,10 @@ class FiveBScopeRecoveryPolicyTests(unittest.TestCase):
                 self.assertIn(f"`{case}`", self.section)
         self.assertIn("preserve R56 `UNKNOWN` and its reservation", self.section)
         self.assertIn("cannot be shown not to overlap", self.section)
-        self.assertIn("recovery stays `BLOCKED` until R56 is resolved", self.section)
+        self.assertIn("R56's exact scope is recorded", self.section)
+        self.assertIn("dispatch/execution remains `UNKNOWN`", self.section)
+        self.assertIn("do not resend it", self.section)
+        self.assertIn("non-overlapping", self.section)
         self.assertIn("Only the atomic compare-and-swap winner", self.section)
 
     def test_separate_authorization_review_and_non_goals_remain_explicit(self):
