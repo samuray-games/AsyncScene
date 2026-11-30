@@ -1,0 +1,59 @@
+/* K2 spectator client. Scoped to #socialSpectatorBlock. Colors reuse the game's chip variables. */
+#socialSpectatorBlock .sp-root { display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+#socialSpectatorBlock .sp-empty { color: var(--muted); margin: 0; }
+#socialSpectatorBlock .sp-error { color: var(--rcol); margin: 0; }
+
+/* Battle list items */
+#socialSpectatorBlock .sp-item {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 12px; cursor: pointer;
+}
+#socialSpectatorBlock .sp-item:hover { background: var(--chipNeutralBg); }
+#socialSpectatorBlock .sp-item-names { flex: 1; font-weight: 600; }
+#socialSpectatorBlock .sp-item-phase { font-size: 12px; color: var(--muted); white-space: nowrap; }
+
+/* Spectator card */
+#socialSpectatorBlock .sp-card {
+  border: 1px solid var(--line); border-radius: 16px; overflow: hidden;
+  display: flex; flex-direction: column; gap: 10px; padding: 12px;
+}
+#socialSpectatorBlock .sp-card-slot { margin-top: -6px; }
+#socialSpectatorBlock .sp-card-head { display: flex; align-items: center; gap: 10px; }
+#socialSpectatorBlock .sp-names { flex: 1; font-weight: 700; }
+#socialSpectatorBlock .sp-phase { font-size: 12px; color: var(--muted); white-space: nowrap; }
+#socialSpectatorBlock .sp-status,
+#socialSpectatorBlock .sp-mechanical,
+#socialSpectatorBlock .sp-vote,
+#socialSpectatorBlock .sp-recognized { margin: 0; font-size: 14px; }
+#socialSpectatorBlock .sp-status { color: var(--muted); }
+#socialSpectatorBlock .sp-vote { color: var(--text); }
+#socialSpectatorBlock .sp-vote-awaiting { color: var(--muted); }
+#socialSpectatorBlock .sp-recognized { font-weight: 600; }
+#socialSpectatorBlock .sp-narrative { color: var(--muted); font-size: 13px; margin: 0; }
+
+/* Dialogue grid: V5 chess order */
+#socialSpectatorBlock .sp-dialogue { display: flex; flex-direction: column; gap: 12px; }
+#socialSpectatorBlock .sp-slot { max-width: 86%; display: flex; flex-direction: column; gap: 6px; }
+#socialSpectatorBlock .sp-slot:nth-child(odd) { align-self: flex-start; }
+#socialSpectatorBlock .sp-slot:nth-child(even) { align-self: flex-end; align-items: flex-end; }
+#socialSpectatorBlock .sp-slot-title { font-size: 12px; color: var(--muted); }
+
+/* Plates: match K1 sb-plate style */
+#socialSpectatorBlock .sp-plate {
+  border: 3px solid var(--chipNeutralBorder); border-radius: 18px; padding: 10px 14px;
+  font-size: 17px; line-height: 1.35; color: #111; overflow-wrap: anywhere;
+}
+#socialSpectatorBlock .sp-c-hidden {
+  background: var(--chipNeutralBg); border-color: var(--chipNeutralBorder);
+  min-width: 80px; min-height: 44px; color: transparent;
+}
+/* Reuse game chip color variables (defined by the main game CSS) */
+#socialSpectatorBlock .sp-c-y { background: var(--chipYBg, #ffe066); border-color: var(--chipYBorder, #cca800); }
+#socialSpectatorBlock .sp-c-o { background: var(--chipOBg, #ffb347); border-color: var(--chipOBorder, #c87000); }
+#socialSpectatorBlock .sp-c-r { background: var(--chipRBg, #ff6b6b); border-color: var(--chipRBorder, #c0392b); }
+#socialSpectatorBlock .sp-c-k { background: var(--chipKBg, #333); border-color: var(--chipKBorder, #111); color: #ddd; }
+
+@media (max-width: 600px) {
+  #socialSpectatorBlock .sp-slot { max-width: 95%; }
+  #socialSpectatorBlock .sp-plate { font-size: 15px; padding: 8px 12px; }
+}
