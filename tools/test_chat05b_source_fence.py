@@ -3,7 +3,7 @@ import unittest
 
 from chat05b_source_fence import (
     ALLOWED_PATHS, AtomicReservationModel, Claim, FenceRejected,
-    validate_manifest_for_source_pr, validate_manifest_transition, MANIFEST_PATH,
+    validate_manifest_for_source_pr, validate_manifest_transition, require_owner_approval, MANIFEST_PATH, OWNER_LOGIN,
 )
 
 BASE = "1" * 40
@@ -172,6 +172,26 @@ class FenceTests(unittest.TestCase):
                 generation=1,
                 changed_paths={"gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql"},
             )
+
+    def test_owner_approval_is_exact_head_author_and_operation(self):
+        good = [{
+            "user": {"login": OWNER_LOGIN}, "state": "APPROVED",
+            "commit_id": HEAD, "body": "05B-TASK-GO: chat05b generation 7",
+        }]
+        require_owner_approval(
+            good, head_sha=HEAD,
+            marker="05B-TASK-GO: chat05b generation 7",
+        )
+        for bad in (
+            [{**good[0], "commit_id": BASE}],
+            [{**good[0], "user": {"login": "another-user"}}],
+            [{**good[0], "body": "approved"}],
+        ):
+            with self.assertRaisesRegex(FenceRejected, "exact-HEAD owner approval"):
+                require_owner_approval(
+                    bad, head_sha=HEAD,
+                    marker="05B-TASK-GO: chat05b generation 7",
+                )
 
     def test_serialized_manifest_claim_and_competing_claim(self):
         base = {

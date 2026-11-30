@@ -15,6 +15,7 @@ from threading import Lock
 from typing import Iterable
 
 SCOPE_ID = "chat05b"
+OWNER_LOGIN = "samuray-games"
 MANIFEST_PATH = ".github/05b-source-fence.json"
 ALLOWED_PATHS = frozenset({
     "gameplay-server/CHAT05B_CONTRACT.md",
@@ -225,6 +226,20 @@ def validate_manifest_for_source_pr(
 
 
 
+def require_owner_approval(reviews: list[dict], *, head_sha: str, marker: str) -> None:
+    """Require an owner approval tied to this exact PR head and operation marker."""
+    for review in reversed(reviews):
+        user = review.get("user") or {}
+        if (
+            user.get("login") == OWNER_LOGIN
+            and review.get("state") == "APPROVED"
+            and review.get("commit_id") == head_sha
+            and marker in (review.get("body") or "")
+        ):
+            return
+    raise FenceRejected("missing exact-HEAD owner approval for the required 05B decision")
+
+
 def validate_manifest_transition(previous: dict, proposed: dict, changed_paths: Iterable[str]) -> None:
     """Validate one serialized reservation or fence-loss transition.
 
@@ -306,6 +321,7 @@ def main() -> int:
     parser.add_argument("--proposed-manifest")
     parser.add_argument("--event")
     parser.add_argument("--changed-paths")
+    parser.add_argument("--reviews")
     args = parser.parse_args()
     if args.manifest:
         with open(args.manifest, encoding="utf-8") as f:
@@ -324,6 +340,19 @@ def main() -> int:
             with open(args.proposed_manifest, encoding="utf-8") as f:
                 proposed = json.load(f)
             validate_manifest_transition(manifest, proposed, changed)
+            if proposed.get("status") == "active":
+                if not args.event or not args.reviews:
+                    raise SystemExit("owner approval evidence is unavailable")
+                with open(args.event, encoding="utf-8") as f:
+                    event = json.load(f)
+                with open(args.reviews, encoding="utf-8") as f:
+                    reviews = json.load(f)
+                pr = event.get("pull_request", {})
+                request_id = proposed["reservation"]["request_id"]
+                require_owner_approval(
+                    reviews, head_sha=pr.get("head", {}).get("sha", ""),
+                    marker=f"05B-SUCCESSION-APPROVED: {request_id}",
+                )
         source_paths = changed & ALLOWED_PATHS
         if source_paths:
             if MANIFEST_PATH in changed or not args.event:
@@ -339,6 +368,14 @@ def main() -> int:
                 base_sha=pr.get("base", {}).get("sha", ""),
                 source_sha=pr.get("head", {}).get("sha", ""),
                 generation=generation, changed_paths=source_paths,
+            )
+            if not args.reviews:
+                raise SystemExit("owner task-GO review evidence is unavailable")
+            with open(args.reviews, encoding="utf-8") as f:
+                reviews = json.load(f)
+            require_owner_approval(
+                reviews, head_sha=pr.get("head", {}).get("sha", ""),
+                marker=f"05B-TASK-GO: {SCOPE_ID} generation {generation}",
             )
         print("PASS: 05B reservation transition/source metadata is structurally valid")
         print("LIMIT: this check is advisory until required by the active main ruleset")

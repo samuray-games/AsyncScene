@@ -32,6 +32,11 @@ jobs:
         run: git fetch origin "refs/pull/${PR_NUMBER}/head:refs/remotes/pull/${PR_NUMBER}/head" --depth=1
       - name: Execute reservation and fence-loss tests
         run: cd tools && python3 -m unittest -v test_chat05b_source_fence
+      - name: Read PR review records
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" > "$RUNNER_TEMP/05b-reviews.json"
       - name: Validate exact base generation and changed scope
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -40,7 +45,7 @@ jobs:
           git diff --name-only "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/05b-paths.txt"
           if git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- .github/05b-source-fence.json | grep -q .; then
             git show "$HEAD_SHA:.github/05b-source-fence.json" > "$RUNNER_TEMP/05b-proposed.json"
-            python3 tools/chat05b_source_fence.py --manifest .github/05b-source-fence.json --proposed-manifest "$RUNNER_TEMP/05b-proposed.json" --event "$GITHUB_EVENT_PATH" --changed-paths "$RUNNER_TEMP/05b-paths.txt"
+            python3 tools/chat05b_source_fence.py --manifest .github/05b-source-fence.json --proposed-manifest "$RUNNER_TEMP/05b-proposed.json" --event "$GITHUB_EVENT_PATH" --changed-paths "$RUNNER_TEMP/05b-paths.txt" --reviews "$RUNNER_TEMP/05b-reviews.json"
           else
-            python3 tools/chat05b_source_fence.py --manifest .github/05b-source-fence.json --event "$GITHUB_EVENT_PATH" --changed-paths "$RUNNER_TEMP/05b-paths.txt"
+            python3 tools/chat05b_source_fence.py --manifest .github/05b-source-fence.json --event "$GITHUB_EVENT_PATH" --changed-paths "$RUNNER_TEMP/05b-paths.txt" --reviews "$RUNNER_TEMP/05b-reviews.json"
           fi
