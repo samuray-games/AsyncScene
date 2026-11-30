@@ -135,11 +135,13 @@ export async function startMockServer({ pageOrigin, port = 0, deadlineMs = 36000
   }
 
   // K2: coarse spectator phase derived from K1 lifecycle phase per §3 mapping.
+  // Fail closed: unknown K1 phase is not silently treated as a terminal state.
   function spectatorPhase(k1phase) {
     if (["created", "waiting", "committed"].includes(k1phase)) return "waiting";
     if (k1phase === "revealed") return "revealed";
     if (k1phase === "final") return "final";
-    return "expired";
+    if (k1phase === "expired") return "expired";
+    return null; // unknown phase — caller must check
   }
 
   // K2 §3: spectator projection (privacy-safe field allowlist, no actorIds/personIds/votes).
@@ -147,6 +149,7 @@ export async function startMockServer({ pageOrigin, port = 0, deadlineMs = 36000
     settle(record);
     const { state } = record;
     const phase = spectatorPhase(state.phase);
+    if (phase === null) return null; // unknown K1 phase: caller must 404
     const proj = {
       schemaVersion: "k2-spectator-v1",
       battleId: state.battleId,
@@ -359,7 +362,11 @@ export async function startMockServer({ pageOrigin, port = 0, deadlineMs = 36000
       settle(record);
       const isParticipant = !!sideOf(record.state, actor.actorId);
       // K2 §2: non-participant on a public battle gets spectator projection.
-      if (!isParticipant && !m[2] && req.method === "GET") return send(res, 200, spectatorProjection(record));
+      if (!isParticipant && !m[2] && req.method === "GET") {
+        const sp = spectatorProjection(record);
+        if (!sp) return send(res, 404, { error: "NOT_FOUND" });
+        return send(res, 200, sp);
+      }
       if (!isParticipant) return send(res, 404, { error: "NOT_FOUND" });
       if (!m[2] && req.method === "GET") return send(res, 200, projection(record, actor));
       if (m[2] && req.method === "POST") {

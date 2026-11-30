@@ -81,9 +81,10 @@
         const entry = d && d[channel];
         const slot = el("div", "sp-slot");
         slot.append(el("span", "sp-slot-title", name + " · " + (channel === "attack" ? "Атака" : "Защита")));
-        const color = entry && entry.color;
+        const rawColor = entry && entry.color;
+        const color = ["y", "o", "r", "k"].includes(rawColor) ? rawColor : "hidden";
         const text = entry && entry.text;
-        slot.append(el("div", "sp-plate sp-c-" + (color || "hidden"), text || ""));
+        slot.append(el("div", "sp-plate sp-c-" + color, text || ""));
         grid.append(slot);
       }
       card.append(grid);
@@ -110,7 +111,7 @@
 
     // Final outcomes.
     if (proj.phase === "final") {
-      if (proj.socialOutcome && proj.socialOutcome !== "NONE" && proj.recognizedOutcome) {
+      if ((proj.socialOutcome === "A_SUPPORT" || proj.socialOutcome === "B_SUPPORT") && proj.recognizedOutcome) {
         const supporter = proj.socialOutcome === "A_SUPPORT" ? names.A : names.B;
         const scoreText = proj.finalScore ? " · " + proj.finalScore.A + ":" + proj.finalScore.B : "";
         card.append(el("p", "sp-vote", "Толпа поддержала " + supporter + scoreText));
@@ -156,7 +157,7 @@
         item.setAttribute("data-battle-id", summary.battleId);
         item.append(el("span", "sp-item-names", names.A + " vs " + names.B));
         item.append(el("span", "sp-item-phase", PHASE_LABEL[summary.phase] || summary.phase));
-        item.addEventListener("click", () => { expandedId = expandedId === summary.battleId ? null : summary.battleId; poll(); });
+        item.addEventListener("click", () => { expandedId = expandedId === summary.battleId ? null : summary.battleId; if (timer) { clearTimeout(timer); timer = null; } poll(); });
         mount.body.append(item);
         if (expandedId === summary.battleId) {
           const slot = el("div", "sp-card-slot");
@@ -201,7 +202,10 @@
 
   async function boot() {
     const config = readConfig();
-    if (!config.enabled) return;
+    if (!config.enabled) {
+      if (active) { active.dispose(); active = null; }
+      return;
+    }
     const mount = ensureMount();
     if (!mount) return;
     if (!listening && root.Game.SocialSession && root.Game.SocialSession.SESSION_EVENT) {
