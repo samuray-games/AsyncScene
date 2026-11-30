@@ -314,6 +314,99 @@ test('F2b CHALLENGE_PROPOSAL not served on public route even with valid ref',asy
  });
 });
 
+// ---- P2 regressions: cursor invalidation tied to actual viewer-visible projection, not kind-grant ----
+
+test('P2-1 hidden same-kind source insertion does not invalidate viewer cursor',async()=>{
+ // Regression for P2: seeding a source with no audience is invisible to all viewers.
+ // Bumping kind-granted viewers' cursors on seed discloses hidden activity.
+ const f=setup();
+ await withServer(f.a,async q=>{
+  const first=await q('/v1/history?pageSize=1',f.A);
+  assert.equal(first.status,200);
+  assert.ok(first.data.nextCursor,'precondition: cursor issued');
+  // Seed a third VERIFIED_OUTCOME — no setAudience call, so it stays invisible.
+  f.a.seedSource(finalSource({sourceId:'final-hidden',canonicalEventId:'battle-h:final',battleId:'battle-h',receiptId:'receipt-h'}));
+  // viewer-A's visible history is unchanged (still 2 items); cursor must remain valid.
+  const second=await q(`/v1/history?pageSize=1&cursor=${first.data.nextCursor}`,f.A);
+  assert.equal(second.status,200,'cursor must remain valid after hidden same-kind source seeded');
+  assert.equal(second.data.items.length,1);
+ });
+});
+
+test('P2-2 audience change on never-visible source does not invalidate viewer cursor',async()=>{
+ // Regression for P2: setAudience({active:false}) on a source that was never made active
+ // represents a hidden→hidden transition; no viewer's history changes.
+ const f=setup();
+ await withServer(f.a,async q=>{
+  const first=await q('/v1/history?pageSize=1',f.A);
+  assert.ok(first.data.nextCursor,'precondition: cursor issued');
+  // Seed a source but keep it hidden: set audience active=false (never visible).
+  f.a.seedSource(finalSource({sourceId:'final-hidden',canonicalEventId:'battle-h:final',battleId:'battle-h',receiptId:'receipt-h'}));
+  f.a.setAudience({tenantId:'tenant-A',sourceId:'final-hidden',fields:['finality'],active:false});
+  // viewer-A's history unchanged; cursor must still be valid.
+  const second=await q(`/v1/history?pageSize=1&cursor=${first.data.nextCursor}`,f.A);
+  assert.equal(second.status,200,'cursor must remain valid after hidden-source audience updated with active:false');
+  assert.equal(second.data.items.length,1);
+ });
+});
+
+test('P2-3 revoked viewer removed from kind index does not receive cursor bump on visible source',()=>{
+ // Regression for P2: after setViewerGrant({active:false}), viewer-C is removed from the
+ // kind index. A subsequent visible source insertion must NOT bump viewer-C's cursor revision.
+ const a=new TestAuthority();
+ a.seedSource(finalSource());
+ a.setAudience({tenantId:'tenant-A',sourceId:'final-1',fields:['finality','mechanicalOutcome']});
+ a.setViewerGrant({tenantId:'tenant-A',viewerId:'viewer-C',kind:'VERIFIED_OUTCOME',fields:['VIEW_OUTCOME_EXISTENCE','finality','mechanicalOutcome']});
+ const C=a.createSession({tenantId:'tenant-A',viewerId:'viewer-C'});
+ // Revoke the grant: cursor revision bumped once AND viewer-C removed from kind index.
+ a.setViewerGrant({tenantId:'tenant-A',viewerId:'viewer-C',kind:'VERIFIED_OUTCOME',fields:[],active:false});
+ // Cursor issued NOW reflects the post-revocation revision.
+ const cursorAfterRevoke=a.issueCursor(a.session(C),0,10);
+ // Seed a new visible source: kind-granted viewers (not viewer-C) bump.
+ a.seedSource(finalSource({sourceId:'final-new',canonicalEventId:'battle-2:final',battleId:'battle-2',receiptId:'receipt-2'}));
+ a.setAudience({tenantId:'tenant-A',sourceId:'final-new',fields:['finality']});
+ // viewer-C is not in the kind index; their cursor revision must not have changed.
+ const result=a.consumeCursor(a.session(C),cursorAfterRevoke,10);
+ assert.notEqual(result,null,'revoked viewer cursor must not be bumped by later visible source insertion');
+});
+
+test('P2-4 private proposal addressed to another viewer does not invalidate PUBLIC_HISTORY cursor',async()=>{
+ // Regression for P2: CHALLENGE_PROPOSAL is never served via PUBLIC_HISTORY. Seeding or
+ // changing the audience of a proposal addressed to viewer-B must not affect viewer-A's cursor.
+ // viewer-A has a CHALLENGE_PROPOSAL kind grant (can receive proposals), but the proposal is for B.
+ // The grant is set BEFORE the cursor so the cursor binds to the post-grant revision.
+ const f=setup({withProposal:false});
+ f.a.setViewerGrant({tenantId:'tenant-A',viewerId:'viewer-A',kind:'CHALLENGE_PROPOSAL',fields:['VIEW_PRIVATE_PROPOSAL','proposalText','proposerDisplay']});
+ await withServer(f.a,async q=>{
+  const first=await q('/v1/history?pageSize=1',f.A);
+  assert.ok(first.data.nextCursor,'precondition: cursor issued');
+  // Seed a CHALLENGE_PROPOSAL addressed to viewer-B, NOT viewer-A.
+  f.a.seedSource(proposalSource({recipientId:'viewer-B',recipientGeneration:1,recipientAccessEpoch:1}));
+  f.a.setAudience({tenantId:'tenant-A',sourceId:'proposal-1',fields:['proposalText','proposerDisplay']});
+  // viewer-A's PUBLIC_HISTORY cursor must NOT be invalidated — only viewer-B's cursor gets bumped.
+  const second=await q(`/v1/history?pageSize=1&cursor=${first.data.nextCursor}`,f.A);
+  assert.equal(second.status,200,'viewer-A PUBLIC_HISTORY cursor must not be invalidated by another viewer\'s private proposal');
+  assert.equal(second.data.items.length,1);
+ });
+});
+
+test('P2-5 legitimate visible-history expansion correctly invalidates cursor',async()=>{
+ // Positive regression: when a new source actually becomes visible (seed + setAudience active),
+ // kind-granted viewers SHOULD have their cursors invalidated. This ensures the fix does not
+ // over-suppress legitimate invalidation.
+ const f=setup();
+ await withServer(f.a,async q=>{
+  const first=await q('/v1/history?pageSize=1',f.A);
+  assert.ok(first.data.nextCursor,'precondition: cursor issued');
+  // Seed a new VERIFIED_OUTCOME and immediately make it visible.
+  f.a.seedSource(finalSource({sourceId:'final-new',canonicalEventId:'battle-2:final',battleId:'battle-2',receiptId:'receipt-2'}));
+  f.a.setAudience({tenantId:'tenant-A',sourceId:'final-new',fields:['finality','mechanicalOutcome']});
+  // viewer-A's history now has 3 items; cursor from the 2-item history must be rejected.
+  const second=await q(`/v1/history?pageSize=1&cursor=${first.data.nextCursor}`,f.A);
+  assert.equal(second.status,404,'cursor must be invalidated when visible history expands via setAudience');
+ });
+});
+
 test('F2c N1 fail-closed: source with recipientId set for non-CHALLENGE_PROPOSAL kind is unauthorized',()=>{
  // N1: dual semantics of recipientId for non-CHALLENGE_PROPOSAL kinds are unresolved.
  // The authority must fail closed rather than guess whether viewerId should match recipientId.

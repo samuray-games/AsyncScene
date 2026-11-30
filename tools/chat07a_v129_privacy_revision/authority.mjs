@@ -1,4 +1,5 @@
 // V129 privacy revision: fixes F1 (global-revision cross-viewer/tenant leak) from CLAUDE-07 review #475.
+// P2 cursor fix: invalidation based on actual viewer-visible history projection, not kind-level grant.
 // Three-layer revision model:
 //   #revision         — global internal fence for authorization rechecks (unchanged semantics)
 //   #sourceRevisions  — per-source; drives visibilityRevision in emitted DTOs
@@ -59,8 +60,9 @@ export class TestAuthority {
   // tenant's activity does not invalidate unrelated viewers' pagination state.
   #viewerCursorRevisions = new Map(); // j(tenantId, viewerId) -> integer
 
-  // Reverse index for cursor invalidation: which viewers have kind-level grants per tenant.
-  // Needed to bump the right viewers' cursor revisions when a source or audience changes.
+  // Reverse index for cursor invalidation: which viewers have ACTIVE kind-level grants per tenant.
+  // Viewers are added on grant activation and removed on revocation so the index never retains
+  // denied or revoked viewers who would receive spurious cursor bumps.
   #viewersByKindInTenant = new Map(); // j(tenantId, kind) -> Set<viewerId>
 
   get revision() { return this.#revision; }
@@ -85,8 +87,9 @@ export class TestAuthority {
     return this.#viewerCursorRevisions.get(j(tenantId, viewerId)) ?? 0;
   }
 
-  // Bump cursor revisions for all viewers in this tenant that have a kind-level grant.
-  // Called when a source of that kind is added or its audience changes.
+  // Bump cursor revisions for all viewers in this tenant that have an active kind-level grant.
+  // Only called for PUBLIC_HISTORY kinds (not CHALLENGE_PROPOSAL) and only when the source
+  // actually transitions into or out of viewer-visible state.
   #bumpViewerCursorsForKind(tenantId, kind) {
     const viewers = this.#viewersByKindInTenant.get(j(tenantId, kind));
     if (!viewers) return;
@@ -98,6 +101,11 @@ export class TestAuthority {
     const s = this.#viewersByKindInTenant.get(k) ?? new Set();
     s.add(viewerId);
     this.#viewersByKindInTenant.set(k, s);
+  }
+
+  #untrackViewerForKind(tenantId, viewerId, kind) {
+    const s = this.#viewersByKindInTenant.get(j(tenantId, kind));
+    if (s) s.delete(viewerId);
   }
 
   seedSource(input) {
@@ -125,9 +133,9 @@ export class TestAuthority {
     this.#sources.set(k, { row: sealed, fingerprint, conflict: false });
     this.#bump();
     this.#bumpSourceRevision(x.tenantId, x.sourceId);
-    // Bump cursor revisions for viewers of this tenant that have a kind-level grant for this kind.
-    // These viewers' histories may now include this new item.
-    this.#bumpViewerCursorsForKind(x.tenantId, x.kind);
+    // Do NOT bump viewer cursors here: a freshly seeded source has no audience and is invisible
+    // to all viewers. #allowed() requires an active audience entry; without one it returns null.
+    // Cursor invalidation is deferred to setAudience() when the source is made visible.
     return 'COMMITTED_FIXTURE';
   }
 
@@ -136,22 +144,46 @@ export class TestAuthority {
     this.#textApprovals.set(this.#key(tenantId, sourceId), { text, digest: hash(text) });
     this.#bump();
     this.#bumpSourceRevision(tenantId, sourceId);
-    this.#bumpViewerCursorsForKind(tenantId, 'PUBLIC_SUPPORT');
+    // Only bump PUBLIC_SUPPORT viewers if the source also has an active audience — a text approval
+    // alone does not make the source visible (audience must also be active, see #allowed()).
+    const audience = this.#audiences.get(this.#key(tenantId, sourceId));
+    if (audience?.active) this.#bumpViewerCursorsForKind(tenantId, 'PUBLIC_SUPPORT');
   }
 
   setAudience({ tenantId, sourceId, fields, active = true }) {
+    const prevAudience = this.#audiences.get(this.#key(tenantId, sourceId));
     this.#audiences.set(this.#key(tenantId, sourceId), { active, fields: [...fields] });
     this.#bump();
     this.#bumpSourceRevision(tenantId, sourceId);
-    // Bump cursors only for viewers that have kind-level grants matching this source's kind.
     const src = this.#sources.get(this.#key(tenantId, sourceId));
-    if (src) this.#bumpViewerCursorsForKind(tenantId, src.row.kind);
+    if (!src) return;
+    const kind = src.row.kind;
+    if (kind === 'CHALLENGE_PROPOSAL') {
+      // CHALLENGE_PROPOSAL is never served via PUBLIC_HISTORY (history() skips it entirely).
+      // Only the specific recipient's PRIVATE_RECIPIENT pagination is affected by this source's
+      // audience change. Bumping every kind-granted viewer for CHALLENGE_PROPOSAL would
+      // disclose that an invisible same-kind private source was added or changed (P2).
+      const recipientId = src.row.recipientId;
+      if (recipientId) this.#bumpViewerCursor(tenantId, recipientId);
+    } else {
+      // PUBLIC_HISTORY source: bump kind-granted viewers only when their visible projection
+      // actually changes. If neither the previous nor the new state has an active audience,
+      // the source is hidden in both states and no viewer's history is affected.
+      const wasActive = prevAudience?.active ?? false;
+      if (active || wasActive) this.#bumpViewerCursorsForKind(tenantId, kind);
+    }
   }
 
   setViewerGrant({ tenantId, viewerId, kind, fields, active = true, generation = 1, accessEpoch = 1 }) {
     this.#viewers.set(this.#viewerKey(tenantId, viewerId, kind), { active, fields: [...fields], generation, accessEpoch });
     this.#bump();
-    this.#trackViewerForKind(tenantId, viewerId, kind);
+    // Keep the kind index accurate: add on activation, remove on revocation so that future
+    // source/audience changes do not spuriously bump a denied or revoked viewer's cursor.
+    if (active) {
+      this.#trackViewerForKind(tenantId, viewerId, kind);
+    } else {
+      this.#untrackViewerForKind(tenantId, viewerId, kind);
+    }
     // This viewer's access changed: invalidate only their cursors.
     this.#bumpViewerCursor(tenantId, viewerId);
   }
