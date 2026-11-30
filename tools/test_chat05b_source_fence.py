@@ -3,13 +3,16 @@ import unittest
 
 from chat05b_source_fence import (
     ALLOWED_PATHS, AtomicReservationModel, Claim, FenceRejected,
-    validate_manifest_for_source_pr, validate_manifest_transition, require_owner_approval, MANIFEST_PATH, OWNER_LOGIN,
+    validate_manifest_for_source_pr, validate_manifest_transition, require_owner_approval,
+    MANIFEST_PATH, OWNER_LOGIN, REQUIRED_STABLE_READ_PATHS,
+    validate_stable_read_snapshot,
 )
 
 BASE = "1" * 40
 HEAD = "2" * 40
 CHECKPOINT = "a" * 64
 PATHS = frozenset({"gameplay-server/src/worker.js"})
+STABLE_READS = {path: "c" * 40 for path in REQUIRED_STABLE_READ_PATHS}
 
 
 def claim(request_id="req-1", **kwargs):
@@ -19,7 +22,7 @@ def claim(request_id="req-1", **kwargs):
     return Claim(
         request_id=request_id, owner=owner, target_pr=461, generation=generation,
         base_sha=BASE, source_sha=HEAD, checkpoint_sha256=CHECKPOINT,
-        paths=paths, **kwargs,
+        paths=paths, stable_reads=kwargs.pop("stable_reads", STABLE_READS), **kwargs,
     )
 
 
@@ -55,6 +58,21 @@ class FenceTests(unittest.TestCase):
         self.store.acquire(claim(), 0)
         with self.assertRaisesRegex(FenceRejected, "conflicting"):
             self.store.acquire(claim(owner="other"), 0)
+
+
+
+    def test_stable_read_sha_drift_fails_closed(self):
+        validate_stable_read_snapshot(STABLE_READS, dict(STABLE_READS))
+        changed = dict(STABLE_READS)
+        changed["ORCHESTRATION.md"] = "d" * 40
+        with self.assertRaisesRegex(FenceRejected, "stable-read dependency changed"):
+            validate_stable_read_snapshot(STABLE_READS, changed)
+
+    def test_missing_stable_read_dependency_fails_closed(self):
+        incomplete = dict(STABLE_READS)
+        incomplete.pop("ORCHESTRATION.md")
+        with self.assertRaisesRegex(FenceRejected, "stable-read dependency"):
+            self.store.acquire(claim("missing-read", stable_reads=incomplete), 0)
 
     def test_stale_and_missing_generation_fail_closed(self):
         with self.assertRaisesRegex(FenceRejected, "missing or invalid"):
@@ -115,7 +133,7 @@ class FenceTests(unittest.TestCase):
             "reservation": {
                 "generation": 7, "target_pr": 461, "owner": OWNER_LOGIN,
                 "base_sha": BASE, "source_sha": HEAD, "checkpoint_sha256": CHECKPOINT,
-                "paths": sorted(PATHS),
+                "paths": sorted(PATHS), "stable_reads": STABLE_READS,
             },
         }
         validate_manifest_for_source_pr(
@@ -135,7 +153,7 @@ class FenceTests(unittest.TestCase):
             "reservation": {
                 "generation": 7, "target_pr": 461, "owner": OWNER_LOGIN,
                 "base_sha": BASE, "source_sha": HEAD, "checkpoint_sha256": CHECKPOINT,
-                "paths": sorted(PATHS),
+                "paths": sorted(PATHS), "stable_reads": STABLE_READS,
             },
         }
         with self.assertRaisesRegex(FenceRejected, "stale"):
@@ -163,7 +181,7 @@ class FenceTests(unittest.TestCase):
             "reservation": {
                 "generation": 1, "target_pr": 461, "owner": OWNER_LOGIN,
                 "base_sha": BASE, "source_sha": HEAD, "checkpoint_sha256": CHECKPOINT,
-                "paths": ["gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql"],
+                "paths": ["gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql"], "stable_reads": STABLE_READS,
             },
         }
         with self.assertRaisesRegex(FenceRejected, "immutable migration"):
@@ -206,7 +224,7 @@ class FenceTests(unittest.TestCase):
             "reservation": {
                 "request_id": "claim-A", "owner": OWNER_LOGIN, "target_pr": 461,
                 "generation": 1, "base_sha": BASE, "source_sha": HEAD,
-                "checkpoint_sha256": CHECKPOINT, "paths": sorted(PATHS),
+                "checkpoint_sha256": CHECKPOINT, "paths": sorted(PATHS), "stable_reads": STABLE_READS,
                 "succession_decision_id": "owner-decision",
                 "recovery_readback_sha256": CHECKPOINT,
             },
@@ -222,7 +240,7 @@ class FenceTests(unittest.TestCase):
         active = {
             "scope_id": "chat05b", "historical_claim": "UNKNOWN",
             "status": "active", "generation": 3, "history_request_ids": ["req-3"],
-            "reservation": {"request_id": "req-3", "generation": 3, "checkpoint_sha256": CHECKPOINT},
+            "reservation": {"request_id": "req-3", "generation": 3, "checkpoint_sha256": CHECKPOINT, "stable_reads": STABLE_READS},
         }
         lost = {
             **active, "status": "fence_lost", "generation": 4,
@@ -235,7 +253,7 @@ class FenceTests(unittest.TestCase):
             "reservation": {
                 "request_id": "req-5", "owner": OWNER_LOGIN, "target_pr": 461,
                 "generation": 5, "base_sha": BASE, "source_sha": HEAD,
-                "checkpoint_sha256": CHECKPOINT, "paths": sorted(PATHS),
+                "checkpoint_sha256": CHECKPOINT, "paths": sorted(PATHS), "stable_reads": STABLE_READS,
                 "recovery_decision_id": "new-owner-decision",
                 "recovery_readback_sha256": CHECKPOINT,
             },
@@ -258,7 +276,7 @@ class FenceTests(unittest.TestCase):
             "reservation": {
                 "request_id": "prior", "owner": "owner", "target_pr": 461,
                 "generation": 1, "base_sha": BASE, "source_sha": HEAD,
-                "checkpoint_sha256": CHECKPOINT, "paths": sorted(ALLOWED_PATHS | {"gameplay-server/extra.sql"}),
+                "checkpoint_sha256": CHECKPOINT, "paths": sorted(ALLOWED_PATHS | {"gameplay-server/extra.sql"}), "stable_reads": STABLE_READS,
                 "succession_decision_id": "owner-decision",
                 "recovery_readback_sha256": CHECKPOINT,
             },

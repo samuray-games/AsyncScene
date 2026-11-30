@@ -27,6 +27,18 @@ ALLOWED_PATHS = frozenset({
 IMMUTABLE_PATHS = frozenset({
     "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql",
 })
+REQUIRED_STABLE_READ_PATHS = frozenset({
+    "AGENTS.md",
+    "AGENTS.override.md",
+    "TASKS.md",
+    "PROJECT_MEMORY.md",
+    "ORCHESTRATION.md",
+    "gameplay-server/CHAT05B_CONTRACT.md",
+    "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql",
+    "gameplay-server/src/worker.js",
+    "gameplay-server/test/private_api_local_test.mjs",
+    "gameplay-server/test/test_chat05a_vote_registry_sql.py",
+})
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -45,6 +57,7 @@ class Claim:
     source_sha: str
     checkpoint_sha256: str
     paths: frozenset[str]
+    stable_reads: dict[str, str]
     recovery_decision_id: str | None = None
     recovery_readback_sha256: str | None = None
 
@@ -58,6 +71,7 @@ class Claim:
             "source_sha": self.source_sha,
             "checkpoint_sha256": self.checkpoint_sha256,
             "paths": sorted(self.paths),
+            "stable_reads": dict(sorted(self.stable_reads.items())),
             "recovery_decision_id": self.recovery_decision_id,
             "recovery_readback_sha256": self.recovery_readback_sha256,
         }
@@ -74,6 +88,33 @@ class State:
     invalidated_generation: int | None = None
 
 
+def _validate_stable_reads(stable_reads: dict) -> None:
+    if not isinstance(stable_reads, dict) or set(stable_reads) != REQUIRED_STABLE_READ_PATHS:
+        raise FenceRejected("reservation must pin every exact R333 stable-read dependency")
+    if any(not isinstance(sha, str) or not HEX40.fullmatch(sha) for sha in stable_reads.values()):
+        raise FenceRejected("stable-read dependencies require full Git blob SHAs")
+
+
+def validate_stable_read_snapshot(expected: dict, actual: dict) -> None:
+    _validate_stable_reads(expected)
+    if actual != expected:
+        raise FenceRejected("a stable-read dependency changed after reservation")
+
+
+def _git_stable_read_snapshot(base_sha: str) -> dict[str, str]:
+    import subprocess
+    snapshot = {}
+    for path in sorted(REQUIRED_STABLE_READ_PATHS):
+        result = subprocess.run(
+            ["git", "rev-parse", f"{base_sha}:{path}"],
+            check=False, capture_output=True, text=True,
+        )
+        if result.returncode != 0:
+            raise FenceRejected(f"stable-read dependency is unavailable: {path}")
+        snapshot[path] = result.stdout.strip()
+    return snapshot
+
+
 def _validate_claim(claim: Claim) -> None:
     if not claim.request_id.strip() or not claim.owner.strip():
         raise FenceRejected("request id and owner are required")
@@ -84,7 +125,8 @@ def _validate_claim(claim: Claim) -> None:
     if not HEX64.fullmatch(claim.checkpoint_sha256):
         raise FenceRejected("checkpoint SHA-256 must be present")
     if not claim.paths or not claim.paths <= ALLOWED_PATHS or claim.paths & IMMUTABLE_PATHS:
-        raise FenceRejected("claim paths are empty or outside the recorded 05B scope")
+        raise FenceRejected("claim paths are empty or outside the writable 05B scope")
+    _validate_stable_reads(claim.stable_reads)
     if (claim.recovery_readback_sha256 is not None
             and not HEX64.fullmatch(claim.recovery_readback_sha256)):
         raise FenceRejected("recovery readback hash must be a full SHA-256")
@@ -134,6 +176,7 @@ class AtomicReservationModel:
                 source_sha=claim.source_sha,
                 checkpoint_sha256=claim.checkpoint_sha256,
                 paths=claim.paths,
+                stable_reads=claim.stable_reads,
                 recovery_decision_id=claim.recovery_decision_id,
                 recovery_readback_sha256=claim.recovery_readback_sha256,
             )
@@ -190,6 +233,7 @@ class AtomicReservationModel:
                     "source_sha": claim.source_sha,
                     "checkpoint_sha256": claim.checkpoint_sha256,
                     "paths": sorted(claim.paths),
+                    "stable_reads": dict(sorted(claim.stable_reads.items())),
                 },
                 "history_request_ids": sorted(self.state.request_fingerprints),
             }
@@ -217,8 +261,9 @@ def validate_manifest_for_source_pr(
     if base_sha != reservation.get("base_sha") or source_sha != reservation.get("source_sha"):
         raise FenceRejected("base or source SHA changed after reservation")
     reserved = frozenset(reservation.get("paths", []))
-    if not reserved or not paths <= reserved or not reserved <= ALLOWED_PATHS:
-        raise FenceRejected("PR paths exceed or disagree with the exact reservation scope")
+    if not reserved or not paths <= reserved or not reserved <= ALLOWED_PATHS or reserved & IMMUTABLE_PATHS:
+        raise FenceRejected("PR paths exceed or disagree with the exact writable reservation scope")
+    _validate_stable_reads(reservation.get("stable_reads"))
     if not HEX40.fullmatch(base_sha) or not HEX40.fullmatch(source_sha):
         raise FenceRejected("full base and source SHAs are required")
     if not HEX64.fullmatch(reservation.get("checkpoint_sha256", "")):
@@ -288,7 +333,8 @@ def validate_manifest_transition(previous: dict, proposed: dict, changed_paths: 
         raise FenceRejected("acquisition must append exactly one unique request")
     claim_paths = frozenset(reservation.get("paths", []))
     if not claim_paths or not claim_paths <= ALLOWED_PATHS or claim_paths & IMMUTABLE_PATHS:
-        raise FenceRejected("reservation paths exceed the recorded 05B scope")
+        raise FenceRejected("reservation paths exceed the recorded writable 05B scope")
+    _validate_stable_reads(reservation.get("stable_reads"))
     if not HEX40.fullmatch(reservation.get("base_sha", "")) or not HEX40.fullmatch(reservation.get("source_sha", "")):
         raise FenceRejected("reservation requires exact full base and source SHAs")
     if not HEX64.fullmatch(reservation.get("checkpoint_sha256", "")):
@@ -350,7 +396,15 @@ def main() -> int:
                 with open(args.reviews, encoding="utf-8") as f:
                     reviews = json.load(f)
                 pr = event.get("pull_request", {})
-                request_id = proposed["reservation"]["request_id"]
+                new_reservation = proposed["reservation"]
+                base_sha = pr.get("base", {}).get("sha", "")
+                if new_reservation.get("base_sha") != base_sha:
+                    raise SystemExit("reservation base SHA differs from the PR base")
+                validate_stable_read_snapshot(
+                    new_reservation["stable_reads"],
+                    _git_stable_read_snapshot(base_sha),
+                )
+                request_id = new_reservation["request_id"]
                 require_owner_approval(
                     reviews, head_sha=pr.get("head", {}).get("sha", ""),
                     marker=f"05B-SUCCESSION-APPROVED: {request_id}",
@@ -370,6 +424,11 @@ def main() -> int:
                 base_sha=pr.get("base", {}).get("sha", ""),
                 source_sha=pr.get("head", {}).get("sha", ""),
                 generation=generation, changed_paths=source_paths,
+            )
+            reservation = manifest["reservation"]
+            validate_stable_read_snapshot(
+                reservation["stable_reads"],
+                _git_stable_read_snapshot(pr.get("base", {}).get("sha", "")),
             )
             if not args.reviews:
                 raise SystemExit("owner task-GO review evidence is unavailable")
