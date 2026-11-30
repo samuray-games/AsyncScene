@@ -1,5 +1,10 @@
 // V129 privacy revision: fixes F1 (global-revision cross-viewer/tenant leak) from CLAUDE-07 review #475.
-// P2 cursor fix: invalidation based on actual viewer-visible history projection, not kind-level grant.
+// P2 cursor fix (full): invalidation based on the actual per-viewer PUBLIC_HISTORY projection.
+// Active audience alone does not imply visible projection; the full #allowed() conditions apply:
+//   source-level: conflict, trustRevoked, VERIFIED_OUTCOME battle conflict or non-FINAL phase, N1;
+//   audience-level: active, mandatory field present (finality / approvedPublishedText);
+//   PUBLIC_SUPPORT: text approval present and digest/text match;
+//   CHALLENGE_PROPOSAL: never in PUBLIC_HISTORY — no PUBLIC_HISTORY cursor is bumped.
 // Three-layer revision model:
 //   #revision         — global internal fence for authorization rechecks (unchanged semantics)
 //   #sourceRevisions  — per-source; drives visibilityRevision in emitted DTOs
@@ -87,13 +92,36 @@ export class TestAuthority {
     return this.#viewerCursorRevisions.get(j(tenantId, viewerId)) ?? 0;
   }
 
-  // Bump cursor revisions for all viewers in this tenant that have an active kind-level grant.
-  // Only called for PUBLIC_HISTORY kinds (not CHALLENGE_PROPOSAL) and only when the source
-  // actually transitions into or out of viewer-visible state.
-  #bumpViewerCursorsForKind(tenantId, kind) {
-    const viewers = this.#viewersByKindInTenant.get(j(tenantId, kind));
+  // Bump cursor revisions for viewers whose PUBLIC_HISTORY projection actually includes this source.
+  // All #allowed() conditions are evaluated per-viewer at the source-level, audience-level and
+  // per-viewer-grant level. Generation/accessEpoch cannot be evaluated without a live session;
+  // consumeCursor validates that independently, so a bump there is harmless.
+  // CHALLENGE_PROPOSAL is excluded: it is never served via PUBLIC_HISTORY.
+  #bumpPublicHistoryCursorsIfVisible(tenantId, sourceId) {
+    const src = this.#sources.get(this.#key(tenantId, sourceId));
+    if (!src) return;
+    const x = src.row;
+    if (x.kind === 'CHALLENGE_PROPOSAL') return;
+    if (src.conflict || x.trustRevoked) return;
+    if (x.kind === 'VERIFIED_OUTCOME' && (this.#conflicts.has(j(x.tenantId, x.battleId)) || x.terminalKind !== 'FINAL' || x.phase !== 'final')) return;
+    if (x.recipientId != null && x.kind !== 'CHALLENGE_PROPOSAL') return; // N1
+    const audience = this.#audiences.get(this.#key(tenantId, sourceId));
+    if (!audience?.active) return;
+    if (x.kind === 'VERIFIED_OUTCOME' && !audience.fields.includes('finality')) return;
+    if (x.kind === 'PUBLIC_SUPPORT') {
+      if (!audience.fields.includes('approvedPublishedText')) return;
+      const pub = this.#textApprovals.get(this.#key(x.tenantId, x.sourceId));
+      if (!pub || pub.digest !== x.approvedTextDigest || pub.text !== x.approvedText) return;
+    }
+    const viewers = this.#viewersByKindInTenant.get(j(tenantId, x.kind));
     if (!viewers) return;
-    for (const viewerId of viewers) this.#bumpViewerCursor(tenantId, viewerId);
+    for (const viewerId of viewers) {
+      const viewer = this.#viewers.get(this.#viewerKey(tenantId, viewerId, x.kind));
+      if (!viewer?.active || !viewer.fields.includes(PERMISSIONS[x.kind])) continue;
+      if (x.kind === 'VERIFIED_OUTCOME' && !viewer.fields.includes('finality')) continue;
+      if (x.kind === 'PUBLIC_SUPPORT' && !viewer.fields.includes('approvedPublishedText')) continue;
+      this.#bumpViewerCursor(tenantId, viewerId);
+    }
   }
 
   #trackViewerForKind(tenantId, viewerId, kind) {
@@ -133,9 +161,10 @@ export class TestAuthority {
     this.#sources.set(k, { row: sealed, fingerprint, conflict: false });
     this.#bump();
     this.#bumpSourceRevision(x.tenantId, x.sourceId);
-    // Do NOT bump viewer cursors here: a freshly seeded source has no audience and is invisible
-    // to all viewers. #allowed() requires an active audience entry; without one it returns null.
-    // Cursor invalidation is deferred to setAudience() when the source is made visible.
+    // If a pre-existing audience was set before this source was seeded, the source may now be
+    // immediately visible. setAudience() skipped cursor invalidation (source was absent);
+    // evaluate projection visibility now that the source exists.
+    this.#bumpPublicHistoryCursorsIfVisible(x.tenantId, x.sourceId);
     return 'COMMITTED_FIXTURE';
   }
 
@@ -144,10 +173,9 @@ export class TestAuthority {
     this.#textApprovals.set(this.#key(tenantId, sourceId), { text, digest: hash(text) });
     this.#bump();
     this.#bumpSourceRevision(tenantId, sourceId);
-    // Only bump PUBLIC_SUPPORT viewers if the source also has an active audience — a text approval
-    // alone does not make the source visible (audience must also be active, see #allowed()).
-    const audience = this.#audiences.get(this.#key(tenantId, sourceId));
-    if (audience?.active) this.#bumpViewerCursorsForKind(tenantId, 'PUBLIC_SUPPORT');
+    // Bump only viewers whose PUBLIC_HISTORY projection now includes this source.
+    // Checks active audience, 'approvedPublishedText' in audience fields, and digest match.
+    this.#bumpPublicHistoryCursorsIfVisible(tenantId, sourceId);
   }
 
   setAudience({ tenantId, sourceId, fields, active = true }) {
@@ -159,18 +187,23 @@ export class TestAuthority {
     if (!src) return;
     const kind = src.row.kind;
     if (kind === 'CHALLENGE_PROPOSAL') {
-      // CHALLENGE_PROPOSAL is never served via PUBLIC_HISTORY (history() skips it entirely).
-      // Only the specific recipient's PRIVATE_RECIPIENT pagination is affected by this source's
-      // audience change. Bumping every kind-granted viewer for CHALLENGE_PROPOSAL would
-      // disclose that an invisible same-kind private source was added or changed (P2).
-      const recipientId = src.row.recipientId;
-      if (recipientId) this.#bumpViewerCursor(tenantId, recipientId);
-    } else {
-      // PUBLIC_HISTORY source: bump kind-granted viewers only when their visible projection
-      // actually changes. If neither the previous nor the new state has an active audience,
-      // the source is hidden in both states and no viewer's history is affected.
-      const wasActive = prevAudience?.active ?? false;
-      if (active || wasActive) this.#bumpViewerCursorsForKind(tenantId, kind);
+      // CHALLENGE_PROPOSAL is never served via PUBLIC_HISTORY. No PUBLIC_HISTORY cursor is affected.
+      // No PRIVATE_RECIPIENT pagination exists, so no surface-aware cursor invalidation is needed.
+      // Recipient access changes are handled by setRecipientGrant / setViewerGrant.
+      return;
+    }
+    const wasActive = prevAudience?.active ?? false;
+    if (!active && !wasActive) return; // hidden→hidden: no projection change for any viewer
+    if (active) {
+      // Source is (or remains) visible with the new audience: bump viewers who can see it now.
+      this.#bumpPublicHistoryCursorsIfVisible(tenantId, sourceId);
+    }
+    if (wasActive) {
+      // Source was visible with the previous audience (may have just become hidden or changed
+      // fields): bump viewers who could have seen it before. Use previous audience temporarily.
+      this.#audiences.set(this.#key(tenantId, sourceId), prevAudience);
+      this.#bumpPublicHistoryCursorsIfVisible(tenantId, sourceId);
+      this.#audiences.set(this.#key(tenantId, sourceId), { active, fields: [...fields] });
     }
   }
 

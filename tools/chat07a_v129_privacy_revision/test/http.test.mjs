@@ -407,6 +407,103 @@ test('P2-5 legitimate visible-history expansion correctly invalidates cursor',as
  });
 });
 
+test('P2-6 CHALLENGE_PROPOSAL addressed to cursor owner does not invalidate PUBLIC_HISTORY cursor',async()=>{
+ // Regression: CHALLENGE_PROPOSAL never appears in PUBLIC_HISTORY. When setAudience is called
+ // for a proposal whose recipientId is the cursor owner, that owner's PUBLIC_HISTORY cursor
+ // must NOT be bumped — only PRIVATE_RECIPIENT access is affected (and no PRIVATE_RECIPIENT
+ // pagination cursor exists).
+ // All viewer grants (including CHALLENGE_PROPOSAL) and the recipient grant are set BEFORE
+ // the cursor is issued so the cursor binds to the post-grant revision; then setAudience alone
+ // is the event under test.
+ const f=setup({withProposal:false});
+ f.a.setViewerGrant({tenantId:'tenant-A',viewerId:'viewer-A',kind:'CHALLENGE_PROPOSAL',fields:['VIEW_PRIVATE_PROPOSAL','proposalText','proposerDisplay']});
+ f.a.seedSource(proposalSource({recipientId:'viewer-A',recipientGeneration:1,recipientAccessEpoch:1}));
+ f.a.setRecipientGrant({tenantId:'tenant-A',sourceId:'proposal-1',recipientId:'viewer-A',fields:['proposalText','proposerDisplay']});
+ await withServer(f.a,async q=>{
+  const first=await q('/v1/history?pageSize=1',f.A);
+  assert.ok(first.data.nextCursor,'precondition: cursor issued');
+  // Activate the audience for the proposal addressed to viewer-A — the event under test.
+  f.a.setAudience({tenantId:'tenant-A',sourceId:'proposal-1',fields:['proposalText','proposerDisplay']});
+  // viewer-A's PUBLIC_HISTORY list is unchanged (proposal not in PUBLIC_HISTORY); cursor must stay valid.
+  const second=await q(`/v1/history?pageSize=1&cursor=${first.data.nextCursor}`,f.A);
+  assert.equal(second.status,200,'PUBLIC_HISTORY cursor must not be invalidated by setAudience for a proposal addressed to the cursor owner');
+  assert.equal(second.data.items.length,1);
+ });
+});
+
+test('P2-7 setAudience without mandatory field does not invalidate VERIFIED_OUTCOME cursor',async()=>{
+ // Regression: a VERIFIED_OUTCOME source requires 'finality' in the audience fields to be visible.
+ // setAudience with an active audience that omits 'finality' leaves the source invisible.
+ // No viewer cursor should be bumped.
+ const f=setup();
+ await withServer(f.a,async q=>{
+  const first=await q('/v1/history?pageSize=1',f.A);
+  assert.ok(first.data.nextCursor,'precondition: cursor issued');
+  // Seed a new VERIFIED_OUTCOME and set an audience that is active but omits 'finality'.
+  f.a.seedSource(finalSource({sourceId:'final-nofin',canonicalEventId:'battle-nf:final',battleId:'battle-nf',receiptId:'receipt-nf'}));
+  f.a.setAudience({tenantId:'tenant-A',sourceId:'final-nofin',fields:['mechanicalOutcome']}); // no 'finality'
+  // Source is invisible (finality absent); viewer cursor must remain valid.
+  const second=await q(`/v1/history?pageSize=1&cursor=${first.data.nextCursor}`,f.A);
+  assert.equal(second.status,200,'cursor must not be invalidated when audience lacks mandatory finality field');
+  assert.equal(second.data.items.length,1);
+ });
+});
+
+test('P2-8 setAudience PUBLIC_SUPPORT with absent text approval does not invalidate cursor',async()=>{
+ // Regression: a PUBLIC_SUPPORT source requires a matching text approval to be visible.
+ // setAudience(active=true) before approveText must not bump kind-granted viewers' cursors.
+ const f=setup();
+ await withServer(f.a,async q=>{
+  const first=await q('/v1/history?pageSize=1',f.A);
+  assert.ok(first.data.nextCursor,'precondition: cursor issued');
+  // Seed a new PUBLIC_SUPPORT source and activate audience WITHOUT calling approveText.
+  const src2=supportSource({sourceId:'support-2',canonicalEventId:'action-2',actionId:'action-2',receiptId:'support-receipt-2'});
+  f.a.seedSource(src2);
+  f.a.setAudience({tenantId:'tenant-A',sourceId:'support-2',fields:['approvedPublishedText','speakerDisplay']});
+  // No text approval set; source invisible; cursor must remain valid.
+  const second=await q(`/v1/history?pageSize=1&cursor=${first.data.nextCursor}`,f.A);
+  assert.equal(second.status,200,'cursor must not be invalidated when PUBLIC_SUPPORT has no text approval');
+  assert.equal(second.data.items.length,1);
+ });
+});
+
+test('P2-9 source conflict does not invalidate cursor on subsequent setAudience',async()=>{
+ // Regression: a conflicted source (two incompatible seeds for the same sourceId) is permanently
+ // invisible regardless of audience state. setAudience after a conflict must not bump cursors.
+ const f=setup();
+ await withServer(f.a,async q=>{
+  const first=await q('/v1/history?pageSize=1',f.A);
+  assert.ok(first.data.nextCursor,'precondition: cursor issued');
+  // Seed a source, then reseed with different content to put it in CONFLICT state.
+  f.a.seedSource(finalSource({sourceId:'final-cf',canonicalEventId:'battle-cf:final',battleId:'battle-cf',receiptId:'receipt-cf'}));
+  f.a.seedSource(finalSource({sourceId:'final-cf',canonicalEventId:'battle-cf:final',battleId:'battle-cf',receiptId:'receipt-cf',mechanicalOutcome:'B_WIN'})); // CONFLICT
+  // Now activate the audience for the conflicted source.
+  f.a.setAudience({tenantId:'tenant-A',sourceId:'final-cf',fields:['finality','mechanicalOutcome']});
+  // Conflicted source is invisible; cursor must remain valid.
+  const second=await q(`/v1/history?pageSize=1&cursor=${first.data.nextCursor}`,f.A);
+  assert.equal(second.status,200,'cursor must not be invalidated by setAudience on a conflicted source');
+  assert.equal(second.data.items.length,1);
+ });
+});
+
+test('P2-10 seed with pre-existing active audience correctly invalidates cursor',async()=>{
+ // Positive regression: if setAudience(active=true) is called before seedSource, the source
+ // becomes immediately visible once seeded. Kind-granted viewers MUST have their cursors
+ // invalidated at seedSource time.
+ const f=setup();
+ await withServer(f.a,async q=>{
+  const first=await q('/v1/history?pageSize=1',f.A);
+  assert.ok(first.data.nextCursor,'precondition: cursor issued');
+  // Set audience BEFORE seeding the source.
+  f.a.setAudience({tenantId:'tenant-A',sourceId:'final-pre',fields:['finality','mechanicalOutcome']});
+  // Now seed the source; it has an active audience and should become immediately visible.
+  f.a.seedSource(finalSource({sourceId:'final-pre',canonicalEventId:'battle-pre:final',battleId:'battle-pre',receiptId:'receipt-pre'}));
+  // viewer-A's history now has 3 items; cursor from the 2-item history must be rejected.
+  const second=await q(`/v1/history?pageSize=1&cursor=${first.data.nextCursor}`,f.A);
+  assert.equal(second.status,404,'cursor must be invalidated when seed makes a pre-audited source visible');
+ });
+});
+
 test('F2c N1 fail-closed: source with recipientId set for non-CHALLENGE_PROPOSAL kind is unauthorized',()=>{
  // N1: dual semantics of recipientId for non-CHALLENGE_PROPOSAL kinds are unresolved.
  // The authority must fail closed rather than guess whether viewerId should match recipientId.
