@@ -4,13 +4,15 @@
 
 ## Contract covered
 
-- The K2 path accepts only a verified V129 `FINAL` receipt for a confirmed mechanical `DRAW` and a closed, matching sidecar.
-- It preserves `mechanicalOutcome=DRAW`, records the immutable social signal (`A_SUPPORT` or `B_SUPPORT`), derives the recognized DRAW winner (`A_WIN` or `B_WIN`), and copies the exact opaque `finalScore` from the frozen confirmed battle row.
-- One SQLite transaction writes the terminal record and the three outcome fields. Exact replay returns the same record; a changed event, receipt, or outcome is rejected without mutation.
-- The separate K1 direct no-vote path records `socialOutcome=NONE`, copies a non-DRAW mechanical result to `recognizedOutcome`, and preserves the confirmed score. A DRAW cannot use K1 because it requires the K2 vote-final path. It rejects any battle that has a vote row.
-- Unsupported `CANCEL` and non-DRAW vote mappings fail closed. This package defines no such mapping.
+- The K2 path accepts only a verified V129 `FINAL` receipt for a confirmed mechanical `DRAW` and matching closed sidecar.
+- It preserves `mechanicalOutcome=DRAW`, records the immutable social signal (`A_SUPPORT` or `B_SUPPORT`), derives the recognized DRAW winner (`A_WIN` or `B_WIN`), and copies the exact opaque `finalScore` from the frozen confirmed battle snapshot.
+- The snapshot's version, mechanical outcome, exact score digest, snapshot digest, and injected confirmation proof are checked in the same transaction as terminalization. The hash alone is not treated as authentication.
+- One SQLite transaction writes the terminal record and outcome fields. Exact replay returns the same record; conflicting event/receipt/snapshot inputs reject without mutation.
+- The vote set and terminal fields become immutable after terminalization, preserving the evidence needed by exact replay.
+- The separate K1 direct no-vote path records `socialOutcome=NONE`, copies a non-DRAW mechanical result to `recognizedOutcome`, and preserves the confirmed score. A DRAW cannot use K1 because it requires the K2 vote-final path.
+- Incomplete/untrusted inputs, `CANCEL`, and non-DRAW vote mappings fail closed. This package defines no such mapping.
 
-V129 verification is an injected boundary. The included tests use synthetic verifier callbacks only; they do not authenticate a real issuer or establish that V129 can be safely wired into production. `finalScore` is treated as opaque immutable JSON because this candidate does not own or redefine the tactical score schema.
+V129 receipt verification and battle-snapshot confirmation are injected boundaries. The included tests use synthetic verifier callbacks only; they do not authenticate a real issuer or establish that V129 can be safely wired into production. `finalScore` is treated as opaque canonical JSON because this candidate does not own or redefine the tactical score schema.
 
 ## Run
 

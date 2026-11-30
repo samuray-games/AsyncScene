@@ -2,15 +2,16 @@
 
 | Case | Assertion |
 |---|---|
-| DRAW + closed V129 FINAL | mechanical DRAW unchanged; social support and recognized winner recorded; exact finalScore preserved |
-| Exact replay | returns byte-stable record; no duplicate or state change |
+| DRAW + closed V129 FINAL | mechanical DRAW unchanged; social support and recognized winner recorded; exact confirmed finalScore preserved |
+| Snapshot integrity | wrong score digest and rehashed but unsigned score reject before mutation |
+| Exact replay | returns stable record; vote rows cannot be changed or deleted after terminalization |
 | Conflicting terminal receipt | rejected; prior state remains byte-identical |
-| Mid-transaction fault | terminal insert and battle fields roll back together |
+| Mid-transaction failure | RuntimeError, KeyboardInterrupt, and SystemExit roll back terminal row and battle fields |
 | Untrusted or incomplete authority | rejected before mutation |
 | Open or mismatched sidecar | rejected before mutation |
 | CANCEL and non-DRAW mapping | fail closed |
-| K1 direct no-vote | separate record, social NONE, mechanical result retained, replay stable |
-| K1 with vote present | rejected |
-| Record mutation/deletion | SQLite triggers reject it |
+| K1 direct no-vote | separate non-DRAW record, social NONE, recognized mechanical result, exact score, stable replay; vote insertion blocked after terminalization |
+| K1 with DRAW or vote present | rejected |
+| Record/source mutation | terminal row, score and outcome fields cannot be updated or deleted |
 
 All cases are synthetic offline SQLite tests. They do not exercise native D1, real V129 trust providers, real 05B vote closure, or production server integration.
