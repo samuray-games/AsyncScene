@@ -219,28 +219,6 @@ test("K2 spectator: visibility and pre-reveal privacy", async (t) => {
     await ctx.close();
   });
 
-  await t.test("clicking multiple times does not accumulate extra polling loops", async () => {
-    const spec = await newSpectator(browser, { pageOrigin: site.origin, apiOrigin: mock.origin, k1Flag: true, k2Flag: true });
-    await login(spec.page, mock, "actor-c");
-    await spec.page.locator("#socialSpectatorBlock").waitFor({ timeout: 5000 });
-    await sleep(1500); // let one poll cycle settle
-    // Record calls before rapid-clicking
-    const before = mock.log.filter((e) => e.path.includes("scope=public")).length;
-    // Rapidly click to trigger multiple click handlers before any poll completes
-    const items = spec.page.locator("#socialSpectatorBlock .sp-item");
-    if (await items.count() >= 1) {
-      await items.first().click();
-      await items.first().click();
-      await items.first().click();
-    }
-    await sleep(1200); // one poll cycle (POLL_MS is 10 s in production, but clicks fire immediately)
-    const after = mock.log.filter((e) => e.path.includes("scope=public")).length;
-    // 3 clicks + 1 poll cycle should produce at most 4 scope=public requests (one per click + one poll)
-    // not 6+ (one per click spawning its own independent loop)
-    assert.ok(after - before <= 4, "rapid clicks do not accumulate extra loops: " + (after - before) + " requests");
-    await spec.context.close();
-  });
-
   // Create a battle that stays in "waiting" (only A commits) for pre-reveal privacy test.
   const { webcrypto } = await import("node:crypto");
   const { subtle } = webcrypto;
@@ -319,6 +297,51 @@ test("K2 spectator: visibility and pre-reveal privacy", async (t) => {
   // Create a battle that auto-finalizes with NONE trigger. Use d/e to avoid RESERVATION_CONFLICT
   // with actor-a already in a waiting battle above.
   const finalBattleId = await runBattleViaApi(mock, "actor-d", "actor-e", true);
+
+  await t.test("F6 regression: rapid clicks do not accumulate extra poll loops", async () => {
+    // Uses page.clock (fake timers) + a 400 ms route delay to force poll overlap.
+    // Pre-fix: each click rescheduled its own timer → N clicks → N orphaned loops.
+    // Post-fix: pollGen guard marks stale polls as no-ops; only the latest reschedules.
+    const spec = await newSpectator(browser, { pageOrigin: site.origin, apiOrigin: mock.origin, k1Flag: true, k2Flag: true });
+
+    // 400 ms delay on scope=public forces polls to still be in flight when we click.
+    await spec.page.route("**/v1/battles?scope=public*", async (route) => {
+      await sleep(400);
+      await route.continue();
+    });
+
+    // Install fake clock before navigation so setTimeout is controlled from boot.
+    await spec.page.clock.install();
+
+    await login(spec.page, mock, "actor-c");
+    // boot() → ctrl.start() → poll() fires immediately as a real fetch (400 ms real time).
+    await sleep(600); // poll#0 completes; sets timer = setTimeout(poll, 10000) [fake time]
+
+    const items = spec.page.locator("#socialSpectatorBlock .sp-item");
+    assert.ok(await items.count() >= 1, "at least one battle item (finalBattleId) must exist");
+
+    // 3 rapid clicks: each increments pollGen and fires poll() immediately.
+    // All 3 are in flight simultaneously while the route delay is active.
+    const item = items.first();
+    await item.click();
+    await item.click();
+    await item.click();
+
+    // Let all in-flight click-polls settle.
+    await sleep(600);
+
+    // Advance fake clock by POLL_MS + 1 ms to fire scheduled timers.
+    // Post-fix: exactly 1 timer (from the winning generation).
+    // Pre-fix: 3+ timers (each completed click-poll rescheduled its own).
+    const beforeTick = mock.log.filter((e) => e.path.includes("scope=public")).length;
+    await spec.page.clock.fastForward(10001);
+    await sleep(600); // let timer-triggered poll(s) complete
+    const afterTick = mock.log.filter((e) => e.path.includes("scope=public")).length;
+
+    assert.equal(afterTick - beforeTick, 1,
+      "exactly one scope=public call per POLL_MS after rapid clicks (F6): got " + (afterTick - beforeTick));
+    await spec.context.close();
+  });
 
   await t.test("post-commit battle: dialogue visible to spectator, no actorIds", async () => {
     const sC = await makeApiSession("actor-c");
