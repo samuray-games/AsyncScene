@@ -280,6 +280,16 @@ def validate_manifest_for_source_pr(
 
 
 
+def normalize_review_pages(payload) -> list[dict]:
+    if not isinstance(payload, list):
+        raise FenceRejected("GitHub review data is malformed")
+    if all(isinstance(item, dict) for item in payload):
+        return payload
+    if all(isinstance(page, list) for page in payload):
+        return [review for page in payload for review in page if isinstance(review, dict)]
+    raise FenceRejected("GitHub review pages are malformed")
+
+
 def require_owner_approval(reviews: list[dict], *, head_sha: str, marker: str) -> None:
     """Require an owner approval tied to this exact PR head and operation marker."""
     for review in reversed(reviews):
@@ -401,7 +411,7 @@ def main() -> int:
                 with open(args.event, encoding="utf-8") as f:
                     event = json.load(f)
                 with open(args.reviews, encoding="utf-8") as f:
-                    reviews = json.load(f)
+                    reviews = normalize_review_pages(json.load(f))
                 pr = event.get("pull_request", {})
                 new_reservation = proposed["reservation"]
                 base_sha = pr.get("base", {}).get("sha", "")
@@ -440,7 +450,7 @@ def main() -> int:
             if not args.reviews:
                 raise SystemExit("owner task-GO review evidence is unavailable")
             with open(args.reviews, encoding="utf-8") as f:
-                reviews = json.load(f)
+                reviews = normalize_review_pages(json.load(f))
             require_owner_approval(
                 reviews, head_sha=pr.get("head", {}).get("sha", ""),
                 marker=f"05B-TASK-GO: {SCOPE_ID} generation {generation}",
