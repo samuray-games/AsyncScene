@@ -7,17 +7,17 @@
     "bridge.py": "10113115df5052c6b57fd977978dc836b5c5c0be",
     "BRIDGE_CONTRACT.md": "a33d6d8e82e3101eb59b73a8f481c0b07c962dc2"
   },
-  "test_run": "CPython 3.12.10; 15/15 unittest cases PASS; py_compile PASS; isolated snapshot pretest-snapshot-r377-p1fix-final",
+  "test_run": "CPython 3.12.10; 17/17 unittest cases PASS; pretest snapshot pretest-r380-replace-v2",
   "files": [
     {
       "path": "terminal_record.py",
-      "bytes": 16914,
-      "sha256": "b7d10a3e8ae5f8b330e3db4bbd7ade921c5e2791779bce3afe153e35815426c7"
+      "bytes": 18651,
+      "sha256": "37c4bb53f252e3f46dd20ea5db307f9576a6b8f4700ed9ef627137bf9534c497"
     },
     {
       "path": "README.md",
-      "bytes": 1962,
-      "sha256": "aa3c746aa6062fc568c695eec76d83b0e038b5b3b02972ab4eb3a60c2c43ab51"
+      "bytes": 2135,
+      "sha256": "f76cfcf9db336fbd81b89225b2f33e75e58f8d75cdac1339d5d23a0c2acb3e43"
     },
     {
       "path": "PROVENANCE.md",
@@ -26,13 +26,13 @@
     },
     {
       "path": "TEST_MATRIX.md",
-      "bytes": 1379,
-      "sha256": "3e9a7153bf14f4ef615c2e2887e0c781e76896077fdce4434db4d9f94d447073"
+      "bytes": 1624,
+      "sha256": "d31cc32b4c18afb618e15fc79ea2e7b68ba1ab298347dd9356460a24314df7a9"
     },
     {
       "path": "tests/test_terminal_record.py",
-      "bytes": 15998,
-      "sha256": "2cdc39199c052277f56781e00d9e45d77796d2210072c8173a292df0a2c5472d"
+      "bytes": 18834,
+      "sha256": "23be0e4c5578ef1f2a8cc5ed1687bace59cb4ed8b116fc8604a3daeca5cae80a"
     }
   ]
 }

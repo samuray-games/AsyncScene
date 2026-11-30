@@ -186,6 +186,41 @@ class TerminalRecordTests(unittest.TestCase):
         self.assertEqual(first, self.run_k2())
         self.assertEqual(before, self.snapshot_state())
 
+    def test_replace_conflicts_cannot_mutate_finalized_records_or_owners(self):
+        self.run_k2()
+        tactical_json, snap_sha, snap_sig = battle_fixture(battle="b2")
+        self.db.execute("INSERT INTO battles VALUES(?,?,?,?,?,?,?,?,?)",
+            ("b2", 3, "DRAW", tactical_json, snap_sha, snap_sig, None, None, None))
+        self.db.execute("INSERT INTO votes VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("v2", "b2", "open", None, 0, 0, 0, 0, 7, 1000, 1001, "digest-v2"))
+        self.db.execute("INSERT INTO ballots VALUES('b2-ballot','v2','b2','human','B')")
+
+        replacements = [
+            ("terminal primary key", "INSERT OR REPLACE INTO terminal_records VALUES('b1','K1_DIRECT_NO_VOTE','other-event','other-receipt','{}')", "TERMINAL_RECORD_IMMUTABLE"),
+            ("canonical event unique key", "INSERT OR REPLACE INTO terminal_records VALUES('b2','K1_DIRECT_NO_VOTE','e1','other-receipt','{}')", "TERMINAL_RECORD_IMMUTABLE"),
+            ("receipt unique key", "INSERT OR REPLACE INTO terminal_records VALUES('b2','K1_DIRECT_NO_VOTE','other-event','r1','{}')", "TERMINAL_RECORD_IMMUTABLE"),
+            ("finalized battle primary key", "INSERT OR REPLACE INTO battles VALUES('b1',99,'A_WIN','{}','0000000000000000000000000000000000000000000000000000000000000000','forged',NULL,NULL,NULL)", "BATTLE_TERMINAL_FIELDS_IMMUTABLE"),
+            ("vote moved across battles", "INSERT OR REPLACE INTO votes VALUES('v1','b2','open',NULL,0,0,0,0,7,1000,1001,'forged')", "VOTE_SET_IMMUTABLE_AFTER_TERMINAL"),
+            ("ballot primary key moved across battles", "INSERT OR REPLACE INTO ballots VALUES('ballot-1','v2','b2','human','B')", "BALLOT_SET_IMMUTABLE_AFTER_TERMINAL"),
+        ]
+        for label, sql, error in replacements:
+            with self.subTest(replacement=label):
+                before = self.snapshot_state()
+                with self.assertRaisesRegex(sqlite3.IntegrityError, error):
+                    self.db.execute(sql)
+                self.assertEqual(before, self.snapshot_state())
+        self.assertEqual(self.db.execute("PRAGMA recursive_triggers").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+
+    def test_replace_failure_inside_terminal_transaction_rolls_back_everything(self):
+        before = self.snapshot_state()
+        def replace_inserted_terminal_record():
+            self.db.execute("INSERT OR REPLACE INTO terminal_records SELECT battle_id,terminal_kind,canonical_event_id,receipt_sha256,'{}' FROM terminal_records WHERE battle_id='b1'")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "TERMINAL_RECORD_IMMUTABLE"):
+            self.run_k2(after_record_insert=replace_inserted_terminal_record)
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(before, self.snapshot_state())
+
     def test_persisted_sidecar_digest_tampering_rejects_without_mutation(self):
         self.db.execute("UPDATE votes SET sidecar_digest=? WHERE vote_id='v1'", ("0" * 64,))
         before = self.snapshot_state()

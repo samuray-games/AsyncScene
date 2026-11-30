@@ -10,7 +10,8 @@
 | K1 no-vote | direct non-DRAW path omits `finalScore`, keeps database score NULL, and replays stably |
 | Replay and conflict | exact replay stable; conflicting terminal receipt rejects without mutation |
 | Atomicity | runtime and BaseException failures roll back all terminal and outcome writes |
-| Immutability | terminal/outcome/tactical, vote and ballot records cannot change after terminalization |
+| Immutability and REPLACE | reject same-key and cross-battle INSERT OR REPLACE for terminal, battle, vote and ballot rows; reject canonical-event and receipt unique conflicts; preserve original rows with recursive_triggers=0 |
+| Replacement rollback | a REPLACE conflict inside terminalization aborts the transaction and restores all original rows |
 | Scope boundary | CANCEL, DRAW via K1, vote-present K1, and non-DRAW K2 mappings reject |
 
 All cases are synthetic offline SQLite tests. They do not exercise native D1, real V129 trust providers, production server integration, or deployed behavior.

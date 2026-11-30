@@ -110,6 +110,27 @@ def install(db: sqlite3.Connection) -> None:
       receipt_sha256 TEXT NOT NULL UNIQUE,
       record_json TEXT NOT NULL CHECK(json_valid(record_json))
     );
+    CREATE TRIGGER IF NOT EXISTS battles_no_replace_after_terminal BEFORE INSERT ON battles
+      WHEN EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=NEW.battle_id)
+      BEGIN SELECT RAISE(ABORT,'BATTLE_TERMINAL_FIELDS_IMMUTABLE'); END;
+    CREATE TRIGGER IF NOT EXISTS votes_no_replace_after_terminal BEFORE INSERT ON votes
+      WHEN EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=NEW.battle_id)
+        OR EXISTS(SELECT 1 FROM votes prior JOIN terminal_records t ON t.battle_id=prior.battle_id WHERE prior.vote_id=NEW.vote_id)
+      BEGIN SELECT RAISE(ABORT,'VOTE_SET_IMMUTABLE_AFTER_TERMINAL'); END;
+    CREATE TRIGGER IF NOT EXISTS ballots_no_replace_after_terminal BEFORE INSERT ON ballots
+      WHEN EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=NEW.battle_id)
+        OR EXISTS(SELECT 1 FROM votes v JOIN terminal_records t ON t.battle_id=v.battle_id WHERE v.vote_id=NEW.vote_id)
+        OR EXISTS(SELECT 1 FROM ballots prior LEFT JOIN votes v ON v.vote_id=prior.vote_id
+                  WHERE prior.ballot_id=NEW.ballot_id
+                    AND (EXISTS(SELECT 1 FROM terminal_records t WHERE t.battle_id=prior.battle_id)
+                      OR EXISTS(SELECT 1 FROM terminal_records t WHERE t.battle_id=v.battle_id)))
+      BEGIN SELECT RAISE(ABORT,'BALLOT_SET_IMMUTABLE_AFTER_TERMINAL'); END;
+    CREATE TRIGGER IF NOT EXISTS terminal_records_no_replace BEFORE INSERT ON terminal_records
+      WHEN EXISTS(SELECT 1 FROM terminal_records prior
+                  WHERE prior.battle_id=NEW.battle_id
+                     OR prior.canonical_event_id=NEW.canonical_event_id
+                     OR prior.receipt_sha256=NEW.receipt_sha256)
+      BEGIN SELECT RAISE(ABORT,'TERMINAL_RECORD_IMMUTABLE'); END;
     CREATE TRIGGER IF NOT EXISTS battle_terminal_fields_no_update BEFORE UPDATE OF version,mechanical_outcome,tactical_snapshot_json,snapshot_sha256,confirmation_signature,social_outcome,recognized_outcome,final_score_record_json ON battles
       WHEN EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=OLD.battle_id)
       BEGIN SELECT RAISE(ABORT,'BATTLE_TERMINAL_FIELDS_IMMUTABLE'); END;
