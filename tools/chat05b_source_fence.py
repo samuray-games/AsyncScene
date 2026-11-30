@@ -23,6 +23,7 @@ ALLOWED_PATHS = frozenset({
     "gameplay-server/src/worker.js",
     "gameplay-server/test/private_api_local_test.mjs",
     "gameplay-server/test/test_chat05a_vote_registry_sql.py",
+    "tools/test_validate_orchestration_policy.py",
 })
 IMMUTABLE_PATHS = frozenset({
     "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql",
