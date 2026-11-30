@@ -8,7 +8,7 @@
 - It preserves `mechanicalOutcome=DRAW`, records the immutable social signal (`A_SUPPORT` or `B_SUPPORT`), derives the recognized DRAW winner (`A_WIN` or `B_WIN`), and copies the exact opaque `finalScore` from the frozen confirmed battle snapshot.
 - The snapshot's version, mechanical outcome, exact score digest, snapshot digest, and injected confirmation proof are checked in the same transaction as terminalization. The hash alone is not treated as authentication.
 - One SQLite transaction writes the terminal record and outcome fields. Exact replay returns the same record; conflicting event/receipt/snapshot inputs reject without mutation.
-- The vote set and terminal fields become immutable after terminalization, preserving the evidence needed by exact replay.
+- The vote set and terminal fields become immutable after terminalization. Updates are blocked when either the old or new battle is terminal, preserving exact-replay evidence across battle references.
 - The separate K1 direct no-vote path records `socialOutcome=NONE`, copies a non-DRAW mechanical result to `recognizedOutcome`, and preserves the confirmed score. A DRAW cannot use K1 because it requires the K2 vote-final path.
 - Incomplete/untrusted inputs, `CANCEL`, and non-DRAW vote mappings fail closed. This package defines no such mapping.
 

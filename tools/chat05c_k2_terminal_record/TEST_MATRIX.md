@@ -4,7 +4,7 @@
 |---|---|
 | DRAW + closed V129 FINAL | mechanical DRAW unchanged; social support and recognized winner recorded; exact confirmed finalScore preserved |
 | Snapshot integrity | wrong score digest and rehashed but unsigned score reject before mutation |
-| Exact replay | returns stable record; vote rows cannot be changed or deleted after terminalization |
+| Exact replay | returns stable record; vote rows cannot be changed, deleted, or transferred into a terminal battle after terminalization |
 | Conflicting terminal receipt | rejected; prior state remains byte-identical |
 | Mid-transaction failure | RuntimeError, KeyboardInterrupt, and SystemExit roll back terminal row and battle fields |
 | Untrusted or incomplete authority | rejected before mutation |

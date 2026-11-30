@@ -150,9 +150,14 @@ class TerminalRecordTests(unittest.TestCase):
         got = apply()
         self.assertEqual(got["terminalKind"], "K1_DIRECT_NO_VOTE")
         self.assertEqual((got["socialOutcome"], got["recognizedOutcome"], got["finalScore"]), ("NONE", "A_WIN", self.score))
-        before = self.snapshot_state()
         with self.assertRaisesRegex(sqlite3.IntegrityError, "VOTE_SET_IMMUTABLE_AFTER_TERMINAL"):
             self.db.execute("INSERT INTO votes VALUES('v2','b1','closed','A','sha')")
+        score_json, snap_sha, snap_sig = battle_fixture(battle='b2', mechanical='A_WIN', score=self.score)
+        self.db.execute("INSERT INTO battles VALUES(?,?,?,?,?,?,?,?,?)", ('b2', 1, 'A_WIN', score_json, snap_sha, snap_sig, None, None, None))
+        self.db.execute("INSERT INTO votes VALUES('v3','b2','closed','B','sha-b2')")
+        before = self.snapshot_state()
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "VOTE_SET_IMMUTABLE_AFTER_TERMINAL"):
+            self.db.execute("UPDATE votes SET battle_id='b1' WHERE vote_id='v3'")
         self.assertEqual(got, apply())
         self.assertEqual(before, self.snapshot_state())
 

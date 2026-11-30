@@ -3,14 +3,14 @@
   "candidate": "CHAT05C-K2-TERMINAL-RECORD",
   "files": [
     {
-      "bytes": 12461,
+      "bytes": 12541,
       "path": "terminal_record.py",
-      "sha256": "4934e3c2df4e8c854bd73ac21ed9796bb66aff550cd488e9039fdbb72fee0dfc"
+      "sha256": "734bc53592bba36ab55f9e601ba77fb9a5c0f197a8114487c756576baf6983f3"
     },
     {
-      "bytes": 2012,
+      "bytes": 2090,
       "path": "README.md",
-      "sha256": "141ee77f6a0b9951fee0232e2093a9b9afb5601b88059f4837cb9b809460563c"
+      "sha256": "00481146f51d11643d2ac57715dd139f1bda9e511a12630d8d4739950c25f26f"
     },
     {
       "bytes": 1489,
@@ -18,16 +18,15 @@
       "sha256": "3f5b53acedae43f9e933e339432f5c09a854ee0fcbaa7ab1719cbf95e0e1e125"
     },
     {
-      "bytes": 1244,
+      "bytes": 1281,
       "path": "TEST_MATRIX.md",
-      "sha256": "0955cc6fab078d6d3581e600146ed2f219468c592905f0828d0faca3d6e4bb4f"
+      "sha256": "02be3414c4f5de1e79ffa3d94e1d5d499ea7078014a15509515e244d36192890"
     },
     {
-      "bytes": 10465,
+      "bytes": 10980,
       "path": "tests/test_terminal_record.py",
-      "sha256": "cfd8931a1cfebdebfc2bc4ab8edf8f0fd2bb9c92ea3225a142d0a0eda5502c85"
+      "sha256": "439cf4278348ba2c3a4b53684a79bb3c6b5c399b602c00ae89d8985940cdc6ff"
     }
   ],
-  "snapshot": "FINAL_BYTES_BEFORE_REGRESSION_RUN",
   "source_pr474": "f241914284637970eefd1e542dc2feae8e0b361a"
 }

@@ -102,6 +102,7 @@ def install(db: sqlite3.Connection) -> None:
       BEGIN SELECT RAISE(ABORT,'VOTE_SET_IMMUTABLE_AFTER_TERMINAL'); END;
     CREATE TRIGGER IF NOT EXISTS votes_no_update_after_terminal BEFORE UPDATE ON votes
       WHEN EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=OLD.battle_id)
+        OR EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=NEW.battle_id)
       BEGIN SELECT RAISE(ABORT,'VOTE_SET_IMMUTABLE_AFTER_TERMINAL'); END;
     CREATE TRIGGER IF NOT EXISTS votes_no_delete_after_terminal BEFORE DELETE ON votes
       WHEN EXISTS(SELECT 1 FROM terminal_records WHERE battle_id=OLD.battle_id)
