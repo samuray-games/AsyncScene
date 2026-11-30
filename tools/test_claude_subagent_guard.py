@@ -327,6 +327,19 @@ class CanonReceiptTests(unittest.TestCase):
             for needle in ("CANON_RECEIPT", "MISSING_CANON_RECEIPT", "RUN_ID", "EXCERPTS_SHA256"):
                 self.assertIn(needle, body, f"{role} missing {needle}")
 
+    def test_reviewer_bodies_distinguish_integrity_from_provenance(self) -> None:
+        """CANON_RECEIPT integrity must not be conflated with authentic fresh canon provenance."""
+        for role in ("reviewer", "critical-reviewer"):
+            body = (AGENTS / f"{role}.md").read_text(encoding="utf-8")
+            # Must instruct use of CANON_PROVENANCE_UNVERIFIED for unconfirmable provenance.
+            self.assertIn("CANON_PROVENANCE_UNVERIFIED", body, f"{role} missing CANON_PROVENANCE_UNVERIFIED")
+            # Must not claim receipt proves canonical authenticity.
+            self.assertNotIn("verified canon", body, f"{role} must not claim receipt proves 'verified canon'")
+            # Must state receipt proves only text integrity in transit.
+            self.assertIn("not altered in transit", body, f"{role} missing integrity-only statement")
+            # Must forbid treating unverified provenance as confirmed owner authorization.
+            self.assertIn("confirmed owner authorization", body, f"{role} missing owner authorization caveat")
+
 
 if __name__ == "__main__":
     unittest.main()
