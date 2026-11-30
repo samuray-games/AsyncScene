@@ -27,6 +27,10 @@ WRITE_PATHS = frozenset({
 IMMUTABLE_PATHS = frozenset({
     "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql",
 })
+IMMUTABLE_BLOB_SHA = {
+    "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql":
+        "2079bebb53132bdcacc7c0dee308147db8563c83",
+}
 REQUIRED_STABLE_READS = frozenset({
     "AGENTS.md", "AGENTS.override.md", "TASKS.md", "PROJECT_MEMORY.md",
     "ORCHESTRATION.md", ".github/workflows/orchestration-policy.yml",
@@ -171,10 +175,12 @@ def validate_transition(previous: dict, proposed: dict, *, changed: set[str],
             raise FenceRejected("exact source-start SHA is required")
         if new_claim.get("source_path_state") != path_state(repo, source_sha):
             raise FenceRejected("source candidate bytes differ from the recorded source SHA")
-        if new_claim.get("immutable_blobs") != {
-            p: blob_at(repo, source_sha, p) for p in sorted(IMMUTABLE_PATHS)
-        }:
-            raise FenceRejected("immutable migration bytes must be pinned from source SHA")
+        expected_immutable = {p: IMMUTABLE_BLOB_SHA[p] for p in sorted(IMMUTABLE_PATHS)}
+        if new_claim.get("immutable_blobs") != expected_immutable:
+            raise FenceRejected("immutable migration must match its historically approved blob")
+        if any(blob_at(repo, source_sha, p) != IMMUTABLE_BLOB_SHA[p]
+               for p in IMMUTABLE_PATHS):
+            raise FenceRejected("reserved source SHA does not contain the approved immutable migration")
         if new_claim.get("owner") != OWNER_LOGIN:
             raise FenceRejected("reservation owner is not the authorized repository owner")
         expires_at = new_claim.get("expires_at")
@@ -249,7 +255,7 @@ def validate_source_publication(repo: str | Path, *, base_sha: str, head_sha: st
         if path in changed:
             if claim.get("main_path_state", {}).get(path) is not None:
                 raise FenceRejected("immutable migration already exists on main; do not replace it")
-            expected = claim.get("immutable_blobs", {}).get(path)
+            expected = IMMUTABLE_BLOB_SHA[path]
             if expected is None or blob_at(repo, head_sha, path) != expected:
                 raise FenceRejected("migration 0011 must be published byte-for-byte from reserved source")
     # No other path may be introduced if the authoritative main snapshot said absent

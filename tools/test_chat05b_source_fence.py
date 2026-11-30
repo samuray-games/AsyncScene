@@ -5,11 +5,18 @@ import subprocess
 import tempfile
 import time
 import unittest
+import base64
+import zlib
 
 from chat05b_source_fence import (
     FenceRejected, MANIFEST_PATH, OWNER_LOGIN, WRITE_PATHS, IMMUTABLE_PATHS,
+    IMMUTABLE_BLOB_SHA,
     REQUIRED_STABLE_READS, stable_snapshot, path_state, blob_at,
     validate_transition, validate_source_publication, require_owner_review,
+)
+
+_ORIGINAL_0011_ZLIB_B64 = (
+    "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"
 )
 
 GEN = 1
@@ -50,11 +57,14 @@ class GitLifecycleTests(unittest.TestCase):
         run(self.repo, "switch", "-c", "candidate-source")
         for p, body in {
             "gameplay-server/CHAT05B_CONTRACT.md": "# preserved contract candidate\n",
-            "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql": "-- immutable 0011 candidate bytes\n",
         }.items():
             path = self.repo / p
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(body)
+        migration = "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql"
+        migration_path = self.repo / migration
+        migration_path.parent.mkdir(parents=True, exist_ok=True)
+        migration_path.write_bytes(zlib.decompress(base64.b64decode(_ORIGINAL_0011_ZLIB_B64)))
         run(self.repo, "add", ".")
         run(self.repo, "commit", "-m", "preserve original candidate bytes")
         self.source_sha = run(self.repo, "rev-parse", "HEAD").stdout.strip()
@@ -447,6 +457,32 @@ class GitLifecycleTests(unittest.TestCase):
                 self.repo, base_sha=current, head_sha=current, generation=1,
                 target_pr=461, changed=set(IMMUTABLE_PATHS), manifest=active,
             )
+
+    def test_reservation_rejects_arbitrary_0011_candidate_bytes(self):
+        migration = "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql"
+        self.assertEqual(IMMUTABLE_BLOB_SHA[migration], "2079bebb53132bdcacc7c0dee308147db8563c83")
+        self.assertEqual(blob_at(self.repo, self.source_sha, migration), IMMUTABLE_BLOB_SHA[migration])
+        run(self.repo, "switch", "-c", "tampered-source", self.base)
+        path = self.repo / migration
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("-- attacker-selected migration\n")
+        run(self.repo, "add", migration)
+        run(self.repo, "commit", "-m", "tampered migration candidate")
+        source = run(self.repo, "rev-parse", "HEAD").stdout.strip()
+        claim = self.make_claim("req-tampered")
+        claim["source_sha"] = source
+        claim["source_path_state"] = path_state(self.repo, source)
+        claim["immutable_blobs"] = {migration: blob_at(self.repo, source, migration)}
+        proposed = self.make_active_manifest(claim)
+        with self.assertRaisesRegex(FenceRejected, "historically approved|approved immutable"):
+            validate_transition(self.main_manifest, proposed, changed={MANIFEST_PATH},
+                                repo=self.repo, base_sha=self.base, head_sha=self.base)
+
+    def test_workflow_does_not_execute_untrusted_pull_request_review_definition(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/chat05b-source-fence.yml"
+        text = workflow.read_text()
+        self.assertIn("pull_request_target:", text)
+        self.assertNotIn("pull_request_review:", text)
 
 
 if __name__ == "__main__":
