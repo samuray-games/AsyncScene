@@ -1,0 +1,32 @@
+{
+  "baseline_main": "d88665854f7c6225e07846525d60161afa523875",
+  "candidate": "CHAT05C-K2-TERMINAL-RECORD",
+  "files": [
+    {
+      "bytes": 9950,
+      "path": "terminal_record.py",
+      "sha256": "dad9e26ec1cba4ec52cdad16073c807b57c8455a2b0bd3f6d8b54caf10fc4d4f"
+    },
+    {
+      "bytes": 1661,
+      "path": "README.md",
+      "sha256": "1090cbe979f09bd080752c8c7efb6efd6fdb70cae395456a976f7b4dc10c4f2a"
+    },
+    {
+      "bytes": 1489,
+      "path": "PROVENANCE.md",
+      "sha256": "3f5b53acedae43f9e933e339432f5c09a854ee0fcbaa7ab1719cbf95e0e1e125"
+    },
+    {
+      "bytes": 952,
+      "path": "TEST_MATRIX.md",
+      "sha256": "dafede3c28fb60b8afe323e8ba646a408b7da24e907e9cdee1a45e85e137ca9a"
+    },
+    {
+      "bytes": 8061,
+      "path": "tests/test_terminal_record.py",
+      "sha256": "05d743bb9bfaa39dc29e6ebbfa800e2ab20cd4923bc24ac57e186474169416a7"
+    }
+  ],
+  "source_pr474": "f241914284637970eefd1e542dc2feae8e0b361a"
+}
