@@ -413,3 +413,181 @@ test('F5-04 two distinct outcome effectKeys are both applied independently', () 
   assert.equal(ledger.apply({ effectKey: r2.receipt.effectKey, knowledgeKey: r2.receipt.knowledgeKey }).status, 'APPLIED');
   assert.equal(ledger.stats().appliedCount, 2);
 });
+
+// ── EL regression: exportable/restorable effect ledger ───────────────────────
+// Addresses reviewer finding [P2]: createEffectLedger() always starts with an
+// empty Map. The same effectKey returns APPLIED again after ledger recreation,
+// violating the at-most-once claim across checkpoint restores.
+// EL tests show that exportState() / createEffectLedger(savedState) preserves
+// the dedup set across restart, retry, and rollback scenarios.
+
+import { importLedgerState } from '../effect-ledger.mjs';
+
+test('EL-01 exportState returns version and entries', () => {
+  const ledger = createEffectLedger();
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev1'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev1'), 'VERIFIED_FACT', null]);
+  ledger.apply({ effectKey: ek, knowledgeKey: kk });
+  const snap = ledger.exportState();
+  assert.equal(snap.version, 'chat07b-effect-ledger/v1');
+  assert.equal(snap.entries.length, 1);
+  assert.equal(snap.entries[0].effectKey, ek);
+  assert.equal(snap.entries[0].knowledgeKey, kk);
+  assert.ok(typeof snap.entries[0].appliedAt === 'number');
+});
+
+test('EL-02 exportState of empty ledger has zero entries', () => {
+  const snap = createEffectLedger().exportState();
+  assert.equal(snap.version, 'chat07b-effect-ledger/v1');
+  assert.deepEqual(snap.entries, []);
+});
+
+test('EL-03 restored ledger deduplicates same effectKey (restart scenario)', () => {
+  // Simulates: effect applied → snapshot → ledger recreated → same effectKey redelivered.
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev2'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev2'), 'VERIFIED_FACT', null]);
+
+  const ledger1 = createEffectLedger();
+  const a1 = ledger1.apply({ effectKey: ek, knowledgeKey: kk });
+  assert.equal(a1.status, 'APPLIED');
+  const snap = ledger1.exportState();
+
+  // Restart: recreate ledger from snapshot.
+  const ledger2 = createEffectLedger(snap);
+  assert.ok(ledger2.has(ek), 'restored ledger must have the effectKey');
+  assert.equal(ledger2.stats().appliedCount, 1);
+
+  // Re-delivery after restart → DUPLICATE_SKIPPED, not APPLIED.
+  const a2 = ledger2.apply({ effectKey: ek, knowledgeKey: kk });
+  assert.equal(a2.status, 'DUPLICATE_SKIPPED', 'must be DUPLICATE_SKIPPED after restart — not APPLIED again');
+  assert.equal(a2.reason, 'ALREADY_APPLIED');
+});
+
+test('EL-04 restored ledger accepts new effectKey not in snapshot', () => {
+  const ek1 = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev3'), 'verified_outcome']);
+  const ek2 = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev4'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev3'), 'VERIFIED_FACT', null]);
+  const kk2 = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev4'), 'VERIFIED_FACT', null]);
+
+  const ledger1 = createEffectLedger();
+  ledger1.apply({ effectKey: ek1, knowledgeKey: kk });
+  const snap = ledger1.exportState();
+
+  const ledger2 = createEffectLedger(snap);
+  const a = ledger2.apply({ effectKey: ek2, knowledgeKey: kk2 });
+  assert.equal(a.status, 'APPLIED', 'new effectKey not in snapshot must be APPLIED');
+  assert.equal(ledger2.stats().appliedCount, 2);
+});
+
+test('EL-05 oracle + ledger round-trip: apply, export both, restore both, retry deduplicates', () => {
+  // Full oracle+ledger checkpoint cycle:
+  // 1. Commit to oracle → get effectKey
+  // 2. Apply to ledger
+  // 3. Save oracle state + ledger export
+  // 4. Restore oracle from saved state
+  // 5. Restore ledger from export
+  // 6. Re-commit to oracle → NEW_KNOWLEDGE (oracle has no knowledge after restore without prior save)
+  // 7. Re-apply same effectKey to restored ledger → DUPLICATE_SKIPPED
+  const c = setup();
+  const r1 = c.oracle.commit(outcome(c)); status(r1, 'NEW_KNOWLEDGE');
+  const ek = r1.receipt.effectKey;
+  const kk = r1.receipt.knowledgeKey;
+  assert.ok(ek);
+
+  const ledger = createEffectLedger();
+  assert.equal(ledger.apply({ effectKey: ek, knowledgeKey: kk }).status, 'APPLIED');
+  const ledgerSnap = ledger.exportState();
+
+  // Simulate restart: fresh oracle (no saved state), restored ledger.
+  const freshOracle = createOracle(c.verifier);
+  const restoredLedger = createEffectLedger(ledgerSnap);
+
+  // Re-commit on fresh oracle (oracle has no knowledge → NEW_KNOWLEDGE).
+  const r2 = freshOracle.commit(outcome(c)); status(r2, 'NEW_KNOWLEDGE');
+  assert.equal(r2.receipt.effectKey, ek, 'effectKey must be deterministic');
+
+  // Ledger deduplicates because it was restored from snapshot.
+  const a2 = restoredLedger.apply({ effectKey: r2.receipt.effectKey, knowledgeKey: r2.receipt.knowledgeKey });
+  assert.equal(a2.status, 'DUPLICATE_SKIPPED', 'restored ledger must deduplicate the re-delivered effectKey');
+  assert.equal(restoredLedger.stats().appliedCount, 1);
+});
+
+test('EL-06 retry boundary: without restore, recreated ledger re-applies same effectKey (baseline gap)', () => {
+  // Proves that the gap F5-02 caught with same-instance is real when ledger is recreated.
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev5'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev5'), 'VERIFIED_FACT', null]);
+
+  const ledger1 = createEffectLedger();
+  assert.equal(ledger1.apply({ effectKey: ek, knowledgeKey: kk }).status, 'APPLIED');
+
+  // No export/restore: fresh ledger has empty state.
+  const ledger2 = createEffectLedger(); // no savedState
+  const a2 = ledger2.apply({ effectKey: ek, knowledgeKey: kk });
+  assert.equal(a2.status, 'APPLIED', 'without restore, fresh ledger re-applies — this is the gap the EL revision fixes');
+  assert.equal(ledger2.stats().appliedCount, 1, 'each ledger has an independent map');
+});
+
+test('EL-07 rollback: restoring older snapshot loses entries added after checkpoint', () => {
+  // Not anti-rollback: a caller who restores an earlier snapshot loses later entries.
+  // This test documents the boundary — it is expected behavior, not a bug.
+  const ek1 = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev6'), 'verified_outcome']);
+  const ek2 = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev7'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev6'), 'VERIFIED_FACT', null]);
+  const kk2 = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev7'), 'VERIFIED_FACT', null]);
+
+  const ledger = createEffectLedger();
+  ledger.apply({ effectKey: ek1, knowledgeKey: kk });
+  const checkpoint = ledger.exportState(); // snapshot after first effect only
+
+  ledger.apply({ effectKey: ek2, knowledgeKey: kk2 });
+  assert.equal(ledger.stats().appliedCount, 2, 'live ledger has both entries');
+
+  // Restore to checkpoint — ek2 is lost (this is expected, not a bug).
+  const rollback = createEffectLedger(checkpoint);
+  assert.equal(rollback.stats().appliedCount, 1, 'rollback ledger has only entries from the checkpoint');
+  assert.ok(!rollback.has(ek2), 'ek2 must not be present after rollback to earlier checkpoint');
+  assert.ok(rollback.has(ek1), 'ek1 from before checkpoint is present');
+});
+
+test('EL-08 importLedgerState rejects wrong version', () => {
+  assert.throws(
+    () => importLedgerState({ version: 'chat07b-effect-ledger/v0', entries: [] }),
+    /LEDGER_VERSION_MISMATCH/
+  );
+});
+
+test('EL-09 importLedgerState rejects duplicate effectKey entries', () => {
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev8'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev8'), 'VERIFIED_FACT', null]);
+  assert.throws(
+    () => importLedgerState({ version: 'chat07b-effect-ledger/v1', entries: [
+      { effectKey: ek, knowledgeKey: kk, appliedAt: 1 },
+      { effectKey: ek, knowledgeKey: kk, appliedAt: 2 },
+    ]}),
+    /DUPLICATE_ENTRY_IN_IMPORT/
+  );
+});
+
+test('EL-10 duplicate delivery across oracle restarts: idempotent with restored ledger', () => {
+  // Three-phase scenario mirroring production retry:
+  //   Phase 1: oracle commit + ledger apply (success)
+  //   Phase 2: oracle restored (empty), ledger restored from phase-1 snapshot
+  //   Phase 3: same delivery retried → oracle returns NEW_KNOWLEDGE, ledger DUPLICATE_SKIPPED
+  //   Phase 4: second retry → same DUPLICATE_SKIPPED
+  const c = setup();
+  const r1 = c.oracle.commit(outcome(c)); status(r1, 'NEW_KNOWLEDGE');
+  const ek = r1.receipt.effectKey; const kk = r1.receipt.knowledgeKey;
+
+  const phase1Ledger = createEffectLedger();
+  phase1Ledger.apply({ effectKey: ek, knowledgeKey: kk });
+  const snap = phase1Ledger.exportState();
+
+  for (let retry = 0; retry < 2; retry++) {
+    const restoredLedger = createEffectLedger(snap);
+    const freshOracle = createOracle(c.verifier);
+    const rRetry = freshOracle.commit(outcome(c)); status(rRetry, 'NEW_KNOWLEDGE');
+    assert.equal(rRetry.receipt.effectKey, ek);
+    const a = restoredLedger.apply({ effectKey: ek, knowledgeKey: kk });
+    assert.equal(a.status, 'DUPLICATE_SKIPPED', `retry ${retry + 1} must be DUPLICATE_SKIPPED`);
+  }
+});
