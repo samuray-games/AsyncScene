@@ -21,6 +21,7 @@ class OrchestrationPolicyRetirementTests(unittest.TestCase):
 
 
 class FiveBScopeRecoveryPolicyTests(unittest.TestCase):
+    """Text-presence checks for the R333 policy only; they verify no fence or reservation behavior."""
     @classmethod
     def setUpClass(cls):
         root = Path(__file__).resolve().parents[1]
@@ -62,8 +63,10 @@ class FiveBScopeRecoveryPolicyTests(unittest.TestCase):
         self.assertIn("rejects every prior, absent, or stale generation across every in-scope write and publication surface", self.section)
         self.assertIn("without enforcement by writers and publishers, is insufficient", self.section)
         self.assertIn("BLOCKED_NO_ENFORCEABLE_FENCE", self.section)
+        self.assertIn("independent review of the captured", self.section)
+        self.assertIn("No authoritative reservation store is established by this policy", self.section)
 
-    def test_reservation_is_atomic_fenced_and_non_overwriting(self):
+    def test_policy_mentions_atomic_fenced_non_overwriting_reservation(self):
         for required in (
             "monotonically increasing reservation generation",
             "atomic create-if-absent or compare-and-swap",
@@ -90,6 +93,8 @@ class FiveBScopeRecoveryPolicyTests(unittest.TestCase):
             with self.subTest(case=case):
                 self.assertIn(f"`{case}`", self.section)
         self.assertIn("preserve R56 `UNKNOWN` and its reservation", self.section)
+        self.assertIn("cannot be shown not to overlap", self.section)
+        self.assertIn("recovery stays `BLOCKED` until R56 is resolved", self.section)
         self.assertIn("Only the atomic compare-and-swap winner", self.section)
 
     def test_separate_authorization_review_and_non_goals_remain_explicit(self):
