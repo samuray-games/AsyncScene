@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { readFile as readUtf8 } from 'node:fs/promises';
 import { assertNoUntrackedTaskFiles, verifyRecoveredSnapshot, verifySourceCheckpoint } from '../src/checkpoint-guard.mjs';
 import { githubSource } from '../src/github-source.mjs';
-import { ALLOWED_TEST_PATHS, assertExecutionLimits, assertSafeContainerConfig, PINNED_IMAGE, PINNED_IMAGE_ID, runDocker, SANDBOX_LIMITS, setDockerConfigDirectory } from '../src/sandbox-execution.mjs';
+import { ALLOWED_TEST_PATHS, assertExecutionLimits, assertSafeContainerConfig, assertTimeoutTermination, PINNED_IMAGE, PINNED_IMAGE_ID, runDocker, SANDBOX_LIMITS, setDockerConfigDirectory } from '../src/sandbox-execution.mjs';
 
 const expected = {
   taskId: 'CLOUD-CHECKPOINT-GUARD-R384',
@@ -24,7 +24,7 @@ if (!receiptPath || !recoveredRootArg || process.argv.length !== 4) {
 
 const timeoutMs = assertExecutionLimits(SANDBOX_LIMITS.timeoutMs);
 const MAX_LOG_BYTES = 1024 * 1024;
-const executionState = { stageContainerId: null, candidateImageId: null, testContainerId: null, timedOut: false };
+const executionState = { stageContainerId: null, candidateImageId: null, testContainerId: null, startRequested: false, started: false, timedOut: false, finalState: null, exitCode: null };
 const docker = (...args) => {
   const options = args.at(-1) && typeof args.at(-1) === 'object' ? args.pop() : {};
   return runDocker(args, options);
@@ -172,7 +172,7 @@ const expectedPathSuffixes = ALLOWED_TEST_PATHS.map(testPath => `${expected.scop
       'create', '--name', finalName,
       '--network', 'none', '--read-only', '--user', '65532:65532',
       '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
-      '--pids-limit', String(SANDBOX_LIMITS.pids), '--memory', String(SANDBOX_LIMITS.memoryBytes), '--cpus', '1',
+      '--pids-limit', String(SANDBOX_LIMITS.pids), '--memory', String(SANDBOX_LIMITS.memoryBytes), '--memory-swap', String(SANDBOX_LIMITS.memorySwapBytes), '--cpus', '1',
       '--tmpfs', `/tmp:rw,nosuid,nodev,noexec,size=${SANDBOX_LIMITS.tmpfsBytes}`,
       '--workdir', '/candidate', '--entrypoint', 'node', candidateImageId,
       '--test', ...ALLOWED_TEST_PATHS.map(testPath => `/candidate/${testPath}`),
@@ -186,18 +186,35 @@ const expectedPathSuffixes = ALLOWED_TEST_PATHS.map(testPath => `${expected.scop
     const imageArchive = docker('cp', `${finalId}:/candidate`, '-');
     const verifiedImagePaths = verifyCandidateArchive(imageArchive, receipt);
 
+    executionState.startRequested = true;
     docker('start', finalId);
+    executionState.started = true;
     let waitResult;
     try {
       waitResult = runDocker(['wait', finalId], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1024 * 1024 }).trim();
     } catch (error) {
       if (/ETIMEDOUT|timed out/i.test(error.message)) {
         executionState.timedOut = true;
-        try { docker('kill', finalId); } catch { /* preserve state for inspection */ }
+        docker('kill', finalId);
+        const afterKill = parseJson(docker('inspect', finalId, { encoding: 'utf8' }), 'post-timeout inspect')[0];
+        executionState.finalState = afterKill.State?.Status;
+        executionState.exitCode = assertTimeoutTermination(afterKill);
+        waitResult = String(executionState.exitCode);
+      } else {
+        const observed = parseJson(docker('inspect', finalId, { encoding: 'utf8' }), 'post-wait inspect')[0];
+        executionState.finalState = observed.State?.Status;
+        if (executionState.finalState !== 'exited' || observed.State?.Running) throw new Error(`execution status unknown after wait failure: ${error.message}`);
+        executionState.exitCode = observed.State.ExitCode;
+        waitResult = String(executionState.exitCode);
       }
-      throw error;
     }
     const exitCode = Number(waitResult);
+    executionState.exitCode = exitCode;
+    if (!executionState.finalState) {
+      const completed = parseJson(docker('inspect', finalId, { encoding: 'utf8' }), 'completion inspect')[0];
+      executionState.finalState = completed.State?.Status;
+      if (executionState.finalState !== 'exited' || completed.State?.Running) throw new Error('execution completion state is not verified');
+    }
     const logs = Buffer.from(docker('logs', finalId, { maxBuffer: MAX_LOG_BYTES }));
     const after = parseJson(docker('inspect', finalId, { encoding: 'utf8' }), 'post-run inspect')[0];
     const report = {
@@ -238,6 +255,7 @@ const expectedPathSuffixes = ALLOWED_TEST_PATHS.map(testPath => `${expected.scop
 
 main().catch(error => {
   console.error(`BLOCKED: ${error.message}`);
-  console.error(JSON.stringify({ ...executionState, candidateExecution: executionState.timedOut ? 'SANDBOX_EXECUTION_TIMEOUT' : 'NOT_RUN' }));
+  const status = executionState.timedOut ? 'EXECUTION_STATUS_UNKNOWN' : !executionState.startRequested ? 'NOT_RUN' : executionState.finalState === 'exited' ? 'EXECUTION_EVIDENCE_INCOMPLETE' : 'EXECUTION_STATUS_UNKNOWN';
+  console.error(JSON.stringify({ ...executionState, candidateExecution: status }));
   process.exitCode = 1;
 }).finally(() => rm(dockerConfigDirectory, { recursive: true, force: true }));

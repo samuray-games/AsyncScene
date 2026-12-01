@@ -134,7 +134,13 @@ export async function verifySourceCheckpoint(receipt, expected, sourceReader) {
 export async function verifyRecoveredSnapshot(receipt, expected, recoveredRoot, contextEvidence = {}) {
   validateReceipt(receipt, expected);
   const root = path.resolve(recoveredRoot);
-  const scopeRoot = path.join(root, ...expected.scopePrefix.split('/'));
+  const scopeParts = expected.scopePrefix.split('/');
+  let scopeRoot = root;
+  for (const component of [null, ...scopeParts]) {
+    if (component !== null) scopeRoot = path.join(scopeRoot, component);
+    const details = await lstat(scopeRoot);
+    if (details.isSymbolicLink() || !details.isDirectory()) throw new Error(`recovered scope prefix is not a real directory: ${scopeRoot}`);
+  }
   const present = [];
   async function walk(directory) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {

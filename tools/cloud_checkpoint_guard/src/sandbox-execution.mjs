@@ -9,6 +9,7 @@ export const ALLOWED_TEST_PATHS = Object.freeze([
 const MAX_LOG_BYTES = 1024 * 1024;
 const MAX_TIMEOUT_MS = 60_000;
 const MAX_MEMORY_BYTES = 512 * 1024 * 1024;
+const MAX_MEMORY_SWAP_BYTES = 512 * 1024 * 1024;
 const MAX_PIDS = 64;
 let dockerConfigDirectory;
 
@@ -48,7 +49,7 @@ export function assertSafeContainerConfig(container, expectedEnv, expectedImageI
   if (security.some(option => option.startsWith('seccomp=') && option !== 'seccomp=builtin')) throw new Error('custom or disabled seccomp profile is forbidden');
   if (!engineSecurityOptions.some(option => /seccomp,profile=builtin/.test(option))) throw new Error('Docker engine built-in seccomp profile is not verified');
   if (host.PidsLimit !== MAX_PIDS) throw new Error('sandbox process limit mismatch');
-  if (host.Memory !== MAX_MEMORY_BYTES || host.NanoCpus !== 1_000_000_000) throw new Error('sandbox resource limits mismatch');
+  if (host.Memory !== MAX_MEMORY_BYTES || host.MemorySwap !== MAX_MEMORY_SWAP_BYTES || host.NanoCpus !== 1_000_000_000) throw new Error('sandbox resource limits mismatch');
   if (!host.Tmpfs || Object.keys(host.Tmpfs).length !== 1 || !host.Tmpfs['/tmp'] || host.Tmpfs['/tmp'].split(',').sort().join(',') !== 'nodev,noexec,nosuid,rw,size=16777216') throw new Error('sandbox temporary storage profile mismatch');
   if (host.AutoRemove) throw new Error('automatic container removal is forbidden');
   return true;
@@ -67,4 +68,9 @@ export function assertExecutionLimits(timeoutMs) {
   return timeoutMs;
 }
 
-export const SANDBOX_LIMITS = Object.freeze({ memoryBytes: MAX_MEMORY_BYTES, pids: MAX_PIDS, nanoCpus: 1_000_000_000, tmpfsBytes: 16 * 1024 * 1024, timeoutMs: MAX_TIMEOUT_MS });
+export function assertTimeoutTermination(container) {
+  if (container?.State?.Status !== 'exited' || container.State.Running) throw new Error('execution status unknown: timeout termination was not verified');
+  return container.State.ExitCode;
+}
+
+export const SANDBOX_LIMITS = Object.freeze({ memoryBytes: MAX_MEMORY_BYTES, memorySwapBytes: MAX_MEMORY_SWAP_BYTES, pids: MAX_PIDS, nanoCpus: 1_000_000_000, tmpfsBytes: 16 * 1024 * 1024, timeoutMs: MAX_TIMEOUT_MS });
