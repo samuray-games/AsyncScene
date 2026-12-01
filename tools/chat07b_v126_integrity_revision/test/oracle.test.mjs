@@ -423,17 +423,18 @@ test('F5-04 two distinct outcome effectKeys are both applied independently', () 
 
 import { importLedgerState } from '../effect-ledger.mjs';
 
-test('EL-01 exportState returns version and entries', () => {
+test('EL-01 exportState returns version and entries including deep-copied effect', () => {
   const ledger = createEffectLedger();
   const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev1'), 'verified_outcome']);
   const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev1'), 'VERIFIED_FACT', null]);
-  ledger.apply({ effectKey: ek, knowledgeKey: kk });
+  ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-a'), delta: 5 } });
   const snap = ledger.exportState();
   assert.equal(snap.version, 'chat07b-effect-ledger/v1');
   assert.equal(snap.entries.length, 1);
   assert.equal(snap.entries[0].effectKey, ek);
   assert.equal(snap.entries[0].knowledgeKey, kk);
   assert.ok(typeof snap.entries[0].appliedAt === 'number');
+  assert.deepEqual(snap.entries[0].effect, { npcId: id('npc-a'), delta: 5 });
 });
 
 test('EL-02 exportState of empty ledger has zero entries', () => {
@@ -448,7 +449,7 @@ test('EL-03 restored ledger deduplicates same effectKey (restart scenario)', () 
   const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev2'), 'VERIFIED_FACT', null]);
 
   const ledger1 = createEffectLedger();
-  const a1 = ledger1.apply({ effectKey: ek, knowledgeKey: kk });
+  const a1 = ledger1.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-a'), delta: 1 } });
   assert.equal(a1.status, 'APPLIED');
   const snap = ledger1.exportState();
 
@@ -458,7 +459,7 @@ test('EL-03 restored ledger deduplicates same effectKey (restart scenario)', () 
   assert.equal(ledger2.stats().appliedCount, 1);
 
   // Re-delivery after restart → DUPLICATE_SKIPPED, not APPLIED.
-  const a2 = ledger2.apply({ effectKey: ek, knowledgeKey: kk });
+  const a2 = ledger2.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-a'), delta: 1 } });
   assert.equal(a2.status, 'DUPLICATE_SKIPPED', 'must be DUPLICATE_SKIPPED after restart — not APPLIED again');
   assert.equal(a2.reason, 'ALREADY_APPLIED');
 });
@@ -470,11 +471,11 @@ test('EL-04 restored ledger accepts new effectKey not in snapshot', () => {
   const kk2 = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev4'), 'VERIFIED_FACT', null]);
 
   const ledger1 = createEffectLedger();
-  ledger1.apply({ effectKey: ek1, knowledgeKey: kk });
+  ledger1.apply({ effectKey: ek1, knowledgeKey: kk, effect: { npcId: id('npc-a'), delta: 1 } });
   const snap = ledger1.exportState();
 
   const ledger2 = createEffectLedger(snap);
-  const a = ledger2.apply({ effectKey: ek2, knowledgeKey: kk2 });
+  const a = ledger2.apply({ effectKey: ek2, knowledgeKey: kk2, effect: { npcId: id('npc-a'), delta: 1 } });
   assert.equal(a.status, 'APPLIED', 'new effectKey not in snapshot must be APPLIED');
   assert.equal(ledger2.stats().appliedCount, 2);
 });
@@ -495,7 +496,7 @@ test('EL-05 oracle + ledger round-trip: apply, export both, restore both, retry 
   assert.ok(ek);
 
   const ledger = createEffectLedger();
-  assert.equal(ledger.apply({ effectKey: ek, knowledgeKey: kk }).status, 'APPLIED');
+  assert.equal(ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: c.recipient, delta: 1 } }).status, 'APPLIED');
   const ledgerSnap = ledger.exportState();
 
   // Simulate restart: fresh oracle (no saved state), restored ledger.
@@ -507,7 +508,7 @@ test('EL-05 oracle + ledger round-trip: apply, export both, restore both, retry 
   assert.equal(r2.receipt.effectKey, ek, 'effectKey must be deterministic');
 
   // Ledger deduplicates because it was restored from snapshot.
-  const a2 = restoredLedger.apply({ effectKey: r2.receipt.effectKey, knowledgeKey: r2.receipt.knowledgeKey });
+  const a2 = restoredLedger.apply({ effectKey: r2.receipt.effectKey, knowledgeKey: r2.receipt.knowledgeKey, effect: { npcId: c.recipient, delta: 1 } });
   assert.equal(a2.status, 'DUPLICATE_SKIPPED', 'restored ledger must deduplicate the re-delivered effectKey');
   assert.equal(restoredLedger.stats().appliedCount, 1);
 });
@@ -518,11 +519,11 @@ test('EL-06 retry boundary: without restore, recreated ledger re-applies same ef
   const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev5'), 'VERIFIED_FACT', null]);
 
   const ledger1 = createEffectLedger();
-  assert.equal(ledger1.apply({ effectKey: ek, knowledgeKey: kk }).status, 'APPLIED');
+  assert.equal(ledger1.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-a'), delta: 1 } }).status, 'APPLIED');
 
   // No export/restore: fresh ledger has empty state.
   const ledger2 = createEffectLedger(); // no savedState
-  const a2 = ledger2.apply({ effectKey: ek, knowledgeKey: kk });
+  const a2 = ledger2.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-a'), delta: 1 } });
   assert.equal(a2.status, 'APPLIED', 'without restore, fresh ledger re-applies — this is the gap the EL revision fixes');
   assert.equal(ledger2.stats().appliedCount, 1, 'each ledger has an independent map');
 });
@@ -536,10 +537,10 @@ test('EL-07 rollback: restoring older snapshot loses entries added after checkpo
   const kk2 = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev7'), 'VERIFIED_FACT', null]);
 
   const ledger = createEffectLedger();
-  ledger.apply({ effectKey: ek1, knowledgeKey: kk });
+  ledger.apply({ effectKey: ek1, knowledgeKey: kk, effect: { npcId: id('npc-a'), delta: 1 } });
   const checkpoint = ledger.exportState(); // snapshot after first effect only
 
-  ledger.apply({ effectKey: ek2, knowledgeKey: kk2 });
+  ledger.apply({ effectKey: ek2, knowledgeKey: kk2, effect: { npcId: id('npc-a'), delta: 2 } });
   assert.equal(ledger.stats().appliedCount, 2, 'live ledger has both entries');
 
   // Restore to checkpoint — ek2 is lost (this is expected, not a bug).
@@ -559,10 +560,11 @@ test('EL-08 importLedgerState rejects wrong version', () => {
 test('EL-09 importLedgerState rejects duplicate effectKey entries', () => {
   const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev8'), 'verified_outcome']);
   const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev8'), 'VERIFIED_FACT', null]);
+  const eff = { npcId: id('npc-a'), delta: 1 };
   assert.throws(
     () => importLedgerState({ version: 'chat07b-effect-ledger/v1', entries: [
-      { effectKey: ek, knowledgeKey: kk, appliedAt: 1 },
-      { effectKey: ek, knowledgeKey: kk, appliedAt: 2 },
+      { effectKey: ek, knowledgeKey: kk, appliedAt: 1, effect: eff },
+      { effectKey: ek, knowledgeKey: kk, appliedAt: 2, effect: eff },
     ]}),
     /DUPLICATE_ENTRY_IN_IMPORT/
   );
@@ -579,7 +581,7 @@ test('EL-10 duplicate delivery across oracle restarts: idempotent with restored 
   const ek = r1.receipt.effectKey; const kk = r1.receipt.knowledgeKey;
 
   const phase1Ledger = createEffectLedger();
-  phase1Ledger.apply({ effectKey: ek, knowledgeKey: kk });
+  phase1Ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: c.recipient, delta: 1 } });
   const snap = phase1Ledger.exportState();
 
   for (let retry = 0; retry < 2; retry++) {
@@ -587,7 +589,7 @@ test('EL-10 duplicate delivery across oracle restarts: idempotent with restored 
     const freshOracle = createOracle(c.verifier);
     const rRetry = freshOracle.commit(outcome(c)); status(rRetry, 'NEW_KNOWLEDGE');
     assert.equal(rRetry.receipt.effectKey, ek);
-    const a = restoredLedger.apply({ effectKey: ek, knowledgeKey: kk });
+    const a = restoredLedger.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: c.recipient, delta: 1 } });
     assert.equal(a.status, 'DUPLICATE_SKIPPED', `retry ${retry + 1} must be DUPLICATE_SKIPPED`);
   }
 });
@@ -674,23 +676,24 @@ test('EL-18 importLedgerState rejects malformed knowledgeKey format in entry', (
   );
 });
 
-test('EL-19 apply() returns CONFLICT_MISMATCH when same effectKey arrives with a different knowledgeKey', () => {
+test('EL-19 apply() with invalid second-call knowledgeKey throws; first entry and state unchanged', () => {
+  // wire.buildKeys never pairs an effectKey with HEARD_CLAIM wireKind; the ledger now enforces
+  // wireKind=VERIFIED_FACT, so such a call throws at parse time rather than reaching the
+  // KNOWLEDGE_KEY_MISMATCH check. The first entry is unaffected.
   const ledger = createEffectLedger();
   const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev9'), 'verified_outcome']);
   const kk1 = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev9'), 'VERIFIED_FACT', null]);
-  // Construct a second knowledgeKey with same npc/source/event but different relayReceiptId to show mismatch.
-  // relayReceiptId must be null for VERIFIED_OUTCOME, so we simulate a cross-kind mismatch by fabricating
-  // a knowledgeKey from HEARD_CLAIM namespace (relayReceiptId non-null but identity binding still matches).
-  const kk2 = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev9'), 'HEARD_CLAIM', id('relay-9')]);
-  ledger.apply({ effectKey: ek, knowledgeKey: kk1 });
-  const r = ledger.apply({ effectKey: ek, knowledgeKey: kk2 });
-  assert.equal(r.status, 'CONFLICT_MISMATCH');
-  assert.equal(r.reason, 'KNOWLEDGE_KEY_MISMATCH');
-  assert.equal(r.storedKnowledgeKey, kk1);
-  assert.equal(r.incomingKnowledgeKey, kk2);
-  // After mismatch the original entry is unchanged.
+  ledger.apply({ effectKey: ek, knowledgeKey: kk1, effect: { npcId: id('npc-a'), delta: 1 } });
+
+  const kkInvalid = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev9'), 'HEARD_CLAIM', id('relay-9')]);
+  assert.throws(
+    () => ledger.apply({ effectKey: ek, knowledgeKey: kkInvalid, effect: { npcId: id('npc-a'), delta: 1 } }),
+    /INVALID_KNOWLEDGE_KEY_FORMAT/
+  );
+  // Original entry is unchanged.
   assert.equal(ledger.stats().appliedCount, 1);
   assert.ok(ledger.has(ek));
+  assert.equal(ledger.relationshipState()[id('npc-a')], 1);
 });
 
 test('EL-20 apply() with effect records relationship mutation; relationshipState() reflects it', () => {
@@ -707,11 +710,13 @@ test('EL-20 apply() with effect records relationship mutation; relationshipState
   assert.equal(rs[npcId], 1, 'relationship state must reflect applied effect delta');
   assert.equal(Object.keys(rs).length, 1);
 
-  // Second apply without effect does not alter relationship state.
-  const ek2 = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys2'), id('ev2'), 'verified_outcome']);
-  const kk2 = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys2'), id('ev2'), 'VERIFIED_FACT', null]);
-  ledger.apply({ effectKey: ek2, knowledgeKey: kk2 });
-  assert.equal(ledger.relationshipState()[npcId], 1, 'no-effect entry must not change relationship state');
+  // Second apply for a different NPC must not change the first NPC's relationship state.
+  const npcB = id('npc-b');
+  const ek2 = JSON.stringify(['npc-relationship-effect/v1', npcB, id('sys2'), id('ev2'), 'verified_outcome']);
+  const kk2 = JSON.stringify(['npc-knowledge/v2', npcB, npcB, id('sys2'), id('ev2'), 'VERIFIED_FACT', null]);
+  ledger.apply({ effectKey: ek2, knowledgeKey: kk2, effect: { npcId: npcB, delta: 7 } });
+  assert.equal(ledger.relationshipState()[npcId], 1, 'second entry for a different NPC must not alter first NPC state');
+  assert.equal(ledger.relationshipState()[npcB], 7);
 });
 
 test('EL-21 fault before_write: nothing applied; retry succeeds and relationship state is correct', () => {
@@ -855,31 +860,30 @@ test('EL-27 P2.2 importLedgerState rejects entry where effect.npcId differs from
   );
 });
 
-test('EL-28 P2.3 marker-only first then effect-bearing second returns CONFLICT_MISMATCH EFFECT_PAYLOAD_CONFLICT', () => {
+test('EL-28 P2.3 apply() rejects null effect with EFFECT_REQUIRED; slot not consumed by null', () => {
+  // A null/missing effect is now rejected before any Map lookup.
+  // The effectKey slot is never consumed, so a subsequent valid apply succeeds.
   const ledger = createEffectLedger();
   const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-p'), id('sys'), id('ev28'), 'verified_outcome']);
   const kk = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev28'), 'VERIFIED_FACT', null]);
-  const a1 = ledger.apply({ effectKey: ek, knowledgeKey: kk });
-  assert.equal(a1.status, 'APPLIED');
-  const r = ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-p'), delta: 2 } });
-  assert.equal(r.status, 'CONFLICT_MISMATCH');
-  assert.equal(r.reason, 'EFFECT_PAYLOAD_CONFLICT');
-  assert.equal(r.storedEffect, null);
-  assert.deepEqual(r.incomingEffect, { npcId: id('npc-p'), delta: 2 });
-  assert.deepEqual(ledger.relationshipState(), {}, 'marker-only entry must leave relationship state empty');
+  assert.throws(() => ledger.apply({ effectKey: ek, knowledgeKey: kk }), /EFFECT_REQUIRED/);
+  assert.equal(ledger.stats().appliedCount, 0, 'nothing must be applied after EFFECT_REQUIRED');
+  // The key is not consumed; a subsequent valid effect-bearing apply succeeds.
+  const a = ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-p'), delta: 2 } });
+  assert.equal(a.status, 'APPLIED');
+  assert.equal(ledger.relationshipState()[id('npc-p')], 2);
 });
 
-test('EL-29 P2.3 effect-bearing first then marker-only second returns CONFLICT_MISMATCH EFFECT_PAYLOAD_CONFLICT', () => {
+test('EL-29 P2.3 valid effect-bearing apply succeeds; null-effect retry throws EFFECT_REQUIRED and preserves entry', () => {
+  // A null retry throws EFFECT_REQUIRED before any existing-entry check.
+  // The original entry and relationship state are unaffected.
   const ledger = createEffectLedger();
   const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-p'), id('sys'), id('ev29'), 'verified_outcome']);
   const kk = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev29'), 'VERIFIED_FACT', null]);
   ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-p'), delta: 3 } });
-  const r = ledger.apply({ effectKey: ek, knowledgeKey: kk });
-  assert.equal(r.status, 'CONFLICT_MISMATCH');
-  assert.equal(r.reason, 'EFFECT_PAYLOAD_CONFLICT');
-  assert.deepEqual(r.storedEffect, { npcId: id('npc-p'), delta: 3 });
-  assert.equal(r.incomingEffect, null);
-  assert.equal(ledger.relationshipState()[id('npc-p')], 3, 'stored effect must not be cleared by marker-only retry');
+  assert.throws(() => ledger.apply({ effectKey: ek, knowledgeKey: kk }), /EFFECT_REQUIRED/);
+  assert.equal(ledger.stats().appliedCount, 1);
+  assert.equal(ledger.relationshipState()[id('npc-p')], 3, 'stored effect must not be altered by null retry');
 });
 
 test('EL-30 P2.4 apply() rejects effectKey with non-canonical effectType', () => {
@@ -954,5 +958,77 @@ test('EL-34 P2.4 importLedgerState rejects entries with invalid domain/relay/kin
   assert.throws(
     () => importLedgerState({ ...base, entries: [{ effectKey: ekGood34d, knowledgeKey: kkClaimNull, appliedAt: 1 }] }),
     /INVALID_ENTRY_KNOWLEDGE_KEY_FORMAT/
+  );
+});
+
+// ── EL remaining invariant corrections ───────────────────────────────────────
+
+test('EL-35 C2 non-canonical serialization (extra space) in effectKey or knowledgeKey is rejected', () => {
+  const ledger = createEffectLedger();
+  // JSON with extra space after '[' — parses to same array but re-serializes differently.
+  const ekSpaced = '["npc-relationship-effect/v1","' + id('npc-a') + '","' + id('sys') + '","' + id('ev35') + '","verified_outcome"]'.replace('[', '[ ');
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev35'), 'VERIFIED_FACT', null]);
+  assert.throws(() => ledger.apply({ effectKey: ekSpaced, knowledgeKey: kk, effect: { npcId: id('npc-a'), delta: 1 } }), /INVALID_EFFECT_KEY_FORMAT/);
+
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev35'), 'verified_outcome']);
+  const kkSpaced = kk.replace(',null]', ', null]');
+  assert.throws(() => ledger.apply({ effectKey: ek, knowledgeKey: kkSpaced, effect: { npcId: id('npc-a'), delta: 1 } }), /INVALID_KNOWLEDGE_KEY_FORMAT/);
+});
+
+test('EL-36 C3 npcId !== recipientId in knowledgeKey is rejected', () => {
+  const ledger = createEffectLedger();
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev36'), 'verified_outcome']);
+  const kkMismatch = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-b'), id('sys'), id('ev36'), 'VERIFIED_FACT', null]);
+  assert.throws(() => ledger.apply({ effectKey: ek, knowledgeKey: kkMismatch, effect: { npcId: id('npc-a'), delta: 1 } }), /INVALID_KNOWLEDGE_KEY_FORMAT/);
+
+  // importLedgerState rejects it too.
+  assert.throws(
+    () => importLedgerState({ version: 'chat07b-effect-ledger/v1', entries: [
+      { effectKey: ek, knowledgeKey: kkMismatch, appliedAt: 1, effect: { npcId: id('npc-a'), delta: 1 } },
+    ]}),
+    /INVALID_ENTRY_KNOWLEDGE_KEY_FORMAT/
+  );
+});
+
+test('EL-37 C4 mutating conflict-result or export effect object does not alter ledger state', () => {
+  const ledger = createEffectLedger();
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev37'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev37'), 'VERIFIED_FACT', null]);
+  ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-a'), delta: 1 } });
+
+  // Mutate the effect in the conflict result — ledger state must be unchanged.
+  const conflict = ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-a'), delta: 99 } });
+  assert.equal(conflict.status, 'CONFLICT_MISMATCH');
+  conflict.storedEffect.delta = 999;
+  assert.equal(ledger.relationshipState()[id('npc-a')], 1, 'ledger state must not be mutated via conflict result');
+
+  // Mutate the effect in the exportState output — ledger state must be unchanged.
+  const snap = ledger.exportState();
+  snap.entries[0].effect.delta = 888;
+  assert.equal(ledger.relationshipState()[id('npc-a')], 1, 'ledger state must not be mutated via exportState');
+
+  // Mutate the original caller-supplied effect object — ledger state must be unchanged.
+  const callerEffect = { npcId: id('npc-a'), delta: 2 };
+  const ek2 = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev37b'), 'verified_outcome']);
+  const kk2 = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev37b'), 'VERIFIED_FACT', null]);
+  ledger.apply({ effectKey: ek2, knowledgeKey: kk2, effect: callerEffect });
+  callerEffect.delta = 777;
+  assert.equal(ledger.relationshipState()[id('npc-a')], 3, 'ledger state must not be mutated by modifying caller-supplied object');
+});
+
+test('EL-38 C1 importLedgerState rejects null and missing effect in entries', () => {
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev38'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev38'), 'VERIFIED_FACT', null]);
+  const base = { version: 'chat07b-effect-ledger/v1' };
+
+  // null effect rejected.
+  assert.throws(
+    () => importLedgerState({ ...base, entries: [{ effectKey: ek, knowledgeKey: kk, appliedAt: 1, effect: null }] }),
+    /EFFECT_REQUIRED/
+  );
+  // missing effect field rejected.
+  assert.throws(
+    () => importLedgerState({ ...base, entries: [{ effectKey: ek, knowledgeKey: kk, appliedAt: 1 }] }),
+    /EFFECT_REQUIRED/
   );
 });

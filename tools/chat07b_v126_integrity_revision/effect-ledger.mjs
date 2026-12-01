@@ -26,13 +26,23 @@
 //           CONFLICT_MISMATCH EFFECT_PAYLOAD_CONFLICT instead of silently DUPLICATE_SKIPPED.
 //   P2.2 — effect.npcId must equal the npcId encoded in the effectKey; rejected in both
 //           apply() and importLedgerState() with EFFECT_NPC_IDENTITY_MISMATCH.
-//   P2.3 — marker-only (effect=null) and effect-bearing (effect≠null) records for the same
-//           effectKey are now treated as a CONFLICT_MISMATCH EFFECT_PAYLOAD_CONFLICT, preventing
-//           a marker-only record from silently consuming the effect slot.
-//   P2.4 — canonical domain validation: effectType must be 'verified_outcome'; npcId, sourceSystem,
-//           eventId must pass validId(); wireKind must be a known WIRE_KINDS value; relay/kind
-//           pairing is enforced (VERIFIED_FACT and VERIFIED_UTTERANCE require null relay,
-//           HEARD_CLAIM requires a non-null validId relay).
+//   P2.3 — null effect is rejected (EFFECT_REQUIRED) before any Map lookup; a null apply can
+//           no longer consume the effect slot and block a later valid delivery.
+//   P2.4 — canonical domain validation: effectType must be 'verified_outcome'; IDs must pass
+//           validId(); knowledgeKey wireKind must be VERIFIED_FACT (the only kind that pairs
+//           with an effectKey per wire.buildKeys); npcId must equal recipientId (wire.buildKeys
+//           invariant); relay must be null (VERIFIED_FACT pairs with no relay).
+//
+// Remaining invariant corrections (coordinator source inspection):
+//   C1 — EFFECT_REQUIRED: apply() and importLedgerState() reject null/missing effect.
+//        A null apply no longer occupies the effectKey slot and blocks a later valid delivery.
+//   C2 — Canonical serialization: parseEffectKey and parseKnowledgeKey re-serialize the parsed
+//        array and reject the input if it differs, preventing equivalent-but-distinct JSON
+//        strings from producing duplicate Map entries for the same logical key.
+//   C3 — Wire-derived identity/kind binding: knowledgeKey wireKind restricted to VERIFIED_FACT,
+//        relay enforced null, and npcId === recipientId enforced — matching wire.buildKeys.
+//   C4 — Payload detachment: effect objects are deep-copied on apply, import, export, and in
+//        conflict results. Caller mutation cannot alter validated relationship state.
 //
 // No relationship policy is invented: delta values are provided by callers.
 // Not anti-rollback: a caller who restores from an earlier exported snapshot loses entries
@@ -42,12 +52,9 @@
 import { validId, WIRE_KINDS } from './wire.mjs';
 
 const LEDGER_VERSION = 'chat07b-effect-ledger/v1';
-const KNOWN_WIRE_KINDS = new Set(Object.values(WIRE_KINDS));
-// VERIFIED_FACT and VERIFIED_UTTERANCE require null relay; HEARD_CLAIM requires non-null relay.
-const NULL_RELAY_WIRE_KINDS = new Set([WIRE_KINDS.VERIFIED_OUTCOME, WIRE_KINDS.VERIFIED_UTTERANCE]);
 
 // Canonical effectKey: JSON.stringify(['npc-relationship-effect/v1', npcId, sourceSystem, eventId, effectType])
-// P2.4: validates canonical ID namespace and effectType domain.
+// C2: re-serializes and rejects non-canonical strings. P2.4: ID namespace and effectType domain.
 function parseEffectKey(ek) {
   if (typeof ek !== 'string' || ek.length === 0) return null;
   let arr;
@@ -57,11 +64,15 @@ function parseEffectKey(ek) {
   if (arr.slice(1).some(e => typeof e !== 'string' || e.length === 0)) return null;
   if (!validId(arr[1]) || !validId(arr[2]) || !validId(arr[3])) return null;
   if (arr[4] !== 'verified_outcome') return null;
+  if (JSON.stringify(arr) !== ek) return null; // C2: canonical serialization guard
   return { npcId: arr[1], sourceSystem: arr[2], eventId: arr[3], effectType: arr[4] };
 }
 
 // Canonical knowledgeKey: JSON.stringify(['npc-knowledge/v2', npcId, recipientId, sourceSystem, eventId, wireKind, relayReceiptId])
-// P2.4: validates canonical ID namespace, wireKind domain, and relay/kind pairing.
+// C2: re-serializes and rejects non-canonical strings.
+// C3: wireKind restricted to VERIFIED_FACT (the only kind paired with an effectKey by wire.buildKeys);
+//     relay enforced null; npcId === recipientId enforced (wire.buildKeys invariant).
+// P2.4: ID namespace validated.
 function parseKnowledgeKey(kk) {
   if (typeof kk !== 'string' || kk.length === 0) return null;
   let arr;
@@ -69,20 +80,20 @@ function parseKnowledgeKey(kk) {
   if (!Array.isArray(arr) || arr.length !== 7) return null;
   if (arr[0] !== 'npc-knowledge/v2') return null;
   if (arr.slice(1, 6).some(e => typeof e !== 'string' || e.length === 0)) return null;
-  if (arr[6] !== null && (typeof arr[6] !== 'string' || arr[6].length === 0)) return null;
+  if (arr[6] !== null) return null; // C3: VERIFIED_FACT always has null relay
   if (!validId(arr[1]) || !validId(arr[2]) || !validId(arr[3]) || !validId(arr[4])) return null;
-  if (!KNOWN_WIRE_KINDS.has(arr[5])) return null;
-  if (NULL_RELAY_WIRE_KINDS.has(arr[5]) && arr[6] !== null) return null;
-  if (!NULL_RELAY_WIRE_KINDS.has(arr[5]) && arr[6] === null) return null;
-  if (arr[6] !== null && !validId(arr[6])) return null;
-  return { npcId: arr[1], recipientId: arr[2], sourceSystem: arr[3], eventId: arr[4], wireKind: arr[5], relayReceiptId: arr[6] };
+  if (arr[5] !== WIRE_KINDS.VERIFIED_OUTCOME) return null; // C3: only VERIFIED_FACT wireKind
+  if (arr[1] !== arr[2]) return null; // C3: npcId === recipientId (wire.buildKeys invariant)
+  if (JSON.stringify(arr) !== kk) return null; // C2: canonical serialization guard
+  return { npcId: arr[1], recipientId: arr[2], sourceSystem: arr[3], eventId: arr[4], wireKind: arr[5], relayReceiptId: null };
 }
 
 function identityMatches(ek, kk) {
   return ek.npcId === kk.npcId && ek.sourceSystem === kk.sourceSystem && ek.eventId === kk.eventId;
 }
 
-// P2.1 + P2.3: deep equality for effect payloads; null/non-null mismatch returns false.
+// P2.1: deep equality for effect payloads. Both are always non-null at call sites (C1 enforces this),
+// but the null checks are kept as defense-in-depth.
 function effectsEqual(a, b) {
   if (a === null && b === null) return true;
   if (a === null || b === null) return false;
@@ -106,15 +117,17 @@ export function importLedgerState(raw) {
     if (!kk) throw new TypeError('INVALID_ENTRY_KNOWLEDGE_KEY_FORMAT');
     if (!identityMatches(ek, kk)) throw new TypeError('ENTRY_IDENTITY_MISMATCH');
     if (map.has(entry.effectKey)) throw new TypeError('DUPLICATE_ENTRY_IN_IMPORT');
-    const effect = (entry.effect !== null && entry.effect !== undefined) ? entry.effect : null;
-    if (effect !== null) {
-      if (typeof effect.npcId !== 'string' || effect.npcId.length === 0 ||
-          typeof effect.delta !== 'number' || !Number.isFinite(effect.delta))
-        throw new TypeError('INVALID_ENTRY_EFFECT');
-      // P2.2: effect.npcId must match the npcId encoded in the effectKey.
-      if (effect.npcId !== ek.npcId) throw new TypeError('EFFECT_NPC_IDENTITY_MISMATCH');
-    }
-    map.set(entry.effectKey, { effectKey: entry.effectKey, knowledgeKey: entry.knowledgeKey, appliedAt: entry.appliedAt, effect });
+    // C1: effect is required; null/missing entries are rejected.
+    if (entry.effect === null || entry.effect === undefined) throw new TypeError('EFFECT_REQUIRED');
+    const effect = entry.effect;
+    if (typeof effect.npcId !== 'string' || effect.npcId.length === 0 ||
+        typeof effect.delta !== 'number' || !Number.isFinite(effect.delta))
+      throw new TypeError('INVALID_ENTRY_EFFECT');
+    // P2.2: effect.npcId must match the npcId encoded in the effectKey.
+    if (effect.npcId !== ek.npcId) throw new TypeError('EFFECT_NPC_IDENTITY_MISMATCH');
+    // C4: deep-copy the effect to detach from caller-supplied object.
+    const storedEffect = { npcId: effect.npcId, delta: effect.delta };
+    map.set(entry.effectKey, { effectKey: entry.effectKey, knowledgeKey: entry.knowledgeKey, appliedAt: entry.appliedAt, effect: storedEffect });
   }
   return map;
 }
@@ -133,22 +146,25 @@ export function createEffectLedger(savedState = null) {
     if (!kk) throw Error('INVALID_KNOWLEDGE_KEY_FORMAT');
     if (!identityMatches(ek, kk)) throw Error('KEY_IDENTITY_MISMATCH');
 
-    if (effect !== null) {
-      if (typeof effect.npcId !== 'string' || effect.npcId.length === 0 ||
-          typeof effect.delta !== 'number' || !Number.isFinite(effect.delta))
-        throw Error('INVALID_EFFECT');
-      // P2.2: effect.npcId must match the npcId encoded in the effectKey.
-      if (effect.npcId !== ek.npcId) throw Error('EFFECT_NPC_IDENTITY_MISMATCH');
-    }
+    // C1: effect is required; null/missing effect is rejected before any Map lookup.
+    if (effect === null || effect === undefined) throw Error('EFFECT_REQUIRED');
+    if (typeof effect.npcId !== 'string' || effect.npcId.length === 0 ||
+        typeof effect.delta !== 'number' || !Number.isFinite(effect.delta))
+      throw Error('INVALID_EFFECT');
+    // P2.2: effect.npcId must match the npcId encoded in the effectKey.
+    if (effect.npcId !== ek.npcId) throw Error('EFFECT_NPC_IDENTITY_MISMATCH');
 
     const existing = applied.get(effectKey);
     if (existing) {
       if (existing.knowledgeKey !== knowledgeKey) {
         return { status: 'CONFLICT_MISMATCH', reason: 'KNOWLEDGE_KEY_MISMATCH', effectKey, storedKnowledgeKey: existing.knowledgeKey, incomingKnowledgeKey: knowledgeKey };
       }
-      // P2.1 + P2.3: reject if the stored and incoming effect payloads differ (including null/non-null mismatch).
+      // P2.1: reject if the stored and incoming effect payloads differ.
       if (!effectsEqual(existing.effect, effect)) {
-        return { status: 'CONFLICT_MISMATCH', reason: 'EFFECT_PAYLOAD_CONFLICT', effectKey, storedEffect: existing.effect, incomingEffect: effect };
+        // C4: deep-copy effect fields in conflict results so caller mutation cannot alter stored state.
+        return { status: 'CONFLICT_MISMATCH', reason: 'EFFECT_PAYLOAD_CONFLICT', effectKey,
+          storedEffect: { npcId: existing.effect.npcId, delta: existing.effect.delta },
+          incomingEffect: { npcId: effect.npcId, delta: effect.delta } };
       }
       return { status: 'DUPLICATE_SKIPPED', reason: 'ALREADY_APPLIED', effectKey, knowledgeKey: existing.knowledgeKey };
     }
@@ -159,8 +175,9 @@ export function createEffectLedger(savedState = null) {
     if (_fault === 'before_write') throw Error('INJECTED_FAULT_BEFORE_WRITE');
 
     // Atomic: single Map.set records both the dedup marker and the relationship-effect data.
+    // C4: deep-copy the effect to detach from caller-supplied object.
     // If this succeeds, both are durably recorded together.
-    applied.set(effectKey, { effectKey, knowledgeKey, effect, appliedAt: Date.now() });
+    applied.set(effectKey, { effectKey, knowledgeKey, effect: { npcId: effect.npcId, delta: effect.delta }, appliedAt: Date.now() });
 
     // Fault injection — after atomic write.
     // After this throw the marker and effect ARE recorded.
@@ -181,13 +198,12 @@ export function createEffectLedger(savedState = null) {
   // Relationship state derived on demand from the entries Map.
   // Always consistent with the dedup set — no separate mutable state.
   // No relationship policy is invented: delta values are set by callers.
+  // All stored entries carry a non-null effect (C1 enforces this at apply/import time).
   function relationshipState() {
     const state = new Map();
     for (const entry of applied.values()) {
-      if (entry.effect !== null) {
-        const current = state.get(entry.effect.npcId) ?? 0;
-        state.set(entry.effect.npcId, current + entry.effect.delta);
-      }
+      const current = state.get(entry.effect.npcId) ?? 0;
+      state.set(entry.effect.npcId, current + entry.effect.delta);
     }
     return Object.fromEntries(state);
   }
@@ -195,6 +211,7 @@ export function createEffectLedger(savedState = null) {
   // Returns a plain-JSON snapshot of the current dedup set, including effect data.
   // Create a new ledger from it via createEffectLedger(exportState()).
   // Not anti-rollback: restoring from an earlier snapshot loses later entries.
+  // C4: effect objects are deep-copied so caller mutation cannot alter restored-ledger state.
   function exportState() {
     return {
       version: LEDGER_VERSION,
@@ -202,7 +219,7 @@ export function createEffectLedger(savedState = null) {
         effectKey: e.effectKey,
         knowledgeKey: e.knowledgeKey,
         appliedAt: e.appliedAt,
-        effect: e.effect,
+        effect: { npcId: e.effect.npcId, delta: e.effect.delta },
       })),
     };
   }
