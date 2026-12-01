@@ -22,6 +22,10 @@ server implementation.
 
 ## Actual model mismatches
 
+- The no-vote final row uses a non-DRAW mechanical result because a DRAW triggers voting.
+  A negative regression rejects a seeded final no-vote projection with DRAW. The
+  revealed/none row pair uses a genuine no-trigger result and an AUTHORED_TEXT trigger
+  without a 05B sidecar; their wire output remains identical and no hidden trigger is inferred.
 - For revealed and final states, the accepted model omits `dialogue` when the
   seeded battle has no dialogue. The K2 contract requires dialogue after
   reveal; the validator rejects that actual response. The harness does not
@@ -38,7 +42,7 @@ candidate makes no policy choice and does not route the K2 client through it.
 
 ## Named checks and evidence limits
 
-The executable file contains 17 individually named Node checks, including
+The executable file contains 18 individually named Node checks, including
 actual model output for the eight states, strict nested and top-level rejection
 cases, list summary validation, terminal boundaries, participant projections,
 revocation, own-ballot shape and stale session responses. Passing DTO checks do

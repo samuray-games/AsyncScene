@@ -228,6 +228,7 @@ function validateSpectatorProjection(value, options = {}) {
           present(dto, "socialOutcome", "$", issues);
           present(dto, "recognizedOutcome", "$", issues);
           if (dto.socialOutcome !== "NONE") issue(issues, "INVALID_NO_VOTE_OUTCOME", "$.socialOutcome");
+          if (dto.mechanicalOutcome === "DRAW") issue(issues, "DRAW_REQUIRES_VOTE_TRIGGER", "$.mechanicalOutcome");
           if (dto.recognizedOutcome !== dto.mechanicalOutcome) issue(issues, "NO_VOTE_OUTCOME_MISMATCH", "$.recognizedOutcome");
           absent(dto, "finalScore", "$", issues);
           absent(vote, "deadlineAt", "$.vote", issues);

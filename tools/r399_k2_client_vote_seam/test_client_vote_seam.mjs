@@ -498,12 +498,13 @@ function projectionFixture(options = {}) {
 function issueCodes(result) {
   return new Set(result.issues.map((entry) => entry.code));
 }
-function actualModelProjection({ battleId, phase, trigger, lifecycle, eligible = false, close, noVoteFinal = false }) {
+function actualModelProjection({ battleId, phase, trigger, lifecycle, eligible = false, close, noVoteFinal = false, mechanicalOutcome }) {
   const model = makeModel();
   seedBattle(model, battleId, {
     phase,
     socialVoteTrigger: trigger,
     voteLifecycle: lifecycle,
+    ...(mechanicalOutcome === undefined ? {} : { mechanicalOutcome }),
   });
   seed(model, "capability", { token: "viewer", actorId: "viewer-actor", battleId, eligible });
   if (close) {
@@ -514,19 +515,19 @@ function actualModelProjection({ battleId, phase, trigger, lifecycle, eligible =
       recognizedOutcome: "A_WIN", finalScore: { A: 4, B: 3, total: 7 },
     });
   }
-  if (noVoteFinal) seed(model, "no_vote_final", { battleId, mechanicalOutcome: "DRAW" });
+  if (noVoteFinal) seed(model, "no_vote_final", { battleId, mechanicalOutcome: mechanicalOutcome ?? "A_WIN" });
   return model.route({ method: "GET", path: "/v1/battles/" + battleId, token: "viewer" });
 }
 
 test("actual model output validates across eight semantic states and preserves the revealed-none ambiguity", () => {
   const rows = [
     ["waiting", { phase: "waiting", trigger: "DRAW", lifecycle: "none" }, "waiting"],
-    ["revealed-no-trigger", { phase: "revealed", trigger: "NONE", lifecycle: "none" }, "revealed-none-wire-equivalent"],
-    ["revealed-trigger-without-sidecar", { phase: "revealed", trigger: "DRAW", lifecycle: "none" }, "revealed-none-wire-equivalent"],
+    ["revealed-no-trigger", { phase: "revealed", trigger: "NONE", lifecycle: "none", mechanicalOutcome: "A_WIN" }, "revealed-none-wire-equivalent"],
+    ["revealed-trigger-without-sidecar", { phase: "revealed", trigger: "AUTHORED_TEXT", lifecycle: "none", mechanicalOutcome: "A_WIN" }, "revealed-none-wire-equivalent"],
     ["vote-open", { phase: "revealed", trigger: "DRAW", lifecycle: "open", eligible: true }, "vote-open"],
     ["closed-awaiting-finalization", { phase: "revealed", trigger: "DRAW", lifecycle: "open", close: "closed" }, "closed-awaiting-finalization"],
     ["vote-final", { phase: "revealed", trigger: "DRAW", lifecycle: "open", close: "final" }, "vote-final"],
-    ["no-vote-final", { phase: "revealed", trigger: "NONE", lifecycle: "none", noVoteFinal: true }, "no-vote-final"],
+    ["no-vote-final", { phase: "revealed", trigger: "NONE", lifecycle: "none", noVoteFinal: true, mechanicalOutcome: "A_WIN" }, "no-vote-final"],
     ["expired", { phase: "expired", trigger: "DRAW", lifecycle: "none" }, "expired"],
   ];
   const outputs = [];
@@ -605,6 +606,19 @@ test("own-ballot value is shape-checked without claiming viewer ownership", () =
   assert.equal(accepted.state, "vote-open");
   const invalidShape = projectionFixture({ voteStatus: "open", eligible: false, myBallot: "actor-17", deadlineAt: 2000 });
   assert.ok(issueCodes(validateSpectatorProjection(invalidShape)).has("INVALID_ENUM"));
+});
+
+
+test("no-vote final cannot claim DRAW because DRAW triggers voting", () => {
+  const battleId = "r404-no-trigger-draw-final";
+  const result = actualModelProjection({
+    battleId, phase: "revealed", trigger: "NONE", lifecycle: "none",
+    noVoteFinal: true, mechanicalOutcome: "DRAW",
+  });
+  assert.equal(result.status, 200, "model fixture returns the contradictory seeded projection");
+  const checked = validateSpectatorProjection(result.body, { expectedBattleId: battleId });
+  assert.equal(checked.ok, false);
+  assert.ok(issueCodes(checked).has("DRAW_REQUIRES_VOTE_TRIGGER"));
 });
 
 test("terminal fields follow the vote-final and no-vote-final rows only", () => {
