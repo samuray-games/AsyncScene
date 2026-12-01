@@ -28,10 +28,13 @@ From repository root:
 
 ```sh
 node tools/r399_vote_terminal_seam/test_terminal_seam.mjs
+python3 tools/r399_vote_terminal_seam/test_transaction_probe.py -v
 ```
 
-This uses in-process model routes, a temporary in-memory SQLite database, and
-local Node/Python subprocesses only. It opens no network socket.
+The Node checks use in-process model routes. The Python checks call the real 05C
+transaction directly against temporary in-memory SQLite databases. Run the two
+commands directly in the shell; no test launches a child process or opens a
+network socket.
 
 ## Exclusions
 
