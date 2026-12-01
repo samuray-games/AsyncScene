@@ -1,53 +1,54 @@
-# R399 K2 client vote seam
+# R400 K2 strict spectator DTO seam
 
-TASK_ID: R399-K2-CLIENT-VOTE-SEAM
+TASK_ID: R400-K2-STRICT-SPECTATOR-DTO
 OWNER: CODEX-07
 BASELINE: main@786b3d4306dfcd6674ad1fab58d9233134842775
 BRANCH: codex/r399-k2-client-vote-seam
 WRITE_SCOPE: tools/r399_k2_client_vote_seam/**
 
-This isolated candidate loads the unchanged SocialApi and spectator UI source from
-AsyncScene/Web/social/ and the unchanged K2 route model from
-tools/chat05b_k2_cross_route_privacy_cloud_successor/. It does not copy either
-implementation. The executable test uses a small fake DOM and injected fetch
-transport in-process; it opens no socket and runs no browser.
+This isolated candidate adds a reusable strict validator for the K2 spectator
+projection and public list summary shapes. It uses the unchanged SocialApi,
+spectator UI, and accepted K2 route model; it does not copy or modify those
+implementations. The validator enforces nested allowlists and the contract's
+eight state combinations, including the wire-equivalent revealed/none states.
+It checks shape and consistency only. It does not establish server read
+authorization or prove that a `myBallot` value belongs to the viewer.
 
-## Verified contract gaps
+The in-process transport applies the validator to actual model output before
+passing it to the unchanged client UI. A test-only public-list discovery shim
+calls the actual model's per-battle route because the accepted model has no
+`GET /v1/battles?scope=public` route. The shim is not a production route or
+server implementation.
 
-The accepted model does not implement GET /v1/battles?scope=public, while the
-spectator UI's actual SocialApi calls that route before loading a battle. The
-test-only discovery shim derives summaries from real per-battle model responses.
-This is a test seam, not evidence that the production list contract exists.
+## Actual model mismatches
 
-SocialApi returns parsed JSON without DTO validation. The existing spectator UI
-also has no schema guard before reading DTO fields. The seam therefore checks
-the accepted K2 spectator DTO before passing it to the actual UI, and returns
-SPECTATOR_DTO_MISMATCH on a participant DTO or malformed projection. This is
-candidate-only fail-closed evidence, not a claim that the accepted client already
-has runtime DTO validation.
+- For revealed and final states, the accepted model omits `dialogue` when the
+  seeded battle has no dialogue. The K2 contract requires dialogue after
+  reveal; the validator rejects that actual response. The harness does not
+  repair it.
+- After an eligible viewer casts a ballot, the accepted model returns both
+  `vote.myBallot` and `vote.eligible: true`. K2 requires eligibility to be false
+  when the viewer has already voted; the validator rejects that actual
+  response. The harness does not repair it.
+- Participant projections use schema version 1 and `participantNames.self` /
+  `opponent`; the strict spectator validator rejects them.
 
-The model returns participant projections with schemaVersion 1 and
-participantNames.self/opponent, while the spectator UI consumes
-schemaVersion 2 spectator projections with participantNames.A/B. The seam
-rejects this mismatch instead of rendering participant data as a spectator card.
-The K2 client does not call the legacy /votes route. That route's authorization
-policy remains POLICY_BOUNDARY_UNRESOLVED; this candidate selects no policy.
+The legacy `/votes` route policy remains `POLICY_BOUNDARY_UNRESOLVED`. This
+candidate makes no policy choice and does not route the K2 client through it.
 
-## Coverage
+## Named checks and evidence limits
 
-Open voting, closed-awaiting-05C K2 projection versus actual legacy GET response,
-finalization, revoked capability, participant/spectator DTO shape, actor-scoped
-own-ballot isolation, synchronous session clearing, and stale response rejection
-are exercised against the actual model and actual client modules. Aggregate and
-final-choice fields stay out of K2 pre-finalization DTOs.
+The executable file contains 17 individually named Node checks, including
+actual model output for the eight states, strict nested and top-level rejection
+cases, list summary validation, terminal boundaries, participant projections,
+revocation, own-ballot shape and stale session responses. Passing DTO checks do
+not prove server authorization, capability safety or ballot ownership. The
+public-list shim does not demonstrate the missing server route.
 
-## Run
+Run from repository root:
 
-From repository root:
+    node tools/r399_k2_client_vote_seam/test_client_vote_seam.mjs
 
-    node --test tools/r399_k2_client_vote_seam/test_client_vote_seam.mjs
-
-This is an isolated executable integration candidate. It is not browser or
-production acceptance. No shared client, docs mirror, Worker, shared server,
-accepted model, R333/R56/#487, remote D1 or deployment files are changed.
-
+This is an isolated in-process candidate, not browser, HTTP server, production
+or user acceptance. No existing client module, docs mirror, Worker, shared
+server or accepted model is changed. R333/R56/#487 restrictions are preserved.
