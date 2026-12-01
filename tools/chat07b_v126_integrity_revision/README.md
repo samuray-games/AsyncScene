@@ -38,6 +38,13 @@ Write scope: `tools/chat07b_v126_integrity_revision/**`
 - `_fault` injection parameter supports `'before_write'` (throws before `Map.set`; retry succeeds) and `'after_write'` (throws after `Map.set`; marker and effect are already recorded; retry deduplicates).
 - No relationship policy is invented: `delta` values are provided by callers.
 
+**Second independent review corrections** (R385 P2 findings; addressed in this revision):
+
+- **P2.1** — same `effectKey` + same `knowledgeKey` + changed `effect` payload now returns `CONFLICT_MISMATCH EFFECT_PAYLOAD_CONFLICT`. Previously the changed payload was silently accepted as `DUPLICATE_SKIPPED`, allowing inconsistent state.
+- **P2.2** — `effect.npcId` must equal the `npcId` encoded in the `effectKey`; `EFFECT_NPC_IDENTITY_MISMATCH` is thrown in both `apply()` and `importLedgerState()`. Previously a mismatched `npcId` could silently credit the wrong NPC's relationship state.
+- **P2.3** — a marker-only record (`effect = null`) and an effect-bearing record for the same `effectKey` are now treated as `CONFLICT_MISMATCH EFFECT_PAYLOAD_CONFLICT`. Previously a marker-only entry consumed the effect slot, leaving the relationship state empty even on a later correct delivery.
+- **P2.4** — canonical domain validation added via `validId()` and `WIRE_KINDS` imported from `wire.mjs`: `effectType` must be `'verified_outcome'`; `npcId`, `sourceSystem`, `eventId`, and `recipientId` IDs must pass `validId()`; `wireKind` must be a known `WIRE_KINDS` value; relay/kind pairing is enforced (`VERIFIED_FACT` and `VERIFIED_UTTERANCE` require null relay, `HEARD_CLAIM` requires a non-null `validId` relay).
+
 **Preserved limitations (F1/F2/F6 unchanged):** External anti-rollback and D1 durability are not provided. Restoring from an earlier snapshot loses entries applied after that snapshot. This is a synthetic offline model only.
 
 ## Excluded
@@ -54,4 +61,4 @@ This is a synthetic offline fixture only. No production economy tables, no D1, n
 node --test tools/chat07b_v126_integrity_revision/test/oracle.test.mjs
 ```
 
-101 tests: 63 ported from V126 (P17 updated per F2 behavioral change) + 3 F1 regression + 7 F2 regression + 4 F5 regression + 10 EL export/restore + 14 EL relationship-effect + format/import validation.
+111 tests: 63 ported from V126 (P17 updated per F2 behavioral change) + 3 F1 regression + 7 F2 regression + 4 F5 regression + 10 EL export/restore + 14 EL relationship-effect + format/import validation + 10 EL P2 corrections (EL-25–EL-34).

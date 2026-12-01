@@ -816,3 +816,143 @@ test('EL-24 genuine JSON restoration of both oracle checkpoint and ledger with e
   assert.equal(restoredLedger.relationshipState()[npcId], 1, 'relationship state must be preserved after JSON restore');
   assert.equal(restoredOracle.stats().knowledgeCount, 1, 'oracle must have exactly one knowledge row after restore');
 });
+
+// ── EL P2 findings — four independent review corrections ─────────────────────
+
+test('EL-25 P2.1 same effectKey+knowledgeKey with changed delta returns CONFLICT_MISMATCH EFFECT_PAYLOAD_CONFLICT', () => {
+  const ledger = createEffectLedger();
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-p'), id('sys'), id('ev25'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev25'), 'VERIFIED_FACT', null]);
+  ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-p'), delta: 1 } });
+  const r = ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-p'), delta: 99 } });
+  assert.equal(r.status, 'CONFLICT_MISMATCH');
+  assert.equal(r.reason, 'EFFECT_PAYLOAD_CONFLICT');
+  assert.deepEqual(r.storedEffect, { npcId: id('npc-p'), delta: 1 });
+  assert.deepEqual(r.incomingEffect, { npcId: id('npc-p'), delta: 99 });
+  assert.equal(ledger.stats().appliedCount, 1);
+  assert.equal(ledger.relationshipState()[id('npc-p')], 1, 'stored delta must not be overwritten');
+});
+
+test('EL-26 P2.2 apply() rejects effect.npcId that differs from effectKey npcId', () => {
+  const ledger = createEffectLedger();
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-p'), id('sys'), id('ev26'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev26'), 'VERIFIED_FACT', null]);
+  assert.throws(
+    () => ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-other'), delta: 1 } }),
+    /EFFECT_NPC_IDENTITY_MISMATCH/
+  );
+  assert.equal(ledger.stats().appliedCount, 0, 'nothing must be applied after identity mismatch');
+});
+
+test('EL-27 P2.2 importLedgerState rejects entry where effect.npcId differs from effectKey npcId', () => {
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-p'), id('sys'), id('ev27'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev27'), 'VERIFIED_FACT', null]);
+  assert.throws(
+    () => importLedgerState({ version: 'chat07b-effect-ledger/v1', entries: [
+      { effectKey: ek, knowledgeKey: kk, appliedAt: 1, effect: { npcId: id('npc-other'), delta: 5 } },
+    ]}),
+    /EFFECT_NPC_IDENTITY_MISMATCH/
+  );
+});
+
+test('EL-28 P2.3 marker-only first then effect-bearing second returns CONFLICT_MISMATCH EFFECT_PAYLOAD_CONFLICT', () => {
+  const ledger = createEffectLedger();
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-p'), id('sys'), id('ev28'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev28'), 'VERIFIED_FACT', null]);
+  const a1 = ledger.apply({ effectKey: ek, knowledgeKey: kk });
+  assert.equal(a1.status, 'APPLIED');
+  const r = ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-p'), delta: 2 } });
+  assert.equal(r.status, 'CONFLICT_MISMATCH');
+  assert.equal(r.reason, 'EFFECT_PAYLOAD_CONFLICT');
+  assert.equal(r.storedEffect, null);
+  assert.deepEqual(r.incomingEffect, { npcId: id('npc-p'), delta: 2 });
+  assert.deepEqual(ledger.relationshipState(), {}, 'marker-only entry must leave relationship state empty');
+});
+
+test('EL-29 P2.3 effect-bearing first then marker-only second returns CONFLICT_MISMATCH EFFECT_PAYLOAD_CONFLICT', () => {
+  const ledger = createEffectLedger();
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-p'), id('sys'), id('ev29'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev29'), 'VERIFIED_FACT', null]);
+  ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-p'), delta: 3 } });
+  const r = ledger.apply({ effectKey: ek, knowledgeKey: kk });
+  assert.equal(r.status, 'CONFLICT_MISMATCH');
+  assert.equal(r.reason, 'EFFECT_PAYLOAD_CONFLICT');
+  assert.deepEqual(r.storedEffect, { npcId: id('npc-p'), delta: 3 });
+  assert.equal(r.incomingEffect, null);
+  assert.equal(ledger.relationshipState()[id('npc-p')], 3, 'stored effect must not be cleared by marker-only retry');
+});
+
+test('EL-30 P2.4 apply() rejects effectKey with non-canonical effectType', () => {
+  const ledger = createEffectLedger();
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev30'), 'VERIFIED_FACT', null]);
+  const ekBad = JSON.stringify(['npc-relationship-effect/v1', id('npc-p'), id('sys'), id('ev30'), 'some-other-type']);
+  assert.throws(() => ledger.apply({ effectKey: ekBad, knowledgeKey: kk }), /INVALID_EFFECT_KEY_FORMAT/);
+});
+
+test('EL-31 P2.4 apply() rejects effectKey and knowledgeKey IDs not in fixture-v2 namespace', () => {
+  const ledger = createEffectLedger();
+  const ekBadId = JSON.stringify(['npc-relationship-effect/v1', 'bare-npc', id('sys'), id('ev31'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev31'), 'VERIFIED_FACT', null]);
+  assert.throws(() => ledger.apply({ effectKey: ekBadId, knowledgeKey: kk }), /INVALID_EFFECT_KEY_FORMAT/);
+
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-p'), id('sys'), id('ev31'), 'verified_outcome']);
+  const kkBadId = JSON.stringify(['npc-knowledge/v2', 'bare-npc', id('npc-p'), id('sys'), id('ev31'), 'VERIFIED_FACT', null]);
+  assert.throws(() => ledger.apply({ effectKey: ek, knowledgeKey: kkBadId }), /INVALID_KNOWLEDGE_KEY_FORMAT/);
+});
+
+test('EL-32 P2.4 apply() rejects knowledgeKey with unknown wireKind', () => {
+  const ledger = createEffectLedger();
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-p'), id('sys'), id('ev32'), 'verified_outcome']);
+  const kkUnknown = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev32'), 'UNKNOWN_KIND', null]);
+  assert.throws(() => ledger.apply({ effectKey: ek, knowledgeKey: kkUnknown }), /INVALID_KNOWLEDGE_KEY_FORMAT/);
+});
+
+test('EL-33 P2.4 apply() rejects VERIFIED_FACT with non-null relay and HEARD_CLAIM with null relay', () => {
+  const ledger = createEffectLedger();
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-p'), id('sys'), id('ev33'), 'verified_outcome']);
+
+  const kkFactWithRelay = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev33'), 'VERIFIED_FACT', id('relay-x')]);
+  assert.throws(() => ledger.apply({ effectKey: ek, knowledgeKey: kkFactWithRelay }), /INVALID_KNOWLEDGE_KEY_FORMAT/);
+
+  const kkClaimNoRelay = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev33'), 'HEARD_CLAIM', null]);
+  assert.throws(() => ledger.apply({ effectKey: ek, knowledgeKey: kkClaimNoRelay }), /INVALID_KNOWLEDGE_KEY_FORMAT/);
+
+  const kkUtteranceWithRelay = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev33'), 'VERIFIED_UTTERANCE', id('relay-y')]);
+  assert.throws(() => ledger.apply({ effectKey: ek, knowledgeKey: kkUtteranceWithRelay }), /INVALID_KNOWLEDGE_KEY_FORMAT/);
+});
+
+test('EL-34 P2.4 importLedgerState rejects entries with invalid domain/relay/kind combinations', () => {
+  const base = { version: 'chat07b-effect-ledger/v1' };
+
+  // effectType not 'verified_outcome'
+  const ekBadType = JSON.stringify(['npc-relationship-effect/v1', id('npc-p'), id('sys'), id('ev34a'), 'wrong-type']);
+  const kkGood34a = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev34a'), 'VERIFIED_FACT', null]);
+  assert.throws(
+    () => importLedgerState({ ...base, entries: [{ effectKey: ekBadType, knowledgeKey: kkGood34a, appliedAt: 1 }] }),
+    /INVALID_ENTRY_EFFECT_KEY_FORMAT/
+  );
+
+  // ID not in fixture-v2 namespace
+  const ekBareId = JSON.stringify(['npc-relationship-effect/v1', 'bare-id', id('sys'), id('ev34b'), 'verified_outcome']);
+  const kkGood34b = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev34b'), 'VERIFIED_FACT', null]);
+  assert.throws(
+    () => importLedgerState({ ...base, entries: [{ effectKey: ekBareId, knowledgeKey: kkGood34b, appliedAt: 1 }] }),
+    /INVALID_ENTRY_EFFECT_KEY_FORMAT/
+  );
+
+  // Unknown wireKind in knowledgeKey
+  const ekGood34c = JSON.stringify(['npc-relationship-effect/v1', id('npc-p'), id('sys'), id('ev34c'), 'verified_outcome']);
+  const kkBadKind = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev34c'), 'BAD_KIND', null]);
+  assert.throws(
+    () => importLedgerState({ ...base, entries: [{ effectKey: ekGood34c, knowledgeKey: kkBadKind, appliedAt: 1 }] }),
+    /INVALID_ENTRY_KNOWLEDGE_KEY_FORMAT/
+  );
+
+  // HEARD_CLAIM with null relay rejected
+  const ekGood34d = JSON.stringify(['npc-relationship-effect/v1', id('npc-p'), id('sys'), id('ev34d'), 'verified_outcome']);
+  const kkClaimNull = JSON.stringify(['npc-knowledge/v2', id('npc-p'), id('npc-p'), id('sys'), id('ev34d'), 'HEARD_CLAIM', null]);
+  assert.throws(
+    () => importLedgerState({ ...base, entries: [{ effectKey: ekGood34d, knowledgeKey: kkClaimNull, appliedAt: 1 }] }),
+    /INVALID_ENTRY_KNOWLEDGE_KEY_FORMAT/
+  );
+});
