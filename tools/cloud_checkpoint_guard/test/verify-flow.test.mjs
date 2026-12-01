@@ -18,7 +18,7 @@ const changedPaths = [
   `${scope}/src/github-source.mjs`,
   `${scope}/test/guard-contract.test.mjs`,
   `${scope}/test/verify-flow.test.mjs`,
-];
+].sort();
 
 const expected = {
   taskId: 'CLOUD-CHECKPOINT-GUARD-R384',
@@ -38,7 +38,7 @@ async function workspaceBytes() {
 
 async function makeFixture() {
   const bytesByPath = await workspaceBytes();
-  const files = [...bytesByPath].map(([filePath, bytes]) => ({ path: filePath, size: bytes.length, sha256: sha256(bytes), kind: 'file' })).sort((a, b) => a.path.localeCompare(b.path));
+  const files = [...bytesByPath].map(([filePath, bytes]) => ({ path: filePath, size: bytes.length, sha256: sha256(bytes), kind: 'file' })).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   const receipt = {
     schemaVersion: 1,
     taskId: expected.taskId,

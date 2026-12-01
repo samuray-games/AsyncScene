@@ -26,7 +26,7 @@ export function safeRelativePath(value, scopePrefix) {
 
 export function validateFileManifest(files, scopePrefix) {
   if (!Array.isArray(files) || files.length === 0 || files.length > MAX_FILES) throw new Error('invalid file manifest size');
-  const sorted = [...files].sort((a, b) => a.path.localeCompare(b.path));
+  const sorted = [...files].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   const seen = new Set();
   for (const file of sorted) {
     safeRelativePath(file?.path, scopePrefix);
@@ -82,7 +82,7 @@ export function validateReceipt(receipt, expected) {
     const manifest = sha256(Buffer.from(JSON.stringify(receipt.files.map(file => ({ path: file.path, size: file.size, sha256: file.sha256 })))));
     if (test.manifestSha256 !== manifest) throw new Error('test evidence manifest mismatch');
     for (const input of test.inputs) safeRelativePath(input, expected.scopePrefix);
-    if (test.inputs.some(input => !receipt.files.some(file => file.path === input))) throw new Error('test input omitted from manifest');
+    if (test.inputs.some(input => !input.endsWith('.test.mjs') || !receipt.files.some(file => file.path === input))) throw new Error('test input omitted from manifest');
     if (!Array.isArray(expected.testPaths) || JSON.stringify(test.inputs) !== JSON.stringify(expected.testPaths)) throw new Error('test suite differs from pinned suite');
   }
   if (receipt.privateEvidence && (Object.keys(receipt.privateEvidence).some(key => !['destination', 'receiptSha256'].includes(key)) ||

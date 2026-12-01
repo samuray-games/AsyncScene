@@ -15,6 +15,7 @@ const expected = {
 
 function receipt() {
   const bytes = Buffer.from('safe fixture');
+  const testBytes = Buffer.from('test input');
   return {
     schemaVersion: 1,
     taskId: expected.taskId,
@@ -24,7 +25,10 @@ function receipt() {
     scopePrefix,
     snapshotStage: 'pretest',
     source: { kind: 'github-pull-request', visibility: 'public-source', repository: expected.repository, prNumber: expected.prNumber, commit: 'b'.repeat(40) },
-    files: [{ path: `${scopePrefix}/fixture.txt`, size: bytes.length, sha256: sha256(bytes), kind: 'file' }],
+    files: [
+      { path: `${scopePrefix}/fixture.txt`, size: bytes.length, sha256: sha256(bytes), kind: 'file' },
+      { path: expected.testPaths[0], size: testBytes.length, sha256: sha256(testBytes), kind: 'file' },
+    ].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
   };
 }
 
