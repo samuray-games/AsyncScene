@@ -34,7 +34,17 @@ Private Drive evidence has a separate status. Public receipt metadata or a claim
 
 ## Candidate execution
 
-Neither source verification nor recovery verification launches candidate code. Test execution is a separate explicit operation; it must first verify the restored manifest and inspect a strict Docker execution profile before starting any candidate test process. A temporary directory alone is not a sandbox. Safety checks must fail closed if network isolation, read-only candidate mount/root, non-root identity, dropped capabilities, seccomp, no-new-privileges, process/memory limits, or pinned image identity cannot be established.
+Neither source verification nor recovery verification launches candidate code. The separate sandbox runner requires the original receipt and an exact restored repository root:
+
+```sh
+node tools/cloud_checkpoint_guard/bin/run-sandbox.mjs /tmp/checkpoint-receipt.json /tmp/recovered-repo
+```
+
+It re-verifies remote source bytes and recovered bytes, copies only the verified scope into a new immutable image derived from the pinned `node@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f`, then verifies the image archive against the receipt again. The test container has no host bind mounts, no secrets or custom environment, no network, a read-only root containing the candidate, numeric non-root user, all capabilities dropped, default seccomp, no-new-privileges, and bounded memory, CPU, PIDs, tmpfs and wall time. Its actual `docker inspect` configuration and exact command are checked before start. Containers are retained for evidence.
+
+The command is fixed to the two allowlisted test files in this scope; callers cannot choose a shell or arbitrary test path. The immutable image removes the verified-bytes/started-bytes substitution window associated with a host bind mount. A host with control of the Docker daemon remains inside the trusted computing base; this guard does not claim kernel exploit resistance or universal writer fencing.
+
+The `execution-gate.test.mjs` suite contains negative configuration counterexamples. `sandbox-harmless.test.mjs` is the real recovery drill: it verifies non-root execution, candidate read-only behavior and writable ephemeral `/tmp` inside the inspected no-network container. It does not rerun or credit the historical 12/12 suite.
 
 ## Narrow gate proposal (not wired)
 
