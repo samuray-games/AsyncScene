@@ -102,7 +102,7 @@ async function main() {
   const receipt = JSON.parse(await readUtf8(receiptPath, 'utf8'));
   const sourceEvidence = await verifySourceCheckpoint(receipt, expected, githubSource(expected.repository, expected.branch));
   const recoveryEvidence = await verifyRecoveredSnapshot(receipt, expected, recoveredRootArg);
-  const expectedPathSuffixes = ALLOWED_TEST_PATHS.map(testPath => `${expected.scopePrefix}/${testPath}`);
+const expectedPathSuffixes = ALLOWED_TEST_PATHS.map(testPath => `${expected.scopePrefix}/${testPath}`);
   const receiptPaths = receipt.files.map(file => file.path);
   if (expectedPathSuffixes.some(testPath => !receiptPaths.includes(testPath))) throw new Error('receipt omits an allowlisted sandbox test');
 

@@ -4,7 +4,6 @@ export const PINNED_IMAGE = 'node@sha256:cc20f01f0ea153efb1ec65804424f4563792078
 export const PINNED_IMAGE_ID = 'sha256:74b519cb57f23c67626844b295158defa42cca4cf089f69fd7881b70b52f4f64';
 export const ALLOWED_TEST_PATHS = Object.freeze([
   'test/execution-gate.test.mjs',
-  'test/sandbox-harmless.test.mjs',
 ]);
 
 const MAX_LOG_BYTES = 1024 * 1024;

@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { assertAllowlistedCommand, assertExecutionLimits, assertSafeContainerConfig, PINNED_IMAGE_ID, SANDBOX_LIMITS } from '../src/sandbox-execution.mjs';
 
 const env = ['NODE_VERSION=24.11.1', 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'YARN_VERSION=1.22.22'];
-const command = ['--test', '/candidate/test/execution-gate.test.mjs', '/candidate/test/sandbox-harmless.test.mjs'];
+const command = ['--test', '/candidate/test/execution-gate.test.mjs'];
 
 function safeContainer() {
   return {
@@ -81,4 +83,15 @@ test('bounds execution time', () => {
   assert.equal(assertExecutionLimits(1), 1);
   assert.equal(assertExecutionLimits(SANDBOX_LIMITS.timeoutMs), SANDBOX_LIMITS.timeoutMs);
   for (const timeout of [0, -1, SANDBOX_LIMITS.timeoutMs + 1, 1.5]) assert.throws(() => assertExecutionLimits(timeout), /execution timeout/);
+});
+
+test('harmless recovery drill runs non-root with read-only candidate and ephemeral temp storage', () => {
+  assert.equal(process.getuid(), 65532);
+  assert.equal(existsSync('/candidate/README.md'), true);
+  assert.throws(() => writeFileSync('/candidate/README.md', 'substitution'), error => ['EROFS', 'EACCES'].includes(error.code));
+  assert.equal(Object.keys(process.env).some(name => /TOKEN|SECRET|PASSWORD|PROXY|AUTH/i.test(name)), false);
+  const temporary = `/tmp/checkpoint-drill-${randomUUID()}`;
+  writeFileSync(temporary, 'harmless sandbox recovery drill');
+  assert.equal(existsSync(temporary), true);
+  unlinkSync(temporary);
 });
