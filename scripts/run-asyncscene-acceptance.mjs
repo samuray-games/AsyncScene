@@ -203,6 +203,66 @@ export function computeStrictVerdict(frame, expected = {}) {
   return { verdict: "ACCEPTANCE_PASS", smokeName: frame.smokeName, smokeResult };
 }
 
+export function isExplicitTestMode(env) {
+  return env?.NODE_ENV === "test" && env?.ASYNCSCENE_ACCEPTANCE_TEST_ONLY === "1";
+}
+
+export function interpretSubprocessResult(child, expected) {
+  if (child.error) {
+    const isTimeout = child.error.code === "ETIMEDOUT";
+    return {
+      result: {
+        verdict: "ACCEPTANCE_FAIL",
+        reason: isTimeout ? "child_timeout" : "child_spawn_failed",
+        detail: { message: child.error.message, code: child.error.code ?? null },
+        smokeName: expected.smokeName,
+      },
+      exitCode: 1,
+    };
+  }
+  if (child.status === null && child.signal) {
+    return {
+      result: { verdict: "ACCEPTANCE_FAIL", reason: "child_timeout", signal: child.signal, smokeName: expected.smokeName },
+      exitCode: 1,
+    };
+  }
+
+  const parseResult = parseSmokeBoundedFrame(child.stdout || "");
+  if (!parseResult.ok) {
+    return {
+      result: {
+        verdict: "ACCEPTANCE_FAIL",
+        reason: "frame_parse_failed",
+        detail: parseResult,
+        childStatus: child.status,
+        smokeName: expected.smokeName,
+      },
+      exitCode: 1,
+    };
+  }
+  if (child.status !== 0) {
+    return {
+      result: {
+        verdict: "ACCEPTANCE_FAIL",
+        reason: "child_nonzero_exit",
+        childStatus: child.status,
+        frame: parseResult.frame,
+        smokeName: expected.smokeName,
+      },
+      exitCode: 1,
+    };
+  }
+  const verdict = computeStrictVerdict(parseResult.frame, expected);
+  return { result: { ...verdict, childStatus: child.status }, exitCode: verdict.verdict === "ACCEPTANCE_PASS" ? 0 : 1 };
+}
+
+export function buildContainmentProbeInvocation() {
+  return {
+    command: BWRAP_PATH,
+    args: ["--unshare-net", "--die-with-parent", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--", "/bin/true"],
+  };
+}
+
 function safeTestRunnerPath(candidate) {
   try {
     const tempRoot = realpathSync(os.tmpdir());
@@ -228,10 +288,8 @@ function spawnOptions(timeout) {
 }
 
 function verifyNetworkContainment() {
-  return spawnSync(BWRAP_PATH, [
-    "--unshare-net", "--die-with-parent", "--ro-bind", "/", "/",
-    "--proc", "/proc", "--dev", "/dev", "--", "/bin/true",
-  ], spawnOptions(CONTAINMENT_PROBE_TIMEOUT_MS));
+  const probe = buildContainmentProbeInvocation();
+  return spawnSync(probe.command, probe.args, spawnOptions(CONTAINMENT_PROBE_TIMEOUT_MS));
 }
 
 function runContainedLegacyRunner(legacyRunner, smokeName, targetUrl) {
@@ -276,8 +334,7 @@ if (isEntryPoint()) {
   }
 
   const runnerOverride = process.env.ACCEPTANCE_RUNNER_PATH;
-  const explicitTestOnly = process.env.NODE_ENV === "test" &&
-    process.env.ASYNCSCENE_ACCEPTANCE_TEST_ONLY === "1";
+  const explicitTestOnly = isExplicitTestMode(process.env);
   let child;
   if (runnerOverride) {
     const testRunner = explicitTestOnly ? safeTestRunnerPath(runnerOverride) : null;
@@ -309,64 +366,9 @@ if (isEntryPoint()) {
     child = runContainedLegacyRunner(legacyRunner, smokeName, rawTargetUrl);
   }
 
-  // Spawn error (includes ETIMEDOUT on some Node versions)
-  if (child.error) {
-    const isTimeout = child.error.code === "ETIMEDOUT";
-    outputResult(
-      {
-        verdict: "ACCEPTANCE_FAIL",
-        reason: isTimeout ? "child_timeout" : "child_spawn_failed",
-        detail: { message: child.error.message, code: child.error.code ?? null },
-        smokeName,
-      },
-      1,
-    );
-  }
-
-  // Killed by signal (SIGTERM from timeout)
-  if (child.status === null && child.signal) {
-    outputResult(
-      { verdict: "ACCEPTANCE_FAIL", reason: "child_timeout", signal: child.signal, smokeName },
-      1,
-    );
-  }
-
-  // Parse exactly one bounded frame from stdout
-  const parseResult = parseSmokeBoundedFrame(child.stdout || "");
-  if (!parseResult.ok) {
-    outputResult(
-      {
-        verdict: "ACCEPTANCE_FAIL",
-        reason: "frame_parse_failed",
-        detail: parseResult,
-        childStatus: child.status,
-        smokeName,
-      },
-      1,
-    );
-  }
-
-  // Child process must exit cleanly
-  if (child.status !== 0) {
-    outputResult(
-      {
-        verdict: "ACCEPTANCE_FAIL",
-        reason: "child_nonzero_exit",
-        childStatus: child.status,
-        frame: parseResult.frame,
-        smokeName,
-      },
-      1,
-    );
-  }
-
-  // Apply strict semantic verdict
-  const verdict = computeStrictVerdict(parseResult.frame, {
+  const outcome = interpretSubprocessResult(child, {
     smokeName,
     authorizedOrigin: urlCheck.origin,
   });
-  outputResult(
-    { ...verdict, childStatus: child.status },
-    verdict.verdict === "ACCEPTANCE_PASS" ? 0 : 1,
-  );
+  outputResult(outcome.result, outcome.exitCode);
 }
