@@ -69,9 +69,10 @@ OWNER: CODEX-07 / claude/gifted-faraday-hxvotc
 BASELINE: aa75163f6248dd1e40c2e910d94d58c5478dc3fc
 CONTAINMENT: main@bae8ebc32bc30f02498efeeeaa05c0b41b19b06d
 DURABLE_ROUTE: GitHub task branch; exact remote readback required for each increment
-PERSISTED_INCREMENTS: 9f5a5f186317fa7bc5c8a717ed0430a6527fa69d; 5f438136adf78cc3169bed0506e371aaf8598b0d; e1bc91a5eab4c2a4ced374ae536ff12f007ca37b; a0c4f1bc0483cc6deb2543ff91a179445a1492fa; ee3d3e9a9baf0e35360b7688044147ebdb4fab07; ae268b8144e91c03e21eb8457aa5cf2bfb43c923; 019e3ca836c01fa1088ca1653b25a0dedee34ab1; b507b8b3e7e948529539995d7b60117a2f2f2c91
+PERSISTED_INCREMENTS: 9f5a5f186317fa7bc5c8a717ed0430a6527fa69d; 5f438136adf78cc3169bed0506e371aaf8598b0d; e1bc91a5eab4c2a4ced374ae536ff12f007ca37b; a0c4f1bc0483cc6deb2543ff91a179445a1492fa; ee3d3e9a9baf0e35360b7688044147ebdb4fab07; ae268b8144e91c03e21eb8457aa5cf2bfb43c923; 019e3ca836c01fa1088ca1653b25a0dedee34ab1; b507b8b3e7e948529539995d7b60117a2f2f2c91; 565b4f5ad5100a5541819c4d8a9bf99ea5a812b3; 97cf8111407d7467f5266c3722eea5edef39341f
 TEST_RESULT: first corrected suite attempt blocked by EPERM binding 127.0.0.1; latest remote files pass Node syntax checks; full suite not rerun because loopback remains unavailable
-PENDING: finish remote raw-byte evidence, independent review, rerun in an authorized loopback-capable cloud context
+RAW_READBACK: mock_vote_routes.mjs 18948 bytes SHA256 6d8ac788215c1d18fc4c3406ad66cf42006fa6892258f1416736a20ed4a85ca9; test_cross_route_vote_privacy.mjs 18818 bytes SHA256 c4fb59630da91145cbe8c4daf0403c0522c9ae8bac6558802175655273795c66
+PENDING: independent review and full-suite rerun in an authorized loopback-capable cloud context
 POLICY_BOUNDARY: POLICY_BOUNDARY_UNRESOLVED
 EXCLUSIONS: original Mac candidate, gameplay-server/, R56/R333, remote D1, merge, deployment
 ```
