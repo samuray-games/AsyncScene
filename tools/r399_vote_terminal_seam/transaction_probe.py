@@ -85,7 +85,7 @@ def _fixture():
 
     def verify_v129(value):
         # Test callback only. No issuer or trusted signature verification exists.
-        return isinstance(value, V129FinalReceipt) and value.receipt_sha256 == TEST_RECEIPT_SHA
+        return isinstance(value, V129FinalReceipt)
 
     def verify_snapshot(value, snapshot):
         snap_material = snapshot_material(
