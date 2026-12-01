@@ -1,5 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   buildContainmentProbeInvocation,
@@ -11,6 +16,9 @@ import {
 } from "../run-asyncscene-acceptance.mjs";
 
 const EXPECTED = { smokeName: "testSmoke", authorizedOrigin: "http://localhost:8080" };
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
+const ACCEPTANCE_SCRIPT = path.resolve(TEST_DIR, "../run-asyncscene-acceptance.mjs");
+const RUN_SUBPROCESS_FIXTURES = process.env.ASYNCSCENE_ACCEPTANCE_TEST_SUBPROCESS === "1";
 
 function makeFrame(overrides = {}) {
   return {
@@ -182,4 +190,89 @@ test("network containment preflight requires a kernel network namespace", () => 
   assert.ok(invocation.args.includes("--unshare-pid"));
   assert.ok(invocation.args.includes("/run"));
   assert.ok(invocation.args.includes("/bin/true"));
+});
+
+function runSyntheticRunner(source, { smokeName = "testSmoke", url = "http://localhost:8080", explicitTestMode = true } = {}) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "strict-smoke-acceptance-"));
+  const runner = path.join(dir, "fake-runner.mjs");
+  writeFileSync(runner, source);
+  const env = {
+    PATH: process.env.PATH || "/usr/bin:/bin",
+    ASYNCSCENE_ACCEPTANCE_URL: url,
+    ACCEPTANCE_RUNNER_PATH: runner,
+  };
+  if (explicitTestMode) {
+    env.NODE_ENV = "test";
+    env.ASYNCSCENE_ACCEPTANCE_TEST_ONLY = "1";
+  }
+  const child = spawnSync(process.execPath, [ACCEPTANCE_SCRIPT, smokeName], { env, encoding: "utf8" });
+  return { child, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+test("synthetic subprocess fixture: explicit test runner can return a bound pass", { skip: !RUN_SUBPROCESS_FIXTURES }, () => {
+  const { child, cleanup } = runSyntheticRunner([
+    "import process from 'node:process';",
+    "const f={ok:true,smokeName:process.argv[2],pageUrl:'http://localhost:8080',pageErrors:[],smokeResult:{ok:true}};",
+    "process.stdout.write('BEGIN_SMOKE_RESULT\\n'+JSON.stringify(f)+'\\nEND_SMOKE_RESULT\\n');",
+  ].join("\n"));
+  try {
+    assert.equal(child.status, 0);
+    assert.equal(JSON.parse(child.stdout).verdict, "ACCEPTANCE_PASS");
+  } finally { cleanup(); }
+});
+
+test("synthetic subprocess fixture: missing smoke argument exits 2", { skip: !RUN_SUBPROCESS_FIXTURES }, () => {
+  const child = spawnSync(process.execPath, [ACCEPTANCE_SCRIPT], { env: { PATH: process.env.PATH }, encoding: "utf8" });
+  assert.equal(child.status, 2);
+  assert.equal(JSON.parse(child.stdout).reason, "arg_missing");
+});
+
+test("synthetic subprocess fixture: non-loopback target rejects before runner", { skip: !RUN_SUBPROCESS_FIXTURES }, () => {
+  const { child, cleanup } = runSyntheticRunner("throw new Error('must not run');", { url: "https://example.com" });
+  try {
+    assert.equal(child.status, 1);
+    assert.equal(JSON.parse(child.stdout).reason, "target_url_rejected");
+  } finally { cleanup(); }
+});
+
+test("synthetic subprocess fixture: pageErrors and wrong smoke name fail", { skip: !RUN_SUBPROCESS_FIXTURES }, () => {
+  const { child, cleanup } = runSyntheticRunner([
+    "const f={ok:true,smokeName:'wrong',pageUrl:'http://localhost:8080',pageErrors:[{message:'error'}],smokeResult:{ok:true}};",
+    "process.stdout.write('BEGIN_SMOKE_RESULT\\n'+JSON.stringify(f)+'\\nEND_SMOKE_RESULT\\n');",
+  ].join("\n"));
+  try {
+    assert.equal(child.status, 1);
+    assert.equal(JSON.parse(child.stdout).reason, "smoke_name_mismatch");
+  } finally { cleanup(); }
+});
+
+test("synthetic subprocess fixture: external final origin fails", { skip: !RUN_SUBPROCESS_FIXTURES }, () => {
+  const { child, cleanup } = runSyntheticRunner([
+    "const f={ok:true,smokeName:'testSmoke',pageUrl:'https://example.com',pageErrors:[],smokeResult:{ok:true}};",
+    "process.stdout.write('BEGIN_SMOKE_RESULT\\n'+JSON.stringify(f)+'\\nEND_SMOKE_RESULT\\n');",
+  ].join("\n"));
+  try {
+    assert.equal(child.status, 1);
+    assert.equal(JSON.parse(child.stdout).reason, "page_origin_mismatch");
+  } finally { cleanup(); }
+});
+
+test("synthetic subprocess fixture: nonzero exit and missing frame fail", { skip: !RUN_SUBPROCESS_FIXTURES }, () => {
+  const nonzero = runSyntheticRunner([
+    "const f={ok:false,smokeName:'testSmoke',pageUrl:'http://localhost:8080',pageErrors:[]};",
+    "process.stdout.write('BEGIN_SMOKE_RESULT\\n'+JSON.stringify(f)+'\\nEND_SMOKE_RESULT\\n');process.exitCode=7;",
+  ].join("\n"));
+  const missing = runSyntheticRunner("process.stdout.write('no frame');");
+  try {
+    assert.equal(JSON.parse(nonzero.child.stdout).reason, "child_nonzero_exit");
+    assert.equal(JSON.parse(missing.child.stdout).reason, "frame_parse_failed");
+  } finally { nonzero.cleanup(); missing.cleanup(); }
+});
+
+test("synthetic subprocess fixture: unmarked runner override is rejected", { skip: !RUN_SUBPROCESS_FIXTURES }, () => {
+  const { child, cleanup } = runSyntheticRunner("throw new Error('must not run');", { explicitTestMode: false });
+  try {
+    assert.equal(child.status, 1);
+    assert.equal(JSON.parse(child.stdout).reason, "test_runner_override_rejected");
+  } finally { cleanup(); }
 });
