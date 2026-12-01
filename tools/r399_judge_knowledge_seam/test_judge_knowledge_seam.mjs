@@ -1,26 +1,35 @@
-// R399-08A-06 Judge Knowledge Seam — Test Suite
+// R399-08A-06 Judge Knowledge Seam — Test Suite (R400 trust boundary correction)
 //
 // Pure in-process tests. No sockets, no network, no Drive, no external state.
 // Tests are written against the actual 08A and 06 APIs.
 //
 // Coverage:
-//   §1  Authorized knowledge for the correct NPC
+//   §1  Authorized knowledge for the correct NPC → MISSING_CONTRACT(CLAIM_BRIDGE) + diagnostic
 //   §2  Foreign NPC knowledge rejected
 //   §3  Wrong source version rejected
 //   §4  Unavailable / future knowledge rejected
 //   §5  Missing availability time (MISSING_CONTRACT gap)
 //   §6  Rejection of unsupported kind (HEARD_CLAIM)
 //   §7  Missing provenance / invalid sourceRef
-//   §8  No private knowledge leakage into public judge output
-//   §9  VERIFIED_UTTERANCE mapping
-//   §10 buildJudgeKnowledgeFacts batch helper
-//   §11 MISSING_CLAIM_BRIDGE gap documentation present in OK results
-//   §12 Integration: mapped facts accepted by judge evaluator (structural fit)
-//   §13 Integration: mapped facts rejected by judge (semantic gap, claim bridge)
+//   §8  No private knowledge leakage into diagnostic output
+//   §9  VERIFIED_UTTERANCE mapping → diagnostic
+//   §10 buildJudgeKnowledgeFacts batch helper → MISSING_CONTRACT
+//   §11 MISSING_CLAIM_BRIDGE is always a blocking gap (never OK)
+//   §12 Integration: diagnostic is NOT judge-consumable
+//   §13 Integration: claim bridge gap demonstrated via diagnostic
+//   §14 Trust boundary regressions (R400): required params, forged key, etc.
 
 import { createMemoryModel } from '../../tools/chat08a_v2_integrity_revision/memory-model.mjs';
 import { KNOWLEDGE_KINDS } from '../../tools/chat08a_v2_integrity_revision/keys.mjs';
-import { mapMemoryRecordToJudgeFact, buildJudgeKnowledgeFacts, MISSING_CONTRACTS, SUPPORTED_KINDS, UNSUPPORTED_KINDS } from './seam.mjs';
+import {
+  mapMemoryRecordToJudgeFact,
+  buildJudgeKnowledgeFacts,
+  MISSING_CONTRACTS,
+  SUPPORTED_KINDS,
+  UNSUPPORTED_KINDS,
+  REQUIRED_OPTS,
+  versionInclusiveProvenance,
+} from './seam.mjs';
 import { evaluateJudge } from '../../chat06-judge-fixtures/judge.mjs';
 import { FIXTURE_INPUT, GOLDEN_JUDGES } from '../../chat06-judge-fixtures/fixtures.mjs';
 
@@ -63,6 +72,19 @@ function makeSourceRef(sys = SYS, eventId = EVENT_ID, ver = VERSION_1) {
   return { sourceSystem: sys, canonicalSourceEventId: eventId, sourceEventVersion: ver };
 }
 
+/** Full set of required opts for a standard VERIFIED_OUTCOME seeded against NPC_A/sourceRef1. */
+function fullOpts(overrides = {}) {
+  return {
+    expectedNpcId: NPC_A,
+    expectedSourceSystem: SYS,
+    expectedCanonicalSourceEventId: EVENT_ID,
+    expectedSourceEventVersion: VERSION_1,
+    availableAt: AVAILABLE_AT,
+    referenceTime: SNAPSHOT_AT,
+    ...overrides,
+  };
+}
+
 /** Seed a full VERIFIED_OUTCOME record into a fresh memory model and return it. */
 function seedOutcomeRecord(npcId, sourceRef, outcome = { winner: 'player-A' }, battleId = 'fixture-v2:battle-01') {
   const model = createMemoryModel();
@@ -98,33 +120,30 @@ function seedClaimRecord(npcId, sourceRef, relayId = RELAY_ID, senderId = SENDER
 }
 
 // ---------------------------------------------------------------------------
-// §1 Authorized knowledge for the correct NPC
+// §1 Authorized knowledge for the correct NPC → MISSING_CONTRACT(CLAIM_BRIDGE)
 // ---------------------------------------------------------------------------
 
-console.log('\n§1 Authorized knowledge for the correct NPC');
+console.log('\n§1 Authorized knowledge for the correct NPC → MISSING_CONTRACT(CLAIM_BRIDGE) + diagnostic');
 {
   const sourceRef = makeSourceRef();
   const { record } = seedOutcomeRecord(NPC_A, sourceRef);
 
-  const r = mapMemoryRecordToJudgeFact(record, {
-    expectedNpcId: NPC_A,
-    expectedSourceSystem: SYS,
-    expectedCanonicalSourceEventId: EVENT_ID,
-    expectedSourceEventVersion: VERSION_1,
-    availableAt: AVAILABLE_AT,
-    referenceTime: SNAPSHOT_AT,
-  });
+  const r = mapMemoryRecordToJudgeFact(record, fullOpts());
 
-  assert(r.status === 'OK', '1a: correct NPC VERIFIED_OUTCOME → status OK');
-  assert(r.fact && typeof r.fact.claimId === 'string' && r.fact.claimId.length > 0, '1b: fact.claimId is a non-empty string');
-  assert(r.fact && typeof r.fact.provenance === 'string' && r.fact.provenance.length > 0, '1c: fact.provenance is a non-empty string');
-  assert(r.fact && r.fact.availableAt === AVAILABLE_AT, '1d: fact.availableAt matches supplied timestamp');
-  assert(r.fact && Object.isFrozen(r.fact), '1e: fact is frozen (no mutation)');
-  // claimId is the knowledgeKey
-  assert(r.fact && r.fact.claimId === record.knowledgeKey, '1f: claimId equals record.knowledgeKey');
-  // provenance is the sourceOriginKey — event-origin/v1 tuple
-  const expectedProv = JSON.stringify(['event-origin/v1', SYS, EVENT_ID]);
-  assert(r.fact && r.fact.provenance === expectedProv, '1g: provenance equals sourceOriginKey (event-origin/v1 tuple)');
+  // R400: CLAIM_BRIDGE always absent — never OK.
+  assert(r.status === 'MISSING_CONTRACT', '1a: correct NPC VERIFIED_OUTCOME → status MISSING_CONTRACT (not OK)');
+  assert(r.gap === MISSING_CONTRACTS.CLAIM_BRIDGE.gap, '1b: gap is MISSING_CLAIM_BRIDGE');
+  assert(!('fact' in r), '1c: fact field absent (result is NOT judge-consumable)');
+  assert(!('claimBridgeGap' in r), '1d: no claimBridgeGap warning field (gap is in status, not a warning)');
+  assert('diagnostic' in r, '1e: diagnostic present');
+  assert(typeof r.diagnostic.candidateClaimId === 'string' && r.diagnostic.candidateClaimId.length > 0, '1f: diagnostic.candidateClaimId is non-empty string');
+  assert(typeof r.diagnostic.candidateProvenance === 'string' && r.diagnostic.candidateProvenance.length > 0, '1g: diagnostic.candidateProvenance is non-empty string');
+  assert(r.diagnostic.candidateAvailableAt === AVAILABLE_AT, '1h: diagnostic.candidateAvailableAt equals supplied availableAt');
+  assert(r.diagnostic.candidateClaimId === record.knowledgeKey, '1i: candidateClaimId equals record.knowledgeKey');
+  // Version-inclusive provenance includes sourceEventVersion (unlike R399 sourceOriginKey).
+  const expectedProv = JSON.stringify(['event-origin/v1', SYS, EVENT_ID, VERSION_1]);
+  assert(r.diagnostic.candidateProvenance === expectedProv, '1j: candidateProvenance is version-inclusive (includes sourceEventVersion)');
+  assert(Object.isFrozen(r.diagnostic), '1k: diagnostic is frozen');
 }
 
 // ---------------------------------------------------------------------------
@@ -137,10 +156,8 @@ console.log('\n§2 Foreign NPC knowledge rejected');
   const { record } = seedOutcomeRecord(NPC_A, sourceRef);
 
   // Record is for NPC_A but we ask with expectedNpcId = NPC_B.
-  const r = mapMemoryRecordToJudgeFact(record, {
-    expectedNpcId: NPC_B,
-    availableAt: AVAILABLE_AT,
-  });
+  // All other required opts supplied to isolate the NPC check.
+  const r = mapMemoryRecordToJudgeFact(record, fullOpts({ expectedNpcId: NPC_B }));
 
   assert(r.status === 'DENIED', '2a: foreign NPC record → DENIED');
   assert(r.code === 'FOREIGN_NPC_KNOWLEDGE', '2b: code is FOREIGN_NPC_KNOWLEDGE');
@@ -156,22 +173,15 @@ console.log('\n§3 Wrong source version rejected');
   const { record } = seedOutcomeRecord(NPC_A, sourceRef);
 
   // Expect VERSION_2 but record has VERSION_1.
-  const r = mapMemoryRecordToJudgeFact(record, {
-    expectedNpcId: NPC_A,
-    expectedSourceEventVersion: VERSION_2,
-    availableAt: AVAILABLE_AT,
-  });
+  const r = mapMemoryRecordToJudgeFact(record, fullOpts({ expectedSourceEventVersion: VERSION_2 }));
 
   assert(r.status === 'DENIED', '3a: wrong source version → DENIED');
   assert(r.code === 'WRONG_SOURCE_VERSION', '3b: code is WRONG_SOURCE_VERSION');
 
-  // Correct version passes.
-  const r2 = mapMemoryRecordToJudgeFact(record, {
-    expectedNpcId: NPC_A,
-    expectedSourceEventVersion: VERSION_1,
-    availableAt: AVAILABLE_AT,
-  });
-  assert(r2.status === 'OK', '3c: matching source version → OK');
+  // Correct version → MISSING_CONTRACT(CLAIM_BRIDGE) since bridge still absent.
+  const r2 = mapMemoryRecordToJudgeFact(record, fullOpts({ expectedSourceEventVersion: VERSION_1 }));
+  assert(r2.status === 'MISSING_CONTRACT', '3c: matching source version → MISSING_CONTRACT (bridge absent)');
+  assert(r2.gap === 'MISSING_CLAIM_BRIDGE', '3d: gap is MISSING_CLAIM_BRIDGE');
 }
 
 // ---------------------------------------------------------------------------
@@ -183,26 +193,18 @@ console.log('\n§4 Unavailable / future knowledge rejected');
   const sourceRef = makeSourceRef();
   const { record } = seedOutcomeRecord(NPC_A, sourceRef);
 
-  // availableAt is after referenceTime (snapshot).
   const futureAt = '2026-12-01T00:00:00.000Z';
   const earlyRef = '2026-01-01T00:00:00.000Z';
 
-  const r = mapMemoryRecordToJudgeFact(record, {
-    expectedNpcId: NPC_A,
-    availableAt: futureAt,
-    referenceTime: earlyRef,
-  });
+  // availableAt is after referenceTime (snapshot).
+  const r = mapMemoryRecordToJudgeFact(record, fullOpts({ availableAt: futureAt, referenceTime: earlyRef }));
 
   assert(r.status === 'DENIED', '4a: future availableAt vs referenceTime → DENIED');
   assert(r.code === 'FUTURE_KNOWLEDGE', '4b: code is FUTURE_KNOWLEDGE');
 
-  // availableAt equal to referenceTime is accepted.
-  const r2 = mapMemoryRecordToJudgeFact(record, {
-    expectedNpcId: NPC_A,
-    availableAt: earlyRef,
-    referenceTime: earlyRef,
-  });
-  assert(r2.status === 'OK', '4c: availableAt equal to referenceTime → OK');
+  // availableAt equal to referenceTime is accepted (up to bridge).
+  const r2 = mapMemoryRecordToJudgeFact(record, fullOpts({ availableAt: earlyRef, referenceTime: earlyRef }));
+  assert(r2.status === 'MISSING_CONTRACT', '4c: availableAt equal to referenceTime → MISSING_CONTRACT (bridge absent)');
 }
 
 // ---------------------------------------------------------------------------
@@ -214,19 +216,26 @@ console.log('\n§5 Missing availability time — MISSING_CONTRACT gap');
   const sourceRef = makeSourceRef();
   const { record } = seedOutcomeRecord(NPC_A, sourceRef);
 
-  // No availableAt supplied.
-  const r = mapMemoryRecordToJudgeFact(record, { expectedNpcId: NPC_A });
+  // All required opts present but no availableAt — this is a contract gap, not a param error.
+  const baseOpts = {
+    expectedNpcId: NPC_A,
+    expectedSourceSystem: SYS,
+    expectedCanonicalSourceEventId: EVENT_ID,
+    expectedSourceEventVersion: VERSION_1,
+    referenceTime: SNAPSHOT_AT,
+  };
 
+  const r = mapMemoryRecordToJudgeFact(record, baseOpts);
   assert(r.status === 'MISSING_CONTRACT', '5a: no availableAt → MISSING_CONTRACT');
   assert(r.gap === MISSING_CONTRACTS.AVAILABILITY_TIME.gap, '5b: gap is MISSING_AVAILABILITY_TIME');
   assert(typeof r.description === 'string' && r.description.length > 0, '5c: description is non-empty string');
 
   // null availableAt is also missing.
-  const r2 = mapMemoryRecordToJudgeFact(record, { expectedNpcId: NPC_A, availableAt: null });
+  const r2 = mapMemoryRecordToJudgeFact(record, { ...baseOpts, availableAt: null });
   assert(r2.status === 'MISSING_CONTRACT', '5d: null availableAt → MISSING_CONTRACT');
 
   // Invalid ISO string.
-  const r3 = mapMemoryRecordToJudgeFact(record, { expectedNpcId: NPC_A, availableAt: 'not-a-timestamp' });
+  const r3 = mapMemoryRecordToJudgeFact(record, { ...baseOpts, availableAt: 'not-a-timestamp' });
   assert(r3.status === 'DENIED', '5e: non-ISO availableAt → DENIED');
   assert(r3.code === 'INVALID_AVAILABILITY_TIME', '5f: code is INVALID_AVAILABILITY_TIME');
 }
@@ -242,6 +251,7 @@ console.log('\n§6 Rejection of unsupported kind (HEARD_CLAIM)');
 
   assert(record.kind === 'HEARD_CLAIM', '6a: seeded a HEARD_CLAIM record');
 
+  // Kind is checked before required params, so minimal opts suffice.
   const r = mapMemoryRecordToJudgeFact(record, {
     expectedNpcId: NPC_A,
     availableAt: AVAILABLE_AT,
@@ -261,7 +271,8 @@ console.log('\n§6 Rejection of unsupported kind (HEARD_CLAIM)');
 
 console.log('\n§7 Missing provenance / invalid sourceRef');
 {
-  // Construct a record-shaped object with a broken sourceRef.
+  // Record with invalid sourceRef fields (not fixture-v2 IDs).
+  // Provide all required opts (sourceSystem = SYS so step 7 catches mismatch).
   const badRecord = {
     knowledgeKey: 'fixture-key',
     kind: 'VERIFIED_OUTCOME',
@@ -270,24 +281,21 @@ console.log('\n§7 Missing provenance / invalid sourceRef');
     addedAt: 1,
   };
 
-  const r = mapMemoryRecordToJudgeFact(badRecord, {
-    expectedNpcId: NPC_A,
-    availableAt: AVAILABLE_AT,
-  });
+  const r = mapMemoryRecordToJudgeFact(badRecord, fullOpts());
   assert(r.status === 'DENIED', '7a: invalid sourceRef (non fixture-v2 IDs) → DENIED');
 
   // Completely missing sourceRef.
   const badRecord2 = { knowledgeKey: 'fixture-key', kind: 'VERIFIED_OUTCOME', sourceRef: null, npcId: NPC_A, addedAt: 1 };
-  const r2 = mapMemoryRecordToJudgeFact(badRecord2, { expectedNpcId: NPC_A, availableAt: AVAILABLE_AT });
+  const r2 = mapMemoryRecordToJudgeFact(badRecord2, fullOpts());
   assert(r2.status === 'DENIED', '7b: null sourceRef → DENIED');
 
   // Not an object at all.
-  const r3 = mapMemoryRecordToJudgeFact(null, { expectedNpcId: NPC_A, availableAt: AVAILABLE_AT });
+  const r3 = mapMemoryRecordToJudgeFact(null, fullOpts());
   assert(r3.status === 'DENIED', '7c: null record → DENIED');
 }
 
 // ---------------------------------------------------------------------------
-// §8 No private knowledge leakage into public judge output
+// §8 No private knowledge leakage into diagnostic output
 // ---------------------------------------------------------------------------
 
 console.log('\n§8 No private knowledge leakage');
@@ -295,24 +303,24 @@ console.log('\n§8 No private knowledge leakage');
   const sourceRef = makeSourceRef();
   const { record } = seedOutcomeRecord(NPC_A, sourceRef, { winner: 'player-A', secret: 'private-data' });
 
-  const r = mapMemoryRecordToJudgeFact(record, {
-    expectedNpcId: NPC_A,
-    availableAt: AVAILABLE_AT,
-  });
+  const r = mapMemoryRecordToJudgeFact(record, fullOpts());
 
-  assert(r.status === 'OK', '8a: mapping succeeds');
-  // fact must have only claimId, provenance, availableAt.
-  const factKeys = Object.keys(r.fact).sort();
-  assertEquals(factKeys, ['availableAt', 'claimId', 'provenance'], '8b: fact has only claimId, provenance, availableAt');
-  // No NPC-private fields (npcId, outcome, authorId, etc.) in fact.
-  assert(!('npcId' in r.fact), '8c: npcId not in fact');
-  assert(!('outcome' in r.fact), '8d: outcome not in fact');
-  assert(!('addedAt' in r.fact), '8e: addedAt not in fact');
-  assert(!('kind' in r.fact), '8f: kind not in fact');
+  assert(r.status === 'MISSING_CONTRACT', '8a: mapping returns MISSING_CONTRACT (not OK; no private leakage path)');
+  assert('diagnostic' in r, '8b: diagnostic present');
+  // Diagnostic must have exactly 4 fields: candidateClaimId, candidateProvenance, candidateAvailableAt, note.
+  const diagKeys = Object.keys(r.diagnostic).sort();
+  assertEquals(diagKeys, ['candidateAvailableAt', 'candidateClaimId', 'candidateProvenance', 'note'],
+    '8c: diagnostic has only the 4 public diagnostic fields');
+  // Private NPC fields must not appear as direct properties of diagnostic.
+  assert(!('npcId' in r.diagnostic), '8d: npcId not a direct diagnostic property');
+  assert(!('outcome' in r.diagnostic), '8e: outcome not in diagnostic');
+  assert(!('addedAt' in r.diagnostic), '8f: addedAt not in diagnostic');
+  assert(!('kind' in r.diagnostic), '8g: kind not in diagnostic');
+  assert(!('sourceRef' in r.diagnostic), '8h: sourceRef not in diagnostic');
 }
 
 // ---------------------------------------------------------------------------
-// §9 VERIFIED_UTTERANCE mapping
+// §9 VERIFIED_UTTERANCE mapping → diagnostic
 // ---------------------------------------------------------------------------
 
 console.log('\n§9 VERIFIED_UTTERANCE mapping');
@@ -322,195 +330,251 @@ console.log('\n§9 VERIFIED_UTTERANCE mapping');
 
   assert(record.kind === 'VERIFIED_UTTERANCE', '9a: seeded VERIFIED_UTTERANCE record');
 
-  const r = mapMemoryRecordToJudgeFact(record, {
-    expectedNpcId: NPC_A,
-    availableAt: AVAILABLE_AT,
-  });
+  const r = mapMemoryRecordToJudgeFact(record, fullOpts());
 
-  assert(r.status === 'OK', '9b: VERIFIED_UTTERANCE → OK');
-  assert(r.fact && r.fact.claimId === record.knowledgeKey, '9c: claimId = knowledgeKey');
-  assert(r.fact && typeof r.fact.provenance === 'string', '9d: provenance is string');
-  assert(r.fact && r.fact.availableAt === AVAILABLE_AT, '9e: availableAt preserved');
-  // No private utterance content in fact.
-  assert(!('utterance' in r.fact), '9f: utterance content not in fact');
-  assert(!('authorId' in r.fact), '9g: authorId not in fact');
+  assert(r.status === 'MISSING_CONTRACT', '9b: VERIFIED_UTTERANCE → MISSING_CONTRACT (bridge absent)');
+  assert(r.gap === 'MISSING_CLAIM_BRIDGE', '9c: gap is MISSING_CLAIM_BRIDGE');
+  assert(r.diagnostic.candidateClaimId === record.knowledgeKey, '9d: candidateClaimId = knowledgeKey');
+  assert(typeof r.diagnostic.candidateProvenance === 'string', '9e: candidateProvenance is string');
+  assert(r.diagnostic.candidateAvailableAt === AVAILABLE_AT, '9f: candidateAvailableAt preserved');
+  // No private utterance content in diagnostic.
+  assert(!('utterance' in r.diagnostic), '9g: utterance content not in diagnostic');
+  assert(!('authorId' in r.diagnostic), '9h: authorId not in diagnostic');
 }
 
 // ---------------------------------------------------------------------------
-// §10 buildJudgeKnowledgeFacts batch helper
+// §10 buildJudgeKnowledgeFacts batch helper → MISSING_CONTRACT
 // ---------------------------------------------------------------------------
 
 console.log('\n§10 buildJudgeKnowledgeFacts batch helper');
 {
+  // Seed all 3 kinds with the same sourceRef so batch opts can specify a single event.
   const model = createMemoryModel();
   const { issuer } = model;
-
-  // Commit one VERIFIED_OUTCOME and one HEARD_CLAIM for the same NPC.
-  const sourceRef1 = makeSourceRef(SYS, EVENT_ID, VERSION_1);
-  const sourceRef2 = makeSourceRef(SYS, 'fixture-v2:event-02', VERSION_1);
-  const sourceRef3 = makeSourceRef(SYS, 'fixture-v2:event-03', VERSION_1);
+  const sourceRef = makeSourceRef(SYS, EVENT_ID, VERSION_1);
 
   model.commitKnowledge('VERIFIED_OUTCOME', {
-    finalTicket: issuer.final(sourceRef1, NPC_A, { winner: 'x' }, 'fixture-v2:b1'),
-    effectTicket: issuer.effect(sourceRef1, NPC_A),
+    finalTicket: issuer.final(sourceRef, NPC_A, { winner: 'x' }, 'fixture-v2:b1'),
+    effectTicket: issuer.effect(sourceRef, NPC_A),
   });
-  model.commitKnowledge('VERIFIED_UTTERANCE', issuer.utterance(sourceRef2, NPC_A, 'fixture-v2:author-01', { text: 't' }));
-  model.commitKnowledge('HEARD_CLAIM', issuer.claim(sourceRef3, NPC_A, RELAY_ID, SENDER_ID));
+  model.commitKnowledge('VERIFIED_UTTERANCE', issuer.utterance(sourceRef, NPC_A, 'fixture-v2:author-01', { text: 't' }));
+  model.commitKnowledge('HEARD_CLAIM', issuer.claim(sourceRef, NPC_A, RELAY_ID, SENDER_ID));
 
-  // Read all three records.
-  // We need separate visibility tickets for each sourceRef.
-  // But readForRecipient returns ALL records matching the ticket's exact sourceRef.
-  // To get all records we need separate reads.
-  const vis1 = issuer.visibility(NPC_A, sourceRef1, true);
-  const vis2 = issuer.visibility(NPC_A, sourceRef2, true);
-  const vis3 = issuer.visibility(NPC_A, sourceRef3, true);
-  const r1 = model.readForRecipient(NPC_A, vis1);
-  const r2 = model.readForRecipient(NPC_A, vis2);
-  const r3 = model.readForRecipient(NPC_A, vis3);
+  const vis = issuer.visibility(NPC_A, sourceRef, true);
+  const readResult = model.readForRecipient(NPC_A, vis);
 
-  // Build a combined records array for batch testing.
-  const combined = { status: 'OK', records: [...r1.records, ...r2.records, ...r3.records] };
-  assert(combined.records.length === 3, '10a: 3 records total (OUTCOME, UTTERANCE, CLAIM)');
+  assert(readResult.records.length === 3, '10a: 3 records (OUTCOME, UTTERANCE, CLAIM)');
 
-  const batch = buildJudgeKnowledgeFacts(combined, {
+  const batch = buildJudgeKnowledgeFacts(readResult, fullOpts());
+
+  // R400: batch returns MISSING_CONTRACT, not OK.
+  assert(batch.status === 'MISSING_CONTRACT', '10b: batch status MISSING_CONTRACT (not OK)');
+  assert(!('facts' in batch), '10c: no facts field in batch result (never judge-consumable)');
+  assert(batch.diagnostics.length === 2, '10d: 2 diagnostics (OUTCOME + UTTERANCE produced CLAIM_BRIDGE)');
+  assert(batch.gaps.length === 3, '10e: 3 gaps total (all records non-OK)');
+  // HEARD_CLAIM is UNSUPPORTED_KIND (kind checked before source params).
+  const claimGap = batch.gaps.find(g => g.kind === 'HEARD_CLAIM');
+  assert(claimGap !== undefined, '10f: HEARD_CLAIM gap present');
+  assert(claimGap.result.status === 'UNSUPPORTED_KIND', '10g: HEARD_CLAIM gap result is UNSUPPORTED_KIND');
+  assert(batch.missingContractGaps.includes('MISSING_CLAIM_BRIDGE'), '10h: MISSING_CLAIM_BRIDGE in missingContractGaps');
+
+  // No availableAt — MISSING_CONTRACT(MISSING_AVAILABILITY_TIME).
+  const baseOpts = {
     expectedNpcId: NPC_A,
-    availableAt: AVAILABLE_AT,
-  });
-
-  assert(batch.status === 'OK', '10b: batch status OK');
-  assert(batch.facts.length === 2, '10c: 2 supported facts (OUTCOME + UTTERANCE)');
-  assert(batch.gaps.length === 1, '10d: 1 gap (HEARD_CLAIM unsupported)');
-  assert(batch.gaps[0].kind === 'HEARD_CLAIM', '10e: gap is for HEARD_CLAIM');
-  assert(batch.gaps[0].result.status === 'UNSUPPORTED_KIND', '10f: gap result is UNSUPPORTED_KIND');
-
-  // No availableAt — should trigger MISSING_CONTRACT gap.
+    expectedSourceSystem: SYS,
+    expectedCanonicalSourceEventId: EVENT_ID,
+    expectedSourceEventVersion: VERSION_1,
+    referenceTime: SNAPSHOT_AT,
+  };
   const batch2 = buildJudgeKnowledgeFacts(
-    { status: 'OK', records: [r1.records[0]] },
-    { expectedNpcId: NPC_A },
+    { status: 'OK', records: [readResult.records[0]] },
+    baseOpts,
   );
-  assert(batch2.status === 'OK', '10g: batch with missing availableAt still returns OK envelope');
-  assert(batch2.facts.length === 0, '10h: no facts (all fail to MISSING_CONTRACT)');
-  assert(batch2.gaps.length === 1, '10i: 1 gap from MISSING_CONTRACT');
+  assert(batch2.status === 'MISSING_CONTRACT', '10i: batch with missing availableAt returns MISSING_CONTRACT');
   assert(batch2.missingContractGaps.includes('MISSING_AVAILABILITY_TIME'), '10j: MISSING_AVAILABILITY_TIME in missingContractGaps');
 
   // Invalid memoryResult.
-  const batch3 = buildJudgeKnowledgeFacts({ status: 'DENIED', reason: 'test' }, {});
+  const batch3 = buildJudgeKnowledgeFacts({ status: 'DENIED', reason: 'test' }, fullOpts());
   assert(batch3.status === 'DENIED', '10k: denied memoryResult → DENIED');
 }
 
 // ---------------------------------------------------------------------------
-// §11 MISSING_CLAIM_BRIDGE gap documented in OK results
+// §11 MISSING_CLAIM_BRIDGE is always a blocking gap (never OK)
 // ---------------------------------------------------------------------------
 
-console.log('\n§11 MISSING_CLAIM_BRIDGE gap documentation');
+console.log('\n§11 MISSING_CLAIM_BRIDGE is always a blocking gap');
 {
   const sourceRef = makeSourceRef();
   const { record } = seedOutcomeRecord(NPC_A, sourceRef);
 
-  const r = mapMemoryRecordToJudgeFact(record, {
-    expectedNpcId: NPC_A,
-    availableAt: AVAILABLE_AT,
-  });
+  // Even with all correct params, CLAIM_BRIDGE blocks the result.
+  const r = mapMemoryRecordToJudgeFact(record, fullOpts());
 
-  assert(r.status === 'OK', '11a: OK result');
-  assert(r.claimBridgeGap !== undefined, '11b: claimBridgeGap present in OK result');
-  assert(r.claimBridgeGap.gap === MISSING_CONTRACTS.CLAIM_BRIDGE.gap, '11c: claimBridgeGap.gap is MISSING_CLAIM_BRIDGE');
-  assert(typeof r.claimBridgeGap.description === 'string', '11d: claimBridgeGap.description is string');
+  assert(r.status === 'MISSING_CONTRACT', '11a: result status is MISSING_CONTRACT (not OK)');
+  assert(r.gap === MISSING_CONTRACTS.CLAIM_BRIDGE.gap, '11b: gap is MISSING_CLAIM_BRIDGE');
+  assert('diagnostic' in r, '11c: diagnostic present in CLAIM_BRIDGE result');
+  assert(typeof r.description === 'string' && r.description.length > 0, '11d: description is non-empty');
 
-  // buildJudgeKnowledgeFacts also includes it.
+  // Batch also includes MISSING_CLAIM_BRIDGE.
   const batch = buildJudgeKnowledgeFacts(
     { status: 'OK', records: [record] },
-    { expectedNpcId: NPC_A, availableAt: AVAILABLE_AT },
+    fullOpts(),
   );
   assert(batch.missingContractGaps.includes('MISSING_CLAIM_BRIDGE'), '11e: MISSING_CLAIM_BRIDGE in batch missingContractGaps');
 }
 
 // ---------------------------------------------------------------------------
-// §12 Integration: mapped facts accepted structurally by judge evaluator
+// §12 Integration: diagnostic is NOT judge-consumable
 // ---------------------------------------------------------------------------
 
-console.log('\n§12 Integration: judge evaluator accepts facts from seam (structural)');
+console.log('\n§12 Integration: diagnostic is NOT judge-consumable');
 {
-  // Build 08A records for NPC_A using seam-compatible sourceRefs.
   const sourceRef = makeSourceRef();
   const { record } = seedOutcomeRecord(NPC_A, sourceRef);
 
-  const seamResult = mapMemoryRecordToJudgeFact(record, {
-    expectedNpcId: NPC_A,
-    availableAt: AVAILABLE_AT,
-  });
-  assert(seamResult.status === 'OK', '12a: seam produces OK fact');
+  const seamResult = mapMemoryRecordToJudgeFact(record, fullOpts());
 
-  const seamFact = seamResult.fact;
+  // R400: seam never returns OK.
+  assert(seamResult.status === 'MISSING_CONTRACT', '12a: seam returns MISSING_CONTRACT');
+  assert(!('fact' in seamResult), '12b: no fact field — result is not judge-consumable');
+  assert('diagnostic' in seamResult, '12c: diagnostic present');
 
-  // Build a judge snapshot that includes the seam-produced fact in knownFacts.
-  // The fact's claimId (a npc-knowledge/v2 key) will not match any claim in
-  // FIXTURE_INPUT lines — this is the CLAIM_BRIDGE gap.
-  const baseSnapshot = { ...GOLDEN_JUDGES[0] };
-  const seamSnapshot = {
-    ...baseSnapshot,
-    knownFacts: [seamFact],
+  // The diagnostic contains candidate fields but they are explicitly NOT for judge consumption.
+  assert(typeof seamResult.diagnostic.note === 'string', '12d: note field present in diagnostic');
+  assert(seamResult.diagnostic.note.includes('NOT judge-consumable'), '12e: note explicitly warns against judge use');
+
+  // If a caller incorrectly extracts diagnostic fields to construct a knownFact and passes it
+  // to the judge, it still produces the same result as empty knownFacts (gap confirmed).
+  // This demonstrates the diagnostic is structurally invalid as a judge fact.
+  const forcedFact = {
+    claimId: seamResult.diagnostic.candidateClaimId,
+    provenance: seamResult.diagnostic.candidateProvenance,
+    availableAt: seamResult.diagnostic.candidateAvailableAt,
   };
+  const forcedSnapshot = { ...GOLDEN_JUDGES[0], knownFacts: [forcedFact] };
+  const emptySnapshot = { ...GOLDEN_JUDGES[0], knownFacts: [] };
 
-  // Judge evaluator should accept this structurally valid snapshot without throwing.
-  let evalResult = null;
+  let forcedResult = null;
   let evalError = null;
   try {
-    evalResult = evaluateJudge(FIXTURE_INPUT, seamSnapshot);
+    forcedResult = evaluateJudge(FIXTURE_INPUT, forcedSnapshot);
   } catch (err) {
     evalError = err;
   }
 
-  assert(evalError === null, '12b: judge evaluator accepts seam-produced knownFacts structurally');
-  assert(evalResult !== null && evalResult.schemaVersion === 1, '12c: evaluator returns valid result');
-
-  // The seam-based judge should produce LOWER confirmed support (claim bridge gap):
-  // seamFact.claimId does not match FIXTURE_INPUT line claimIds, so no support counted.
-  // Compare to golden judge with factKnowledge that DOES match.
-  const goldenResult = evaluateJudge(FIXTURE_INPUT, GOLDEN_JUDGES[0]);
-  // Golden judge scores may differ because knownFacts affect support counting.
-  // Just verify both return valid results — this test demonstrates structural fit.
-  assert(evalResult && typeof evalResult.winnerId === 'string', '12d: seam-based judge has winnerId');
-  assert(goldenResult && typeof goldenResult.winnerId === 'string', '12e: golden judge has winnerId');
+  assert(evalError === null, '12f: judge accepts structurally valid forced fact without throwing');
+  const emptyResult = evaluateJudge(FIXTURE_INPUT, emptySnapshot);
+  // Forced diagnostic fact behaves identically to empty knownFacts (claimId never matches).
+  assertEquals(forcedResult.winnerId, emptyResult.winnerId,
+    '12g: forced diagnostic produces same winner as empty knownFacts (confirms diagnostic is not consumable)');
 }
 
 // ---------------------------------------------------------------------------
-// §13 Integration: claim bridge gap demonstrated — seam claimId ≠ input line claimId
+// §13 Integration: claim bridge gap demonstrated via diagnostic
 // ---------------------------------------------------------------------------
 
-console.log('\n§13 Integration: claim bridge gap — seam claimId does not match input line claimId');
+console.log('\n§13 Integration: claim bridge gap — candidateClaimId does not match input line claimId');
 {
   const sourceRef = makeSourceRef();
   const { record } = seedOutcomeRecord(NPC_A, sourceRef);
 
-  const seamResult = mapMemoryRecordToJudgeFact(record, {
-    expectedNpcId: NPC_A,
-    availableAt: AVAILABLE_AT,
-  });
-  assert(seamResult.status === 'OK', '13a: seam produces OK fact');
+  const seamResult = mapMemoryRecordToJudgeFact(record, fullOpts());
+  assert(seamResult.status === 'MISSING_CONTRACT', '13a: seam returns MISSING_CONTRACT');
 
-  const seamClaimId = seamResult.fact.claimId;
+  const candidateClaimId = seamResult.diagnostic.candidateClaimId;
   const inputClaimIds = FIXTURE_INPUT.lines.flatMap(l => l.claims.map(c => c.claimId));
 
-  // Seam claimId must NOT match any claim in FIXTURE_INPUT (this confirms the gap).
-  assert(!inputClaimIds.includes(seamClaimId), '13b: seam claimId does not match any FIXTURE_INPUT line claimId');
-  assert(seamClaimId.startsWith('['), '13c: seam claimId is a JSON-encoded composite key');
+  // candidateClaimId must NOT match any claim in FIXTURE_INPUT (confirms gap).
+  assert(!inputClaimIds.includes(candidateClaimId), '13b: candidateClaimId does not match any FIXTURE_INPUT line claimId');
+  assert(candidateClaimId.startsWith('['), '13c: candidateClaimId is a JSON-encoded composite key');
 
-  // A judge snapshot where knownFacts only contains the seam fact scores the same as
-  // a judge with empty knownFacts, because the claimId never matches.
-  const seamSnapshot = { ...GOLDEN_JUDGES[0], knownFacts: [seamResult.fact] };
-  const emptySnapshot = { ...GOLDEN_JUDGES[0], knownFacts: [] };
-
-  const seamJudge = evaluateJudge(FIXTURE_INPUT, seamSnapshot);
-  const emptyJudge = evaluateJudge(FIXTURE_INPUT, emptySnapshot);
-
-  assertEquals(seamJudge.winnerId, emptyJudge.winnerId, '13d: seam knownFacts produce same winner as empty knownFacts (gap confirmed)');
-  assertEquals(JSON.stringify(seamJudge.scores), JSON.stringify(emptyJudge.scores), '13e: seam knownFacts produce same scores as empty knownFacts (gap confirmed)');
+  // Version-inclusive provenance differs from non-version-inclusive (sourceOriginKey).
+  const versionIncl = seamResult.diagnostic.candidateProvenance;
+  const nonVersionIncl = JSON.stringify(['event-origin/v1', SYS, EVENT_ID]);
+  assert(versionIncl !== nonVersionIncl, '13d: version-inclusive provenance differs from non-version-inclusive (R399 sourceOriginKey)');
+  assert(versionIncl.includes(VERSION_1), '13e: version-inclusive provenance contains the sourceEventVersion');
 
   // Document the gap explicitly.
   const gapMessage = MISSING_CONTRACTS.CLAIM_BRIDGE.description;
-  assert(gapMessage.includes('npc-knowledge/v2'), '13f: CLAIM_BRIDGE description references npc-knowledge/v2 composite key format');
+  assert(gapMessage.includes('npc-knowledge/v2'), '13f: CLAIM_BRIDGE description references npc-knowledge/v2 key format');
   assert(gapMessage.includes('battle'), '13g: CLAIM_BRIDGE description references battle context');
+  assert(seamResult.diagnostic.note.includes('NOT judge-consumable'), '13h: diagnostic note states NOT judge-consumable');
+}
+
+// ---------------------------------------------------------------------------
+// §14 Trust boundary regressions (R400)
+// ---------------------------------------------------------------------------
+
+console.log('\n§14 Trust boundary regressions (R400)');
+{
+  const sourceRef = makeSourceRef();
+  const { record } = seedOutcomeRecord(NPC_A, sourceRef);
+
+  // 14a-14e: Omitting each required parameter individually → DENIED(REQUIRED_PARAMETER_MISSING).
+  const omitTests = [
+    ['expectedNpcId', '14a'],
+    ['expectedSourceSystem', '14b'],
+    ['expectedCanonicalSourceEventId', '14c'],
+    ['expectedSourceEventVersion', '14d'],
+    ['referenceTime', '14e'],
+  ];
+  for (const [param, label] of omitTests) {
+    const opts = fullOpts();
+    delete opts[param];
+    const r = mapMemoryRecordToJudgeFact(record, opts);
+    assert(r.status === 'DENIED' && r.code === 'REQUIRED_PARAMETER_MISSING',
+      `${label}: omitting ${param} → DENIED(REQUIRED_PARAMETER_MISSING)`);
+  }
+
+  // 14f: Forged knowledgeKey — npcId in key doesn't match record.npcId.
+  const forgedKey_npcMismatch = JSON.stringify(['npc-knowledge/v2', NPC_B, NPC_B, SYS, EVENT_ID, 'VERIFIED_OUTCOME', null]);
+  const recordForgedNpc = { ...record, knowledgeKey: forgedKey_npcMismatch };
+  const r14f = mapMemoryRecordToJudgeFact(recordForgedNpc, fullOpts());
+  assert(r14f.status === 'DENIED' && r14f.code === 'KNOWLEDGE_KEY_INCONSISTENT',
+    '14f: forged knowledgeKey (npcId mismatch) → DENIED(KNOWLEDGE_KEY_INCONSISTENT)');
+
+  // 14g: Forged knowledgeKey — kind in key doesn't match record.kind.
+  const forgedKey_kindMismatch = JSON.stringify(['npc-knowledge/v2', NPC_A, NPC_A, SYS, EVENT_ID, 'HEARD_CLAIM', null]);
+  const recordForgedKind = { ...record, knowledgeKey: forgedKey_kindMismatch };
+  const r14g = mapMemoryRecordToJudgeFact(recordForgedKind, fullOpts());
+  assert(r14g.status === 'DENIED' && r14g.code === 'KNOWLEDGE_KEY_INCONSISTENT',
+    '14g: forged knowledgeKey (kind mismatch) → DENIED(KNOWLEDGE_KEY_INCONSISTENT)');
+
+  // 14h: Fabricated future availableAt — without referenceTime being optional this would have passed in R399.
+  const r14h = mapMemoryRecordToJudgeFact(record, fullOpts({
+    availableAt: '2099-01-01T00:00:00.000Z',
+    referenceTime: SNAPSHOT_AT,
+  }));
+  assert(r14h.status === 'DENIED' && r14h.code === 'FUTURE_KNOWLEDGE',
+    '14h: fabricated future availableAt → DENIED(FUTURE_KNOWLEDGE)');
+
+  // 14i: Version-inclusive provenance includes sourceEventVersion.
+  const r14i = mapMemoryRecordToJudgeFact(record, fullOpts());
+  const prov = r14i.diagnostic.candidateProvenance;
+  const parsed14i = JSON.parse(prov);
+  assert(parsed14i.length === 4, '14i-1: version-inclusive provenance tuple has 4 elements');
+  assert(parsed14i[3] === VERSION_1, '14i-2: 4th element is sourceEventVersion');
+
+  // 14j: Batch with missing expectedNpcId → DENIED upfront (not per-record).
+  const opts14j = fullOpts();
+  delete opts14j.expectedNpcId;
+  const batch14j = buildJudgeKnowledgeFacts(
+    { status: 'OK', records: [record] },
+    opts14j,
+  );
+  assert(batch14j.status === 'DENIED' && batch14j.code === 'REQUIRED_PARAMETER_MISSING',
+    '14j: batch with missing expectedNpcId → DENIED(REQUIRED_PARAMETER_MISSING) upfront');
+
+  // 14k: diagnostic.note explicitly warns against judge-consumable use.
+  const r14k = mapMemoryRecordToJudgeFact(record, fullOpts());
+  assert(typeof r14k.diagnostic.note === 'string' && r14k.diagnostic.note.includes('NOT judge-consumable'),
+    '14k: diagnostic.note contains NOT judge-consumable warning');
+
+  // 14l: REQUIRED_OPTS export lists all 5 required param names.
+  assert(Array.isArray(REQUIRED_OPTS) && REQUIRED_OPTS.length === 5,
+    '14l: REQUIRED_OPTS exports 5 required parameter names');
+  assert(REQUIRED_OPTS.includes('referenceTime'),
+    '14m: REQUIRED_OPTS includes referenceTime (was optional in R399)');
 }
 
 // ---------------------------------------------------------------------------
@@ -519,11 +583,17 @@ console.log('\n§13 Integration: claim bridge gap — seam claimId does not matc
 
 console.log(`\n${'─'.repeat(60)}`);
 console.log(`JUDGE KNOWLEDGE SEAM TEST SUMMARY: ${passed} passed, ${failed} failed`);
-console.log(`REVIEWER: R399-08A-06`);
+console.log(`TASK: R400-JUDGE-KNOWLEDGE-TRUST-BOUNDARY`);
 console.log(`HEAD: (checked at execution time — see manifest)`);
 console.log(`MISSING CONTRACTS DOCUMENTED:`);
 console.log(`  - ${MISSING_CONTRACTS.AVAILABILITY_TIME.gap}`);
 console.log(`  - ${MISSING_CONTRACTS.CLAIM_BRIDGE.gap}`);
 console.log(`  - HEARD_CLAIM (UNSUPPORTED_KIND: rumor not mappable to judge knowledge)`);
+console.log(`TRUST BOUNDARY (R400):`);
+console.log(`  - All 5 authority params required (R399 allowed omitting any)`);
+console.log(`  - knowledgeKey validated against actual record fields`);
+console.log(`  - Provenance is version-inclusive (R399 omitted sourceEventVersion)`);
+console.log(`  - CLAIM_BRIDGE is always a blocking gap (R399 returned OK + warning)`);
+console.log(`  - Batch returns MISSING_CONTRACT (R399 returned OK with facts + gap)`);
 
 if (failed > 0) process.exit(1);
