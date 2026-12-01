@@ -24,7 +24,7 @@ if (!receiptPath || !recoveredRootArg || process.argv.length !== 4) {
 
 const timeoutMs = assertExecutionLimits(SANDBOX_LIMITS.timeoutMs);
 const MAX_LOG_BYTES = 1024 * 1024;
-const executionState = { stageContainerId: null, candidateImageId: null, testContainerId: null, startRequested: false, started: false, timedOut: false, finalState: null, exitCode: null };
+const executionState = { stageContainerId: null, candidateImageId: null, testContainerId: null, startRequested: false, started: false, neverStartedConfirmed: false, timedOut: false, interrupted: false, finalState: null, exitCode: null };
 const docker = (...args) => {
   const options = args.at(-1) && typeof args.at(-1) === 'object' ? args.pop() : {};
   return runDocker(args, options);
@@ -102,6 +102,71 @@ async function setDirectoryModes(root, mode) {
     await chmod(child, mode);
   }
   await chmod(root, mode);
+}
+
+function inspectContainer(containerId, label) {
+  return parseJson(docker('inspect', containerId, { encoding: 'utf8' }), label)[0];
+}
+
+async function killAndVerifyExit(containerId, reason) {
+  try {
+    docker('kill', containerId);
+  } catch (error) {
+    throw new Error(`execution status unknown: Docker kill failed after ${reason}: ${error.message}`);
+  }
+  const afterKill = inspectContainer(containerId, `post-${reason}-kill inspect`);
+  assertTimeoutTermination(afterKill);
+  executionState.finalState = afterKill.State.Status;
+  executionState.exitCode = afterKill.State.ExitCode;
+  executionState.interrupted = true;
+  return afterKill;
+}
+
+async function reconcileStartFailure(containerId, error) {
+  let observed;
+  try {
+    observed = inspectContainer(containerId, 'post-start-error inspect');
+  } catch {
+    return killAndVerifyExit(containerId, 'start error');
+  }
+  const state = observed.State?.Status;
+  if (state === 'created' && !observed.State?.Running) {
+    executionState.finalState = 'created';
+    executionState.neverStartedConfirmed = true;
+    throw new Error(`candidate start failed before execution: ${error.message}`);
+  }
+  if (state === 'exited' && !observed.State?.Running) {
+    executionState.started = true;
+    executionState.finalState = state;
+    executionState.exitCode = observed.State.ExitCode;
+    return observed;
+  }
+  if (state === 'running' || observed.State?.Running) {
+    executionState.started = true;
+    return killAndVerifyExit(containerId, 'start error');
+  }
+  return killAndVerifyExit(containerId, `unrecognized start state (${state ?? 'missing'}) after ${error.message}`);
+}
+
+async function reconcileWaitFailure(containerId, error, timedOut) {
+  let observed;
+  try {
+    observed = inspectContainer(containerId, 'post-wait-error inspect');
+  } catch {
+    return killAndVerifyExit(containerId, timedOut ? 'wait timeout' : 'wait error');
+  }
+  const state = observed.State?.Status;
+  if (state === 'exited' && !observed.State?.Running) {
+    executionState.finalState = state;
+    executionState.exitCode = observed.State.ExitCode;
+    return observed;
+  }
+  if (state === 'running' || observed.State?.Running) {
+    const stopped = await killAndVerifyExit(containerId, timedOut ? 'wait timeout' : 'wait error');
+    if (timedOut) executionState.timedOut = true;
+    return stopped;
+  }
+  return killAndVerifyExit(containerId, `unrecognized wait state (${state ?? 'missing'}) after ${error.message}`);
 }
 
 function inspectSafe(config, expectedEnv, derivedImageId, engineSecurityOptions) {
@@ -187,33 +252,28 @@ const expectedPathSuffixes = ALLOWED_TEST_PATHS.map(testPath => `${expected.scop
     const verifiedImagePaths = verifyCandidateArchive(imageArchive, receipt);
 
     executionState.startRequested = true;
-    docker('start', finalId);
-    executionState.started = true;
-    let waitResult;
     try {
-      waitResult = runDocker(['wait', finalId], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1024 * 1024 }).trim();
+      docker('start', finalId);
+      executionState.started = true;
     } catch (error) {
-      if (/ETIMEDOUT|timed out/i.test(error.message)) {
-        executionState.timedOut = true;
-        docker('kill', finalId);
-        const afterKill = parseJson(docker('inspect', finalId, { encoding: 'utf8' }), 'post-timeout inspect')[0];
-        executionState.finalState = afterKill.State?.Status;
-        executionState.exitCode = assertTimeoutTermination(afterKill);
-        waitResult = String(executionState.exitCode);
-      } else {
-        const observed = parseJson(docker('inspect', finalId, { encoding: 'utf8' }), 'post-wait inspect')[0];
-        executionState.finalState = observed.State?.Status;
-        if (executionState.finalState !== 'exited' || observed.State?.Running) throw new Error(`execution status unknown after wait failure: ${error.message}`);
-        executionState.exitCode = observed.State.ExitCode;
-        waitResult = String(executionState.exitCode);
+      await reconcileStartFailure(finalId, error);
+    }
+
+    if (executionState.started && executionState.finalState !== 'exited') {
+      try {
+        executionState.exitCode = Number(runDocker(['wait', finalId], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1024 * 1024 }).trim());
+      } catch (error) {
+        const timedOut = /ETIMEDOUT|timed out/i.test(error.message);
+        if (timedOut) executionState.timedOut = true;
+        await reconcileWaitFailure(finalId, error, timedOut);
       }
     }
-    const exitCode = Number(waitResult);
-    executionState.exitCode = exitCode;
+    const exitCode = executionState.exitCode;
     if (!executionState.finalState) {
-      const completed = parseJson(docker('inspect', finalId, { encoding: 'utf8' }), 'completion inspect')[0];
+      const completed = inspectContainer(finalId, 'completion inspect');
       executionState.finalState = completed.State?.Status;
       if (executionState.finalState !== 'exited' || completed.State?.Running) throw new Error('execution completion state is not verified');
+      executionState.exitCode = completed.State.ExitCode;
     }
     const logs = Buffer.from(docker('logs', finalId, { maxBuffer: MAX_LOG_BYTES }));
     const after = parseJson(docker('inspect', finalId, { encoding: 'utf8' }), 'post-run inspect')[0];
@@ -223,7 +283,7 @@ const expectedPathSuffixes = ALLOWED_TEST_PATHS.map(testPath => `${expected.scop
       recovery: recoveryEvidence.recovery,
       independentContextAttestation: recoveryEvidence.independentContextAttestation,
       privateEvidence: recoveryEvidence.privateEvidence,
-      candidateExecution: executionState.timedOut ? 'SANDBOX_EXECUTION_TIMEOUT' : exitCode === 0 ? 'SANDBOX_EXECUTION_PASS' : 'SANDBOX_EXECUTION_FAIL',
+      candidateExecution: executionState.timedOut ? 'SANDBOX_EXECUTION_TIMEOUT' : executionState.interrupted ? 'SANDBOX_EXECUTION_INTERRUPTED' : exitCode === 0 ? 'SANDBOX_EXECUTION_PASS' : 'SANDBOX_EXECUTION_FAIL',
       taskId: receipt.taskId,
       baselineSha: receipt.baselineSha,
       candidateSha: receipt.candidateSha,
@@ -239,14 +299,14 @@ const expectedPathSuffixes = ALLOWED_TEST_PATHS.map(testPath => `${expected.scop
       verifiedImagePaths,
       exactCommand: ['node', '--test', ...ALLOWED_TEST_PATHS.map(testPath => `/candidate/${testPath}`)],
       limits: SANDBOX_LIMITS,
-      exitCode,
+      exitCode: executionState.exitCode,
       logsSha256: sha256(logs),
       logs: logs.toString('utf8'),
       retainedStagingContainerId: stageId,
       evidenceNote: 'Containers are intentionally retained; no host bind mounts, secrets, sockets, or network are configured.',
     };
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-    if (exitCode !== 0) process.exitCode = 1;
+    if (executionState.timedOut || executionState.interrupted || executionState.exitCode !== 0) process.exitCode = 1;
   } finally {
     await setDirectoryModes(path.join(stagingRoot, 'candidate'), 0o755).catch(() => {});
     await rm(stagingRoot, { recursive: true, force: true });
@@ -255,7 +315,7 @@ const expectedPathSuffixes = ALLOWED_TEST_PATHS.map(testPath => `${expected.scop
 
 main().catch(error => {
   console.error(`BLOCKED: ${error.message}`);
-  const status = executionState.timedOut ? 'EXECUTION_STATUS_UNKNOWN' : !executionState.startRequested ? 'NOT_RUN' : executionState.finalState === 'exited' ? 'EXECUTION_EVIDENCE_INCOMPLETE' : 'EXECUTION_STATUS_UNKNOWN';
+  const status = executionState.neverStartedConfirmed ? 'NOT_RUN' : executionState.timedOut ? executionState.finalState === 'exited' ? 'SANDBOX_EXECUTION_TIMEOUT' : 'EXECUTION_STATUS_UNKNOWN' : executionState.interrupted && executionState.finalState === 'exited' ? 'SANDBOX_EXECUTION_INTERRUPTED' : !executionState.startRequested ? 'NOT_RUN' : executionState.finalState === 'exited' ? 'EXECUTION_EVIDENCE_INCOMPLETE' : 'EXECUTION_STATUS_UNKNOWN';
   console.error(JSON.stringify({ ...executionState, candidateExecution: status }));
   process.exitCode = 1;
 }).finally(() => rm(dockerConfigDirectory, { recursive: true, force: true }));
