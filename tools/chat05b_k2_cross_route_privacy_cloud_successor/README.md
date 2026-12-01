@@ -36,10 +36,10 @@ capability can therefore still read aggregates and the winning choice while the 
 battle projection reports `vote.status=closed`, clears eligibility, and omits tally,
 choice and public social outcome fields until 05C finalizes.
 
-This includes an ineligible/passive spectator capability. A dual-role actor is also
-not excluded by the legacy helper: a participant session receives the narrower K2
-participant projection, but the same actor's active spectator capability can use the
-legacy GET route and receive the full result.
+This includes an ineligible/passive spectator capability. For a stale or inconsistent
+dual-role state, the participant session receives the narrower K2 participant
+projection, while a capability for the same actor can use the legacy GET route and
+receive the full result; current issuance rejects that overlap.
 
 ## POLICY_BOUNDARY_UNRESOLVED
 
@@ -69,8 +69,8 @@ OWNER: CODEX-07 / claude/gifted-faraday-hxvotc
 BASELINE: aa75163f6248dd1e40c2e910d94d58c5478dc3fc
 CONTAINMENT: main@bae8ebc32bc30f02498efeeeaa05c0b41b19b06d
 DURABLE_ROUTE: GitHub task branch; exact remote readback required for each increment
-PERSISTED_INCREMENTS: 9f5a5f186317fa7bc5c8a717ed0430a6527fa69d; 5f438136adf78cc3169bed0506e371aaf8598b0d; e1bc91a5eab4c2a4ced374ae536ff12f007ca37b; a0c4f1bc0483cc6deb2543ff91a179445a1492fa; ee3d3e9a9baf0e35360b7688044147ebdb4fab07; ae268b8144e91c03e21eb8457aa5cf2bfb43c923; 019e3ca836c01fa1088ca1653b25a0dedee34ab1
-TEST_RESULT: first suite attempt on the initial corrected checkpoint blocked by EPERM binding 127.0.0.1; latest source syntax check pending; no restriction bypass
+PERSISTED_INCREMENTS: 9f5a5f186317fa7bc5c8a717ed0430a6527fa69d; 5f438136adf78cc3169bed0506e371aaf8598b0d; e1bc91a5eab4c2a4ced374ae536ff12f007ca37b; a0c4f1bc0483cc6deb2543ff91a179445a1492fa; ee3d3e9a9baf0e35360b7688044147ebdb4fab07; ae268b8144e91c03e21eb8457aa5cf2bfb43c923; 019e3ca836c01fa1088ca1653b25a0dedee34ab1; b507b8b3e7e948529539995d7b60117a2f2f2c91
+TEST_RESULT: first corrected suite attempt blocked by EPERM binding 127.0.0.1; latest remote files pass Node syntax checks; full suite not rerun because loopback remains unavailable
 PENDING: finish remote raw-byte evidence, independent review, rerun in an authorized loopback-capable cloud context
 POLICY_BOUNDARY: POLICY_BOUNDARY_UNRESOLVED
 EXCLUSIONS: original Mac candidate, gameplay-server/, R56/R333, remote D1, merge, deployment
