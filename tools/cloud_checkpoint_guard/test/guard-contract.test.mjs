@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { sha256, safeRelativePath, validateArchiveEntries, validateFileManifest, validateReceipt } from '../src/checkpoint-guard.mjs';
 
 const scopePrefix = 'tools/cloud_checkpoint_guard';
+const contractTestPath = `${scopePrefix}/test/guard-contract.test.mjs`;
 const expected = {
   taskId: 'CLOUD-CHECKPOINT-GUARD-R384',
   owner: 'samuray-games',
@@ -26,7 +27,7 @@ function receipt() {
     source: { kind: 'github-branch', visibility: 'public-source', repository: expected.repository, branch: expected.branch, commit: 'b'.repeat(40) },
     files: [
       { path: `${scopePrefix}/fixture.txt`, size: bytes.length, sha256: sha256(bytes), kind: 'file' },
-      { path: expected.testPaths[0], size: testBytes.length, sha256: sha256(testBytes), kind: 'file' },
+      { path: contractTestPath, size: testBytes.length, sha256: sha256(testBytes), kind: 'file' },
     ].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
   };
 }

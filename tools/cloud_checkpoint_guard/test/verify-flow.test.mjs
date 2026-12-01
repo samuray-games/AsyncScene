@@ -35,7 +35,11 @@ const expected = {
 
 async function makeFixture() {
   const bytesByPath = new Map();
-  for (const name of changedPaths) bytesByPath.set(name, await readFile(path.resolve(name)));
+  const recoveredScopeRoot = process.cwd() === '/candidate' ? process.cwd() : path.resolve(scope);
+  for (const name of changedPaths) {
+    const relative = name.slice(scope.length + 1);
+    bytesByPath.set(name, await readFile(path.join(recoveredScopeRoot, ...relative.split('/'))));
+  }
   const files = [...bytesByPath].map(([filePath, bytes]) => ({ path: filePath, size: bytes.length, sha256: sha256(bytes), kind: 'file' })).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   const receipt = {
     schemaVersion: 1,
@@ -57,7 +61,9 @@ async function makeFixture() {
       return branchHead;
     },
     async getChangedFiles(_repository, baseSha, headSha) {
-      return { ...structuredClone(comparison), baseSha, headSha };
+      assert.equal(baseSha, base);
+      assert.equal(headSha, candidate);
+      return structuredClone(comparison);
     },
     async getRawFile(_repository, sha, filePath) {
       assert.equal(sha, candidate);
