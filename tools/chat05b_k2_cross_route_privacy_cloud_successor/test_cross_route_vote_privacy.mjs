@@ -340,8 +340,9 @@ async function section9_legacyGetVotesCrossRoute(sv) {
   eq("§9.1 eligible actor casts before deadline", ps, 200);
   await sv.seed("close_vote", { battleId, withFinal: false, npcBallots: ["A", "B"], finalChoice: "A" });
 
-  // K2 participant projection is intentionally narrow even when this same actor
-  // also possesses a spectator capability; the legacy route only sees the cap.
+  // PR #461 issueSpectatorCapability rejects a current participant (409).
+  // This seed deliberately models a stale/inconsistent role overlap to verify
+  // that authorizeSpectator itself does not re-check participant membership.
   const { status: ds, body: db } = await getJson(sv, battleId, "tok-cross-dual-session");
   eq("§9.2 dual-role K2 participant projection status", ds, 200);
   eq("§9.3 participant vote eligibility remains false", db.vote.eligible, false);
@@ -365,7 +366,7 @@ async function section9_legacyGetVotesCrossRoute(sv) {
   eq("§9.14 eligible voter sees finalChoice before 05C", voterLegacy.body.finalChoice, "A");
 
   const dualLegacy = await getLegacyVotes(sv, battleId, "tok-cross-dual-cap");
-  eq("§9.15 dual-role actor is not excluded by legacy authorization", dualLegacy.status, 200);
+  eq("§9.15 stale/inconsistent dual-role state is not rechecked by legacy authorization", dualLegacy.status, 200);
   eq("§9.16 dual-role actor sees aggregate A", dualLegacy.body.countA, 2);
   eq("§9.17 dual-role actor sees finalChoice before 05C", dualLegacy.body.finalChoice, "A");
 
