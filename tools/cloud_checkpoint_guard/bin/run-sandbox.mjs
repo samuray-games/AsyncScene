@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { readFile as readUtf8 } from 'node:fs/promises';
@@ -50,12 +50,15 @@ function tarEntries(archive) {
     const sizeText = header.subarray(124, 136).toString('ascii').replace(/\0.*$/s, '').trim();
     if (!/^[0-7]+$/.test(sizeText)) throw new Error(`invalid candidate archive size: ${pathName}`);
     const size = Number.parseInt(sizeText, 8);
+    const modeText = header.subarray(100, 108).toString('ascii').replace(/\0.*$/s, '').trim();
+    if (!/^[0-7]+$/.test(modeText)) throw new Error(`invalid candidate archive mode: ${pathName}`);
+    const mode = Number.parseInt(modeText, 8);
     const type = header[156] === 0 ? 'file' : header[156] === 48 ? 'file' : header[156] === 53 ? 'directory' : 'unsafe';
     if (type === 'unsafe') throw new Error(`unsafe type in candidate image: ${pathName}`);
     const start = offset + 512;
     const end = start + size;
     if (end > archive.length) throw new Error(`truncated candidate archive: ${pathName}`);
-    entries.push({ path: pathName.replace(/\/$/, ''), type, bytes: archive.subarray(start, end) });
+    entries.push({ path: pathName.replace(/\/$/, ''), type, mode, bytes: archive.subarray(start, end) });
     offset = start + Math.ceil(size / 512) * 512;
   }
   return entries;
@@ -67,11 +70,16 @@ function verifyCandidateArchive(archive, receipt) {
   for (const entry of tarEntries(archive)) {
     if (entry.path === 'candidate' || entry.path === '.') {
       if (entry.type !== 'directory') throw new Error('candidate root is not a directory in immutable image');
+      if ((entry.mode & 0o005) !== 0o005) throw new Error('candidate root is not traversable by the sandbox user');
       continue;
     }
     const relative = entry.path.startsWith('candidate/') ? entry.path.slice('candidate/'.length) : entry.path;
     if (!relative || relative.split('/').some(part => !part || part === '.' || part === '..' || part.includes('\\'))) throw new Error(`unsafe path in candidate archive: ${entry.path}`);
-    if (entry.type === 'directory') continue;
+    if (entry.type === 'directory') {
+      if ((entry.mode & 0o005) !== 0o005) throw new Error(`candidate directory is not traversable by the sandbox user: ${relative}`);
+      continue;
+    }
+    if ((entry.mode & 0o004) !== 0o004) throw new Error(`candidate file is not readable by the sandbox user: ${relative}`);
     const expectedFile = expectedFiles.get(relative);
     if (!expectedFile || seenFiles.has(relative)) throw new Error(`unmanifested or duplicate candidate image file: ${relative}`);
     if (entry.bytes.length !== expectedFile.size || sha256(entry.bytes) !== expectedFile.sha256) throw new Error(`candidate image bytes differ from verified manifest: ${relative}`);
@@ -84,6 +92,16 @@ function verifyCandidateArchive(archive, receipt) {
 function normalizedTmpfs(value) {
   if (!value || Object.keys(value).length !== 1 || !value['/tmp']) return false;
   return value['/tmp'].split(',').sort().join(',') === 'nodev,noexec,nosuid,rw,size=16777216';
+}
+
+async function setDirectoryModes(root, mode) {
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const child = path.join(root, entry.name);
+    await setDirectoryModes(child, mode);
+    await chmod(child, mode);
+  }
+  await chmod(root, mode);
 }
 
 function inspectSafe(config, expectedEnv, derivedImageId, engineSecurityOptions) {
@@ -142,6 +160,7 @@ const expectedPathSuffixes = ALLOWED_TEST_PATHS.map(testPath => `${expected.scop
       await writeFile(target, bytes, { mode: 0o444, flag: 'wx' });
       await chmod(target, 0o444);
     }
+    await setDirectoryModes(stagedScope, 0o555);
     stageId = Buffer.from(docker('create', '--name', stageName, '--network', 'none', '--entrypoint', '/bin/true', PINNED_IMAGE)).toString('utf8').trim();
     executionState.stageContainerId = stageId;
     docker('cp', stagedScope, `${stageId}:/candidate`);
@@ -212,6 +231,7 @@ const expectedPathSuffixes = ALLOWED_TEST_PATHS.map(testPath => `${expected.scop
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     if (exitCode !== 0) process.exitCode = 1;
   } finally {
+    await setDirectoryModes(path.join(stagingRoot, 'candidate'), 0o755).catch(() => {});
     await rm(stagingRoot, { recursive: true, force: true });
   }
 }
