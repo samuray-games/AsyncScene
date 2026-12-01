@@ -72,8 +72,9 @@ test("missing K2-to-bridge version evidence refuses unchanged",async()=>{
   assert.equal(s.terminalReads,1);
 });
 
-test("terminal replay is rejected unchanged",async()=>{
+test("exact receipt replay remains fail-closed and unchanged",async()=>{
   const s=fixture(); s.state.battle.status="FINAL"; s.state.battle.receipt={id:"receipt-1"};
+  assert.equal(s.request.terminalReceiptId,s.state.battle.receipt.id);
   await rejectsUnchanged(s,"CONFLICT_TERMINAL_REPLAY"); assert.equal(s.terminalReads,0);
 });
 
