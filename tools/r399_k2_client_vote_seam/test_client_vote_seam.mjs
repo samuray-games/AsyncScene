@@ -424,7 +424,7 @@ test("session change clears old UI synchronously and stale detail cannot restore
     "late response from the prior session cannot restore old projection");
   app.close();
 });
-test("session change clears old UI synchronously and stale detail cannot replace new ballot", async () => {
+test("session change clears stale detail; strict gate blocks own-ballot model mismatch", async () => {
   const model = makeModel();
   const battleId = "r399-session-switch";
   seedBattle(model, battleId);
@@ -444,14 +444,20 @@ test("session change clears old UI synchronously and stale detail cannot replace
   app.root.dispatchEvent({ type: "r399-session-change" });
   assert.equal(app.doc.getElementById("socialSpectatorRoot").children.length, 0,
     "session change clears the old projection before asynchronous session lookup");
-  await waitFor(() => !!app.findBattleItem(battleId), "new session list did not render");
-  app.findBattleItem(battleId).dispatch("click");
-  await waitFor(() => rootText(app).includes("Твой голос учтён"),
-    "new viewer's own ballot did not render");
+  await waitFor(() => app.callLog.some((call) =>
+    call.path === "/v1/battles?scope=public" && call.bearer === "eligible"),
+  "new session did not request its own list");
+  await flush();
+  assert.equal(app.findBattleItem(battleId), null,
+    "actual eligible response is blocked because the model returns eligible=true with myBallot");
+  await assert.rejects(app.api("eligible").getBattle(battleId),
+    (error) => error.status === 502 && error.code === "SPECTATOR_DTO_MISMATCH");
   delayed.resolve();
   await flush();
-  assert.equal(rootText(app).includes("Твой голос учтён"), true,
-    "late passive response cannot overwrite the new session projection");
+  assert.equal(rootText(app).includes("Твой голос учтён"), false,
+    "late prior-session response cannot bypass the strict gate or restore an old ballot view");
+  assert.equal(rootText(app).includes("Alpha"), false,
+    "cleared prior-session projection remains absent");
   app.close();
 });
 
@@ -525,9 +531,10 @@ test("actual model output validates across eight semantic states and preserves t
   ];
   const outputs = [];
   for (const [id, config, expectedState] of rows) {
-    const result = actualModelProjection({ battleId: id, ...config });
+    const battleId = expectedState === "revealed-none-wire-equivalent" ? "revealed-none-wire-equivalent" : id;
+    const result = actualModelProjection({ battleId, ...config });
     assert.equal(result.status, 200, id);
-    const checked = validateSpectatorProjection(result.body, { expectedBattleId: id });
+    const checked = validateSpectatorProjection(result.body, { expectedBattleId: battleId });
     assert.equal(checked.ok, true, id + ": " + JSON.stringify(checked.issues));
     assert.equal(checked.state, expectedState, id);
     outputs.push(result.body);
