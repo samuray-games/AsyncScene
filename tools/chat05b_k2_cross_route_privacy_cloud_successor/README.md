@@ -74,6 +74,7 @@ TASK_ID: R391-CROSS-ROUTE-PRIVACY-PURE-MODEL-TESTS
 OWNER: CODEX-07 / claude/gifted-faraday-hxvotc
 PARENT_HEAD: 025d136aa4f6242a161d3cea13c47dc6f7eb7dff
 DURABLE_ROUTE: existing GitHub task branch; every increment fetched back before tests
+PERSISTED_COMMITS: e9fc775624b9b4520b25cca0f76a29729f54db4d; f4657d52d2226f7e33f9c78e5c16747e633afbd7; 7a13c13bb55bb3821f7d6b0e20d33f82771b7e2c; 73db2c1275d636ee99b5814c5cf950b3d4c95f92; 8503113203543e33aff68f246e4feb400cd295e4
 PURE_TEST: node tools/chat05b_k2_cross_route_privacy_cloud_successor/test_cross_route_vote_model.mjs
 PURE_RESULT: 11 passed; in-process; no socket
 HTTP_TEST: preserved; PENDING_TRANSPORT_VERIFICATION (EPERM on 127.0.0.1 bind)
@@ -84,9 +85,10 @@ EXCLUSIONS: original Mac candidate, gameplay-server/, R56/R333, remote D1, merge
 Raw source readback at this checkpoint:
 
 ```
-cross_route_vote_model.mjs      13859 bytes  SHA256 f9c9d22c4c1e58bb309a2a3c12c8b97aaf1e99dee1ab73ab2aae43e60bac8dbd
+cross_route_vote_model.mjs      15618 bytes  SHA256 5f8fdbd084913bef2ee5f6928e6f6c998c327d133c8fee31fdbe82956817bad2
 mock_vote_routes.mjs             2341 bytes  SHA256 767dae27dabdb36c62bae58083b984bb960d993e9a1f0768cccc3ebabf2704f4
-test_cross_route_vote_model.mjs  7677 bytes  SHA256 281c62f2581961ba42710f9d713b9062511653a16528728060421fa3541ae2fb
+test_cross_route_vote_model.mjs  8029 bytes  SHA256 612ee94c677f6de940e56bf7cbe4d376ed5a3f0853ad40c98a37fbb158d38b94
+test_cross_route_vote_privacy.mjs 18818 bytes SHA256 c4fb59630da91145cbe8c4daf0403c0522c9ae8bac6558802175655273795c66 (unchanged from parent)
 ```
 
 Separate independent review is required. Keep `POLICY_BOUNDARY_UNRESOLVED`.
