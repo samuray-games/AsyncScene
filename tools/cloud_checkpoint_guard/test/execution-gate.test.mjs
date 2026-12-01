@@ -37,7 +37,7 @@ test('accepts the exact inspected fail-closed container profile', () => {
 });
 
 test('rejects mutable image and non-allowlisted command', () => {
-  const image = safeContainer(); image.Image = 'sha256:' + 'd'.repeat(64);
+  const image = safeContainer(); image.Image = 'sha256:' + 'd'.repeat(64); image.Config.Image = image.Image;
   assert.throws(() => assertSafeContainerConfig(image, env, PINNED_IMAGE_ID, ['name=seccomp,profile=builtin']), /immutable candidate image/);
   const commandChange = safeContainer(); commandChange.Config.Cmd[1] = '/candidate/test/extra.mjs';
   assert.throws(() => assertAllowlistedCommand(commandChange, env), /not allowlisted/);
