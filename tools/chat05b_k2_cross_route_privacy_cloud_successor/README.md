@@ -27,10 +27,9 @@ Pinned PR #461 is commit `595532694fb2556637b55b27671237b41d52b7a6`,
 `gameplay-server/src/worker.js`. Its `GET` and `POST /v1/battles/{id}/votes`
 handlers both call `authorizeSpectator`. That helper requires an active,
 battle-scoped spectator capability and an open legacy `gameplay_social_votes` row.
-It does not filter on voting eligibility or participant role.
+It does not filter on voting eligibility or participant role. The separate `issueSpectatorCapability` operation rejects a person who is already a participant (409); the legacy read helper itself does not repeat that check. The dual-role case is modeled as a stale/inconsistent role overlap, not as a supported capability issuance path.
 
-The GET handler calls `ensureSocialVoteDeadline` and `closeSocialVoteIfDue`, then
-returns `closedVoteResult`: vote ID/status, opened/deadline/closed timestamps, quorum,
+The GET and POST handlers both call `ensureSocialVoteDeadline` and `closeSocialVoteIfDue`. POST then accepts only the exact choice body and delegates to `castSocialBallot`. GET returns `closedVoteResult`: vote ID/status, opened/deadline/closed timestamps, quorum,
 human/NPC vote totals, A/B totals and `finalChoice`. Closing the 05B deadline sidecar
 does not itself close the legacy vote row. During closed-awaiting-05C, an active
 capability can therefore still read aggregates and the winning choice while the K2
@@ -70,8 +69,8 @@ OWNER: CODEX-07 / claude/gifted-faraday-hxvotc
 BASELINE: aa75163f6248dd1e40c2e910d94d58c5478dc3fc
 CONTAINMENT: main@bae8ebc32bc30f02498efeeeaa05c0b41b19b06d
 DURABLE_ROUTE: GitHub task branch; exact remote readback required for each increment
-PERSISTED_INCREMENTS: 9f5a5f186317fa7bc5c8a717ed0430a6527fa69d; 5f438136adf78cc3169bed0506e371aaf8598b0d; e1bc91a5eab4c2a4ced374ae536ff12f007ca37b; a0c4f1bc0483cc6deb2543ff91a179445a1492fa
-TEST_RESULT: first suite attempt blocked by EPERM binding 127.0.0.1; no network or sandbox restriction bypass
+PERSISTED_INCREMENTS: 9f5a5f186317fa7bc5c8a717ed0430a6527fa69d; 5f438136adf78cc3169bed0506e371aaf8598b0d; e1bc91a5eab4c2a4ced374ae536ff12f007ca37b; a0c4f1bc0483cc6deb2543ff91a179445a1492fa; ee3d3e9a9baf0e35360b7688044147ebdb4fab07; ae268b8144e91c03e21eb8457aa5cf2bfb43c923; 019e3ca836c01fa1088ca1653b25a0dedee34ab1
+TEST_RESULT: first suite attempt on the initial corrected checkpoint blocked by EPERM binding 127.0.0.1; latest source syntax check pending; no restriction bypass
 PENDING: finish remote raw-byte evidence, independent review, rerun in an authorized loopback-capable cloud context
 POLICY_BOUNDARY: POLICY_BOUNDARY_UNRESOLVED
 EXCLUSIONS: original Mac candidate, gameplay-server/, R56/R333, remote D1, merge, deployment
