@@ -7,6 +7,8 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { assertAllowlistedCommand, assertExecutionLimits, assertSafeContainerConfig, assertTimeoutTermination, PINNED_IMAGE_ID, SANDBOX_LIMITS } from '../src/sandbox-execution.mjs';
 import { verifyRecoveredSnapshot } from '../src/checkpoint-guard.mjs';
+import './guard-contract.test.mjs';
+import './verify-flow.test.mjs';
 
 const env = ['NODE_VERSION=24.11.1', 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'YARN_VERSION=1.22.22'];
 const command = ['--test', '/candidate/test/execution-gate.test.mjs'];

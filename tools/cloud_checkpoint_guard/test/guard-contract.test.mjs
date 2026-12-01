@@ -9,8 +9,7 @@ const expected = {
   baselineSha: 'a'.repeat(40),
   scopePrefix,
   repository: 'samuray-games/AsyncScene',
-  prNumber: 77,
-  testPaths: [`${scopePrefix}/test/guard-contract.test.mjs`],
+  branch: 'codex/cloud-checkpoint-guard-r384',
 };
 
 function receipt() {
@@ -24,7 +23,7 @@ function receipt() {
     candidateSha: 'b'.repeat(40),
     scopePrefix,
     snapshotStage: 'pretest',
-    source: { kind: 'github-pull-request', visibility: 'public-source', repository: expected.repository, prNumber: expected.prNumber, commit: 'b'.repeat(40) },
+    source: { kind: 'github-branch', visibility: 'public-source', repository: expected.repository, branch: expected.branch, commit: 'b'.repeat(40) },
     files: [
       { path: `${scopePrefix}/fixture.txt`, size: bytes.length, sha256: sha256(bytes), kind: 'file' },
       { path: expected.testPaths[0], size: testBytes.length, sha256: sha256(testBytes), kind: 'file' },
@@ -60,7 +59,7 @@ test('rejects unsafe archive paths, duplicate entries and special files', () => 
   ]) assert.throws(() => validateArchiveEntries(entries, scopePrefix));
 });
 
-test('binds task, owner, baseline, candidate, scope, public source and PR number', () => {
+test('binds task, owner, baseline, candidate, scope and authorized branch source', () => {
   const good = receipt();
   assert.equal(validateReceipt(good, expected), good);
   for (const mutate of [
@@ -69,7 +68,8 @@ test('binds task, owner, baseline, candidate, scope, public source and PR number
     value => { value.baselineSha = 'c'.repeat(40); },
     value => { value.scopePrefix = 'tools/elsewhere'; },
     value => { value.candidateSha = 'c'.repeat(40); },
-    value => { value.source.prNumber = 78; },
+    value => { value.source.branch = 'attacker/branch'; },
+    value => { value.source.repository = 'attacker/repo'; },
     value => { value.source.visibility = 'private'; },
     value => { value.source.commit = 'c'.repeat(40); },
   ]) {
@@ -78,17 +78,15 @@ test('binds task, owner, baseline, candidate, scope, public source and PR number
   }
 });
 
-test('rejects mismatched and incomplete test receipts; binds test evidence to exact manifest', () => {
+test('source receipts remain pretest snapshots and do not claim test execution', () => {
   const good = receipt();
-  const manifestSha256 = sha256(Buffer.from(JSON.stringify(good.files.map(({ path, size, sha256: hash }) => ({ path, size, sha256: hash })))));
-  good.testExecution = { candidateSha: good.candidateSha, manifestSha256, inputs: expected.testPaths, exitCode: 0 };
   assert.equal(validateReceipt(good, expected), good);
-  const badSha = structuredClone(good); badSha.testExecution.candidateSha = 'c'.repeat(40);
-  assert.throws(() => validateReceipt(badSha, expected), /candidate mismatch/);
-  const badManifest = structuredClone(good); badManifest.testExecution.manifestSha256 = 'c'.repeat(64);
-  assert.throws(() => validateReceipt(badManifest, expected), /manifest mismatch/);
-  const omittedInput = structuredClone(good); omittedInput.testExecution.inputs = [];
-  assert.throws(() => validateReceipt(omittedInput, expected), /pinned suite/);
+  assert.equal(good.snapshotStage, 'pretest');
+  assert.equal(Object.hasOwn(good, 'testExecution'), false);
+  const posttest = receipt(); posttest.snapshotStage = 'posttest';
+  assert.equal(validateReceipt(posttest, expected), posttest);
+  const invalidStage = receipt(); invalidStage.snapshotStage = 'executed';
+  assert.throws(() => validateReceipt(invalidStage, expected), /snapshot stage/);
 });
 
 test('private Drive evidence is classified without exposing a locator', () => {

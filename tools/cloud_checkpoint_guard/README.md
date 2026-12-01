@@ -44,7 +44,7 @@ It re-verifies remote source bytes and recovered bytes, copies only the verified
 
 The command is fixed to one allowlisted test file in this scope; callers cannot choose a shell or arbitrary test path. Docker is invoked with a fresh empty client configuration so user proxy settings and credentials cannot be injected into the container environment. The immutable image removes the verified-bytes/started-bytes substitution window associated with a host bind mount. A host with control of the Docker daemon remains inside the trusted computing base; this guard does not claim kernel exploit resistance or universal writer fencing.
 
-The `execution-gate.test.mjs` suite contains negative configuration counterexamples, a symlink-root rejection case, and the harmless recovery drill: it verifies non-root execution, candidate read-only behavior, absence of secret/proxy environment names and writable ephemeral `/tmp` inside the inspected no-network container. It does not rerun or credit the historical 12/12 suite.
+The fixed `execution-gate.test.mjs` entrypoint imports the checkpoint contract and source/recovery flow suites. It covers negative container configurations, manifest and receipt binding, unsafe paths, stale branch refs, omitted and missing remote bytes, exact recovery and symlink rejection, plus the harmless sandbox drill (non-root, read-only candidate bytes, no secret/proxy environment names and writable ephemeral `/tmp`). It does not rerun or credit the historical 12/12 suite.
 
 ## Narrow gate proposal (not wired)
 
