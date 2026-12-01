@@ -48,6 +48,13 @@ async function getJson(sv, battleId, token) {
   return { status: r.status, body: await r.json(), headers: r.headers };
 }
 
+async function getLegacyVotes(sv, battleId, token) {
+  const r = await sv.go(`/v1/battles/${battleId}/votes`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return { status: r.status, body: await r.json() };
+}
+
 async function postVote(sv, battleId, token, choice) {
   const r = await sv.go(`/v1/battles/${battleId}/votes`, {
     method: "POST",
@@ -308,44 +315,82 @@ async function section8_revocation(sv) {
   eq("§8.3 401 after revoke (vote)",  vs, 401);
 }
 
-async function section9_legacyGetVotesBoundary(sv) {
-  console.log("\n§9  Legacy GET /votes policy boundary (POLICY_BOUNDARY_UNRESOLVED)");
-  // R380: "do not accept filtering only new endpoint as remedy, old GET /votes must be
-  // covered or privileges provably disjoint incl same actor dual roles."
-  //
-  // No GET /votes or GET /v1/battles/:id/votes route is defined in K1, K2, or Chat05A/05B
-  // at baseline main@aafa6b56. Its scope and privilege boundary remain UNRESOLVED.
-  // This section documents the boundary; it does not implement or exercise a missing route.
+async function section9_legacyGetVotesCrossRoute(sv) {
+  console.log("\\n§9  Actual PR #461 GET /votes versus K2 projection (POLICY_BOUNDARY_UNRESOLVED)");
 
   const { battleId } = await sv.seed("battle", {
-    participants: { A: "actor-p1", B: "actor-p2" },
-    participantNames: { A: "Alice", B: "Bob" },
+    participants: { A: "actor-dual", B: "actor-p2" },
+    participantNames: { A: "Alex", B: "Bob" },
     phase: "revealed",
     socialVoteTrigger: "DRAW",
     voteLifecycle: "open",
+    deadlineStatus: "open",
+    legacyVoteStatus: "open",
+    deadlineAtMs: Date.now() - 10,
+    quorum: 3,
+    npcBallots: ["A", "B"],
   });
-  await sv.seed("capability", { token: "tok-gv", actorId: "actor-gv", battleId, eligible: true });
+  await sv.seed("session", { token: "tok-cross-dual-session", actorId: "actor-dual" });
+  await sv.seed("capability", { token: "tok-cross-passive", actorId: "actor-passive", battleId, eligible: false });
+  await sv.seed("capability", { token: "tok-cross-voter", actorId: "actor-voter", battleId, eligible: true });
+  await sv.seed("capability", { token: "tok-cross-dual-cap", actorId: "actor-dual", battleId, eligible: true });
 
-  // Any GET to votes sub-path must 404 (route not implemented in this mock and not in product)
-  const r = await sv.go(`/v1/battles/${battleId}/votes`, {
-    headers: { Authorization: "Bearer tok-gv" },
-  });
-  eq("§9.1 GET /votes → 404 (route undefined)", r.status, 404);
+  // One human ballot plus two modeled fixture ballots; close 05B without 05C.
+  const { status: ps } = await postVote(sv, battleId, "tok-cross-voter", "A");
+  eq("§9.1 eligible actor casts before deadline", ps, 200);
+  await sv.seed("close_vote", { battleId, withFinal: false, npcBallots: ["A", "B"], finalChoice: "A" });
 
-  // The 404 is authoritative evidence that the route does not exist in this mock.
-  // POLICY_BOUNDARY_UNRESOLVED: whether a future GET /votes should return:
-  //   (a) a voter's own ballot only (by token), or
-  //   (b) aggregate counts (privileged), or
-  //   (c) no such route at all,
-  // …is not decided at this baseline. See README.md §POLICY_BOUNDARY_UNRESOLVED.
-  ok("§9.2 boundary documented (evidence-only pass)", true);
+  // K2 participant projection is intentionally narrow even when this same actor
+  // also possesses a spectator capability; the legacy route only sees the cap.
+  const { status: ds, body: db } = await getJson(sv, battleId, "tok-cross-dual-session");
+  eq("§9.2 dual-role K2 participant projection status", ds, 200);
+  eq("§9.3 participant vote eligibility remains false", db.vote.eligible, false);
+  notHas("§9.4 participant projection hides aggregate count", db, "countA");
+  notHas("§9.5 participant projection hides finalChoice", db, "finalChoice");
+
+  // PR #461 authorizeSpectator checks active battle capability + legacy vote
+  // row status=open. It does not check cap.eligible or participant role. The
+  // sidecar can already be closed while the legacy vote row remains open.
+  const passive = await getLegacyVotes(sv, battleId, "tok-cross-passive");
+  eq("§9.6 passive capability can read actual legacy route", passive.status, 200);
+  eq("§9.7 passive reader sees closed sidecar state", passive.body.voteStatus, "closed");
+  eq("§9.8 passive reader sees human total", passive.body.humanVotes, 1);
+  eq("§9.9 passive reader sees NPC total", passive.body.npcVotes, 2);
+  eq("§9.10 passive reader sees aggregate A", passive.body.countA, 2);
+  eq("§9.11 passive reader sees aggregate B", passive.body.countB, 1);
+  eq("§9.12 passive reader sees finalChoice before 05C", passive.body.finalChoice, "A");
+
+  const voterLegacy = await getLegacyVotes(sv, battleId, "tok-cross-voter");
+  eq("§9.13 eligible voter also reads aggregate", voterLegacy.status, 200);
+  eq("§9.14 eligible voter sees finalChoice before 05C", voterLegacy.body.finalChoice, "A");
+
+  const dualLegacy = await getLegacyVotes(sv, battleId, "tok-cross-dual-cap");
+  eq("§9.15 dual-role actor is not excluded by legacy authorization", dualLegacy.status, 200);
+  eq("§9.16 dual-role actor sees aggregate A", dualLegacy.body.countA, 2);
+  eq("§9.17 dual-role actor sees finalChoice before 05C", dualLegacy.body.finalChoice, "A");
+
+  const passiveK2 = await getJson(sv, battleId, "tok-cross-passive");
+  eq("§9.18 K2 spectator projection reports closed", passiveK2.body.vote.status, "closed");
+  eq("§9.19 K2 spectator projection clears eligibility", passiveK2.body.vote.eligible, false);
+  notHas("§9.20 K2 spectator projection has no aggregate A", passiveK2.body, "countA");
+  notHas("§9.21 K2 spectator projection has no aggregate B", passiveK2.body, "countB");
+  notHas("§9.22 K2 spectator projection has no finalChoice", passiveK2.body, "finalChoice");
+  notHas("§9.23 K2 spectator projection has no socialOutcome before 05C", passiveK2.body, "socialOutcome");
+
+  const noCap = await sv.go(`/v1/battles/${battleId}/votes`);
+  eq("§9.24 legacy route still requires an active spectator capability", noCap.status, 401);
+
+  // Protective alternatives are intentionally not selected by this model:
+  // preserving the legacy route, narrowing/removing it, or returning a less
+  // revealing caller-specific shape each have policy/API compatibility costs.
+  ok("§9.25 POLICY_BOUNDARY_UNRESOLVED remains explicit", true);
 }
 
 // --- Run all sections ---
 async function main() {
   console.log("K2 Cross-Route Vote Privacy — Cloud-Only Successor");
-  console.log("TASK_ID: R384-CLOUD-SUCCESSOR-K2-CROSS-ROUTE-VOTE-PRIVACY");
-  console.log("BASELINE: main@aafa6b563ee27eb4198dafecfb9fd2cb542a5b01");
+  console.log("TASK_ID: R390-CROSS-ROUTE-PRIVACY-SUCCESSOR-CORRECTION");
+  console.log("BASELINE: successor@aa75163f6248dd1e40c2e910d94d58c5478dc3fc; containment main@bae8ebc32bc30f02498efeeeaa05c0b41b19b06d");
   console.log("DATE: 2026-12-01\n");
 
   const sv = await startMockVoteServer();
@@ -358,7 +403,7 @@ async function main() {
     await section6_closedAwaitingFinalization(sv);
     await section7_voteFinalAndNoVoteFinal(sv);
     await section8_revocation(sv);
-    await section9_legacyGetVotesBoundary(sv);
+    await section9_legacyGetVotesCrossRoute(sv);
   } finally {
     await sv.close();
   }
@@ -372,7 +417,7 @@ async function main() {
   } else {
     console.log("ALL PASS");
     console.log("\nV3 Cloud Checkpoint — test evidence recorded.");
-    console.log("POLICY_BOUNDARY_UNRESOLVED: legacy GET /votes (§9 — documented, not implemented).");
+    console.log("POLICY_BOUNDARY_UNRESOLVED: actual legacy GET /votes is modeled; remedy remains undecided.");
   }
 }
 
