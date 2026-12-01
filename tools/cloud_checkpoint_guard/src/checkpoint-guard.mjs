@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const SHA256 = /^[a-f0-9]{64}$/;
+const GIT_SHA1 = /^[a-f0-9]{40}$/;
 const MAX_FILES = 300;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
@@ -13,7 +14,7 @@ export function sha256(bytes) {
 }
 
 export function safeRelativePath(value, scopePrefix) {
-  if (typeof value !== 'string' || value.length === 0 || value.includes('\0') || value.includes('\\')) {
+  if (typeof value !== 'string' || value.length === 0 || /[\0-\x1f\x7f]/.test(value) || value.includes('\\')) {
     throw new Error('unsafe relative path');
   }
   if (value.startsWith('/') || /^[A-Za-z]:/.test(value)) throw new Error('absolute path rejected');
@@ -61,7 +62,7 @@ export function validateReceipt(receipt, expected) {
   if (receipt.taskId !== expected.taskId) throw new Error('task ID mismatch');
   if (receipt.owner !== expected.owner) throw new Error('owner mismatch');
   if (receipt.baselineSha !== expected.baselineSha) throw new Error('baseline mismatch');
-  if (!SHA256.test(receipt.baselineSha) || !SHA256.test(receipt.candidateSha)) throw new Error('invalid commit SHA');
+  if (!GIT_SHA1.test(receipt.baselineSha) || !GIT_SHA1.test(receipt.candidateSha)) throw new Error('invalid commit SHA');
   if (receipt.scopePrefix !== expected.scopePrefix) throw new Error('scope mismatch');
   if (!['pretest', 'posttest', 'review'].includes(receipt.snapshotStage)) throw new Error('invalid snapshot stage');
   validateFileManifest(receipt.files, expected.scopePrefix);
@@ -82,6 +83,7 @@ export function validateReceipt(receipt, expected) {
     if (test.manifestSha256 !== manifest) throw new Error('test evidence manifest mismatch');
     for (const input of test.inputs) safeRelativePath(input, expected.scopePrefix);
     if (test.inputs.some(input => !receipt.files.some(file => file.path === input))) throw new Error('test input omitted from manifest');
+    if (!Array.isArray(expected.testPaths) || JSON.stringify(test.inputs) !== JSON.stringify(expected.testPaths)) throw new Error('test suite differs from pinned suite');
   }
   if (receipt.privateEvidence && (Object.keys(receipt.privateEvidence).some(key => !['destination', 'receiptSha256'].includes(key)) ||
       receipt.privateEvidence.destination !== 'owner-private-drive' || !SHA256.test(receipt.privateEvidence.receiptSha256))) {
@@ -133,7 +135,7 @@ export async function verifyCheckpoint(receipt, expected, github) {
     actual.push({ path: item.path, size: bytes.length, sha256: sha256(bytes) });
   }
   const manifestSha256 = sha256(Buffer.from(JSON.stringify(actual)));
-  const test = await runPreservedTests(bytesByPath, expected.scopePrefix, receipt.candidateSha, manifestSha256);
+  const test = await runPreservedTests(bytesByPath, expected.scopePrefix, expected.testPaths, receipt.candidateSha, manifestSha256);
   return {
     status: 'CLOUD_RECOVERABLE_VERIFIED',
     taskId: expected.taskId,
@@ -148,9 +150,12 @@ export async function verifyCheckpoint(receipt, expected, github) {
   };
 }
 
-async function runPreservedTests(bytesByPath, scopePrefix, candidateSha, manifestSha256) {
-  const testPaths = [...bytesByPath.keys()].filter(name => name.startsWith(`${scopePrefix}/test/`) && name.endsWith('.test.mjs')).sort();
-  if (testPaths.length === 0) throw new Error('no preserved executable tests');
+async function runPreservedTests(bytesByPath, scopePrefix, testPaths, candidateSha, manifestSha256) {
+  if (!Array.isArray(testPaths) || testPaths.length === 0) throw new Error('no pinned preserved executable tests');
+  for (const testPath of testPaths) {
+    safeRelativePath(testPath, scopePrefix);
+    if (!bytesByPath.has(testPath)) throw new Error(`pinned test missing from preserved candidate: ${testPath}`);
+  }
   const root = await mkdtemp(path.join(tmpdir(), 'checkpoint-restore-'));
   try {
     for (const [name, bytes] of bytesByPath) {

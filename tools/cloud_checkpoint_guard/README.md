@@ -12,11 +12,17 @@ Public GitHub is an authorized source publication route here. A private-evidence
 
 ## Use
 
+After the task branch has been pushed and the open draft PR exists, capture a receipt from a clean task worktree. Keep the receipt outside the task scope so it cannot be mistaken for source.
+
+```sh
+node tools/cloud_checkpoint_guard/bin/capture.mjs <draft-pr-number> > /tmp/checkpoint-receipt.json
+```
+
 ```sh
 node tools/cloud_checkpoint_guard/bin/verify.mjs /secure/path/checkpoint-receipt.json <draft-pr-number>
 ```
 
-The task, owner, baseline, scope and repository are pinned by this task-specific verifier. The receipt's PR number must agree with the independently supplied argument. Successful verification emits `CLOUD_RECOVERABLE_VERIFIED` and a fresh test execution record containing the exact candidate SHA, manifest digest, command, runtime and output digest. Any missing prerequisite returns non-zero and `BLOCKED`.
+The capture command refuses dirty, ignored or untracked files under the task scope and confirms the exact candidate SHA exists at the remote task branch before recording bytes from that commit. The verifier separately binds the receipt's PR number to the independently supplied argument, pinned task/owner/baseline/scope, actual GitHub PR metadata and raw source bytes. It executes the pinned preserved contract test from the fetched candidate. Successful verification emits `CLOUD_RECOVERABLE_VERIFIED` and a fresh test execution record containing the exact candidate SHA, manifest digest, command, runtime and output digest. Any missing prerequisite returns non-zero and `BLOCKED`.
 
 ## Gate proposal (not wired)
 

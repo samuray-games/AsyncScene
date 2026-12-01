@@ -16,6 +16,7 @@ const expected = {
   scopePrefix: 'tools/cloud_checkpoint_guard',
   repository: 'samuray-games/AsyncScene',
   prNumber: Number(prText),
+  testPaths: ['tools/cloud_checkpoint_guard/test/guard-contract.test.mjs'],
 };
 
 try {

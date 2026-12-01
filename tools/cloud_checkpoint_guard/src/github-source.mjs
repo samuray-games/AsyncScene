@@ -32,7 +32,7 @@ export function githubSource(repository) {
       const comparison = ghJson(`repos/${repository}/compare/${baseSha}...${headSha}?per_page=100`);
       const tree = ghJson(`repos/${repository}/git/trees/${headSha}?recursive=1`);
       if (tree.truncated) return { truncated: true, files: [] };
-      const modes = new Map((tree.tree ?? []).filter(item => item.type === 'blob').map(item => [item.path, item.mode]));
+      const modes = new Map((tree.tree ?? []).map(item => [item.path, item.mode]));
       const files = (comparison.files ?? []).map(item => ({
         path: item.filename,
         status: item.status,
