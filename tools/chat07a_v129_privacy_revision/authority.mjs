@@ -8,7 +8,7 @@
 // Three-layer revision model:
 //   #revision         — global internal fence for authorization rechecks (unchanged semantics)
 //   #sourceRevisions  — per-source; drives visibilityRevision in emitted DTOs
-//   #viewerCursorRevisions — per-viewer; drives cursor binding (not global)
+//   #viewerCursorRevisions — per-viewer PER SESSION EPOCH; drives cursor binding (not global)
 // N1 fail-closed: source.recipientId set for a non-CHALLENGE_PROPOSAL kind → unauthorized.
 // NOT production authority; isolated offline test registry only.
 import {randomBytes, createHash} from 'node:crypto';
@@ -35,6 +35,12 @@ const REQUIREMENTS = Object.freeze({
 });
 
 function containsAllowed(a, field) { return Array.isArray(a) && a.includes(field); }
+function arraysEqualOrdered(a, b) {
+  if (a === null && b === null) return true;
+  if (a === null || b === null) return false;
+  if (a.length !== b.length) return false;
+  return a.every((v, i) => v === b[i]);
+}
 
 export class TestAuthority {
   #sources = new Map();
@@ -60,10 +66,10 @@ export class TestAuthority {
   // other sources' or tenants' activity from their own items' version strings.
   #sourceRevisions = new Map(); // key(tenantId, sourceId) -> integer
 
-  // Per-viewer cursor revision: bumped only when a specific viewer's access changes.
-  // Cursors bind to this instead of the global revision, so another viewer's or
-  // tenant's activity does not invalidate unrelated viewers' pagination state.
-  #viewerCursorRevisions = new Map(); // j(tenantId, viewerId) -> integer
+  // Per-viewer cursor revision, keyed by j(tenantId, viewerId, generation, accessEpoch).
+  // Scoped to the session's generation and accessEpoch so a grant change in a different
+  // epoch does not false-invalidate cursors issued for an unrelated session.
+  #viewerCursorRevisions = new Map(); // j(tenantId, viewerId, generation, accessEpoch) -> integer
 
   // Reverse index for cursor invalidation: which viewers have ACTIVE kind-level grants per tenant.
   // Viewers are added on grant activation and removed on revocation so the index never retains
@@ -84,18 +90,44 @@ export class TestAuthority {
     return this.#sourceRevisions.get(this.#key(tenantId, sourceId)) ?? 0;
   }
 
-  #bumpViewerCursor(tenantId, viewerId) {
-    const k = j(tenantId, viewerId);
+  #bumpViewerCursorForEpoch(tenantId, viewerId, generation, accessEpoch) {
+    const k = j(tenantId, viewerId, generation, accessEpoch);
     this.#viewerCursorRevisions.set(k, (this.#viewerCursorRevisions.get(k) ?? 0) + 1);
   }
-  #getViewerCursorRevision(tenantId, viewerId) {
-    return this.#viewerCursorRevisions.get(j(tenantId, viewerId)) ?? 0;
+  #getViewerCursorRevisionForEpoch(tenantId, viewerId, generation, accessEpoch) {
+    return this.#viewerCursorRevisions.get(j(tenantId, viewerId, generation, accessEpoch)) ?? 0;
+  }
+
+  // Returns the visible fields for viewer under audience, or null if not visible.
+  // Does NOT check source-level gates (conflict, trustRevoked, N1, battle conflict, phase);
+  // callers must guard those separately before invoking.
+  #computeVisibleFields(x, audience, viewer) {
+    if (!audience?.active || !viewer?.active || !viewer.fields.includes(PERMISSIONS[x.kind])) return null;
+    if (x.kind === 'VERIFIED_OUTCOME') {
+      if (!audience.fields.includes('finality') || !viewer.fields.includes('finality')) return null;
+    }
+    if (x.kind === 'PUBLIC_SUPPORT') {
+      if (!audience.fields.includes('approvedPublishedText') || !viewer.fields.includes('approvedPublishedText')) return null;
+      const pub = this.#textApprovals.get(this.#key(x.tenantId, x.sourceId));
+      if (!pub || pub.digest !== x.approvedTextDigest || pub.text !== x.approvedText) return null;
+    }
+    return FIELDS[x.kind].filter(f => containsAllowed(audience.fields, f) && containsAllowed(viewer.fields, f));
+  }
+
+  // Returns true when the audience alone passes the mandatory-field visibility gate.
+  // Used by setAudience to decide whether to bump sourceRevision when no current viewers exist.
+  #audienceVisibilityGate(x, audience) {
+    if (!audience?.active) return false;
+    if (x.kind === 'VERIFIED_OUTCOME') return audience.fields.includes('finality');
+    if (x.kind === 'PUBLIC_SUPPORT') return audience.fields.includes('approvedPublishedText');
+    return true;
   }
 
   // Bump cursor revisions for viewers whose PUBLIC_HISTORY projection actually includes this source.
   // All #allowed() conditions are evaluated per-viewer at the source-level, audience-level and
-  // per-viewer-grant level. Generation/accessEpoch cannot be evaluated without a live session;
-  // consumeCursor validates that independently, so a bump there is harmless.
+  // per-viewer-grant level. Cursor revisions are scoped to (tenantId, viewerId, generation,
+  // accessEpoch) so a bump targeting a newer-epoch grant does not invalidate an unrelated
+  // session's cursor.
   // CHALLENGE_PROPOSAL is excluded: it is never served via PUBLIC_HISTORY.
   #bumpPublicHistoryCursorsIfVisible(tenantId, sourceId) {
     const src = this.#sources.get(this.#key(tenantId, sourceId));
@@ -120,7 +152,7 @@ export class TestAuthority {
       if (!viewer?.active || !viewer.fields.includes(PERMISSIONS[x.kind])) continue;
       if (x.kind === 'VERIFIED_OUTCOME' && !viewer.fields.includes('finality')) continue;
       if (x.kind === 'PUBLIC_SUPPORT' && !viewer.fields.includes('approvedPublishedText')) continue;
-      this.#bumpViewerCursor(tenantId, viewerId);
+      this.#bumpViewerCursorForEpoch(tenantId, viewerId, viewer.generation, viewer.accessEpoch);
     }
   }
 
@@ -147,6 +179,10 @@ export class TestAuthority {
     const k = this.#key(x.tenantId, x.sourceId), fingerprint = hash(JSON.stringify(x)), old = this.#sources.get(k);
     if (old) {
       if (old.fingerprint === fingerprint) return 'REPLAY';
+      // Pre-bump: invalidate cursors for viewers who currently see this source BEFORE it becomes
+      // conflicted and invisible. After old.conflict = true, #bumpPublicHistoryCursorsIfVisible
+      // returns early due to the conflict guard, so this must run first.
+      this.#bumpPublicHistoryCursorsIfVisible(x.tenantId, x.sourceId);
       old.conflict = true;
       this.#bump();
       this.#bumpSourceRevision(x.tenantId, x.sourceId);
@@ -154,7 +190,19 @@ export class TestAuthority {
     }
     if (x.kind === 'VERIFIED_OUTCOME') {
       const battleKey = j(x.tenantId, x.battleId), first = this.#finals.get(battleKey);
-      if (first && first !== k) { this.#conflicts.add(battleKey); this.#bump(); this.#bumpSourceRevision(x.tenantId, x.sourceId); }
+      if (first && first !== k) {
+        // Pre-bump: the FIRST source will become invisible when the battle conflict is added.
+        // Must run before #conflicts.add(battleKey) since the battle-conflict guard would then
+        // suppress the cursor bump and sourceRevision update for the first source.
+        const firstSrc = this.#sources.get(first);
+        if (firstSrc) {
+          this.#bumpPublicHistoryCursorsIfVisible(firstSrc.row.tenantId, firstSrc.row.sourceId);
+          this.#bumpSourceRevision(firstSrc.row.tenantId, firstSrc.row.sourceId);
+        }
+        this.#conflicts.add(battleKey);
+        this.#bump();
+        this.#bumpSourceRevision(x.tenantId, x.sourceId);
+      }
       else this.#finals.set(battleKey, k);
     }
     const sealed = Object.freeze({ ...x, seq: ++this.#sequence, fingerprint });
@@ -170,40 +218,64 @@ export class TestAuthority {
 
   approveText({ tenantId, sourceId, text }) {
     // A separate simulated publisher authority; source text label is never trusted by itself.
+    // Pre-bump: invalidate cursors for viewers who currently see this source under the old
+    // approval. If the new approval's digest differs from the source's approvedTextDigest, those
+    // viewers' projections disappear after the update; without the pre-bump their cursors would
+    // not be invalidated (the post-bump only reaches viewers visible under the new approval).
+    this.#bumpPublicHistoryCursorsIfVisible(tenantId, sourceId);
     this.#textApprovals.set(this.#key(tenantId, sourceId), { text, digest: hash(text) });
     this.#bump();
     this.#bumpSourceRevision(tenantId, sourceId);
-    // Bump only viewers whose PUBLIC_HISTORY projection now includes this source.
-    // Checks active audience, 'approvedPublishedText' in audience fields, and digest match.
+    // Post-bump: bump viewers whose projection now includes this source after the new approval.
     this.#bumpPublicHistoryCursorsIfVisible(tenantId, sourceId);
   }
 
   setAudience({ tenantId, sourceId, fields, active = true }) {
     const prevAudience = this.#audiences.get(this.#key(tenantId, sourceId));
-    this.#audiences.set(this.#key(tenantId, sourceId), { active, fields: [...fields] });
+    const newAudience = { active, fields: [...fields] };
+    this.#audiences.set(this.#key(tenantId, sourceId), newAudience);
     this.#bump();
-    this.#bumpSourceRevision(tenantId, sourceId);
     const src = this.#sources.get(this.#key(tenantId, sourceId));
     if (!src) return;
     const kind = src.row.kind;
     if (kind === 'CHALLENGE_PROPOSAL') {
       // CHALLENGE_PROPOSAL is never served via PUBLIC_HISTORY. No PUBLIC_HISTORY cursor is affected.
-      // No PRIVATE_RECIPIENT pagination exists, so no surface-aware cursor invalidation is needed.
-      // Recipient access changes are handled by setRecipientGrant / setViewerGrant.
+      // No PRIVATE_RECIPIENT pagination exists. Only bump sourceRevision when active state changes
+      // (drives visibilityRevision on PRIVATE_RECIPIENT surface).
+      if ((prevAudience?.active ?? false) !== active) {
+        this.#bumpSourceRevision(tenantId, sourceId);
+      }
       return;
     }
-    const wasActive = prevAudience?.active ?? false;
-    if (!active && !wasActive) return; // hidden→hidden: no projection change for any viewer
-    if (active) {
-      // Source is (or remains) visible with the new audience: bump viewers who can see it now.
-      this.#bumpPublicHistoryCursorsIfVisible(tenantId, sourceId);
+    // Source-level gates: if any source-level guard prevents projection, no viewer cursor
+    // can be affected by audience changes. Skip per-viewer comparison entirely.
+    if (src.conflict || src.row.trustRevoked) return;
+    if (kind === 'VERIFIED_OUTCOME' && (this.#conflicts.has(j(src.row.tenantId, src.row.battleId)) || src.row.terminalKind !== 'FINAL' || src.row.phase !== 'final')) return;
+    if (src.row.recipientId != null) return; // N1
+    // Per-viewer comparison: only bump viewers whose actual projection changes, and only bump
+    // sourceRevision when observable content changes. This prevents a viewer from observing
+    // audience activity that does not affect their own projection (e.g., removing a field they
+    // cannot see, or adding a field not covered by their grant — visibilityRevision ACL leak).
+    const viewers = this.#viewersByKindInTenant.get(j(tenantId, kind));
+    let anyObservableChange = false;
+    if (viewers) {
+      for (const viewerId of viewers) {
+        const viewer = this.#viewers.get(this.#viewerKey(tenantId, viewerId, kind));
+        if (!viewer?.active || !viewer.fields.includes(PERMISSIONS[kind])) continue;
+        const fieldsBefore = this.#computeVisibleFields(src.row, prevAudience, viewer);
+        const fieldsAfter = this.#computeVisibleFields(src.row, newAudience, viewer);
+        if (!arraysEqualOrdered(fieldsBefore, fieldsAfter)) {
+          anyObservableChange = true;
+          this.#bumpViewerCursorForEpoch(tenantId, viewerId, viewer.generation, viewer.accessEpoch);
+        }
+      }
     }
-    if (wasActive) {
-      // Source was visible with the previous audience (may have just become hidden or changed
-      // fields): bump viewers who could have seen it before. Use previous audience temporarily.
-      this.#audiences.set(this.#key(tenantId, sourceId), prevAudience);
-      this.#bumpPublicHistoryCursorsIfVisible(tenantId, sourceId);
-      this.#audiences.set(this.#key(tenantId, sourceId), { active, fields: [...fields] });
+    // Also bump sourceRevision when the audience-level gate changes state so that future
+    // viewers (not yet registered) observe the correct visibilityRevision baseline.
+    const wasGated = this.#audienceVisibilityGate(src.row, prevAudience);
+    const isGated = this.#audienceVisibilityGate(src.row, newAudience);
+    if (anyObservableChange || wasGated !== isGated) {
+      this.#bumpSourceRevision(tenantId, sourceId);
     }
   }
 
@@ -217,16 +289,16 @@ export class TestAuthority {
     } else {
       this.#untrackViewerForKind(tenantId, viewerId, kind);
     }
-    // This viewer's access changed: invalidate only their cursors.
-    this.#bumpViewerCursor(tenantId, viewerId);
+    // This viewer's access changed: invalidate only their cursors for this generation/epoch.
+    this.#bumpViewerCursorForEpoch(tenantId, viewerId, generation, accessEpoch);
   }
 
   setRecipientGrant({ tenantId, sourceId, recipientId, fields, active = true, generation = 1, accessEpoch = 1 }) {
     this.#recipientGrants.set(this.#key(tenantId, sourceId), { recipientId, fields: [...fields], active, generation, accessEpoch });
     this.#bump();
     this.#bumpSourceRevision(tenantId, sourceId);
-    // The recipient's access to this source changed.
-    this.#bumpViewerCursor(tenantId, recipientId);
+    // The recipient's access to this source changed for this generation/epoch.
+    this.#bumpViewerCursorForEpoch(tenantId, recipientId, generation, accessEpoch);
   }
 
   createSession({ tenantId, viewerId, role = 'spectator', generation = 1, accessEpoch = 1 }) {
@@ -243,8 +315,8 @@ export class TestAuthority {
     if (s) {
       s.active = false;
       this.#bump();
-      // This viewer's session changed: invalidate only their cursors.
-      this.#bumpViewerCursor(s.tenantId, s.viewerId);
+      // This viewer's session changed: invalidate only their cursors for this generation/epoch.
+      this.#bumpViewerCursorForEpoch(s.tenantId, s.viewerId, s.generation, s.accessEpoch);
     }
   }
 
@@ -359,9 +431,9 @@ export class TestAuthority {
       generation: s.generation,
       accessEpoch: s.accessEpoch,
       role: s.role,
-      // Per-viewer cursor revision instead of global revision.
-      // Unrelated viewer or tenant activity does not invalidate this cursor.
-      cursorRevision: this.#getViewerCursorRevision(s.tenantId, s.viewerId),
+      // Per-viewer cursor revision scoped to (tenantId, viewerId, generation, accessEpoch).
+      // A grant change in a different epoch does not invalidate cursors from an unrelated session.
+      cursorRevision: this.#getViewerCursorRevisionForEpoch(s.tenantId, s.viewerId, s.generation, s.accessEpoch),
       offset,
       pageSize,
       expiresAt: Date.now() + 90000,
@@ -378,7 +450,7 @@ export class TestAuthority {
       x.generation === s.generation &&
       x.accessEpoch === s.accessEpoch &&
       x.role === s.role &&
-      x.cursorRevision === this.#getViewerCursorRevision(s.tenantId, s.viewerId) &&
+      x.cursorRevision === this.#getViewerCursorRevisionForEpoch(s.tenantId, s.viewerId, s.generation, s.accessEpoch) &&
       x.pageSize === pageSize ? x.offset : null;
   }
 

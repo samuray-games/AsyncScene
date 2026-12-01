@@ -522,3 +522,104 @@ test('F2c N1 fail-closed: source with recipientId set for non-CHALLENGE_PROPOSAL
  const result=a.view(a.session(A),ref,'PUBLIC_HISTORY');
  assert.equal(result,null,'N1: PUBLIC_SUPPORT with recipientId must be unauthorized (fail closed)');
 });
+
+
+// ---- Bug-fix regressions (R-B1a, R-B1b, R-B2, R-B3, R-B4a, R-B4b) ----
+// All use setup() (2 visible items for each viewer) with pageSize=1 to ensure cursor issuance.
+
+test('R-B1a seedSource conflict invalidates cursor for previously-visible source',async()=>{
+ // Bug 1 fix: cursor must be pre-bumped BEFORE old.conflict = true in seedSource().
+ // Without the pre-bump, the conflict guard in #bumpPublicHistoryCursorsIfVisible fires first
+ // and the viewer's cursor is never invalidated despite the source becoming invisible.
+ const f=setup(); // viewer-A sees final-1 and support-1 (2 items)
+ await withServer(f.a,async q=>{
+  const first=await q('/v1/history?pageSize=1',f.A);
+  assert.ok(first.data.nextCursor,'precondition: cursor issued');
+  // Conflict final-1 by re-seeding with a different fingerprint.
+  assert.equal(f.a.seedSource(finalSource({mechanicalOutcome:'B_WIN'})),'CONFLICT');
+  const second=await q(`/v1/history?pageSize=1&cursor=${first.data.nextCursor}`,f.A);
+  assert.equal(second.status,404,'cursor must be invalidated when visible source is conflicted');
+ });
+});
+
+test('R-B1b VERIFIED_OUTCOME battle conflict invalidates cursor for first source viewers',async()=>{
+ // Bug 1 fix: when a second VERIFIED_OUTCOME is seeded for the same battle, the FIRST source
+ // must have its viewers' cursors pre-bumped before the battle conflict is recorded, because
+ // after #conflicts.add(battleKey) the conflict guard suppresses that bump.
+ const f=setup();
+ // Add a third visible source for a new battle (battle-b2).
+ f.a.seedSource(finalSource({sourceId:'final-b2a',canonicalEventId:'battle-b2:final-a',battleId:'battle-b2',receiptId:'receipt-b2a'}));
+ f.a.setAudience({tenantId:'tenant-A',sourceId:'final-b2a',fields:['finality']});
+ // viewer-A now sees 3 items; pageSize=1 issues a cursor.
+ await withServer(f.a,async q=>{
+  const first=await q('/v1/history?pageSize=1',f.A);
+  assert.ok(first.data.nextCursor,'precondition: cursor issued');
+  // Seed a second incompatible final for battle-b2 — creates battle conflict.
+  // The pre-bump must fire for final-b2a viewers BEFORE the battle is added to #conflicts.
+  f.a.seedSource(finalSource({sourceId:'final-b2b',canonicalEventId:'battle-b2:final-b',battleId:'battle-b2',receiptId:'receipt-b2b',mechanicalOutcome:'B_WIN'}));
+  // Both battle-b2 sources are now invisible; cursor must be invalidated.
+  const second=await q(`/v1/history?pageSize=1&cursor=${first.data.nextCursor}`,f.A);
+  assert.equal(second.status,404,'cursor must be invalidated when battle conflict removes previously-visible first source');
+ });
+});
+
+test('R-B2 approveText replacement with non-matching digest invalidates cursor for viewers who saw old approval',async()=>{
+ // Bug 2 fix: approveText must pre-bump cursors BEFORE replacing the approval.
+ // Without the pre-bump, viewers who could see the source under the old approval are not
+ // invalidated when the new text does not match the source's approvedTextDigest.
+ const f=setup(); // support-1 is approved with original text; viewer-A sees both items
+ await withServer(f.a,async q=>{
+  const first=await q('/v1/history?pageSize=1',f.A);
+  assert.ok(first.data.nextCursor,'precondition: cursor issued');
+  // Replace with text that does NOT match the source's approvedTextDigest -> source invisible.
+  f.a.approveText({tenantId:'tenant-A',sourceId:'support-1',text:'replacement text that does not match'});
+  const second=await q(`/v1/history?pageSize=1&cursor=${first.data.nextCursor}`,f.A);
+  assert.equal(second.status,404,'cursor must be invalidated when approval replacement makes source invisible');
+ });
+});
+
+test('R-B3 viewer grant change at different generation/accessEpoch does not invalidate cursor bound to current epoch',async()=>{
+ // Bug 3 fix: cursor revisions must be scoped to (tenantId, viewerId, generation, accessEpoch).
+ // A grant change targeting epoch {2,2} must not invalidate a cursor issued for epoch {1,1}.
+ const f=setup(); // grants and sessions use default generation=1, accessEpoch=1
+ await withServer(f.a,async q=>{
+  const first=await q('/v1/history?pageSize=1',f.A);
+  assert.ok(first.data.nextCursor,'precondition: cursor issued for epoch {1,1}');
+  // Grant change for a DIFFERENT epoch {2,2} -- simulates a new device or renewed session.
+  f.a.setViewerGrant({tenantId:'tenant-A',viewerId:'viewer-A',kind:'VERIFIED_OUTCOME',fields:['VIEW_OUTCOME_EXISTENCE','finality'],generation:2,accessEpoch:2});
+  // Session f.A is epoch {1,1}; the new-epoch grant change must NOT invalidate its cursor.
+  const second=await q(`/v1/history?pageSize=1&cursor=${first.data.nextCursor}`,f.A);
+  assert.equal(second.status,200,'cursor for epoch {1,1} must remain valid after grant change targeting epoch {2,2}');
+ });
+});
+
+test('R-B4a setAudience removing non-viewer-visible field does not invalidate cursor',async()=>{
+ // Bug 4 fix: setAudience must only bump cursors when the viewer's actual projection changes.
+ // viewer-B has only the finality grant (NOT mechanicalOutcome); removing mechanicalOutcome from
+ // the audience does not change their projection and must NOT invalidate their cursor.
+ const f=setup(); // viewer-B: fields:['VIEW_OUTCOME_EXISTENCE','finality'] only
+ await withServer(f.a,async q=>{
+  const first=await q('/v1/history?pageSize=1',f.B);
+  assert.ok(first.data.nextCursor,'precondition: cursor issued for viewer-B');
+  // Remove mechanicalOutcome from audience -- viewer-B cannot see it anyway.
+  f.a.setAudience({tenantId:'tenant-A',sourceId:'final-1',fields:['finality']});
+  // Viewer-B's projection is unchanged ({finality:'finalized'}); cursor must remain valid.
+  const second=await q(`/v1/history?pageSize=1&cursor=${first.data.nextCursor}`,f.B);
+  assert.equal(second.status,200,'cursor must not be invalidated when only a non-viewer-visible audience field changes');
+ });
+});
+
+test('R-B4b setAudience removing a viewer-visible field does invalidate cursor',async()=>{
+ // Positive counter-test for R-B4a: when mechanicalOutcome IS in viewer-A's grant and IS
+ // removed from the audience, their projection changes and the cursor must be invalidated.
+ const f=setup(); // viewer-A: fields:['VIEW_OUTCOME_EXISTENCE','finality','mechanicalOutcome']
+ await withServer(f.a,async q=>{
+  const first=await q('/v1/history?pageSize=1',f.A);
+  assert.ok(first.data.nextCursor,'precondition: cursor issued for viewer-A');
+  // Remove mechanicalOutcome from audience -- viewer-A WAS seeing it (projection changes).
+  f.a.setAudience({tenantId:'tenant-A',sourceId:'final-1',fields:['finality']});
+  // Viewer-A's projection changed; cursor must be invalidated.
+  const second=await q(`/v1/history?pageSize=1&cursor=${first.data.nextCursor}`,f.A);
+  assert.equal(second.status,404,'cursor must be invalidated when a viewer-visible audience field is removed');
+ });
+});
