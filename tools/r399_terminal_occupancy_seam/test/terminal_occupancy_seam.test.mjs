@@ -12,6 +12,7 @@ function state() {
   const s = initial();
   s.battle.tenantId = 'SYNTHETIC-TENANT';
   s.battle.pairAttemptId = 'SYNTHETIC-PAIR-1';
+  s.history.pairAttempts.push('SYNTHETIC-PAIR-1');
   s.battle.participants = [
     { participantId: 'SYNTHETIC-P1', personId: 'P1', generation: 7 },
     { participantId: 'SYNTHETIC-P2', personId: 'P2', generation: 4 },
