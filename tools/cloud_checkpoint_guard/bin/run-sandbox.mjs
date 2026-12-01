@@ -23,6 +23,7 @@ if (!receiptPath || !recoveredRootArg || process.argv.length !== 4) {
 }
 
 const timeoutMs = assertExecutionLimits(SANDBOX_LIMITS.timeoutMs);
+const MAX_LOG_BYTES = 1024 * 1024;
 const executionState = { stageContainerId: null, candidateImageId: null, testContainerId: null, timedOut: false };
 const docker = (...args) => {
   const options = args.at(-1) && typeof args.at(-1) === 'object' ? args.pop() : {};
