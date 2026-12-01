@@ -109,7 +109,7 @@ export async function verifySourceCheckpoint(receipt, expected, sourceReader) {
 
   const actual = [];
   for (const item of receipt.files) {
-    const remoteBytes = await github.getRawFile(expected.repository, receipt.candidateSha, item.path);
+    const remoteBytes = await sourceReader.getRawFile(expected.repository, receipt.candidateSha, item.path);
     const bytes = Buffer.from(remoteBytes);
     if (bytes.byteLength !== item.size || sha256(bytes) !== item.sha256) throw new Error(`remote bytes differ from receipt: ${item.path}`);
     actual.push({ path: item.path, size: bytes.length, sha256: sha256(bytes) });
