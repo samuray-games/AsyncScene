@@ -8,7 +8,7 @@ def fixture_db(*,parent_status="open",configure=True,close=True):
     db=sqlite3.connect(":memory:"); db.execute("PRAGMA foreign_keys=ON")
     names=["0001_tactical_state.sql","0002_battle_capabilities.sql","0003_idempotent_battle_creation.sql","0004_capability_generation.sql","0005_participant_transition_fence.sql","0006_creation_recovery_lifecycle.sql","0007_capability_operator_lifecycle.sql","0008_chat05a_people_and_votes.sql","0009_chat05a_authored_text_commits.sql","0010_chat05a_authored_vote_triggers.sql"]
     for n in names: db.executescript((MIGRATIONS/n).read_text())
-    db.execute("INSERT INTO gameplay_battles VALUES(?,?,?,?,?,?,?)",("battle-synth",1,"tactical_v1","revealed",json.dumps({"phase":"revealed","mechanicalOutcome":"DRAW"}),1,1))
+    db.execute("INSERT INTO gameplay_battles VALUES(?,?,?,?,?,?,?)",("battle-synth",1,"tactical_v1","revealed",json.dumps({"phase":"revealed","mechanicalOutcome":"DRAW","socialVoteTrigger":"DRAW"}),1,1))
     for person,side in (("person-a","A"),("person-b","B")):
         db.execute("INSERT INTO gameplay_persons VALUES(?,?)",(person,1)); db.execute("INSERT INTO gameplay_battle_persons VALUES(?,?,?)",("battle-synth",side,person))
         db.execute("INSERT INTO gameplay_battle_spectator_capabilities (battle_id,person_id,token_sha256,created_at_ms,status,generation) VALUES(?,?,?,?,?,?)",("battle-synth",person,(person.encode().hex()*32)[:64],1,"active",1))
