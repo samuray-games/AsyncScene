@@ -26,12 +26,13 @@ function state() {
 
 // Explicitly synthetic authority fixture, not derived from K2 for issuer,
 // tenant, commit fence, participants or verification. It binds only the
-// receipt/event/battle/version values to the real K2 output.
+// battle/version values to real K2 output. The receipt-hash-to-terminalReceiptId
+// and canonicalEventId-to-sourceEventId mappings below are hypothetical only.
 function command(record = terminalRecord, changes = {}) {
   return {
     battleId: record.battleId,
     terminalKind: 'TERMINAL_FINAL', // hypothetical mapping; K2 does not define it
-    terminalReceiptId: record.v129ReceiptSha256,
+    terminalReceiptId: record.v129ReceiptSha256, // hypothetical mapping only
     pairAttemptId: 'SYNTHETIC-PAIR-1',
     participants: [
       { participantId: 'SYNTHETIC-P1', personId: 'P1', generation: 7 },
@@ -50,7 +51,7 @@ function authority(record = terminalRecord, overrides = {}) {
     issuerId: 'SYNTHETIC-ISSUER',
     tenantId: 'SYNTHETIC-TENANT',
     battleId: record.battleId,
-    terminalReceiptId: record.v129ReceiptSha256,
+    terminalReceiptId: record.v129ReceiptSha256, // hypothetical mapping only
     terminalKind: 'TERMINAL_FINAL',
     pairAttemptId: 'SYNTHETIC-PAIR-1',
     participants: command(record).participants,
