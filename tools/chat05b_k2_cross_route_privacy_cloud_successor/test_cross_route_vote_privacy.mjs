@@ -316,7 +316,7 @@ async function section8_revocation(sv) {
 }
 
 async function section9_legacyGetVotesCrossRoute(sv) {
-  console.log("\\n§9  Actual PR #461 GET /votes versus K2 projection (POLICY_BOUNDARY_UNRESOLVED)");
+  console.log("\n§9  Actual PR #461 GET /votes versus K2 projection (POLICY_BOUNDARY_UNRESOLVED)");
 
   const { battleId } = await sv.seed("battle", {
     participants: { A: "actor-dual", B: "actor-p2" },
