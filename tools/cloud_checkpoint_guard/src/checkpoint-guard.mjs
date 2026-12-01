@@ -114,6 +114,7 @@ export async function verifySourceCheckpoint(receipt, expected, sourceReader) {
     if (bytes.byteLength !== item.size || sha256(bytes) !== item.sha256) throw new Error(`remote bytes differ from receipt: ${item.path}`);
     actual.push({ path: item.path, size: bytes.length, sha256: sha256(bytes) });
   }
+  const manifestSha256 = sha256(Buffer.from(JSON.stringify(actual)));
   return {
     sourcePersistence: 'SOURCE_PERSISTED_REMOTE',
     sourceBytes: 'REMOTE_BYTES_VERIFIED',
