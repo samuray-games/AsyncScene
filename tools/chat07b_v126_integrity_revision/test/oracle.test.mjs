@@ -1110,3 +1110,129 @@ test('EL-43 C5 importLedgerState() rejects Proxy as entry object', () => {
     /UNSAFE_ENTRY/
   );
 });
+
+// ── EL outer input boundary trust contract (C5 outer — R397) ─────────────────
+
+test('EL-44 C5 apply() rejects outer arg with getter on effectKey; getter never invoked; slot not consumed', () => {
+  const ledger = createEffectLedger();
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev44'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev44'), 'VERIFIED_FACT', null]);
+
+  let getterInvoked = false;
+  const maliciousArg = { knowledgeKey: kk, effect: { npcId: id('npc-a'), delta: 1 } };
+  Object.defineProperty(maliciousArg, 'effectKey', {
+    get() { getterInvoked = true; return ek; },
+    enumerable: true, configurable: true,
+  });
+
+  assert.throws(() => ledger.apply(maliciousArg), /UNSAFE_ARG/);
+  assert.equal(getterInvoked, false, 'getter must never be invoked');
+  assert.equal(ledger.stats().appliedCount, 0, 'slot must not be consumed');
+});
+
+test('EL-45 C5 apply() rejects Proxy as outer argument', () => {
+  const ledger = createEffectLedger();
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev45'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev45'), 'VERIFIED_FACT', null]);
+
+  const proxyArg = new Proxy({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-a'), delta: 1 } }, {});
+  assert.throws(() => ledger.apply(proxyArg), /UNSAFE_ARG/);
+  assert.equal(ledger.stats().appliedCount, 0, 'slot must not be consumed by proxy arg');
+});
+
+test('EL-46 C5 importLedgerState() rejects root object with getter on field or Proxy root', () => {
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev46'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev46'), 'VERIFIED_FACT', null]);
+  const goodEntry = { effectKey: ek, knowledgeKey: kk, appliedAt: 1, effect: { npcId: id('npc-a'), delta: 1 } };
+
+  // Getter on 'version' field of root object.
+  const rawGetter = { entries: [goodEntry] };
+  Object.defineProperty(rawGetter, 'version', {
+    get() { return 'chat07b-effect-ledger/v1'; },
+    enumerable: true, configurable: true,
+  });
+  assert.throws(() => importLedgerState(rawGetter), /UNSAFE_STATE/);
+
+  // Proxy as root import argument.
+  const proxyRaw = new Proxy({ version: 'chat07b-effect-ledger/v1', entries: [] }, {});
+  assert.throws(() => importLedgerState(proxyRaw), /UNSAFE_STATE/);
+});
+
+test('EL-47 C5 importLedgerState() rejects root object with getter on entries field; getter never invoked', () => {
+  let callCount = 0;
+  const rawObj = { version: 'chat07b-effect-ledger/v1' };
+  Object.defineProperty(rawObj, 'entries', {
+    get() { callCount += 1; return callCount === 1 ? [] : [{ effectKey: 'different' }]; },
+    enumerable: true, configurable: true,
+  });
+  assert.throws(() => importLedgerState(rawObj), /UNSAFE_STATE/);
+  assert.equal(callCount, 0, 'entries getter must never be invoked');
+});
+
+test('EL-48 C5 importLedgerState() rejects entries array with accessor index element', () => {
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev48'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev48'), 'VERIFIED_FACT', null]);
+
+  const arrWithGetter = [null]; // start as data, then redefine as accessor
+  Object.defineProperty(arrWithGetter, '0', {
+    get() { return { effectKey: ek, knowledgeKey: kk, appliedAt: 1, effect: { npcId: id('npc-a'), delta: 1 } }; },
+    enumerable: true, configurable: true,
+  });
+
+  assert.throws(
+    () => importLedgerState({ version: 'chat07b-effect-ledger/v1', entries: arrWithGetter }),
+    /UNSAFE_ENTRIES/
+  );
+});
+
+test('EL-49 C5 importLedgerState() rejects entries array with own Symbol.iterator property', () => {
+  const arr = [{ effectKey: 'x', knowledgeKey: 'y', appliedAt: 1, effect: null }];
+  Object.defineProperty(arr, Symbol.iterator, {
+    value: function*() { yield { effectKey: 'malicious' }; },
+    enumerable: false, configurable: true, writable: true,
+  });
+
+  assert.throws(
+    () => importLedgerState({ version: 'chat07b-effect-ledger/v1', entries: arr }),
+    /SPARSE_ENTRIES/
+  );
+});
+
+test('EL-50 C5 importLedgerState() rejects sparse entries array and Proxy-wrapped array', () => {
+  const base = { version: 'chat07b-effect-ledger/v1' };
+
+  // Sparse array: index 1 missing, length is 3.
+  const sparseArr = [{ effectKey: 'x' }];
+  sparseArr[2] = { effectKey: 'y' };
+  assert.throws(() => importLedgerState({ ...base, entries: sparseArr }), /SPARSE_ENTRIES/);
+
+  // Proxy-wrapped array: Array.isArray passes through but types.isProxy detects it.
+  const proxyArr = new Proxy([], {});
+  assert.throws(() => importLedgerState({ ...base, entries: proxyArr }), /UNSAFE_ENTRIES/);
+});
+
+test('EL-51 C5 reentrancy via outer arg getter is rejected; getter never invoked; no state mutation', () => {
+  const ledger = createEffectLedger();
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev51'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev51'), 'VERIFIED_FACT', null]);
+
+  let getterInvoked = false;
+  let reentrantApplied = false;
+  const maliciousArg = { knowledgeKey: kk, effect: { npcId: id('npc-a'), delta: 1 } };
+  Object.defineProperty(maliciousArg, 'effectKey', {
+    get() {
+      getterInvoked = true;
+      try {
+        ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: { npcId: id('npc-a'), delta: 99 } });
+        reentrantApplied = true;
+      } catch {}
+      return ek;
+    },
+    enumerable: true, configurable: true,
+  });
+
+  assert.throws(() => ledger.apply(maliciousArg), /UNSAFE_ARG/);
+  assert.equal(getterInvoked, false, 'getter must never be invoked');
+  assert.equal(reentrantApplied, false, 'reentrant apply must not succeed');
+  assert.equal(ledger.stats().appliedCount, 0, 'slot must not be consumed by reentrancy attempt');
+});

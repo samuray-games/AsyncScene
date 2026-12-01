@@ -10,7 +10,7 @@
 // violating the at-most-once claim across checkpoint restores.
 //
 // Relationship-effect revision (addresses P2 reviewer findings):
-//   1. apply() accepts an optional effect { npcId, delta } and stores it atomically with the
+//   1. apply() requires a non-null effect { npcId, delta } and stores it atomically with the
 //      dedup marker (single Map.set). The relationship state is always derived from the entries
 //      Map, never stored separately, so marker and effect are always consistent.
 //   2. importLedgerState() validates canonical effectKey/knowledgeKey formats and enforces that
@@ -43,10 +43,13 @@
 //        relay enforced null, and npcId === recipientId enforced — matching wire.buildKeys.
 //   C4 — Payload detachment: effect objects are deep-copied on apply, import, export, and in
 //        conflict results. Caller mutation cannot alter validated relationship state.
-//   C5 — Input boundary trust contract: apply() and importLedgerState() normalize caller-supplied
-//        effect and entry objects once before validation and Map access, using
+//   C5 — Input boundary trust contract: the complete caller-supplied call surface is normalized
+//        before any value is read. apply() normalizes its outer argument before destructuring.
+//        importLedgerState() normalizes its root argument and entries collection before iteration.
+//        Every effect and entry object is also normalized individually. All normalization uses
 //        Object.getOwnPropertyDescriptor to read values without invoking caller-controlled code.
-//        Rejects Proxy objects, accessor descriptors and wrong prototypes.
+//        Rejects Proxy objects, accessor descriptors, wrong prototypes and non-dense arrays
+//        (including custom own Symbol.iterator) at every boundary.
 //
 // No relationship policy is invented: delta values are provided by callers.
 // Not anti-rollback: a caller who restores from an earlier exported snapshot loses entries
@@ -146,13 +149,82 @@ function normalizeEntry(raw) {
   };
 }
 
-export function importLedgerState(raw) {
+// C5: Normalize the apply() outer argument before destructuring.
+// Rejects Proxy objects, accessor descriptors and wrong prototypes without invoking
+// caller-controlled behavior. Returns stable {effectKey, knowledgeKey, effect, _fault}.
+function normalizeApplyArg(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw Error('INVALID_APPLY_ARG');
+  if (types.isProxy(raw)) throw Error('UNSAFE_ARG');
+  const proto = Object.getPrototypeOf(raw);
+  if (proto !== Object.prototype && proto !== null) throw Error('UNSAFE_ARG');
+  const dEk = Object.getOwnPropertyDescriptor(raw, 'effectKey');
+  const dKk = Object.getOwnPropertyDescriptor(raw, 'knowledgeKey');
+  const dEff = Object.getOwnPropertyDescriptor(raw, 'effect');
+  const dFault = Object.getOwnPropertyDescriptor(raw, '_fault');
+  if (dEk && !Object.hasOwn(dEk, 'value')) throw Error('UNSAFE_ARG');
+  if (dKk && !Object.hasOwn(dKk, 'value')) throw Error('UNSAFE_ARG');
+  if (dEff && !Object.hasOwn(dEff, 'value')) throw Error('UNSAFE_ARG');
+  if (dFault && !Object.hasOwn(dFault, 'value')) throw Error('UNSAFE_ARG');
+  return {
+    effectKey: dEk ? dEk.value : undefined,
+    knowledgeKey: dKk ? dKk.value : undefined,
+    effect: dEff ? dEff.value : null,
+    _fault: dFault ? dFault.value : null,
+  };
+}
+
+// C5: Normalize the importLedgerState() root argument before any field access.
+// Rejects Proxy objects, accessor descriptors and wrong prototypes.
+// Returns {version, entries} with stable values for further validation.
+function normalizeImportArg(raw) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new TypeError('INVALID_LEDGER_STATE');
-  if (raw.version !== LEDGER_VERSION) throw new TypeError('LEDGER_VERSION_MISMATCH');
-  if (!Array.isArray(raw.entries)) throw new TypeError('INVALID_LEDGER_ENTRIES');
+  if (types.isProxy(raw)) throw new TypeError('UNSAFE_STATE');
+  const proto = Object.getPrototypeOf(raw);
+  if (proto !== Object.prototype && proto !== null) throw new TypeError('UNSAFE_STATE');
+  const dVersion = Object.getOwnPropertyDescriptor(raw, 'version');
+  const dEntries = Object.getOwnPropertyDescriptor(raw, 'entries');
+  if (dVersion && !Object.hasOwn(dVersion, 'value')) throw new TypeError('UNSAFE_STATE');
+  if (dEntries && !Object.hasOwn(dEntries, 'value')) throw new TypeError('UNSAFE_STATE');
+  return {
+    version: dVersion ? dVersion.value : undefined,
+    entries: dEntries ? dEntries.value : undefined,
+  };
+}
+
+// C5: Validate and detach the entries collection.
+// Requires a dense plain Array.prototype array with safe own data descriptors.
+// Rejects Proxy-wrapped arrays, arrays with accessor-indexed elements, sparse arrays,
+// and arrays with extra own properties (including overridden Symbol.iterator).
+// Never invokes custom iterators or index getters.
+function normalizeEntriesArray(arr) {
+  if (!Array.isArray(arr)) throw new TypeError('INVALID_LEDGER_ENTRIES');
+  if (types.isProxy(arr)) throw new TypeError('UNSAFE_ENTRIES');
+  if (Object.getPrototypeOf(arr) !== Array.prototype) throw new TypeError('UNSAFE_ENTRIES');
+  const dLen = Object.getOwnPropertyDescriptor(arr, 'length');
+  if (!dLen || !Object.hasOwn(dLen, 'value') || typeof dLen.value !== 'number' || !Number.isFinite(dLen.value) || dLen.value < 0)
+    throw new TypeError('UNSAFE_ENTRIES');
+  const len = dLen.value;
+  // All own keys except 'length' must be exactly the string indices '0'..'len-1'.
+  // Symbol own keys (including an overridden own Symbol.iterator) are detected as extra keys.
+  const ownKeys = Reflect.ownKeys(arr).filter(k => k !== 'length');
+  if (ownKeys.length !== len) throw new TypeError('SPARSE_ENTRIES');
+  const detached = [];
+  for (let i = 0; i < len; i++) {
+    if (ownKeys[i] !== String(i)) throw new TypeError('SPARSE_ENTRIES');
+    const d = Object.getOwnPropertyDescriptor(arr, String(i));
+    if (!d || !Object.hasOwn(d, 'value')) throw new TypeError('UNSAFE_ENTRIES');
+    detached.push(d.value);
+  }
+  return detached;
+}
+
+export function importLedgerState(raw) {
+  const s = normalizeImportArg(raw);
+  if (s.version !== LEDGER_VERSION) throw new TypeError('LEDGER_VERSION_MISMATCH');
+  const entries = normalizeEntriesArray(s.entries);
   const map = new Map();
-  for (const entry of raw.entries) {
-    // C5: normalize entry once to prevent getter/Proxy attacks on repeated field reads.
+  for (const entry of entries) {
+    // C5: normalize entry fields; entries is already detached from caller by normalizeEntriesArray.
     const e = normalizeEntry(entry);
     if (typeof e.effectKey !== 'string' || e.effectKey.length === 0) throw new TypeError('INVALID_ENTRY_EFFECT_KEY');
     if (typeof e.knowledgeKey !== 'string' || e.knowledgeKey.length === 0) throw new TypeError('INVALID_ENTRY_KNOWLEDGE_KEY');
@@ -181,7 +253,9 @@ export function importLedgerState(raw) {
 export function createEffectLedger(savedState = null) {
   const applied = savedState !== null ? importLedgerState(savedState) : new Map();
 
-  function apply({ effectKey, knowledgeKey, effect = null, _fault = null }) {
+  function apply(rawArg) {
+    // C5: normalize outer argument before destructuring to prevent getter/Proxy attacks.
+    const { effectKey, knowledgeKey, effect, _fault } = normalizeApplyArg(rawArg);
     if (typeof effectKey !== 'string' || effectKey.length === 0) throw Error('INVALID_EFFECT_KEY');
     if (typeof knowledgeKey !== 'string' || knowledgeKey.length === 0) throw Error('INVALID_KNOWLEDGE_KEY');
 

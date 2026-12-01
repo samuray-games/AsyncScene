@@ -31,7 +31,7 @@ Write scope: `tools/chat07b_v126_integrity_revision/**`
 
 **Relationship-effect revision** (addresses PR #491 P2 independent review findings):
 
-- `apply({ effectKey, knowledgeKey, effect?, _fault? })` accepts an optional `effect: { npcId, delta }` and stores it **atomically** with the dedup marker via a single `Map.set`. The relationship state is always derived on demand from the entries Map (`relationshipState()` method) — no separate mutable state — so marker and effect are always consistent.
+- `apply({ effectKey, knowledgeKey, effect, _fault? })` requires a non-null `effect: { npcId, delta }` and stores it **atomically** with the dedup marker via a single `Map.set`. The relationship state is always derived on demand from the entries Map (`relationshipState()` method) — no separate mutable state — so marker and effect are always consistent.
 - `apply()` validates the canonical `npc-relationship-effect/v1` and `npc-knowledge/v2` JSON-array formats for both keys before accepting, and checks that `npcId`, `sourceSystem`, and `eventId` match between them (identity binding).
 - `apply()` returns `CONFLICT_MISMATCH` when the same `effectKey` is re-delivered with a different `knowledgeKey`.
 - `importLedgerState()` now validates key formats, identity binding, `appliedAt` as a positive finite number, and `effect` shape for every entry. Malformed or mismatched snapshots are rejected before the ledger is created.
@@ -42,12 +42,12 @@ Write scope: `tools/chat07b_v126_integrity_revision/**`
 
 - **P2.1** — same `effectKey` + same `knowledgeKey` + changed `effect` payload now returns `CONFLICT_MISMATCH EFFECT_PAYLOAD_CONFLICT`. Previously the changed payload was silently accepted as `DUPLICATE_SKIPPED`, allowing inconsistent state.
 - **P2.2** — `effect.npcId` must equal the `npcId` encoded in the `effectKey`; `EFFECT_NPC_IDENTITY_MISMATCH` is thrown in both `apply()` and `importLedgerState()`. Previously a mismatched `npcId` could silently credit the wrong NPC's relationship state.
-- **P2.3** — a marker-only record (`effect = null`) and an effect-bearing record for the same `effectKey` are now treated as `CONFLICT_MISMATCH EFFECT_PAYLOAD_CONFLICT`. Previously a marker-only entry consumed the effect slot, leaving the relationship state empty even on a later correct delivery.
-- **P2.4** — canonical domain validation added via `validId()` and `WIRE_KINDS` imported from `wire.mjs`: `effectType` must be `'verified_outcome'`; `npcId`, `sourceSystem`, `eventId`, and `recipientId` IDs must pass `validId()`; `wireKind` must be a known `WIRE_KINDS` value; relay/kind pairing is enforced (`VERIFIED_FACT` and `VERIFIED_UTTERANCE` require null relay, `HEARD_CLAIM` requires a non-null `validId` relay).
+- **P2.3** — a null or missing `effect` throws `EFFECT_REQUIRED` before any Map lookup; the `effectKey` slot is not consumed. Previously a null effect was silently applied as a marker-only record and blocked a later valid delivery.
+- **P2.4** — canonical domain validation added via `validId()` and `WIRE_KINDS` imported from `wire.mjs`: `effectType` must be `'verified_outcome'`; `npcId`, `sourceSystem`, `eventId`, and `recipientId` IDs must pass `validId()`; `wireKind` must be `VERIFIED_FACT` (the only kind that pairs with an effectKey via `wire.buildKeys`); relay must be null (enforced by C3).
 
 **Input boundary trust contract correction** (R396 coordinator source inspection; addressed in this revision):
 
-- **C5** — `apply()` and `importLedgerState()` now normalize caller-supplied effect and entry objects once before validation and Map access, using `Object.getOwnPropertyDescriptor` to read field values without invoking caller-controlled code. Rejects Proxy objects (`types.isProxy`), accessor descriptors (getter/setter) and objects with wrong prototypes. Exact validated values are the values stored — no re-reads from the original object after normalization.
+- **C5** — complete input boundary trust contract covering every caller-supplied surface. `apply()` normalizes its outer argument before destructuring. `importLedgerState()` normalizes its root argument and entries collection before iteration. Every effect and individual entry object is also normalized. All normalization uses `Object.getOwnPropertyDescriptor` to read values without invoking caller-controlled code. Rejects Proxy objects (`types.isProxy`), accessor descriptors (getter/setter), wrong prototypes, and non-dense arrays (including custom own `Symbol.iterator`) at every boundary. Exact validated values are stored — no re-reads from original caller objects after normalization.
 
 **Preserved limitations (F1/F2/F6 unchanged):** External anti-rollback and D1 durability are not provided. Restoring from an earlier snapshot loses entries applied after that snapshot. This is a synthetic offline model only.
 
@@ -65,4 +65,4 @@ This is a synthetic offline fixture only. No production economy tables, no D1, n
 node --test tools/chat07b_v126_integrity_revision/test/oracle.test.mjs
 ```
 
-120 tests: 63 ported from V126 (P17 updated per F2 behavioral change) + 3 F1 regression + 7 F2 regression + 4 F5 regression + 10 EL export/restore + 14 EL relationship-effect + format/import validation + 10 EL P2 corrections (EL-25–EL-34) + 4 EL invariant corrections (EL-35–EL-38) + 5 EL input boundary trust contract (EL-39–EL-43).
+128 tests: 63 ported from V126 (P17 updated per F2 behavioral change) + 3 F1 regression + 7 F2 regression + 4 F5 regression + 10 EL export/restore + 14 EL relationship-effect + format/import validation + 10 EL P2 corrections (EL-25–EL-34) + 4 EL invariant corrections (EL-35–EL-38) + 5 EL nested boundary (EL-39–EL-43) + 8 EL outer boundary trust contract (EL-44–EL-51).
