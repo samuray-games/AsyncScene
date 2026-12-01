@@ -7,9 +7,9 @@ const owner = 'samuray-games';
 const baselineSha = 'aafa6b563ee27eb4198dafecfb9fd2cb542a5b01';
 const scopePrefix = 'tools/cloud_checkpoint_guard';
 const repository = 'samuray-games/AsyncScene';
-const [prText] = process.argv.slice(2);
-if (!/^\d+$/.test(prText ?? '')) {
-  console.error('usage: node tools/cloud_checkpoint_guard/bin/capture.mjs <draft-pr-number>');
+const branch = 'codex/cloud-checkpoint-guard-r384';
+if (process.argv.length !== 2) {
+  console.error('usage: node tools/cloud_checkpoint_guard/bin/capture.mjs');
   process.exit(2);
 }
 
@@ -20,8 +20,8 @@ function git(args, options = {}) {
 try {
   await assertNoUntrackedTaskFiles(process.cwd(), scopePrefix);
   const candidateSha = git(['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  const branch = git(['branch', '--show-current'], { encoding: 'utf8' }).trim();
-  if (!branch || !/^[A-Za-z0-9._/-]+$/.test(branch) || branch.includes('..')) throw new Error('unsafe or detached source branch');
+  const currentBranch = git(['branch', '--show-current'], { encoding: 'utf8' }).trim();
+  if (currentBranch !== branch) throw new Error('current branch does not match the authorized task branch');
   const remoteLine = git(['ls-remote', 'origin', `refs/heads/${branch}`], { encoding: 'utf8' }).trim();
   if (remoteLine.split(/\s+/)[0] !== candidateSha) throw new Error('candidate is not durably available at the remote task branch');
 
@@ -51,7 +51,7 @@ try {
     candidateSha,
     scopePrefix,
     snapshotStage: 'pretest',
-    source: { kind: 'github-pull-request', visibility: 'public-source', repository, prNumber: Number(prText), commit: candidateSha },
+    source: { kind: 'github-branch', visibility: 'public-source', repository, branch, commit: candidateSha },
     files,
   };
   process.stdout.write(`${JSON.stringify(receipt, null, 2)}\n`);

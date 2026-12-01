@@ -1,33 +1,41 @@
-# Cloud Checkpoint Guard (R384 candidate)
+# Cloud Checkpoint Guard
 
-This standalone Node.js model checks a checkpoint against an open draft PR and GitHub's current remote bytes. It deliberately has no dependencies and does not change hooks, CI, permissions, or shared policy.
+Isolated Node.js model for checking task-owned public source before any PR exists. No dependencies, hooks, CI, permissions, or shared policy changes.
 
-## Checkpoint contract
+## Pretest source checkpoint
 
-The receipt binds the task ID, owner, exact baseline and candidate commit, the exact scope, PR locator, and a sorted path/size/SHA-256 manifest. The verifier independently reads the PR metadata, compares the baseline to candidate tree, rejects omitted or extra changed paths, fetches each file's actual bytes at the candidate SHA, and executes the preserved `.test.mjs` files from those fetched bytes in a fresh temporary directory. A claimed hash or test receipt by itself is never accepted as proof.
-
-Only ordinary regular files under `tools/cloud_checkpoint_guard/` are accepted. Absolute paths, traversal, backslashes, duplicate paths, symlinks, submodules, deletions, truncation, stale PR heads, wrong task/owner/baseline/source, and mismatched remote bytes fail closed. The local preflight also rejects any modified, untracked, or ignored file under the task scope so it cannot be silently omitted from a source checkpoint.
-
-Public GitHub is an authorized source publication route here. A private-evidence record may name only `owner-private-drive` plus a SHA-256; the receipt must not contain a private locator or payload. This model does not connect to Drive or certify a Drive readback. It makes no claim about external writers, all-surface fencing, crash-proof saves, zero data loss, production safety, or source authenticity beyond GitHub's API-reported PR identity and raw bytes.
-
-## Use
-
-After the task branch has been pushed and the open draft PR exists, capture a receipt from a clean task worktree. Keep the receipt outside the task scope so it cannot be mistaken for source.
+From the authorized task branch, capture the task ID, owner, fixed baseline, exact branch/commit, safe path manifest, sizes, and SHA-256 values:
 
 ```sh
-node tools/cloud_checkpoint_guard/bin/capture.mjs <draft-pr-number> > /tmp/checkpoint-receipt.json
+node tools/cloud_checkpoint_guard/bin/capture.mjs > /tmp/checkpoint-receipt.json
 ```
+
+The capture fails on a dirty, ignored, or untracked task scope and requires the exact candidate SHA to be present at the remote branch. It reads committed blobs; it does not create a PR, contact GitHub's REST API, or execute candidate code.
+
+Verify actual GitHub source bytes before testing:
 
 ```sh
-node tools/cloud_checkpoint_guard/bin/verify.mjs /secure/path/checkpoint-receipt.json <draft-pr-number>
+node tools/cloud_checkpoint_guard/bin/verify.mjs /tmp/checkpoint-receipt.json
 ```
 
-The capture command refuses dirty, ignored or untracked files under the task scope and confirms the exact candidate SHA exists at the remote task branch before recording bytes from that commit. The verifier separately binds the receipt's PR number to the independently supplied argument, pinned task/owner/baseline/scope, actual GitHub PR metadata and raw source bytes. It executes the pinned preserved contract test from the fetched candidate. Successful verification emits `CLOUD_RECOVERABLE_VERIFIED` and a fresh test execution record containing the exact candidate SHA, manifest digest, command, runtime and output digest. Any missing prerequisite returns non-zero and `BLOCKED`.
+The verifier uses ordinary authenticated/authorized Git-over-HTTPS read access (`git ls-remote` and `git fetch`), confirms the live branch still points to the pinned SHA, proves baseline ancestry, compares the complete changed-path set, and hashes remote Git blobs. It is read-only with respect to the source branch and never runs candidate tests.
 
-## Gate proposal (not wired)
+## Separate recovery and evidence statuses
 
-The narrow follow-up is to call this verifier from existing agent pretest and review handoff gates after independently reviewing this candidate. The hook should require a verified receipt for the current candidate before long tests or review; a changed candidate invalidates it. Keep GitHub source receipts separate from owner-private Drive evidence. Do not install or enable the hook, modify CI, permissions, branch protection or shared policy in this task.
+Source persistence and byte verification return `SOURCE_PERSISTED_REMOTE` / `REMOTE_BYTES_VERIFIED`. Those statuses do not mean a fresh context recovered the files. Run the separate recovery verifier in the destination context after reconstructing the exact task tree:
 
-## Known boundary
+```sh
+node tools/cloud_checkpoint_guard/bin/verify-recovered.mjs /tmp/checkpoint-receipt.json <recovered-repo-root>
+```
 
-GitHub's public PR metadata and content endpoints are the trust source. This does not establish a signed human ownership claim or detect files outside the supplied execution workspace. The worktree check covers this exact checkout and exact scope; a general cross-host writer fence requires separate control-plane work. The recovery drill must use a disposable, isolated cloud container that fetches the exact published PR bytes without mounting the author checkout.
+That command checks the destination's actual paths, regular-file types, sizes, and SHA-256 values without executing files. It reports byte recovery separately and explicitly says context identity was not attested by the receipt itself.
+
+Private Drive evidence has a separate status. Public receipt metadata or a claimed digest cannot verify owner-only access or raw private bytes; until an authorized Drive readback proves those facts, the output remains `PRIVATE_EVIDENCE_NOT_VERIFIED`. This source verifier never sends private locators or payloads to GitHub.
+
+## Candidate execution
+
+Neither source verification nor recovery verification launches candidate code. Test execution is a separate explicit operation; it must first verify the restored manifest and inspect a strict Docker execution profile before starting any candidate test process. A temporary directory alone is not a sandbox. Safety checks must fail closed if network isolation, read-only candidate mount/root, non-root identity, dropped capabilities, seccomp, no-new-privileges, process/memory limits, or pinned image identity cannot be established.
+
+## Narrow gate proposal (not wired)
+
+The follow-up integration is one read-only verifier call in agent pretest and review handoff gates, requiring `SOURCE_PERSISTED_REMOTE` for the exact current HEAD. Test execution requires a separate explicit sandboxed runner receipt; independent recovery and private Drive verification remain distinct evidence. No hook, CI, permission, branch-protection, or shared-policy changes are included here.

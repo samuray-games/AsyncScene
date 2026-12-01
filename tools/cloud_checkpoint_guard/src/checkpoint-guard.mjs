@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { lstat, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -67,23 +66,13 @@ export function validateReceipt(receipt, expected) {
   if (!['pretest', 'posttest', 'review'].includes(receipt.snapshotStage)) throw new Error('invalid snapshot stage');
   validateFileManifest(receipt.files, expected.scopePrefix);
   const source = receipt.source;
-  if (source?.kind !== 'github-pull-request' || source.visibility !== 'public-source') {
-    throw new Error('public source must use an authorized GitHub PR locator');
+  if (source?.kind !== 'github-branch' || source.visibility !== 'public-source') {
+    throw new Error('public source must use an authorized GitHub branch locator');
   }
-  if (source.repository !== expected.repository || source.prNumber !== expected.prNumber) throw new Error('source locator mismatch');
+  if (source.repository !== expected.repository || source.branch !== expected.branch) throw new Error('source locator mismatch');
   if (source.commit !== receipt.candidateSha) throw new Error('candidate source mismatch');
   if (receipt.privateEvidence?.destination !== 'owner-private-drive') {
     if (receipt.privateEvidence != null) throw new Error('private evidence must remain in owner-private Drive');
-  }
-  if (receipt.testExecution) {
-    const test = receipt.testExecution;
-    if (test.candidateSha !== receipt.candidateSha) throw new Error('test evidence candidate mismatch');
-    if (!SHA256.test(test.manifestSha256) || test.exitCode !== 0 || !Array.isArray(test.inputs)) throw new Error('invalid test execution evidence');
-    const manifest = sha256(Buffer.from(JSON.stringify(receipt.files.map(file => ({ path: file.path, size: file.size, sha256: file.sha256 })))));
-    if (test.manifestSha256 !== manifest) throw new Error('test evidence manifest mismatch');
-    for (const input of test.inputs) safeRelativePath(input, expected.scopePrefix);
-    if (test.inputs.some(input => !input.endsWith('.test.mjs') || !receipt.files.some(file => file.path === input))) throw new Error('test input omitted from manifest');
-    if (!Array.isArray(expected.testPaths) || JSON.stringify(test.inputs) !== JSON.stringify(expected.testPaths)) throw new Error('test suite differs from pinned suite');
   }
   if (receipt.privateEvidence && (Object.keys(receipt.privateEvidence).some(key => !['destination', 'receiptSha256'].includes(key)) ||
       receipt.privateEvidence.destination !== 'owner-private-drive' || !SHA256.test(receipt.privateEvidence.receiptSha256))) {
@@ -100,25 +89,18 @@ function assertSamePaths(expectedPaths, actualPaths) {
   }
 }
 
-export async function verifyCheckpoint(receipt, expected, github) {
+export async function verifySourceCheckpoint(receipt, expected, sourceReader) {
   validateReceipt(receipt, expected);
-  const pr = await github.getPullRequest(expected.repository, expected.prNumber);
-  if (pr.state !== 'open' || pr.draft !== true) throw new Error('source PR must be open and draft');
-  if (pr.author !== expected.owner || pr.repository !== expected.repository || pr.baseRef !== 'main') {
-    throw new Error('GitHub PR ownership or base mismatch');
-  }
-  if (!pr.body.split(/\r?\n/).includes(`Checkpoint-Task-ID: ${expected.taskId}`)) throw new Error('task ID not bound in GitHub PR');
-  if (pr.headSha !== receipt.candidateSha || pr.headSha !== receipt.source.commit) throw new Error('stale candidate snapshot');
-  if (pr.headRepository !== expected.repository) throw new Error('forked source is not authorized');
-
-  const changed = await github.getChangedFiles(expected.repository, receipt.baselineSha, receipt.candidateSha);
-  if (changed.truncated || changed.files.length > MAX_FILES) throw new Error('changed-file inventory is incomplete');
-  if (changed.baseSha !== receipt.baselineSha || changed.headSha !== receipt.candidateSha || !['ahead', 'identical'].includes(changed.status)) {
+  const remoteHead = await sourceReader.getBranchHead(expected.repository, expected.branch);
+  if (remoteHead !== receipt.candidateSha) throw new Error('stale candidate snapshot: remote branch head differs');
+  const changed = await sourceReader.getChangedFiles(expected.repository, receipt.baselineSha, receipt.candidateSha);
+  if (changed.truncated || !changed.ancestryVerified || changed.files.length > MAX_FILES) throw new Error('remote changed-file inventory or ancestry is incomplete');
+  if (changed.baseSha !== receipt.baselineSha || changed.headSha !== receipt.candidateSha) {
     throw new Error('remote comparison does not match the pinned baseline and candidate');
   }
   for (const file of changed.files) {
     safeRelativePath(file.path, expected.scopePrefix);
-    if (file.status === 'removed' || file.status === 'renamed' || file.status === 'submodule' || file.type === 'symlink') {
+    if (!['added', 'modified'].includes(file.status) || file.type === 'submodule' || file.type === 'symlink') {
       throw new Error(`unsupported source change: ${file.path}`);
     }
   }
@@ -126,58 +108,62 @@ export async function verifyCheckpoint(receipt, expected, github) {
   assertSamePaths(receipt.files.map(file => file.path), paths);
 
   const actual = [];
-  const bytesByPath = new Map();
   for (const item of receipt.files) {
     const remoteBytes = await github.getRawFile(expected.repository, receipt.candidateSha, item.path);
     const bytes = Buffer.from(remoteBytes);
     if (bytes.byteLength !== item.size || sha256(bytes) !== item.sha256) throw new Error(`remote bytes differ from receipt: ${item.path}`);
-    bytesByPath.set(item.path, bytes);
     actual.push({ path: item.path, size: bytes.length, sha256: sha256(bytes) });
   }
-  const manifestSha256 = sha256(Buffer.from(JSON.stringify(actual)));
-  const test = await runPreservedTests(bytesByPath, expected.scopePrefix, expected.testPaths, receipt.candidateSha, manifestSha256);
   return {
-    status: 'CLOUD_RECOVERABLE_VERIFIED',
+    sourcePersistence: 'SOURCE_PERSISTED_REMOTE',
+    sourceBytes: 'REMOTE_BYTES_VERIFIED',
     taskId: expected.taskId,
     owner: expected.owner,
     baselineSha: receipt.baselineSha,
     candidateSha: receipt.candidateSha,
     paths: actual,
     manifestSha256,
-    source: { kind: 'github-pull-request', repository: expected.repository, prNumber: expected.prNumber, commit: pr.headSha },
-    testExecution: test,
-    privateEvidence: receipt.privateEvidence ? { destination: 'owner-private-drive', locatorWithheld: true } : null,
+    source: { kind: 'github-branch', repository: expected.repository, branch: expected.branch, commit: remoteHead },
+    recovery: 'NOT_VERIFIED_BY_SOURCE_CHECK',
+    privateEvidence: receipt.privateEvidence ? 'PRIVATE_EVIDENCE_NOT_VERIFIED' : 'NOT_PRESENT',
+    candidateExecution: 'NOT_RUN',
   };
 }
 
-async function runPreservedTests(bytesByPath, scopePrefix, testPaths, candidateSha, manifestSha256) {
-  if (!Array.isArray(testPaths) || testPaths.length === 0) throw new Error('no pinned preserved executable tests');
-  for (const testPath of testPaths) {
-    safeRelativePath(testPath, scopePrefix);
-    if (!bytesByPath.has(testPath)) throw new Error(`pinned test missing from preserved candidate: ${testPath}`);
-  }
-  const root = await mkdtemp(path.join(tmpdir(), 'checkpoint-restore-'));
-  try {
-    for (const [name, bytes] of bytesByPath) {
-      const target = path.join(root, ...safeRelativePath(name, scopePrefix).split('/'));
-      await mkdir(path.dirname(target), { recursive: true });
-      await writeFile(target, bytes, { flag: 'wx' });
+export async function verifyRecoveredSnapshot(receipt, expected, recoveredRoot, contextEvidence = {}) {
+  validateReceipt(receipt, expected);
+  const root = path.resolve(recoveredRoot);
+  const scopeRoot = path.join(root, ...expected.scopePrefix.split('/'));
+  const present = [];
+  async function walk(directory) {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const absolute = path.join(directory, entry.name);
+      const relative = path.relative(root, absolute).split(path.sep).join('/');
+      safeRelativePath(relative, expected.scopePrefix);
+      const details = await lstat(absolute);
+      if (details.isSymbolicLink()) throw new Error(`symlink in recovered candidate: ${relative}`);
+      if (details.isDirectory()) await walk(absolute);
+      else if (details.isFile()) present.push(relative);
+      else throw new Error(`non-regular recovered entry: ${relative}`);
     }
-    const result = spawnSync(process.execPath, ['--test', ...testPaths], { cwd: root, encoding: 'utf8', timeout: 120_000, maxBuffer: 1024 * 1024 });
-    if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error(`preserved candidate tests failed (exit ${result.status}): ${result.stderr || result.stdout}`);
-    return {
-      candidateSha,
-      manifestSha256,
-      command: [process.execPath, '--test', ...testPaths],
-      runtime: process.version,
-      inputs: testPaths,
-      exitCode: result.status,
-      outputSha256: sha256(Buffer.from(result.stdout + result.stderr)),
-    };
-  } finally {
-    await rm(root, { recursive: true, force: true });
   }
+  await walk(scopeRoot);
+  assertSamePaths(receipt.files.map(file => file.path), present);
+  const actual = [];
+  for (const item of receipt.files) {
+    const bytes = await readFile(path.join(root, ...item.path.split('/')));
+    if (bytes.length !== item.size || sha256(bytes) !== item.sha256) throw new Error(`recovered bytes differ from receipt: ${item.path}`);
+    actual.push({ path: item.path, size: bytes.length, sha256: sha256(bytes) });
+  }
+  return {
+    recovery: 'RECOVERY_BYTES_VERIFIED',
+    candidateSha: receipt.candidateSha,
+    manifestSha256: sha256(Buffer.from(JSON.stringify(actual))),
+    destinationContext: contextEvidence.destinationContext ?? 'UNSPECIFIED',
+    independentContextAttestation: 'NOT_PROVIDED',
+    privateEvidence: receipt.privateEvidence ? 'PRIVATE_EVIDENCE_NOT_VERIFIED' : 'NOT_PRESENT',
+    candidateExecution: 'NOT_RUN',
+  };
 }
 
 export async function assertNoUntrackedTaskFiles(repoRoot, scopePrefix) {
