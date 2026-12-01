@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { realpathSync, statSync } from "node:fs";
+import os from "node:os";
 import process from "node:process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +12,8 @@ import { fileURLToPath } from "node:url";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const CHILD_TIMEOUT_MS = 120000;
+const CONTAINMENT_PROBE_TIMEOUT_MS = 5000;
+const BWRAP_PATH = "/usr/bin/bwrap";
 const FRAME_BEGIN = "BEGIN_SMOKE_RESULT";
 const FRAME_END = "END_SMOKE_RESULT";
 
@@ -32,11 +36,14 @@ export function validateLoopbackTarget(urlString) {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return { ok: false, reason: "url_protocol_not_http" };
   }
+  if (parsed.username || parsed.password) {
+    return { ok: false, reason: "url_credentials_not_allowed" };
+  }
   const host = parsed.hostname.toLowerCase();
   if (!LOOPBACK_HOSTS.has(host)) {
     return { ok: false, reason: "url_not_loopback", host };
   }
-  return { ok: true };
+  return { ok: true, origin: parsed.origin };
 }
 
 /**
@@ -89,7 +96,7 @@ export function parseSmokeBoundedFrame(stdout) {
  * failures/failedChecks type and emptiness.
  * Returns { verdict: 'ACCEPTANCE_PASS'|'ACCEPTANCE_FAIL', reason?, ... }.
  */
-export function computeStrictVerdict(frame) {
+export function computeStrictVerdict(frame, expected = {}) {
   if (!frame || typeof frame !== "object" || Array.isArray(frame)) {
     return { verdict: "ACCEPTANCE_FAIL", reason: "frame_not_object" };
   }
@@ -103,28 +110,41 @@ export function computeStrictVerdict(frame) {
     };
   }
 
-  // Redirect gate: pageUrl must remain loopback if present
-  if (frame.pageUrl !== undefined && frame.pageUrl !== null) {
-    const urlCheck = validateLoopbackTarget(String(frame.pageUrl));
-    if (!urlCheck.ok) {
-      return { verdict: "ACCEPTANCE_FAIL", reason: "redirect_outside_loopback", pageUrl: frame.pageUrl };
-    }
+  if (typeof expected.smokeName !== "string" || expected.smokeName.length === 0 ||
+      typeof expected.authorizedOrigin !== "string" || expected.authorizedOrigin.length === 0) {
+    return { verdict: "ACCEPTANCE_FAIL", reason: "binding_expectation_missing" };
+  }
+  if (frame.smokeName !== expected.smokeName) {
+    return { verdict: "ACCEPTANCE_FAIL", reason: "smoke_name_mismatch", smokeName: frame.smokeName };
   }
 
-  // Page errors must be absent or an empty array
+  // A successful frame must bind the final page to the exact requested origin.
+  if (typeof frame.pageUrl !== "string" || frame.pageUrl.length === 0) {
+    return { verdict: "ACCEPTANCE_FAIL", reason: "page_url_missing" };
+  }
+  let pageUrl;
+  try {
+    pageUrl = new URL(frame.pageUrl);
+  } catch {
+    return { verdict: "ACCEPTANCE_FAIL", reason: "page_url_invalid" };
+  }
+  const finalTargetCheck = validateLoopbackTarget(frame.pageUrl);
+  if (!finalTargetCheck.ok || pageUrl.origin !== expected.authorizedOrigin) {
+    return { verdict: "ACCEPTANCE_FAIL", reason: "page_origin_mismatch", pageUrl: frame.pageUrl };
+  }
+
+  // pageErrors is a mandatory field; only an empty array is acceptable.
   const { pageErrors } = frame;
-  if (pageErrors !== undefined && pageErrors !== null) {
-    if (!Array.isArray(pageErrors)) {
-      return { verdict: "ACCEPTANCE_FAIL", reason: "page_errors_malformed" };
-    }
-    if (pageErrors.length > 0) {
-      return {
-        verdict: "ACCEPTANCE_FAIL",
-        reason: "page_errors_present",
-        errorCount: pageErrors.length,
-        detail: pageErrors,
-      };
-    }
+  if (!Array.isArray(pageErrors)) {
+    return { verdict: "ACCEPTANCE_FAIL", reason: "page_errors_malformed" };
+  }
+  if (pageErrors.length > 0) {
+    return {
+      verdict: "ACCEPTANCE_FAIL",
+      reason: "page_errors_present",
+      errorCount: pageErrors.length,
+      detail: pageErrors,
+    };
   }
 
   // smokeResult must be a plain non-null object
@@ -183,6 +203,49 @@ export function computeStrictVerdict(frame) {
   return { verdict: "ACCEPTANCE_PASS", smokeName: frame.smokeName, smokeResult };
 }
 
+function safeTestRunnerPath(candidate) {
+  try {
+    const tempRoot = realpathSync(os.tmpdir());
+    const resolved = realpathSync(path.resolve(candidate));
+    const relative = path.relative(tempRoot, resolved);
+    const firstDirectory = relative.split(path.sep)[0];
+    return relative.length > 0 && !relative.startsWith(`..${path.sep}`) &&
+      firstDirectory.startsWith("strict-smoke-acceptance-") &&
+      path.basename(resolved) === "fake-runner.mjs" && statSync(resolved).isFile()
+      ? resolved
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function spawnOptions(timeout) {
+  return {
+    timeout,
+    encoding: "utf8",
+    env: { PATH: process.env.PATH || "/usr/bin:/bin", LANG: "C", LC_ALL: "C" },
+  };
+}
+
+function verifyNetworkContainment() {
+  return spawnSync(BWRAP_PATH, [
+    "--unshare-net", "--die-with-parent", "--ro-bind", "/", "/",
+    "--proc", "/proc", "--dev", "/dev", "--", "/bin/true",
+  ], spawnOptions(CONTAINMENT_PROBE_TIMEOUT_MS));
+}
+
+function runContainedLegacyRunner(legacyRunner, smokeName, targetUrl) {
+  const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  return spawnSync(BWRAP_PATH, [
+    "--unshare-net", "--die-with-parent", "--ro-bind", "/", "/",
+    "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--clearenv",
+    "--setenv", "PATH", process.env.PATH || "/usr/bin:/bin",
+    "--setenv", "HOME", "/tmp",
+    "--setenv", "ASYNCSCENE_SMOKE_URL", targetUrl,
+    "--chdir", projectRoot, "--", process.execPath, legacyRunner, smokeName,
+  ], spawnOptions(CHILD_TIMEOUT_MS));
+}
+
 // ── Entry point ───────────────────────────────────────────────────────────────
 
 function isEntryPoint() {
@@ -212,18 +275,39 @@ if (isEntryPoint()) {
     outputResult({ verdict: "ACCEPTANCE_FAIL", reason: "target_url_rejected", detail: urlCheck }, 1);
   }
 
-  // Runner path — overridable via env for offline testing
-  const __dirname = path.dirname(fileURLToPath(import.meta.url));
-  const legacyRunner = process.env.ACCEPTANCE_RUNNER_PATH
-    ? path.resolve(process.env.ACCEPTANCE_RUNNER_PATH)
-    : path.join(__dirname, "run-asyncscene-smoke.mjs");
-
-  // Spawn legacy runner as bounded child process
-  const child = spawnSync(process.execPath, [legacyRunner, smokeName], {
-    env: { ...process.env, ASYNCSCENE_SMOKE_URL: rawTargetUrl },
-    timeout: CHILD_TIMEOUT_MS,
-    encoding: "utf8",
-  });
+  const runnerOverride = process.env.ACCEPTANCE_RUNNER_PATH;
+  const explicitTestOnly = process.env.NODE_ENV === "test" &&
+    process.env.ASYNCSCENE_ACCEPTANCE_TEST_ONLY === "1";
+  let child;
+  if (runnerOverride) {
+    const testRunner = explicitTestOnly ? safeTestRunnerPath(runnerOverride) : null;
+    if (!testRunner) {
+      outputResult({ verdict: "ACCEPTANCE_FAIL", reason: "test_runner_override_rejected", smokeName }, 1);
+    }
+    // Test fixtures are synthetic Node children, never the legacy browser runner.
+    child = spawnSync(process.execPath, [testRunner, smokeName], {
+      ...spawnOptions(CHILD_TIMEOUT_MS),
+      env: {
+        PATH: process.env.PATH || "/usr/bin:/bin",
+        NODE_ENV: "test",
+        ASYNCSCENE_SMOKE_URL: rawTargetUrl,
+      },
+    });
+  } else {
+    // Probe the kernel network namespace before any browser-capable child launch.
+    const containment = verifyNetworkContainment();
+    if (containment.error || containment.status !== 0) {
+      outputResult({
+        verdict: "ACCEPTANCE_FAIL",
+        reason: "execution_containment_unavailable",
+        detail: { code: containment.error?.code ?? null, status: containment.status, signal: containment.signal },
+        smokeName,
+      }, 1);
+    }
+    const __dirname = path.dirname(fileURLToPath(import.meta.url));
+    const legacyRunner = path.join(__dirname, "run-asyncscene-smoke.mjs");
+    child = runContainedLegacyRunner(legacyRunner, smokeName, rawTargetUrl);
+  }
 
   // Spawn error (includes ETIMEDOUT on some Node versions)
   if (child.error) {
@@ -277,7 +361,10 @@ if (isEntryPoint()) {
   }
 
   // Apply strict semantic verdict
-  const verdict = computeStrictVerdict(parseResult.frame);
+  const verdict = computeStrictVerdict(parseResult.frame, {
+    smokeName,
+    authorizedOrigin: urlCheck.origin,
+  });
   outputResult(
     { ...verdict, childStatus: child.status },
     verdict.verdict === "ACCEPTANCE_PASS" ? 0 : 1,

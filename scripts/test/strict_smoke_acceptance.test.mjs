@@ -32,6 +32,10 @@ function makeFrame(overrides = {}) {
   };
 }
 
+function strictVerdict(frame, expected = { smokeName: "testSmoke", authorizedOrigin: "http://localhost:8080" }) {
+  return computeStrictVerdict(frame, expected);
+}
+
 function wrapFrame(obj) {
   return `BEGIN_SMOKE_RESULT\n${JSON.stringify(obj, null, 2)}\nEND_SMOKE_RESULT\n`;
 }
@@ -40,6 +44,7 @@ function wrapFrame(obj) {
 
 test("validateLoopbackTarget: http://localhost:8080 accepted", () => {
   assert.equal(validateLoopbackTarget("http://localhost:8080").ok, true);
+  assert.equal(validateLoopbackTarget("http://localhost:8080").origin, "http://localhost:8080");
 });
 
 test("validateLoopbackTarget: http://127.0.0.1:3000 accepted", () => {
@@ -151,101 +156,101 @@ test("parseSmokeBoundedFrame: frame containing a JSON array → frame_not_object
 // ── Section 3: computeStrictVerdict ───────────────────────────────────────────
 
 test("computeStrictVerdict: ACCEPTANCE_PASS on clean ok frame", () => {
-  const r = computeStrictVerdict(makeFrame());
+  const r = strictVerdict(makeFrame());
   assert.equal(r.verdict, "ACCEPTANCE_PASS");
   assert.equal(r.smokeName, "testSmoke");
 });
 
 test("computeStrictVerdict: PASS with empty failures and failedChecks arrays", () => {
-  const r = computeStrictVerdict(makeFrame({ smokeResult: { ok: true, failures: [], failedChecks: [] } }));
+  const r = strictVerdict(makeFrame({ smokeResult: { ok: true, failures: [], failedChecks: [] } }));
   assert.equal(r.verdict, "ACCEPTANCE_PASS");
 });
 
 test("computeStrictVerdict: FAIL when frame.ok is false", () => {
-  const r = computeStrictVerdict({ ok: false, reason: "page_load_failed", phase: "page_load", pageErrors: [] });
+  const r = strictVerdict({ ok: false, reason: "page_load_failed", phase: "page_load", pageErrors: [] });
   assert.equal(r.verdict, "ACCEPTANCE_FAIL");
   assert.equal(r.reason, "frame_ok_not_true");
 });
 
 test("computeStrictVerdict: FAIL when pageErrors is non-empty", () => {
-  const r = computeStrictVerdict(makeFrame({ pageErrors: [{ message: "ReferenceError: x not defined" }] }));
+  const r = strictVerdict(makeFrame({ pageErrors: [{ message: "ReferenceError: x not defined" }] }));
   assert.equal(r.verdict, "ACCEPTANCE_FAIL");
   assert.equal(r.reason, "page_errors_present");
   assert.equal(r.errorCount, 1);
 });
 
 test("computeStrictVerdict: FAIL when pageErrors is non-array (malformed)", () => {
-  const r = computeStrictVerdict(makeFrame({ pageErrors: "error string" }));
+  const r = strictVerdict(makeFrame({ pageErrors: "error string" }));
   assert.equal(r.verdict, "ACCEPTANCE_FAIL");
   assert.equal(r.reason, "page_errors_malformed");
 });
 
 test("computeStrictVerdict: FAIL on redirect to external URL", () => {
-  const r = computeStrictVerdict(makeFrame({ pageUrl: "https://samuray-games.github.io/AsyncScene/" }));
+  const r = strictVerdict(makeFrame({ pageUrl: "https://samuray-games.github.io/AsyncScene/" }));
   assert.equal(r.verdict, "ACCEPTANCE_FAIL");
-  assert.equal(r.reason, "redirect_outside_loopback");
+  assert.equal(r.reason, "page_origin_mismatch");
 });
 
 test("computeStrictVerdict: FAIL when smokeResult.ok is false", () => {
-  const r = computeStrictVerdict(makeFrame({ smokeResult: { ok: false, failures: ["assertion failed"] } }));
+  const r = strictVerdict(makeFrame({ smokeResult: { ok: false, failures: ["assertion failed"] } }));
   assert.equal(r.verdict, "ACCEPTANCE_FAIL");
   assert.equal(r.reason, "smoke_ok_not_true");
 });
 
 test("computeStrictVerdict: FAIL on contradictory ok:true + non-empty failures", () => {
-  const r = computeStrictVerdict(makeFrame({ smokeResult: { ok: true, failures: ["row 42 missing", "row 7 mismatch"] } }));
+  const r = strictVerdict(makeFrame({ smokeResult: { ok: true, failures: ["row 42 missing", "row 7 mismatch"] } }));
   assert.equal(r.verdict, "ACCEPTANCE_FAIL");
   assert.equal(r.reason, "smoke_failures");
   assert.equal(r.failureCount, 2);
 });
 
 test("computeStrictVerdict: FAIL when failures is a non-array (malformed)", () => {
-  const r = computeStrictVerdict(makeFrame({ smokeResult: { ok: true, failures: "not an array" } }));
+  const r = strictVerdict(makeFrame({ smokeResult: { ok: true, failures: "not an array" } }));
   assert.equal(r.verdict, "ACCEPTANCE_FAIL");
   assert.equal(r.reason, "smoke_failures_malformed");
 });
 
 test("computeStrictVerdict: FAIL when failedChecks is non-empty", () => {
-  const r = computeStrictVerdict(makeFrame({ smokeResult: { ok: true, failedChecks: ["check1"] } }));
+  const r = strictVerdict(makeFrame({ smokeResult: { ok: true, failedChecks: ["check1"] } }));
   assert.equal(r.verdict, "ACCEPTANCE_FAIL");
   assert.equal(r.reason, "smoke_failed_checks");
   assert.equal(r.failureCount, 1);
 });
 
 test("computeStrictVerdict: FAIL when failedChecks is a non-array (malformed)", () => {
-  const r = computeStrictVerdict(makeFrame({ smokeResult: { ok: true, failedChecks: 42 } }));
+  const r = strictVerdict(makeFrame({ smokeResult: { ok: true, failedChecks: 42 } }));
   assert.equal(r.verdict, "ACCEPTANCE_FAIL");
   assert.equal(r.reason, "smoke_failed_checks_malformed");
 });
 
 test("computeStrictVerdict: FAIL when smokeResult is null", () => {
-  const r = computeStrictVerdict(makeFrame({ smokeResult: null }));
+  const r = strictVerdict(makeFrame({ smokeResult: null }));
   assert.equal(r.verdict, "ACCEPTANCE_FAIL");
   assert.equal(r.reason, "smoke_result_not_object");
 });
 
 test("computeStrictVerdict: FAIL when smokeResult is safeSerialize sentinel {__type:'undefined'}", () => {
-  const r = computeStrictVerdict(makeFrame({ smokeResult: { __type: "undefined" } }));
+  const r = strictVerdict(makeFrame({ smokeResult: { __type: "undefined" } }));
   assert.equal(r.verdict, "ACCEPTANCE_FAIL");
   assert.equal(r.reason, "smoke_result_not_object");
 });
 
 test("computeStrictVerdict: FAIL when smokeResult is an array", () => {
-  const r = computeStrictVerdict(makeFrame({ smokeResult: [{ ok: true }] }));
+  const r = strictVerdict(makeFrame({ smokeResult: [{ ok: true }] }));
   assert.equal(r.verdict, "ACCEPTANCE_FAIL");
   assert.equal(r.reason, "smoke_result_not_object");
 });
 
 test("computeStrictVerdict: FAIL when frame is null", () => {
-  const r = computeStrictVerdict(null);
+  const r = strictVerdict(null);
   assert.equal(r.verdict, "ACCEPTANCE_FAIL");
   assert.equal(r.reason, "frame_not_object");
 });
 
-// ── Section 4: Subprocess integration (fake runner via ACCEPTANCE_RUNNER_PATH) ─
+// ── Section 4: Synthetic subprocess integration (explicit test-only override) ─
 
 function makeFakeRunner(code) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "acceptance-test-"));
+  const dir = mkdtempSync(path.join(os.tmpdir(), "strict-smoke-acceptance-"));
   const file = path.join(dir, "fake-runner.mjs");
   writeFileSync(file, code);
   return { dir, file };
@@ -255,6 +260,8 @@ function runAcceptance(fakeRunnerPath, smokeName, url = "http://localhost:8080")
   return spawnSync(process.execPath, [acceptanceScript, smokeName], {
     env: {
       ...process.env,
+      NODE_ENV: "test",
+      ASYNCSCENE_ACCEPTANCE_TEST_ONLY: "1",
       ASYNCSCENE_ACCEPTANCE_URL: url,
       ACCEPTANCE_RUNNER_PATH: fakeRunnerPath,
     },
@@ -273,6 +280,38 @@ test("subprocess: non-loopback URL rejected before spawning (no runner needed)",
   assert.equal(out.reason, "target_url_rejected");
 });
 
+test("computeStrictVerdict: missing pageUrl is rejected", () => {
+  const { pageUrl, ...frame } = makeFrame();
+  const r = strictVerdict(frame);
+  assert.equal(r.reason, "page_url_missing");
+});
+
+test("computeStrictVerdict: malformed pageUrl is rejected", () => {
+  const r = strictVerdict(makeFrame({ pageUrl: "not a URL" }));
+  assert.equal(r.reason, "page_url_invalid");
+});
+
+test("computeStrictVerdict: missing pageErrors is rejected", () => {
+  const { pageErrors, ...frame } = makeFrame();
+  const r = strictVerdict(frame);
+  assert.equal(r.reason, "page_errors_malformed");
+});
+
+test("computeStrictVerdict: returned smokeName must match request", () => {
+  const r = strictVerdict(makeFrame({ smokeName: "otherSmoke" }));
+  assert.equal(r.reason, "smoke_name_mismatch");
+});
+
+test("computeStrictVerdict: exact authorized origin is required", () => {
+  const r = strictVerdict(makeFrame({ pageUrl: "http://127.0.0.1:8080/" }));
+  assert.equal(r.reason, "page_origin_mismatch");
+});
+
+test("computeStrictVerdict: missing origin binding is rejected", () => {
+  const r = computeStrictVerdict(makeFrame(), { smokeName: "testSmoke" });
+  assert.equal(r.reason, "binding_expectation_missing");
+});
+
 test("subprocess: missing smoke name exits 2", () => {
   const result = spawnSync(process.execPath, [acceptanceScript], {
     env: { ...process.env, ASYNCSCENE_ACCEPTANCE_URL: "http://localhost:8080" },
@@ -281,6 +320,25 @@ test("subprocess: missing smoke name exits 2", () => {
   assert.equal(result.status, 2);
   const out = JSON.parse(result.stdout);
   assert.equal(out.reason, "arg_missing");
+});
+
+test("subprocess: runner override is rejected outside explicit test-only mode", () => {
+  const { dir, file } = makeFakeRunner("throw new Error('must not execute');\n");
+  try {
+    const result = spawnSync(process.execPath, [acceptanceScript, "testSmoke"], {
+      env: {
+        PATH: process.env.PATH,
+        NODE_ENV: "production",
+        ASYNCSCENE_ACCEPTANCE_URL: "http://localhost:8080",
+        ACCEPTANCE_RUNNER_PATH: file,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1);
+    assert.equal(JSON.parse(result.stdout).reason, "test_runner_override_rejected");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("subprocess: valid PASS frame + exit 0 → ACCEPTANCE_PASS", () => {
