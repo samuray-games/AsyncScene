@@ -72,7 +72,7 @@ def internal_closed_vote_snapshot(db: sqlite3.Connection, *, battle_id: str, vot
                 raise SnapshotRejected("HUMAN_BALLOT_SPECTATOR_IDENTITY_OR_TIME_INVALID")
             ballots.append({"source":"human","parentVoteId":vote_id,"identity":{"personId":person},"choice":choice})
         for slot,version,choice,cast in npc_rows:
-            if type(slot) is not int or not 1<=slot<=101 or version!="chat05b-deterministic-fixture-v1" or choice not in ("A","B") or type(cast) is not int or cast<side["deadline_at_ms"]:
+            if type(slot) is not int or not 1<=slot<=101 or version!="chat05b-deterministic-fixture-v1" or choice not in ("A","B") or type(cast) is not int or cast<side["deadline_at_ms"] or cast>side["closed_at_ms"]:
                 raise SnapshotRejected("NPC_BALLOT_IDENTITY_OR_TIME_INVALID")
             ballots.append({"source":"npc","parentVoteId":vote_id,"identity":{"fixtureSlot":slot,"fixtureVersion":version},"choice":choice})
         if len(human_rows)!=side["human_count"] or len(npc_rows)!=side["npc_count"]: raise SnapshotRejected("CLOSED_SIDECAR_BALLOT_SOURCE_COUNT_MISMATCH")
