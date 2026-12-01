@@ -76,6 +76,43 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(x["canonicalSidecarSha256"],terminal_record.sha256_text(terminal_record.canonical(x["sidecar"])))
         row=db.execute("SELECT vote_id,status,final_choice,count_a,count_b,human_count,npc_count,quorum,deadline_at_ms,closed_at_ms FROM gameplay_social_vote_deadlines").fetchone()
         self.assertEqual(terminal_record._sidecar_context(row),x["sidecar"])
+    def test_npc_cast_at_closed_at_boundary_is_included(self):
+        db=fixture_db()
+        x=internal_closed_vote_snapshot(db,battle_id="battle-synth",vote_id="vote-synth")
+        npc=db.execute("SELECT cast_at_ms FROM gameplay_social_npc_ballots WHERE vote_id='vote-synth'").fetchone()[0]
+        self.assertEqual(npc,x["sidecar"]["closed_at_ms"])
+        self.assertEqual(x["ballotRecount"]["npc"],1)
+
+    def test_npc_cast_after_close_rejected_without_mutation_and_preserves_caller_transaction(self):
+        db=fixture_db()
+        db.execute("DROP TRIGGER trg_gameplay_social_npc_ballot_no_update")
+        db.execute("UPDATE gameplay_social_npc_ballots SET cast_at_ms=111 WHERE vote_id='vote-synth'")
+        db.commit()
+        db.execute("BEGIN")
+        db.execute("INSERT INTO gameplay_persons VALUES('caller-rejection-sentinel',1)")
+        tables=("gameplay_social_votes","gameplay_social_vote_deadlines","gameplay_social_ballots","gameplay_social_npc_ballots")
+        before=[db.execute("SELECT * FROM "+t+" ORDER BY 1").fetchall() for t in tables]
+        with self.assertRaisesRegex(SnapshotRejected,"NPC_BALLOT_IDENTITY_OR_TIME_INVALID"):
+            internal_closed_vote_snapshot(db,battle_id="battle-synth",vote_id="vote-synth")
+        self.assertTrue(db.in_transaction)
+        self.assertEqual(before,[db.execute("SELECT * FROM "+t+" ORDER BY 1").fetchall() for t in tables])
+        self.assertEqual(db.execute("SELECT person_id FROM gameplay_persons WHERE person_id='caller-rejection-sentinel'").fetchone(),("caller-rejection-sentinel",))
+        db.rollback()
+        self.assertFalse(db.in_transaction)
+        self.assertIsNone(db.execute("SELECT person_id FROM gameplay_persons WHERE person_id='caller-rejection-sentinel'").fetchone())
+
+    def test_snapshot_preserves_caller_transaction_on_success(self):
+        db=fixture_db()
+        db.execute("BEGIN")
+        db.execute("INSERT INTO gameplay_persons VALUES('caller-success-sentinel',1)")
+        x=internal_closed_vote_snapshot(db,battle_id="battle-synth",vote_id="vote-synth")
+        self.assertEqual(x["verdict"],"INTERNAL_CLOSED_VOTE_SNAPSHOT")
+        self.assertTrue(db.in_transaction)
+        self.assertEqual(db.execute("SELECT person_id FROM gameplay_persons WHERE person_id='caller-success-sentinel'").fetchone(),("caller-success-sentinel",))
+        db.rollback()
+        self.assertFalse(db.in_transaction)
+        self.assertIsNone(db.execute("SELECT person_id FROM gameplay_persons WHERE person_id='caller-success-sentinel'").fetchone())
+
     def test_authority_blockers_are_explicit(self):
         self.assertEqual(terminal_authority_blockers(),("NO_VERIFIED_V129_FINAL_RECEIPT_OR_ISSUER_PROOF","NO_PERSISTED_05B_SIDECAR_DIGEST","NO_CONFIRMED_BATTLE_SNAPSHOT_BINDING","NO_AUTHENTICATED_TERMINAL_WRITE_AUTHORITY"))
 
