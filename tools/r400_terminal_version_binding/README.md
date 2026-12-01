@@ -20,7 +20,7 @@ node --test tools/r400_terminal_version_binding/test/gate.test.mjs
 
 Read-only fixture dependencies are pinned at baseline `786b3d4306dfcd6674ad1fab58d9233134842775`:
 
-- `chat10b_v129_terminal_regression/fixtures/pr478/terminal-bridge.mjs` SHA `70af411cce30f1e5fa7fe5e363439df5`
+- `chat10b_v129_terminal_regression/fixtures/pr478/terminal-bridge.mjs` Git blob SHA `70af411cce30f1e5fa7fe5e363439df5cddad717`
 - `chat10b_v129_terminal_regression/fixtures/pr478/vendor/v128/product-model.mjs` SHA `6049d160002356b3bbfb9ebdc2a6ac34512e9be0`
 
 The gate has no production authority, durable cross-system transaction, or external anti-rollback guarantee.
