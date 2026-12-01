@@ -1,6 +1,6 @@
 // Pure cross-route decision model shared by in-process tests and the HTTP harness.
 // Deterministic by injection; this module never opens sockets.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 function spectatorPhase(b) {
   if (b.phase === "expired") return "expired";
@@ -75,10 +75,43 @@ export function createCrossRouteVoteModel({
   // Models #461 closeSocialVoteIfDue at this route boundary. 05B closes the
   // deadline sidecar; the legacy vote row can remain open until another owner
   // changes it, so legacy GET authorization can still succeed.
+  function deterministicFixtureChoice(voteId, slot) {
+    const digest = createHash("sha256")
+      .update(`chat05b-deterministic-fixture-v1:${voteId}:${slot}`)
+      .digest();
+    return (digest[0] & 1) === 0 ? "A" : "B";
+  }
+
   function closeSocialVoteIfDue(battle, time) {
     const current = ensureSocialVoteDeadline(battle);
     if (battle.deadlineStatus === "closed") return current;
     if (time < battle.deadlineAtMs) return { error: "VOTE_NOT_DUE", status: 409 };
+
+    const humanBallots = [...ballots.entries()]
+      .filter(([key]) => key.startsWith(`${battle.battleId}:`))
+      .map(([, ballot]) => ballot.choice);
+    const npcBallots = [...(battle.npcBallots ?? [])];
+    if (humanBallots.length + npcBallots.length > battle.quorum) {
+      return { error: "SOCIAL_VOTE_QUORUM_INVARIANT_BROKEN", status: 503 };
+    }
+
+    const used = new Set(battle.fixtureSlots ?? npcBallots.map((_, index) => index + 1));
+    const missing = battle.quorum - humanBallots.length - npcBallots.length;
+    const fixtures = [];
+    for (let slot = 1; fixtures.length < missing && slot <= battle.quorum; slot++) {
+      if (!used.has(slot)) fixtures.push({ slot, choice: deterministicFixtureChoice(battle.legacyVoteId, slot) });
+    }
+    const allNpc = npcBallots.concat(fixtures.map(row => row.choice));
+    const countA = humanBallots.filter(x => x === "A").length + allNpc.filter(x => x === "A").length;
+    const countB = humanBallots.filter(x => x === "B").length + allNpc.filter(x => x === "B").length;
+    const winner = countA > countB ? "A" : countB > countA ? "B" : null;
+    if (!winner || humanBallots.length + allNpc.length !== battle.quorum) {
+      return { error: "SOCIAL_VOTE_CLOSE_RETRY_REQUIRED", status: 503 };
+    }
+
+    battle.npcBallots = allNpc;
+    battle.fixtureSlots = [...used, ...fixtures.map(row => row.slot)];
+    battle.finalChoice = winner;
     battle.deadlineStatus = "closed";
     battle.voteLifecycle = "closed";
     battle.closedAtMs = time;
@@ -176,6 +209,7 @@ export function createCrossRouteVoteModel({
           deadlineStatus: body.deadlineStatus ?? (body.voteLifecycle === "closed" ? "closed" : "open"),
           quorum: body.quorum ?? 3,
           npcBallots: body.npcBallots ?? [],
+          fixtureSlots: body.fixtureSlots ?? null,
           finalChoice: body.finalChoice ?? null,
           closedAtMs: body.closedAtMs ?? (body.voteLifecycle === "closed" ? time : null),
           socialVoteTrigger: body.socialVoteTrigger ?? "DRAW",
@@ -213,6 +247,7 @@ export function createCrossRouteVoteModel({
         b.deadlineStatus = "closed";
         b.closedAtMs = now();
         if (body.npcBallots) b.npcBallots = body.npcBallots;
+        if (body.fixtureSlots) b.fixtureSlots = body.fixtureSlots;
         if (body.finalChoice) b.finalChoice = body.finalChoice;
         b.projectionVersion++;
         if (body.withFinal) {
