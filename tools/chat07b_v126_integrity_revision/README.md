@@ -61,4 +61,4 @@ This is a synthetic offline fixture only. No production economy tables, no D1, n
 node --test tools/chat07b_v126_integrity_revision/test/oracle.test.mjs
 ```
 
-111 tests: 63 ported from V126 (P17 updated per F2 behavioral change) + 3 F1 regression + 7 F2 regression + 4 F5 regression + 10 EL export/restore + 14 EL relationship-effect + format/import validation + 10 EL P2 corrections (EL-25–EL-34).
+115 tests: 63 ported from V126 (P17 updated per F2 behavioral change) + 3 F1 regression + 7 F2 regression + 4 F5 regression + 10 EL export/restore + 14 EL relationship-effect + format/import validation + 10 EL P2 corrections (EL-25–EL-34) + 4 EL invariant corrections (EL-35–EL-38).

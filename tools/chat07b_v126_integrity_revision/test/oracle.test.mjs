@@ -367,8 +367,9 @@ test('F5-01 effect-ledger applies effectKey exactly once', () => {
   const ledger = createEffectLedger();
   const effectKey = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('05c-final'), id('fight-17'), 'verified_outcome']);
   const knowledgeKey = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('05c-final'), id('fight-17'), 'VERIFIED_FACT', null]);
-  const a = ledger.apply({ effectKey, knowledgeKey }); assert.equal(a.status, 'APPLIED');
-  const b = ledger.apply({ effectKey, knowledgeKey }); assert.equal(b.status, 'DUPLICATE_SKIPPED');
+  const eff = { npcId: id('npc-a'), delta: 1 };
+  const a = ledger.apply({ effectKey, knowledgeKey, effect: eff }); assert.equal(a.status, 'APPLIED');
+  const b = ledger.apply({ effectKey, knowledgeKey, effect: eff }); assert.equal(b.status, 'DUPLICATE_SKIPPED');
   assert.equal(ledger.stats().appliedCount, 1);
 });
 test('F5-02 checkpoint restore then re-commit returns NEW_KNOWLEDGE; effect-ledger deduplicates', () => {
@@ -378,7 +379,8 @@ test('F5-02 checkpoint restore then re-commit returns NEW_KNOWLEDGE; effect-ledg
   const c = setup();
   const r1 = c.oracle.commit(outcome(c)); status(r1, 'NEW_KNOWLEDGE'); assert.ok(r1.receipt.effectKey);
   const ledger = createEffectLedger();
-  const apply1 = ledger.apply({ effectKey: r1.receipt.effectKey, knowledgeKey: r1.receipt.knowledgeKey });
+  const eff = { npcId: c.recipient, delta: 1 };
+  const apply1 = ledger.apply({ effectKey: r1.receipt.effectKey, knowledgeKey: r1.receipt.knowledgeKey, effect: eff });
   assert.equal(apply1.status, 'APPLIED');
   // Restore oracle without prior knowledge (simulates checkpoint loss)
   const freshOracle = createOracle(c.verifier);
@@ -386,7 +388,7 @@ test('F5-02 checkpoint restore then re-commit returns NEW_KNOWLEDGE; effect-ledg
   const r2 = freshOracle.commit(outcome(c)); status(r2, 'NEW_KNOWLEDGE');
   assert.equal(r2.receipt.effectKey, r1.receipt.effectKey);
   // Downstream ledger deduplicates
-  const apply2 = ledger.apply({ effectKey: r2.receipt.effectKey, knowledgeKey: r2.receipt.knowledgeKey });
+  const apply2 = ledger.apply({ effectKey: r2.receipt.effectKey, knowledgeKey: r2.receipt.knowledgeKey, effect: eff });
   assert.equal(apply2.status, 'DUPLICATE_SKIPPED');
   assert.equal(ledger.stats().appliedCount, 1);
 });
@@ -409,8 +411,8 @@ test('F5-04 two distinct outcome effectKeys are both applied independently', () 
   const r2 = c.oracle.commit(i2); status(r2, 'NEW_KNOWLEDGE');
   assert.notEqual(r1.receipt.effectKey, r2.receipt.effectKey);
   const ledger = createEffectLedger();
-  assert.equal(ledger.apply({ effectKey: r1.receipt.effectKey, knowledgeKey: r1.receipt.knowledgeKey }).status, 'APPLIED');
-  assert.equal(ledger.apply({ effectKey: r2.receipt.effectKey, knowledgeKey: r2.receipt.knowledgeKey }).status, 'APPLIED');
+  assert.equal(ledger.apply({ effectKey: r1.receipt.effectKey, knowledgeKey: r1.receipt.knowledgeKey, effect: { npcId: c.recipient, delta: 1 } }).status, 'APPLIED');
+  assert.equal(ledger.apply({ effectKey: r2.receipt.effectKey, knowledgeKey: r2.receipt.knowledgeKey, effect: { npcId: c.recipient, delta: 1 } }).status, 'APPLIED');
   assert.equal(ledger.stats().appliedCount, 2);
 });
 
@@ -965,13 +967,14 @@ test('EL-34 P2.4 importLedgerState rejects entries with invalid domain/relay/kin
 
 test('EL-35 C2 non-canonical serialization (extra space) in effectKey or knowledgeKey is rejected', () => {
   const ledger = createEffectLedger();
-  // JSON with extra space after '[' — parses to same array but re-serializes differently.
-  const ekSpaced = '["npc-relationship-effect/v1","' + id('npc-a') + '","' + id('sys') + '","' + id('ev35') + '","verified_outcome"]'.replace('[', '[ ');
+  // JSON with extra space after '[' — valid JSON, parses to same array, but JSON.stringify re-serializes without it.
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev35'), 'verified_outcome']);
   const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev35'), 'VERIFIED_FACT', null]);
+
+  const ekSpaced = ek.replace('[', '[ '); // adds space: '[ "npc-relationship-effect/v1",...'
   assert.throws(() => ledger.apply({ effectKey: ekSpaced, knowledgeKey: kk, effect: { npcId: id('npc-a'), delta: 1 } }), /INVALID_EFFECT_KEY_FORMAT/);
 
-  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev35'), 'verified_outcome']);
-  const kkSpaced = kk.replace(',null]', ', null]');
+  const kkSpaced = kk.replace(',null]', ', null]'); // adds space before null
   assert.throws(() => ledger.apply({ effectKey: ek, knowledgeKey: kkSpaced, effect: { npcId: id('npc-a'), delta: 1 } }), /INVALID_KNOWLEDGE_KEY_FORMAT/);
 });
 
