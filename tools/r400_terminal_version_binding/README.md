@@ -15,7 +15,7 @@ A server-owned resolver must return a uniquely committed terminal record that tr
 ## Offline check
 
 ```sh
-node --test tools/r400_terminal_version_binding/test/gate.test.mjs
+node --test --test-isolation=none tools/r400_terminal_version_binding/test/gate.test.mjs
 ```
 
 Read-only fixture dependencies are pinned at baseline `786b3d4306dfcd6674ad1fab58d9233134842775`:
