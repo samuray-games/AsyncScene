@@ -1,68 +1,78 @@
 # K2 Cross-Route Vote Privacy — Cloud-Only Successor
 
-TASK_ID: R384-CLOUD-SUCCESSOR-K2-CROSS-ROUTE-VOTE-PRIVACY
-SCOPE_STATUS: CLOUD_FIRST_READY
-BASELINE: main@aafa6b563ee27eb4198dafecfb9fd2cb542a5b01
+TASK_ID: R390-CROSS-ROUTE-PRIVACY-SUCCESSOR-CORRECTION
+SCOPE_STATUS: SOURCE_PERSISTED_REMOTE; isolated correction
+ORIGINAL_CANDIDATE: aa75163f6248dd1e40c2e910d94d58c5478dc3fc (55/55 tested; preserved)
+CONTAINMENT_BASELINE: main@bae8ebc32bc30f02498efeeeaa05c0b41b19b06d (#467 merged)
 POLICY_REV: 2026-12-01-OWNER-CLOUD-FIRST-CHECKPOINT-BEFORE-TEST-V3
-DATE: 2026-12-01
-AUTHOR: claude/gifted-faraday-hxvotc (Claude Code, cloud session)
+BRANCH: claude/gifted-faraday-hxvotc
+OWNER: CODEX-07 (R388/R390 isolated scope-specific handoff)
 
 ## Relationship to original R383 candidate
 
-The original CLAUDE-03 R380 candidate (branch `claude/c2-k2-cross-route-vote-privacy`,
-worktree `/private/tmp/AsyncScene_k2_cross_route_privacy_20261201`) was developed locally
-on a Mac and never pushed to GitHub. It remains `LOCAL_ONLY_BLOCKED` per V3 §6.
-This successor is a **forward alternative**, not recovery or duplicate credit.
-Original scope `tools/chat05b_k2_cross_route_privacy/` is FROZEN; do not write to it.
+The original CLAUDE-03 R380 candidate (branch `claude/c2-k2-cross-route-vote-privacy`)
+was developed locally on a Mac and never pushed to GitHub. It remains frozen and
+`LOCAL_ONLY_BLOCKED`. This cloud successor is a forward alternative, not recovery or
+duplicate credit. Do not write to `tools/chat05b_k2_cross_route_privacy/`.
 
 ## Successor scope
 
-Write scope (exclusive): `tools/chat05b_k2_cross_route_privacy_cloud_successor/**`
-No shared-server writes. No R56/R333 overlap. No gameplay-server/ dependencies.
+Exclusive write scope: `tools/chat05b_k2_cross_route_privacy_cloud_successor/**`.
+No gameplay-server writes, shared-server changes, R56/R333 work, remote D1, merge or
+deployment. The pinned #461 implementation is a read-only stable dependency.
 
-## Policy references
+## Source behavior used by this model
 
-- contracts/social-battle-spectator-v1.md (K2) — spectator projection, vote lifecycle
-- contracts/social-battle-api-v1.md (K1) — participant projection, battle routes
-- PR #461 (Chat05B) — durable vote deadlines, 05B sidecar `gameplay_social_vote_deadlines`
-- R380 original assignment: "model both routes, voter/passive/dual role,
-  closed-awaiting-finalization, distinct token/field filtering and no leakage"
-- R384: Mac-independent development, Cloud Checkpoint V3
+Pinned PR #461 is commit `595532694fb2556637b55b27671237b41d52b7a6`,
+`gameplay-server/src/worker.js`. Its `GET` and `POST /v1/battles/{id}/votes`
+handlers both call `authorizeSpectator`. That helper requires an active,
+battle-scoped spectator capability and an open legacy `gameplay_social_votes` row.
+It does not filter on voting eligibility or participant role.
 
-## POLICY_BOUNDARY_UNRESOLVED: legacy GET /votes
+The GET handler calls `ensureSocialVoteDeadline` and `closeSocialVoteIfDue`, then
+returns `closedVoteResult`: vote ID/status, opened/deadline/closed timestamps, quorum,
+human/NPC vote totals, A/B totals and `finalChoice`. Closing the 05B deadline sidecar
+does not itself close the legacy vote row. During closed-awaiting-05C, an active
+capability can therefore still read aggregates and the winning choice while the K2
+battle projection reports `vote.status=closed`, clears eligibility, and omits tally,
+choice and public social outcome fields until 05C finalizes.
 
-R380 explicitly noted: "do not accept filtering only new endpoint as remedy, old GET /votes
-must be covered or privileges provably disjoint incl same actor dual roles."
+This includes an ineligible/passive spectator capability. A dual-role actor is also
+not excluded by the legacy helper: a participant session receives the narrower K2
+participant projection, but the same actor's active spectator capability can use the
+legacy GET route and receive the full result.
 
-The Chat05A `POST /v1/battles/{id}/votes` route (ballot submission) exists in main.
-A hypothetical `GET /votes` or `GET /v1/battles/{id}/votes` read-back route is NOT defined
-in K1, K2, Chat05A, or Chat05B at this baseline. Its scope, privilege boundary, and whether
-it should exist remain POLICY_BOUNDARY_UNRESOLVED. Test §9 documents this boundary.
-No test covers an actual GET /votes route until the policy question is resolved.
+## POLICY_BOUNDARY_UNRESOLVED
+
+The route exists in the pinned candidate. The model reproduces its observed
+authorization and response shape beside the K2 spectator and participant projections.
+It demonstrates the confidentiality gap; it does not select the product remedy.
+
+Protective alternatives for a product decision include retaining the route and its
+current visibility, narrowing or removing the read route, or defining a caller-specific
+response that withholds aggregate and final-choice fields. Each changes compatibility
+or visibility expectations. No alternative is chosen here.
 
 ## Running the tests
 
 ```
-node --experimental-vm-modules \
-  tools/chat05b_k2_cross_route_privacy_cloud_successor/test_cross_route_vote_privacy.mjs
+node tools/chat05b_k2_cross_route_privacy_cloud_successor/test_cross_route_vote_privacy.mjs
 ```
 
-Requires Node.js ≥ 18 (uses built-in fetch and http). No additional dependencies.
+Requires Node.js ≥ 18 with built-in `fetch` and loopback HTTP support. The harness binds
+only to `127.0.0.1` and has no external service dependency.
 
-## V3 Cloud Checkpoint receipt
+## Cloud checkpoint
 
 ```
-TASK_ID:           R384-CLOUD-SUCCESSOR-K2-CROSS-ROUTE-VOTE-PRIVACY
-OWNER:             claude/gifted-faraday-hxvotc
-BASELINE_SHA:      aafa6b563ee27eb4198dafecfb9fd2cb542a5b01
-BRANCH:            claude/gifted-faraday-hxvotc
-SOURCE_COMMIT:     9b94a9b13740e68febd1f15a5f0f57984dd74f31
-SNAPSHOT_STAGE:    SOURCE_COMMITTED_AND_TESTED
-DURABLE_LOCATOR:   github:samuray-games/AsyncScene@claude/gifted-faraday-hxvotc
-READBACK_ROUTE:    git fetch origin claude/gifted-faraday-hxvotc && git show HEAD:tools/chat05b_k2_cross_route_privacy_cloud_successor/mock_vote_routes.mjs
-TEST_RESULT:       55/55 PASS (2026-12-01, cloud container)
-PENDING_CHECKS:    independent review (medium risk)
-RESTART_COMMAND:   node tools/chat05b_k2_cross_route_privacy_cloud_successor/test_cross_route_vote_privacy.mjs
-EXCLUSIONS:        gameplay-server/, R56/R333 scope, shared-server writes, remote D1
-POLICY_BOUNDARY:   POLICY_BOUNDARY_UNRESOLVED: legacy GET /votes (§9 — documented, not implemented)
+TASK_ID: R390-CROSS-ROUTE-PRIVACY-SUCCESSOR-CORRECTION
+OWNER: CODEX-07 / claude/gifted-faraday-hxvotc
+BASELINE: aa75163f6248dd1e40c2e910d94d58c5478dc3fc
+CONTAINMENT: main@bae8ebc32bc30f02498efeeeaa05c0b41b19b06d
+DURABLE_ROUTE: GitHub task branch; exact remote readback required for each increment
+PERSISTED_INCREMENTS: 9f5a5f186317fa7bc5c8a717ed0430a6527fa69d; 5f438136adf78cc3169bed0506e371aaf8598b0d; e1bc91a5eab4c2a4ced374ae536ff12f007ca37b; a0c4f1bc0483cc6deb2543ff91a179445a1492fa
+TEST_RESULT: first suite attempt blocked by EPERM binding 127.0.0.1; no network or sandbox restriction bypass
+PENDING: finish remote raw-byte evidence, independent review, rerun in an authorized loopback-capable cloud context
+POLICY_BOUNDARY: POLICY_BOUNDARY_UNRESOLVED
+EXCLUSIONS: original Mac candidate, gameplay-server/, R56/R333, remote D1, merge, deployment
 ```
