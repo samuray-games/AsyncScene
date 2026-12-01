@@ -185,11 +185,18 @@ check("deadline close path and legacy row remain independently represented", () 
     legacyVoteStatus: "open",
   });
   seed("capability", { token: "due-cap", actorId: "due-reader", battleId: dueId, eligible: false });
+  const early = call("GET", `/v1/battles/${dueId}/votes`, "due-cap");
+  assert.equal(early.status, 200);
+  assert.equal(early.body.voteStatus, "open");
+  assert.equal(early.body.npcVotes, 0);
   now = 2_000;
   const result = call("GET", `/v1/battles/${dueId}/votes`, "due-cap");
   assert.equal(result.status, 200);
   assert.equal(result.body.voteStatus, "closed");
   assert.equal(result.body.closedAtMs, now);
+  assert.equal(result.body.npcVotes, 3);
+  assert.equal(result.body.countA + result.body.countB, 3);
+  assert.ok(["A", "B"].includes(result.body.finalChoice));
   assert.equal(call("GET", `/v1/battles/${dueId}`, "due-cap").body.vote.status, "closed");
   assert.equal(call("GET", `/v1/battles/${dueId}/votes`, "due-cap").status, 200);
 });
