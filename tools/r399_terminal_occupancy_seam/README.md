@@ -6,9 +6,9 @@ and no real authority.
 
 Run from the repository root:
 
-    K2_TERMINAL_RECORD="$(python3 tools/r399_terminal_occupancy_seam/test/k2_fixture.py)" node --test tools/r399_terminal_occupancy_seam/test/terminal_occupancy_seam.test.mjs
+    K2_TERMINAL_RECORD="$(python3 tools/r399_terminal_occupancy_seam/test/k2_fixture.py)" node tools/r399_terminal_occupancy_seam/test/terminal_occupancy_seam.test.mjs
 
-Requirements: Node.js 20+ (built-in node:test, no npm dependencies) and
+Requirements: Node.js 20+ (built-in node:test runner, no npm dependencies) and
 Python 3.10+ standard library. The command runs a Python fixture first, then passes its JSON output through
 an environment variable. This avoids subprocess restrictions in the test runner.
 The fixture generates one synthetic K2 terminal record through actual
