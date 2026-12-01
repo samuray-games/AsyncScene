@@ -1,24 +1,34 @@
 /**
- * R399-04.1 — Public message UI seam adapter.
+ * R399-04.1 / R400 — Public message UI seam adapter.
  *
  * Connects the public message contract (messaging-server PR462@5b42ca72)
  * to the general chat renderer item format (tools PR453@e55eaedb).
  *
- * Contract functions are inlined as a snapshot because
- * messaging-server/src/message-contract.mjs is not on main at this baseline.
- * Pinned read-only source: 5b42ca728fbe709f7eb57b2e4bbee642f65fa22f
+ * Contract snapshot: functions are inlined because messaging-server/src/message-contract.mjs
+ * is not on main at this baseline. The snapshot is a partial functional snapshot with
+ * documented renames and adaptations — not byte-exact verbatim. The pinned source is
+ * authoritative: 5b42ca728fbe709f7eb57b2e4bbee642f65fa22f
  *
- * This module has no transport, authentication, storage, delivery,
- * deduplication, or send logic. All identity and timestamps must be
- * server-supplied; none are fabricated by this adapter.
+ * Documented divergences from the pinned source:
+ *   - result() → contractResult()   (rename to avoid shadowing)
+ *   - issue()  → contractIssue()    (rename to avoid shadowing)
+ *   - Only validation helpers included; createPublicMessage, validatePublicMessageRequest,
+ *     canonicalizePublicMessageOperation and validateMessageAcknowledgement are omitted.
+ *   - validatePublicMessageShape (below) is new: derived from the message-object validation
+ *     block inside validateMessageAcknowledgement in the pinned source, extracted as a
+ *     standalone function for adapter use.
+ *
+ * This module has no transport, authentication, storage, delivery, deduplication, or send
+ * logic. All identity and timestamps must be server-supplied; none are fabricated here.
  */
 
 export const ADAPTER_SCHEMA_VERSION = 1;
 export const DEFAULT_PAGE_SIZE = 8;
 export const CONTRACT_PIN = '5b42ca728fbe709f7eb57b2e4bbee642f65fa22f';
 
-// --- Contract snapshot from messaging-server/src/message-contract.mjs ---
-// Source: PR462, HEAD 5b42ca728fbe709f7eb57b2e4bbee642f65fa22f (verbatim)
+// --- Partial contract snapshot from messaging-server/src/message-contract.mjs ---
+// Pinned source: PR462 HEAD 5b42ca728fbe709f7eb57b2e4bbee642f65fa22f
+// Functions renamed as documented above. Logic is structurally identical.
 
 const MESSAGE_SCHEMA_VERSION = 1;
 
@@ -90,6 +100,7 @@ function validatePublicTextMessage(value, fieldPrefix = 'content') {
   return contractResult(errors.length === 0, errors);
 }
 
+// Derived from the inner message-object validation in validateMessageAcknowledgement (PR462).
 function validatePublicMessageShape(value) {
   if (!isRecord(value)) {
     return contractResult(false, [contractIssue('INVALID_OBJECT', 'message', 'Expected an object.')]);
@@ -134,7 +145,7 @@ function extractTimeHHMM(createdAtServer) {
 
 /**
  * Escapes HTML special chars for safe insertion into DOM innerHTML.
- * Identical to the renderer's own escapeText in chat04_1_general_chat.js.
+ * Identical in behavior to escapeText in tools/chat04_1_general_chat.js (PR453).
  */
 export function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (char) => ({
@@ -170,11 +181,17 @@ export function adaptMessage(raw) {
 /**
  * Validates, sorts, and paginates an array of raw server messages.
  *
- * Messages are sorted chronologically: by createdAtServer (ISO UTC sorts
- * lexicographically), then by messageId for deterministic tie-breaking.
+ * All valid messages must share the same conversationId. Mixed-conversation
+ * input is rejected to prevent silently merging unrelated timelines.
+ *
+ * Messages are sorted chronologically using Date.parse() (numeric milliseconds),
+ * which correctly orders both whole-second and fractional-second UTC timestamps.
+ * Tie-breaking by messageId is deterministic.
+ *
  * publishedOrder is re-assigned as a 1-based global position after sorting.
  *
- * Invalid messages are collected in rejected[]; valid ones appear in items[].
+ * Invalid messages are collected in rejected[]. Rejected entries expose only
+ * the error list and a safe messageId reference — not the raw payload.
  *
  * @param {unknown[]} rawMessages
  * @param {{ page?: number, pageSize?: number }} opts
@@ -201,13 +218,33 @@ export function buildTimeline(rawMessages, { page = 0, pageSize = DEFAULT_PAGE_S
 
   const results = rawMessages.map((raw) => ({ raw, result: adaptMessage(raw) }));
   const valid = results.filter(({ result }) => result.ok).map(({ raw, result }) => ({ raw, item: result.item }));
-  const rejected = results.filter(({ result }) => !result.ok).map(({ raw, result }) => ({ raw, errors: result.errors }));
 
+  // Rejected entries: errors + safe messageId reference only. Raw payload is not returned
+  // because it may contain private-channel content or other sensitive fields.
+  const rejected = results
+    .filter(({ result }) => !result.ok)
+    .map(({ raw, result }) => {
+      const ref = isRecord(raw) && typeof raw.messageId === 'string' && raw.messageId.trim()
+        ? raw.messageId : undefined;
+      return Object.freeze({ errors: result.errors, ...(ref !== undefined ? { messageId: ref } : {}) });
+    });
+
+  // Guard: reject mixed-conversation input to prevent silent timeline merging.
+  const conversationIds = new Set(valid.map(({ raw }) => raw.conversationId));
+  if (conversationIds.size > 1) {
+    return {
+      ok: false, items: [], rejected, total: 0, page: 0, pageSize, pageCount: 0,
+      errors: [{ code: 'MIXED_CONVERSATION', message: 'All messages must share the same conversationId.' }],
+    };
+  }
+
+  // Chronological sort: Date.parse() gives correct numeric ms comparison regardless of
+  // whether the timestamp has fractional seconds (e.g. '10:00:00Z' vs '10:00:00.000Z'
+  // represent the same moment but compare differently lexicographically).
   valid.sort((a, b) => {
-    const tA = a.raw.createdAtServer;
-    const tB = b.raw.createdAtServer;
-    if (tA < tB) return -1;
-    if (tA > tB) return 1;
+    const tA = Date.parse(a.raw.createdAtServer);
+    const tB = Date.parse(b.raw.createdAtServer);
+    if (tA !== tB) return tA - tB;
     const idA = a.raw.messageId;
     const idB = b.raw.messageId;
     return idA < idB ? -1 : idA > idB ? 1 : 0;

@@ -1,3 +1,13 @@
+/**
+ * R399-04.1 / R400 test suite for the public message UI seam adapter.
+ *
+ * Assertion count note: this file uses check() helper calls, not node:test subtests.
+ * Each check() is one assertion. R399 delivered 90 assertions; the report incorrectly
+ * claimed 63. R400 adds regressions for timestamp precision, conversation binding,
+ * rejected redaction, and renderer compatibility. Run with:
+ *   node tools/r399_public_message_ui_seam/test_public_message_ui_seam.mjs
+ */
+
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
@@ -53,11 +63,8 @@ check(r2.item.author === 'Юна · игрок', 'item.author comes from server-
 check(r2.item.time === '14:37', 'item.time is HH:MM extracted from createdAtServer');
 check(r2.item.entityId === 'msg_srv_42', 'item.entityId is the server-issued messageId');
 
-// author must not be fabricated: reject empty authorDisplayName
 check(adaptMessage(validMessage({ authorDisplayName: '' })).ok === false, 'empty authorDisplayName rejected');
 check(adaptMessage(validMessage({ authorDisplayName: '  ' })).ok === false, 'whitespace-only authorDisplayName rejected');
-
-// authorActorId must be present and non-empty (server identity, not fabricated by client)
 check(adaptMessage(validMessage({ authorActorId: '' })).ok === false, 'empty authorActorId rejected');
 
 // --- 3. Chronological rendering ---
@@ -78,7 +85,6 @@ check(tl3.items[2].entityId === 'msg_c', 'third item is latest timestamp');
 check(tl3.items[0].publishedOrder === 1 && tl3.items[2].publishedOrder === 3,
   'publishedOrder reflects chronological position');
 
-// tie-breaking: same timestamp, sort by messageId
 const msgs3t = [
   validMessage({ messageId: 'msg_z', createdAtServer: '2026-10-31T10:00:00Z', revision: 1 }),
   validMessage({ messageId: 'msg_a', createdAtServer: '2026-10-31T10:00:00Z', revision: 1 }),
@@ -106,7 +112,6 @@ const tl4p2 = buildTimeline(msgs4, { page: 2, pageSize: 8 });
 check(tl4p2.items.length === 4, 'last page returns remaining 4 items');
 check(DEFAULT_PAGE_SIZE === 8, 'DEFAULT_PAGE_SIZE matches renderer PAGE_SIZE');
 
-// empty input
 const tlEmpty = buildTimeline([]);
 check(tlEmpty.ok === true && tlEmpty.items.length === 0 && tlEmpty.total === 0, 'empty input is a valid empty timeline');
 
@@ -127,13 +132,11 @@ check(adaptMessage(validMessage({ content: { text: ' ' } })).ok === false, 'whit
 check(adaptMessage(validMessage({ content: { text: 'x'.repeat(2001) } })).ok === false, 'oversized text rejected');
 check(adaptMessage(validMessage({ content: { text: 'ok', extra: 1 } })).ok === false, 'unknown content field rejected');
 
-// inherited prototype fields are not own properties — must be rejected
 const inheritedMsg = Object.create({ messageId: 'msg_1' });
 Object.assign(inheritedMsg, validMessage());
 delete inheritedMsg.messageId;
 check(adaptMessage(inheritedMsg).ok === false, 'inherited messageId not accepted as own property');
 
-// unknown message field
 check(adaptMessage(validMessage({ battleId: 'battle_1' })).ok === false, 'unknown field battleId rejected');
 
 // --- 6. Unsupported / private message rejection ---
@@ -171,7 +174,6 @@ const escapedScript = escapeHtml(scriptTag);
 check(!escapedScript.includes('<script'), 'escapeHtml removes <script tag');
 check(escapedScript.includes('&lt;script'), 'escapeHtml encodes < in script tag');
 
-// escapeHtml matches the renderer's escapeText exactly for all five special chars
 for (const [char, expected] of [['&', '&amp;'], ['<', '&lt;'], ['>', '&gt;'], ['"', '&quot;'], ["'", '&#39;']]) {
   check(escapeHtml(char) === expected, `escapeHtml encodes ${char} as ${expected}`);
 }
@@ -180,28 +182,22 @@ for (const [char, expected] of [['&', '&amp;'], ['<', '&lt;'], ['>', '&gt;'], ['
 
 process.stdout.write('\n# 8 — No fabricated author or authority\n');
 
-// authorActorId is required (server identity)
 check(adaptMessage(validMessage({ authorActorId: '' })).ok === false, 'blank authorActorId rejected');
 check(adaptMessage(validMessage({ authorActorId: '  ' })).ok === false, 'whitespace authorActorId rejected');
-// conversationId is required (server scope)
 check(adaptMessage(validMessage({ conversationId: '' })).ok === false, 'blank conversationId rejected');
-// schemaVersion must be server-issued value (1)
 check(adaptMessage(validMessage({ schemaVersion: 0 })).ok === false, 'schemaVersion 0 rejected');
 
-// item.author is exactly authorDisplayName (not authorActorId or any fabricated value)
 const rAuth = adaptMessage(validMessage({ authorDisplayName: 'Сервер · имя', authorActorId: 'actor_42' }));
 check(rAuth.ok === true && rAuth.item.author === 'Сервер · имя',
   'item.author is the exact server-supplied authorDisplayName');
 check(rAuth.item.author !== 'actor_42', 'item.author is not the internal authorActorId');
 
-// no extra authorship fields in item
 const itemKeys = Object.keys(rAuth.item);
 check(!itemKeys.includes('authorActorId'), 'item does not expose internal authorActorId');
 check(!itemKeys.includes('conversationId'), 'item does not expose conversationId');
 check(!itemKeys.includes('schemaVersion'), 'item does not expose schemaVersion');
 check(!itemKeys.includes('channel'), 'item does not expose channel');
 
-// rejected messages in buildTimeline are separated from valid items
 const mixed = [
   validMessage({ messageId: 'msg_ok' }),
   validMessage({ channel: 'private', messageId: 'msg_private' }),
@@ -210,7 +206,7 @@ const mixed = [
 const tlMixed = buildTimeline(mixed);
 check(tlMixed.items.length === 2, 'private message excluded from timeline items');
 check(tlMixed.rejected.length === 1, 'private message collected in rejected');
-check(tlMixed.rejected[0].raw.messageId === 'msg_private', 'rejected item identifies the refused message');
+check(tlMixed.rejected[0].messageId === 'msg_private', 'rejected entry identifies the refused message');
 check(tlMixed.items.every((item) => !itemKeys.includes('channel')), 'valid items do not expose channel');
 
 // --- 9. Disabled sending ---
@@ -225,6 +221,10 @@ check(/<button[^>]*\bdisabled\b[^>]*>.*?Отправить/.test(previewHtml),
 check(!/<form[^>]*action/.test(previewHtml), 'seam preview: no form submit action');
 check(previewHtml.includes('только для чтения') || previewHtml.includes('недоступна'),
   'seam preview: disabled state has an explanatory label');
+check(previewHtml.includes('ADAPTER') || previewHtml.includes('adapter') || previewHtml.includes('адаптер'),
+  'seam preview: labels itself as adapter-only (renderer not directly wired)');
+check(previewHtml.includes('не подключён') || previewHtml.includes('не используется') || previewHtml.includes('not wired'),
+  'seam preview: acknowledges renderer is not directly wired');
 
 // --- Module integrity ---
 
@@ -241,5 +241,82 @@ check(!SOURCE.includes('XMLHttpRequest'), 'adapter has no XHR');
 check(!SOURCE.includes('WebSocket'), 'adapter has no WebSocket');
 check(!SOURCE.includes('localStorage'), 'adapter has no localStorage');
 check(!SOURCE.includes('sessionStorage'), 'adapter has no sessionStorage');
+check(SOURCE.includes('Date.parse('), 'adapter uses Date.parse() for numeric timestamp sort');
+check(SOURCE.includes('MIXED_CONVERSATION'), 'adapter guards against mixed-conversation input');
+
+// Renderer compatibility: item shape must match fields the renderer fixture format expects.
+// (Renderer source: tools/chat04_1_general_chat.js PR453@e55eaedb; not wired directly
+//  because the IIFE requires specific live DOM elements not available in a module context.)
+const rendererExpectedFields = ['kind', 'entityId', 'author', 'time', 'text', 'publishedOrder'];
+const rCompat = adaptMessage(validMessage());
+check(rCompat.ok === true, 'valid message adapts for renderer compatibility check');
+check(rendererExpectedFields.every((f) => f in rCompat.item),
+  'adapted item has all renderer-expected fields (kind, entityId, author, time, text, publishedOrder)');
+check(typeof rCompat.item.publishedOrder === 'number',
+  'publishedOrder is numeric (renderer uses numeric sort: a.publishedOrder - b.publishedOrder)');
+
+// --- 10. R400 regressions ---
+
+process.stdout.write('\n# 10 — R400 regressions\n');
+
+// 10a. Timestamp precision: lexicographic sort bug
+// '2026-10-31T10:00:00Z' and '2026-10-31T10:00:00.000Z' represent the same moment but
+// compare differently lexicographically ('Z'=90 > '.'=46). Date.parse() fixes this.
+process.stdout.write('\n## 10a — Timestamp precision (R400 regression)\n');
+
+const msgWhole = validMessage({ messageId: 'msg_whole', createdAtServer: '2026-10-31T10:00:00Z', revision: 1 });
+const msgFrac = validMessage({ messageId: 'msg_frac', createdAtServer: '2026-10-31T10:00:00.000Z', revision: 1 });
+const tlPrec = buildTimeline([msgWhole, msgFrac]);
+check(tlPrec.ok === true && tlPrec.items.length === 2, 'whole-second and fractional-second same-time both accepted');
+// Same moment → tie-break by messageId: 'msg_frac' < 'msg_whole' lexicographically
+check(tlPrec.items[0].entityId === 'msg_frac', 'fractional-second same-time sorts before whole-second by messageId tie-break');
+check(tlPrec.items[1].entityId === 'msg_whole', 'whole-second same-time sorts after fractional-second by messageId tie-break');
+
+// 999ms < next second (must not be inverted by lexicographic sort of the Z vs . suffix)
+const msgNear = validMessage({ messageId: 'msg_999', createdAtServer: '2026-10-31T10:00:00.999Z', revision: 1 });
+const msgNext = validMessage({ messageId: 'msg_next', createdAtServer: '2026-10-31T10:00:01Z', revision: 2 });
+const tlNext = buildTimeline([msgNext, msgNear]);
+check(tlNext.ok === true && tlNext.items.length === 2, 'fractional near-second messages accepted');
+check(tlNext.items[0].entityId === 'msg_999', '999ms timestamp sorts before the next whole second');
+check(tlNext.items[1].entityId === 'msg_next', 'next whole-second sorts after sub-second timestamp');
+
+// 10b. Conversation binding
+process.stdout.write('\n## 10b — Conversation binding (R400 regression)\n');
+
+const msgConvA = validMessage({ messageId: 'msg_a', conversationId: 'public-main' });
+const msgConvB = validMessage({
+  messageId: 'msg_b', conversationId: 'public-other',
+  createdAtServer: '2026-10-31T11:00:00Z', revision: 2,
+});
+const tlMixedConv = buildTimeline([msgConvA, msgConvB]);
+check(tlMixedConv.ok === false, 'mixed conversationIds rejected by buildTimeline');
+check(tlMixedConv.errors[0].code === 'MIXED_CONVERSATION', 'MIXED_CONVERSATION error code returned');
+check(Array.isArray(tlMixedConv.items) && tlMixedConv.items.length === 0, 'mixed-conversation result has empty items');
+
+// Invalid message in a single-conversation set does not trigger MIXED_CONVERSATION
+const msgConvC = validMessage({
+  messageId: 'msg_c', conversationId: 'public-main',
+  createdAtServer: '2026-10-31T11:00:00Z', revision: 2,
+});
+const tlSameConv = buildTimeline([msgConvA, msgConvC]);
+check(tlSameConv.ok === true, 'same conversationId accepted in buildTimeline');
+
+// 10c. Rejected payload redaction
+process.stdout.write('\n## 10c — Rejected payload redaction (R400 regression)\n');
+
+const tlPrivateRedact = buildTimeline([
+  validMessage({ messageId: 'msg_ok' }),
+  validMessage({ channel: 'private', messageId: 'msg_priv', authorActorId: 'secret_actor_id' }),
+]);
+check(tlPrivateRedact.rejected.length === 1, 'private message collected in rejected (redaction test)');
+const rejEntry = tlPrivateRedact.rejected[0];
+check(!('raw' in rejEntry), 'rejected entry does not expose raw payload field');
+check(!JSON.stringify(rejEntry).includes('secret_actor_id'), 'rejected entry does not expose private authorActorId');
+check(!JSON.stringify(rejEntry).includes('private'), 'rejected entry does not expose the private channel value');
+check(Array.isArray(rejEntry.errors), 'rejected entry has an errors array');
+// messageId is the only safe reference that may be included
+const allowedRejectedKeys = new Set(['errors', 'messageId']);
+check(Object.keys(rejEntry).every((k) => allowedRejectedKeys.has(k)),
+  'rejected entry has only errors and optional messageId');
 
 process.stdout.write('\nPUBLIC_MESSAGE_UI_SEAM_PASS\n');
