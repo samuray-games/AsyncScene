@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import test from 'node:test';
 import { initial, applyCommitted05CTerminal } from '../../chat10b_v129_terminal_regression/fixtures/pr478/terminal-bridge.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const fixture = path.join(here, 'k2_fixture.py');
-const terminalRecord = JSON.parse(execFileSync('python3', [fixture], { encoding: 'utf8' }));
+const terminalRecord = JSON.parse(process.env.K2_TERMINAL_RECORD ?? 'null');
+assert.ok(terminalRecord, 'run the Python fixture and set K2_TERMINAL_RECORD');
 
 function state() {
   const s = initial();
