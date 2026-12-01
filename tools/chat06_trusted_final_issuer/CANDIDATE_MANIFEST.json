@@ -1,0 +1,64 @@
+{
+  "candidate": "CHAT06-V126-VERIFIED-FACT-ISSUER-FAILCLOSED-ADAPTER",
+  "status": "SYNTHETIC_OFFLINE_CANDIDATE",
+  "base": "aafa6b563ee27eb4198dafecfb9fd2cb542a5b01",
+  "authorized_write_scope": "tools/chat06_trusted_final_issuer/**",
+  "read_only_dependencies": [
+    {
+      "path": "chat06-judge-fixtures/judge.mjs",
+      "git_blob": "12ece4f21b9a57004a8c52f67c14c9f4481f7aac"
+    },
+    {
+      "path": "chat06-judge-fixtures/fixtures.mjs",
+      "git_blob": "367ba22802d63d585805a169ad9099aab14c1b65"
+    }
+  ],
+  "execution": {
+    "runtime": "Node.js 24.19.0",
+    "command": "node tools/chat06_trusted_final_issuer/tests/issuer.test.mjs",
+    "result": "14/14 PASS",
+    "syntax_checks": [
+      "node --check tools/chat06_trusted_final_issuer/issuer.mjs",
+      "node --check tools/chat06_trusted_final_issuer/fixtures.mjs",
+      "node --check tools/chat06_trusted_final_issuer/tests/issuer.test.mjs"
+    ],
+    "all_syntax_checks": "PASS"
+  },
+  "limits": [
+    "No real issuer authentication or credentials",
+    "No durable or cross-process persistence/replay guarantee",
+    "No production, D1, server wiring, runtime, Mac, merge, or deployment"
+  ],
+  "files": [
+    {
+      "path": "tools/chat06_trusted_final_issuer/README.md",
+      "bytes": 2969,
+      "sha256": "3861fed4d230456a0c5250627d811558484caca04128aada756e974f6bf55af6"
+    },
+    {
+      "path": "tools/chat06_trusted_final_issuer/TEST_MATRIX.md",
+      "bytes": 1724,
+      "sha256": "6ff2daae4393f8345c86a0f2cada00cea9c1cb7b8d567fa94fda1830ea6c63b8"
+    },
+    {
+      "path": "tools/chat06_trusted_final_issuer/EXECUTION_EVIDENCE.md",
+      "bytes": 1768,
+      "sha256": "43ca789d4c75de5ce0994c1f189dfc40c0e6509abdb69fc555ba1d1b16999e3c"
+    },
+    {
+      "path": "tools/chat06_trusted_final_issuer/issuer.mjs",
+      "bytes": 13630,
+      "sha256": "5f6a828610dae055315b31a92de66ee187d06d01ca3695cb8f9aad1a9372568c"
+    },
+    {
+      "path": "tools/chat06_trusted_final_issuer/fixtures.mjs",
+      "bytes": 1171,
+      "sha256": "7617d3229d40a7c89d342c80b0235e2d9cb21392bc4b9be2bd2be3d60ce534b3"
+    },
+    {
+      "path": "tools/chat06_trusted_final_issuer/tests/issuer.test.mjs",
+      "bytes": 8282,
+      "sha256": "2dbaaac5be08599b05e6d46d5adc2258d639b41797f4765bd1ffc63c7b2226b9"
+    }
+  ]
+}
