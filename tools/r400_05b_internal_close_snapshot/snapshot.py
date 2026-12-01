@@ -68,8 +68,8 @@ def internal_closed_vote_snapshot(db: sqlite3.Connection, *, battle_id: str, vot
         npc_rows=db.execute("SELECT fixture_slot,fixture_version,choice,cast_at_ms FROM gameplay_social_npc_ballots WHERE vote_id=? ORDER BY fixture_slot",(vote_id,)).fetchall()
         ballots=[]
         for person,choice,cast in human_rows:
-            if not isinstance(person,str) or person not in participants or choice not in ("A","B") or type(cast) is not int or cast>=side["deadline_at_ms"]:
-                raise SnapshotRejected("HUMAN_BALLOT_IDENTITY_OR_TIME_INVALID")
+            if not isinstance(person,str) or person in participants or choice not in ("A","B") or type(cast) is not int or cast>=side["deadline_at_ms"]:
+                raise SnapshotRejected("HUMAN_BALLOT_SPECTATOR_IDENTITY_OR_TIME_INVALID")
             ballots.append({"source":"human","parentVoteId":vote_id,"identity":{"personId":person},"choice":choice})
         for slot,version,choice,cast in npc_rows:
             if type(slot) is not int or not 1<=slot<=101 or version!="chat05b-deterministic-fixture-v1" or choice not in ("A","B") or type(cast) is not int or cast<side["deadline_at_ms"]:

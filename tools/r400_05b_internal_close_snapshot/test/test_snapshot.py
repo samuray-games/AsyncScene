@@ -12,11 +12,14 @@ def fixture_db(*,parent_status="open",configure=True,close=True):
     for person,side in (("person-a","A"),("person-b","B")):
         db.execute("INSERT INTO gameplay_persons VALUES(?,?)",(person,1)); db.execute("INSERT INTO gameplay_battle_persons VALUES(?,?,?)",("battle-synth",side,person))
         db.execute("INSERT INTO gameplay_battle_spectator_capabilities (battle_id,person_id,token_sha256,created_at_ms,status,generation) VALUES(?,?,?,?,?,?)",("battle-synth",person,(person.encode().hex()*32)[:64],1,"active",1))
+    for person in ("voter-a","voter-b"):
+        db.execute("INSERT INTO gameplay_persons VALUES(?,?)",(person,1))
+        db.execute("INSERT INTO gameplay_battle_spectator_capabilities (battle_id,person_id,token_sha256,created_at_ms,status,generation) VALUES(?,?,?,?,?,?)",("battle-synth",person,(person.encode().hex()*32)[:64],1,"active",1))
     db.execute("INSERT INTO gameplay_social_votes VALUES(?,?,?,?,?)",("vote-synth","battle-synth","DRAW",parent_status,100))
     db.executescript((MIGRATIONS/"0011_chat05b_vote_deadlines_and_fill.sql").read_text())
     if configure:
         db.execute("UPDATE gameplay_social_vote_deadlines SET status='open',duration_ms=10,deadline_at_ms=110,quorum=3 WHERE vote_id='vote-synth'")
-        for person,choice in (("person-a","A"),("person-b","B")):
+        for person,choice in (("voter-a","A"),("voter-b","B")):
             db.execute("INSERT INTO gameplay_social_ballots VALUES(?,?,?,?,?,?)",("vote-synth",person,choice,(person.encode().hex()*32)[:64],1,105))
         db.execute("INSERT INTO gameplay_social_npc_ballots VALUES(?,?,?,?,?)",("vote-synth",1,"chat05b-deterministic-fixture-v1","A",110))
         if close: db.execute("UPDATE gameplay_social_vote_deadlines SET status='closed',closed_at_ms=110,human_count=2,npc_count=1,count_a=2,count_b=1,final_choice='A' WHERE vote_id='vote-synth'")
@@ -33,7 +36,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(x["verdict"],"INTERNAL_CLOSED_VOTE_SNAPSHOT"); self.assertEqual(x["terminalAuthority"],"NOT_ESTABLISHED")
         self.assertEqual(x["ballotRecount"],{"human":2,"npc":1,"A":2,"B":1,"quorum":3,"majorityChoice":"A"})
         self.assertEqual(x["parentVote"]["immutableLegacyStatus"],"open"); self.assertEqual(x["sidecar"]["status"],"closed")
-        self.assertEqual(x["ballots"][0]["parentVoteId"],"vote-synth"); self.assertEqual(x["ballots"][0]["identity"],{"personId":"person-a"})
+        self.assertEqual(x["ballots"][0]["parentVoteId"],"vote-synth"); self.assertEqual(x["ballots"][0]["identity"],{"personId":"voter-a"})
         self.assertEqual(x["ballots"][2]["identity"],{"fixtureSlot":1,"fixtureVersion":"chat05b-deterministic-fixture-v1"})
         self.assertEqual(x["sidecarDigestStatus"],"COMPUTED_ONLY_NOT_PERSISTED_BY_0011")
         self.assertEqual(x["consumerCompatibility"]["terminalRecordSidecarShape"],"COMPATIBLE")
@@ -60,7 +63,7 @@ class SnapshotTests(unittest.TestCase):
         db=fixture_db(); db.execute("DROP TRIGGER trg_gameplay_social_vote_deadline_update_guard"); db.execute("UPDATE gameplay_social_vote_deadlines SET count_a=1")
         with self.assertRaisesRegex(SnapshotRejected,"CLOSED_SIDECAR_BALLOT_TALLY_MISMATCH"): internal_closed_vote_snapshot(db,battle_id="battle-synth",vote_id="vote-synth")
     def test_missing_ballot_row_conflict_rejected(self):
-        db=fixture_db(); db.execute("DROP TRIGGER trg_gameplay_social_ballot_no_delete"); db.execute("DELETE FROM gameplay_social_ballots WHERE person_id='person-a'")
+        db=fixture_db(); db.execute("DROP TRIGGER trg_gameplay_social_ballot_no_delete"); db.execute("DELETE FROM gameplay_social_ballots WHERE person_id='voter-a'")
         with self.assertRaisesRegex(SnapshotRejected,"CLOSED_SIDECAR_BALLOT_SOURCE_COUNT_MISMATCH"): internal_closed_vote_snapshot(db,battle_id="battle-synth",vote_id="vote-synth")
     def test_actual_schema_blocks_reopening_and_duplicate_ballot_identity(self):
         db=fixture_db(); old=db.execute("SELECT * FROM gameplay_social_vote_deadlines").fetchone()
