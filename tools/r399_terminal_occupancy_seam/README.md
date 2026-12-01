@@ -6,12 +6,13 @@ and no real authority.
 
 Run from the repository root:
 
-    node --test tools/r399_terminal_occupancy_seam/test/terminal_occupancy_seam.test.mjs
+    K2_TERMINAL_RECORD="$(python3 tools/r399_terminal_occupancy_seam/test/k2_fixture.py)" node --test tools/r399_terminal_occupancy_seam/test/terminal_occupancy_seam.test.mjs
 
 Requirements: Node.js 20+ (built-in node:test, no npm dependencies) and
-Python 3.10+ standard library. The test invokes python3 to generate one
-synthetic K2 terminal record through the actual imported terminal_record.py
-implementation. The occupancy tests import the actual Chat10B PR478 bridge
+Python 3.10+ standard library. The command runs a Python fixture first, then passes its JSON output through
+an environment variable. This avoids subprocess restrictions in the test runner.
+The fixture generates one synthetic K2 terminal record through actual
+terminal_record.py. The occupancy tests import the actual Chat10B PR478 bridge
 and vendored V128 model from the repository.
 
 ## Authority boundary
