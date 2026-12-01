@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import test from 'node:test';
-import { initial, applyCommitted05CTerminal } from '../../../chat10b_v129_terminal_regression/fixtures/pr478/terminal-bridge.mjs';
+import { initial, applyCommitted05CTerminal } from '../../chat10b_v129_terminal_regression/fixtures/pr478/terminal-bridge.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = path.join(here, 'k2_fixture.py');
