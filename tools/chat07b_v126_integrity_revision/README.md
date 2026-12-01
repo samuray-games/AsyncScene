@@ -25,9 +25,20 @@ Write scope: `tools/chat07b_v126_integrity_revision/**`
 
 `wire.mjs:buildKeys` no longer returns `v125CandidateEffectKey`. This field was returned for all kinds including HEARD_CLAIM and VERIFIED_UTTERANCE where effects are not permitted, creating a footgun for downstream consumers.
 
-## F5 — Idempotent downstream effect-key ledger
+## F5 — Idempotent downstream effect-key ledger (revised)
 
-**Not fixed in the oracle** (oracle behavior is correct: checkpoint restore causes NEW_KNOWLEDGE on re-commit, which is correct for a stateless oracle). Instead, `effect-ledger.mjs` provides a downstream deduplicator: a consumer that receives `effectKey` from oracle receipts passes it to `ledger.apply()`, which guarantees the relationship effect is applied at most once regardless of checkpoint restores.
+**Not fixed in the oracle** (oracle behavior is correct: checkpoint restore causes NEW_KNOWLEDGE on re-commit, which is correct for a stateless oracle). Instead, `effect-ledger.mjs` provides a downstream deduplicator.
+
+**Relationship-effect revision** (addresses PR #491 P2 independent review findings):
+
+- `apply({ effectKey, knowledgeKey, effect?, _fault? })` accepts an optional `effect: { npcId, delta }` and stores it **atomically** with the dedup marker via a single `Map.set`. The relationship state is always derived on demand from the entries Map (`relationshipState()` method) — no separate mutable state — so marker and effect are always consistent.
+- `apply()` validates the canonical `npc-relationship-effect/v1` and `npc-knowledge/v2` JSON-array formats for both keys before accepting, and checks that `npcId`, `sourceSystem`, and `eventId` match between them (identity binding).
+- `apply()` returns `CONFLICT_MISMATCH` when the same `effectKey` is re-delivered with a different `knowledgeKey`.
+- `importLedgerState()` now validates key formats, identity binding, `appliedAt` as a positive finite number, and `effect` shape for every entry. Malformed or mismatched snapshots are rejected before the ledger is created.
+- `_fault` injection parameter supports `'before_write'` (throws before `Map.set`; retry succeeds) and `'after_write'` (throws after `Map.set`; marker and effect are already recorded; retry deduplicates).
+- No relationship policy is invented: `delta` values are provided by callers.
+
+**Preserved limitations (F1/F2/F6 unchanged):** External anti-rollback and D1 durability are not provided. Restoring from an earlier snapshot loses entries applied after that snapshot. This is a synthetic offline model only.
 
 ## Excluded
 
@@ -43,4 +54,4 @@ This is a synthetic offline fixture only. No production economy tables, no D1, n
 node --test tools/chat07b_v126_integrity_revision/test/oracle.test.mjs
 ```
 
-77 tests: 63 ported from V126 (P17 updated per F2 behavioral change) + 3 F1 regression + 7 F2 regression + 4 F5 regression.
+101 tests: 63 ported from V126 (P17 updated per F2 behavioral change) + 3 F1 regression + 7 F2 regression + 4 F5 regression + 10 EL export/restore + 14 EL relationship-effect + format/import validation.
