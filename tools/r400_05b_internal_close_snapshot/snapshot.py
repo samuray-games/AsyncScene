@@ -13,7 +13,7 @@ def _terminal_module():
     if not p.is_file(): raise RuntimeError("PINNED_TERMINAL_RECORD_DEPENDENCY_MISSING")
     spec = importlib.util.spec_from_file_location("_r400_terminal_record", p)
     if spec is None or spec.loader is None: raise RuntimeError("PINNED_TERMINAL_RECORD_DEPENDENCY_UNLOADABLE")
-    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
+    m = importlib.util.module_from_spec(spec); sys.modules[spec.name] = m; spec.loader.exec_module(m); return m
 
 _TERMINAL = _terminal_module()
 FIELDS = ("vote_id","status","final_choice","count_a","count_b","human_count","npc_count","quorum","deadline_at_ms","closed_at_ms")
