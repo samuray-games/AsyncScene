@@ -385,6 +385,8 @@ test("participant DTO mismatch is rejected before the spectator UI can render it
   assert.equal(actual.body.participantNames.A, undefined);
   assert.equal(validSpectatorDto(actual.body), false);
   const app = createHarness({ model, battleIds: [battleId], token: "participant-session" });
+  await app.start();
+  await flush();
   const client = app.api();
   await assert.rejects(client.getBattle(battleId), (error) => error.status === 502 && error.code === "SPECTATOR_DTO_MISMATCH");
   assert.equal(rootText(app), "");
