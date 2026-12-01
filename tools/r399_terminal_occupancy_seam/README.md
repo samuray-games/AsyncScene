@@ -21,7 +21,9 @@ The K2 record contains battle ID, expected version, canonical event ID,
 V129 receipt hash, vote ID, sidecar and snapshot digests, and terminal outcome
 fields. It does not contain issuer, tenant, pair attempt, participant binding,
 commit fence, verified/unique-commit markers, terminal receipt ID, or occupancy
-generation. K2 stores aggregate ballots by ballot ID, battle, source and choice;
+generation. The harness hypothetically maps v129ReceiptSha256 to terminalReceiptId
+and canonicalEventId to sourceEventId; neither mapping is defined by the source
+contracts. K2 stores aggregate ballots by ballot ID, battle, source and choice;
 it does not provide per-user ballot ownership.
 
 The Chat10B consumer requires a separate readCommittedTerminal authority
