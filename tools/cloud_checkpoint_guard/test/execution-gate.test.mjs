@@ -14,7 +14,7 @@ function safeContainer() {
     Config: {
       Image: PINNED_IMAGE_ID,
       Entrypoint: ['node'],
-      Cmd: command,
+      Cmd: [...command],
       WorkingDir: '/candidate',
       User: '65532:65532',
       Env: [...env],
