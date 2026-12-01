@@ -57,10 +57,10 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(db.execute("SELECT status FROM gameplay_social_vote_deadlines").fetchone()[0],"legacy_closed")
         with self.assertRaisesRegex(SnapshotRejected,"CLOSED_SIDECAR_REQUIRED"): internal_closed_vote_snapshot(db,battle_id="battle-synth",vote_id="vote-synth")
     def test_missing_sidecar_rejected(self):
-        db=fixture_db(); db.execute("DROP TRIGGER trg_gameplay_social_vote_deadline_no_delete"); db.execute("DELETE FROM gameplay_social_vote_deadlines")
+        db=fixture_db(); db.execute("DROP TRIGGER trg_gameplay_social_vote_deadline_no_delete"); db.execute("PRAGMA foreign_keys=OFF"); db.execute("DELETE FROM gameplay_social_vote_deadlines")
         with self.assertRaisesRegex(SnapshotRejected,"CLOSED_SIDECAR_MISSING_OR_CONFLICTING"): internal_closed_vote_snapshot(db,battle_id="battle-synth",vote_id="vote-synth")
     def test_sidecar_tally_corruption_rejected(self):
-        db=fixture_db(); db.execute("DROP TRIGGER trg_gameplay_social_vote_deadline_update_guard"); db.execute("UPDATE gameplay_social_vote_deadlines SET count_a=1")
+        db=fixture_db(); db.execute("DROP TRIGGER trg_gameplay_social_vote_deadline_update_guard"); db.execute("UPDATE gameplay_social_vote_deadlines SET count_a=1,count_b=2,final_choice='B'")
         with self.assertRaisesRegex(SnapshotRejected,"CLOSED_SIDECAR_BALLOT_TALLY_MISMATCH"): internal_closed_vote_snapshot(db,battle_id="battle-synth",vote_id="vote-synth")
     def test_missing_ballot_row_conflict_rejected(self):
         db=fixture_db(); db.execute("DROP TRIGGER trg_gameplay_social_ballot_no_delete"); db.execute("DELETE FROM gameplay_social_ballots WHERE person_id='voter-a'")
