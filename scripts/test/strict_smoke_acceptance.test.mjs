@@ -179,5 +179,7 @@ test("network containment preflight requires a kernel network namespace", () => 
   const invocation = buildContainmentProbeInvocation();
   assert.equal(invocation.command, "/usr/bin/bwrap");
   assert.ok(invocation.args.includes("--unshare-net"));
+  assert.ok(invocation.args.includes("--unshare-pid"));
+  assert.ok(invocation.args.includes("/run"));
   assert.ok(invocation.args.includes("/bin/true"));
 });

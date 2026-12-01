@@ -14,6 +14,7 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const CHILD_TIMEOUT_MS = 120000;
 const CONTAINMENT_PROBE_TIMEOUT_MS = 5000;
 const BWRAP_PATH = "/usr/bin/bwrap";
+const SANDBOX_PATH = "/usr/bin:/bin";
 const FRAME_BEGIN = "BEGIN_SMOKE_RESULT";
 const FRAME_END = "END_SMOKE_RESULT";
 
@@ -259,7 +260,7 @@ export function interpretSubprocessResult(child, expected) {
 export function buildContainmentProbeInvocation() {
   return {
     command: BWRAP_PATH,
-    args: ["--unshare-net", "--die-with-parent", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--", "/bin/true"],
+    args: ["--unshare-net", "--unshare-pid", "--die-with-parent", "--ro-bind", "/", "/", "--tmpfs", "/run", "--proc", "/proc", "--dev", "/dev", "--", "/bin/true"],
   };
 }
 
@@ -283,7 +284,7 @@ function spawnOptions(timeout) {
   return {
     timeout,
     encoding: "utf8",
-    env: { PATH: process.env.PATH || "/usr/bin:/bin", LANG: "C", LC_ALL: "C" },
+    env: { PATH: SANDBOX_PATH, LANG: "C", LC_ALL: "C" },
   };
 }
 
@@ -295,9 +296,9 @@ function verifyNetworkContainment() {
 function runContainedLegacyRunner(legacyRunner, smokeName, targetUrl) {
   const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   return spawnSync(BWRAP_PATH, [
-    "--unshare-net", "--die-with-parent", "--ro-bind", "/", "/",
-    "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--clearenv",
-    "--setenv", "PATH", process.env.PATH || "/usr/bin:/bin",
+    "--unshare-net", "--unshare-pid", "--die-with-parent", "--ro-bind", "/", "/",
+    "--tmpfs", "/run", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--clearenv",
+    "--setenv", "PATH", SANDBOX_PATH,
     "--setenv", "HOME", "/tmp",
     "--setenv", "ASYNCSCENE_SMOKE_URL", targetUrl,
     "--chdir", projectRoot, "--", process.execPath, legacyRunner, smokeName,
@@ -345,7 +346,7 @@ if (isEntryPoint()) {
     child = spawnSync(process.execPath, [testRunner, smokeName], {
       ...spawnOptions(CHILD_TIMEOUT_MS),
       env: {
-        PATH: process.env.PATH || "/usr/bin:/bin",
+        PATH: SANDBOX_PATH,
         NODE_ENV: "test",
         ASYNCSCENE_SMOKE_URL: rawTargetUrl,
       },
