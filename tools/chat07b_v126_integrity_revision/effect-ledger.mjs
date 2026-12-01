@@ -43,12 +43,17 @@
 //        relay enforced null, and npcId === recipientId enforced — matching wire.buildKeys.
 //   C4 — Payload detachment: effect objects are deep-copied on apply, import, export, and in
 //        conflict results. Caller mutation cannot alter validated relationship state.
+//   C5 — Input boundary trust contract: apply() and importLedgerState() normalize caller-supplied
+//        effect and entry objects once before validation and Map access, using
+//        Object.getOwnPropertyDescriptor to read values without invoking caller-controlled code.
+//        Rejects Proxy objects, accessor descriptors and wrong prototypes.
 //
 // No relationship policy is invented: delta values are provided by callers.
 // Not anti-rollback: a caller who restores from an earlier exported snapshot loses entries
 // that were applied after that snapshot. No external persistence or D1 guarantee is provided.
 // This is a synthetic offline model only — no production economy tables.
 
+import { types } from 'node:util';
 import { validId, WIRE_KINDS } from './wire.mjs';
 
 const LEDGER_VERSION = 'chat07b-effect-ledger/v1';
@@ -100,34 +105,75 @@ function effectsEqual(a, b) {
   return a.npcId === b.npcId && a.delta === b.delta;
 }
 
+// C5: Extract stable primitive values from an effect object before any validation or Map access.
+// Rejects Proxy objects, accessor descriptors and wrong prototypes without invoking
+// caller-controlled behavior. Returns { npcId, delta } safe for repeated reads.
+function normalizeEffect(raw) {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw Error('INVALID_EFFECT');
+  if (types.isProxy(raw)) throw Error('UNSAFE_EFFECT');
+  const proto = Object.getPrototypeOf(raw);
+  if (proto !== Object.prototype && proto !== null) throw Error('UNSAFE_EFFECT');
+  const dNpcId = Object.getOwnPropertyDescriptor(raw, 'npcId');
+  const dDelta = Object.getOwnPropertyDescriptor(raw, 'delta');
+  if (!dNpcId || !Object.hasOwn(dNpcId, 'value') ||
+      !dDelta || !Object.hasOwn(dDelta, 'value'))
+    throw Error('UNSAFE_EFFECT');
+  return { npcId: dNpcId.value, delta: dDelta.value };
+}
+
+// C5: Extract stable values from a ledger entry object before any field validation.
+// Rejects Proxy objects, accessor descriptors on required fields and wrong prototypes.
+// Returns a plain object with effectKey, knowledgeKey, appliedAt, effect stable for validation.
+function normalizeEntry(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new TypeError('INVALID_LEDGER_ENTRY');
+  if (types.isProxy(raw)) throw new TypeError('UNSAFE_ENTRY');
+  const proto = Object.getPrototypeOf(raw);
+  if (proto !== Object.prototype && proto !== null) throw new TypeError('UNSAFE_ENTRY');
+  const dEk = Object.getOwnPropertyDescriptor(raw, 'effectKey');
+  const dKk = Object.getOwnPropertyDescriptor(raw, 'knowledgeKey');
+  const dAt = Object.getOwnPropertyDescriptor(raw, 'appliedAt');
+  const dEff = Object.getOwnPropertyDescriptor(raw, 'effect');
+  if (!dEk || !Object.hasOwn(dEk, 'value') ||
+      !dKk || !Object.hasOwn(dKk, 'value') ||
+      !dAt || !Object.hasOwn(dAt, 'value'))
+    throw new TypeError('UNSAFE_ENTRY');
+  if (dEff && !Object.hasOwn(dEff, 'value')) throw new TypeError('UNSAFE_ENTRY');
+  return {
+    effectKey: dEk.value,
+    knowledgeKey: dKk.value,
+    appliedAt: dAt.value,
+    effect: dEff ? dEff.value : undefined,
+  };
+}
+
 export function importLedgerState(raw) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new TypeError('INVALID_LEDGER_STATE');
   if (raw.version !== LEDGER_VERSION) throw new TypeError('LEDGER_VERSION_MISMATCH');
   if (!Array.isArray(raw.entries)) throw new TypeError('INVALID_LEDGER_ENTRIES');
   const map = new Map();
   for (const entry of raw.entries) {
-    if (entry === null || typeof entry !== 'object') throw new TypeError('INVALID_LEDGER_ENTRY');
-    if (typeof entry.effectKey !== 'string' || entry.effectKey.length === 0) throw new TypeError('INVALID_ENTRY_EFFECT_KEY');
-    if (typeof entry.knowledgeKey !== 'string' || entry.knowledgeKey.length === 0) throw new TypeError('INVALID_ENTRY_KNOWLEDGE_KEY');
-    if (typeof entry.appliedAt !== 'number' || !Number.isFinite(entry.appliedAt) || entry.appliedAt <= 0)
+    // C5: normalize entry once to prevent getter/Proxy attacks on repeated field reads.
+    const e = normalizeEntry(entry);
+    if (typeof e.effectKey !== 'string' || e.effectKey.length === 0) throw new TypeError('INVALID_ENTRY_EFFECT_KEY');
+    if (typeof e.knowledgeKey !== 'string' || e.knowledgeKey.length === 0) throw new TypeError('INVALID_ENTRY_KNOWLEDGE_KEY');
+    if (typeof e.appliedAt !== 'number' || !Number.isFinite(e.appliedAt) || e.appliedAt <= 0)
       throw new TypeError('INVALID_ENTRY_APPLIED_AT');
-    const ek = parseEffectKey(entry.effectKey);
+    const ek = parseEffectKey(e.effectKey);
     if (!ek) throw new TypeError('INVALID_ENTRY_EFFECT_KEY_FORMAT');
-    const kk = parseKnowledgeKey(entry.knowledgeKey);
+    const kk = parseKnowledgeKey(e.knowledgeKey);
     if (!kk) throw new TypeError('INVALID_ENTRY_KNOWLEDGE_KEY_FORMAT');
     if (!identityMatches(ek, kk)) throw new TypeError('ENTRY_IDENTITY_MISMATCH');
-    if (map.has(entry.effectKey)) throw new TypeError('DUPLICATE_ENTRY_IN_IMPORT');
+    if (map.has(e.effectKey)) throw new TypeError('DUPLICATE_ENTRY_IN_IMPORT');
     // C1: effect is required; null/missing entries are rejected.
-    if (entry.effect === null || entry.effect === undefined) throw new TypeError('EFFECT_REQUIRED');
-    const effect = entry.effect;
-    if (typeof effect.npcId !== 'string' || effect.npcId.length === 0 ||
-        typeof effect.delta !== 'number' || !Number.isFinite(effect.delta))
+    if (e.effect === null || e.effect === undefined) throw new TypeError('EFFECT_REQUIRED');
+    // C5: normalize and detach effect before validation and storage.
+    const safeEffect = normalizeEffect(e.effect);
+    if (typeof safeEffect.npcId !== 'string' || safeEffect.npcId.length === 0 ||
+        typeof safeEffect.delta !== 'number' || !Number.isFinite(safeEffect.delta))
       throw new TypeError('INVALID_ENTRY_EFFECT');
     // P2.2: effect.npcId must match the npcId encoded in the effectKey.
-    if (effect.npcId !== ek.npcId) throw new TypeError('EFFECT_NPC_IDENTITY_MISMATCH');
-    // C4: deep-copy the effect to detach from caller-supplied object.
-    const storedEffect = { npcId: effect.npcId, delta: effect.delta };
-    map.set(entry.effectKey, { effectKey: entry.effectKey, knowledgeKey: entry.knowledgeKey, appliedAt: entry.appliedAt, effect: storedEffect });
+    if (safeEffect.npcId !== ek.npcId) throw new TypeError('EFFECT_NPC_IDENTITY_MISMATCH');
+    map.set(e.effectKey, { effectKey: e.effectKey, knowledgeKey: e.knowledgeKey, appliedAt: e.appliedAt, effect: { npcId: safeEffect.npcId, delta: safeEffect.delta } });
   }
   return map;
 }
@@ -148,11 +194,14 @@ export function createEffectLedger(savedState = null) {
 
     // C1: effect is required; null/missing effect is rejected before any Map lookup.
     if (effect === null || effect === undefined) throw Error('EFFECT_REQUIRED');
-    if (typeof effect.npcId !== 'string' || effect.npcId.length === 0 ||
-        typeof effect.delta !== 'number' || !Number.isFinite(effect.delta))
+    // C5: normalize and detach effect once before any Map access, validation, or storage.
+    // safeEffect values are stable primitives — no subsequent reads invoke caller-controlled code.
+    const safeEffect = normalizeEffect(effect);
+    if (typeof safeEffect.npcId !== 'string' || safeEffect.npcId.length === 0 ||
+        typeof safeEffect.delta !== 'number' || !Number.isFinite(safeEffect.delta))
       throw Error('INVALID_EFFECT');
     // P2.2: effect.npcId must match the npcId encoded in the effectKey.
-    if (effect.npcId !== ek.npcId) throw Error('EFFECT_NPC_IDENTITY_MISMATCH');
+    if (safeEffect.npcId !== ek.npcId) throw Error('EFFECT_NPC_IDENTITY_MISMATCH');
 
     const existing = applied.get(effectKey);
     if (existing) {
@@ -160,11 +209,11 @@ export function createEffectLedger(savedState = null) {
         return { status: 'CONFLICT_MISMATCH', reason: 'KNOWLEDGE_KEY_MISMATCH', effectKey, storedKnowledgeKey: existing.knowledgeKey, incomingKnowledgeKey: knowledgeKey };
       }
       // P2.1: reject if the stored and incoming effect payloads differ.
-      if (!effectsEqual(existing.effect, effect)) {
+      if (!effectsEqual(existing.effect, safeEffect)) {
         // C4: deep-copy effect fields in conflict results so caller mutation cannot alter stored state.
         return { status: 'CONFLICT_MISMATCH', reason: 'EFFECT_PAYLOAD_CONFLICT', effectKey,
           storedEffect: { npcId: existing.effect.npcId, delta: existing.effect.delta },
-          incomingEffect: { npcId: effect.npcId, delta: effect.delta } };
+          incomingEffect: { npcId: safeEffect.npcId, delta: safeEffect.delta } };
       }
       return { status: 'DUPLICATE_SKIPPED', reason: 'ALREADY_APPLIED', effectKey, knowledgeKey: existing.knowledgeKey };
     }
@@ -175,9 +224,9 @@ export function createEffectLedger(savedState = null) {
     if (_fault === 'before_write') throw Error('INJECTED_FAULT_BEFORE_WRITE');
 
     // Atomic: single Map.set records both the dedup marker and the relationship-effect data.
-    // C4: deep-copy the effect to detach from caller-supplied object.
+    // C4/C5: safeEffect is already a detached copy; store its primitive values directly.
     // If this succeeds, both are durably recorded together.
-    applied.set(effectKey, { effectKey, knowledgeKey, effect: { npcId: effect.npcId, delta: effect.delta }, appliedAt: Date.now() });
+    applied.set(effectKey, { effectKey, knowledgeKey, effect: { npcId: safeEffect.npcId, delta: safeEffect.delta }, appliedAt: Date.now() });
 
     // Fault injection — after atomic write.
     // After this throw the marker and effect ARE recorded.

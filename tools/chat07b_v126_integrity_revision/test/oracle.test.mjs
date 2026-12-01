@@ -1035,3 +1035,78 @@ test('EL-38 C1 importLedgerState rejects null and missing effect in entries', ()
     /EFFECT_REQUIRED/
   );
 });
+
+// ── EL input boundary trust contract (C5) ───────────────────────────────────
+
+test('EL-39 C5 apply() rejects effect with accessor getter; getter is never invoked; slot not consumed', () => {
+  const ledger = createEffectLedger();
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev39'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev39'), 'VERIFIED_FACT', null]);
+
+  let getterInvoked = false;
+  const maliciousEffect = {};
+  Object.defineProperty(maliciousEffect, 'npcId', {
+    get() { getterInvoked = true; return id('npc-a'); },
+    enumerable: true, configurable: true,
+  });
+  Object.defineProperty(maliciousEffect, 'delta', { value: 1, enumerable: true, configurable: true });
+
+  assert.throws(() => ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: maliciousEffect }), /UNSAFE_EFFECT/);
+  assert.equal(getterInvoked, false, 'getter must never be invoked during boundary check');
+  assert.equal(ledger.stats().appliedCount, 0, 'slot must not be consumed by unsafe effect');
+});
+
+test('EL-40 C5 apply() rejects Proxy as effect object', () => {
+  const ledger = createEffectLedger();
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev40'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev40'), 'VERIFIED_FACT', null]);
+
+  const proxyEffect = new Proxy({ npcId: id('npc-a'), delta: 1 }, {});
+  assert.throws(() => ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: proxyEffect }), /UNSAFE_EFFECT/);
+  assert.equal(ledger.stats().appliedCount, 0, 'slot must not be consumed by proxy effect');
+});
+
+test('EL-41 C5 apply() rejects effect with non-Object/non-null prototype', () => {
+  const ledger = createEffectLedger();
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev41'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev41'), 'VERIFIED_FACT', null]);
+
+  const badProtoEffect = Object.create(Array.prototype);
+  badProtoEffect.npcId = id('npc-a');
+  badProtoEffect.delta = 1;
+  assert.throws(() => ledger.apply({ effectKey: ek, knowledgeKey: kk, effect: badProtoEffect }), /UNSAFE_EFFECT/);
+  assert.equal(ledger.stats().appliedCount, 0, 'slot must not be consumed by wrong-prototype effect');
+});
+
+test('EL-42 C5 importLedgerState() rejects entry with accessor on required field', () => {
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev42'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev42'), 'VERIFIED_FACT', null]);
+  const base = { version: 'chat07b-effect-ledger/v1' };
+
+  const maliciousEntry = { knowledgeKey: kk, appliedAt: 1, effect: { npcId: id('npc-a'), delta: 1 } };
+  Object.defineProperty(maliciousEntry, 'effectKey', {
+    get() { return ek; },
+    enumerable: true, configurable: true,
+  });
+
+  assert.throws(
+    () => importLedgerState({ ...base, entries: [maliciousEntry] }),
+    /UNSAFE_ENTRY/
+  );
+});
+
+test('EL-43 C5 importLedgerState() rejects Proxy as entry object', () => {
+  const ek = JSON.stringify(['npc-relationship-effect/v1', id('npc-a'), id('sys'), id('ev43'), 'verified_outcome']);
+  const kk = JSON.stringify(['npc-knowledge/v2', id('npc-a'), id('npc-a'), id('sys'), id('ev43'), 'VERIFIED_FACT', null]);
+  const base = { version: 'chat07b-effect-ledger/v1' };
+
+  const proxyEntry = new Proxy(
+    { effectKey: ek, knowledgeKey: kk, appliedAt: 1, effect: { npcId: id('npc-a'), delta: 1 } },
+    {}
+  );
+
+  assert.throws(
+    () => importLedgerState({ ...base, entries: [proxyEntry] }),
+    /UNSAFE_ENTRY/
+  );
+});

@@ -45,6 +45,10 @@ Write scope: `tools/chat07b_v126_integrity_revision/**`
 - **P2.3** — a marker-only record (`effect = null`) and an effect-bearing record for the same `effectKey` are now treated as `CONFLICT_MISMATCH EFFECT_PAYLOAD_CONFLICT`. Previously a marker-only entry consumed the effect slot, leaving the relationship state empty even on a later correct delivery.
 - **P2.4** — canonical domain validation added via `validId()` and `WIRE_KINDS` imported from `wire.mjs`: `effectType` must be `'verified_outcome'`; `npcId`, `sourceSystem`, `eventId`, and `recipientId` IDs must pass `validId()`; `wireKind` must be a known `WIRE_KINDS` value; relay/kind pairing is enforced (`VERIFIED_FACT` and `VERIFIED_UTTERANCE` require null relay, `HEARD_CLAIM` requires a non-null `validId` relay).
 
+**Input boundary trust contract correction** (R396 coordinator source inspection; addressed in this revision):
+
+- **C5** — `apply()` and `importLedgerState()` now normalize caller-supplied effect and entry objects once before validation and Map access, using `Object.getOwnPropertyDescriptor` to read field values without invoking caller-controlled code. Rejects Proxy objects (`types.isProxy`), accessor descriptors (getter/setter) and objects with wrong prototypes. Exact validated values are the values stored — no re-reads from the original object after normalization.
+
 **Preserved limitations (F1/F2/F6 unchanged):** External anti-rollback and D1 durability are not provided. Restoring from an earlier snapshot loses entries applied after that snapshot. This is a synthetic offline model only.
 
 ## Excluded
@@ -61,4 +65,4 @@ This is a synthetic offline fixture only. No production economy tables, no D1, n
 node --test tools/chat07b_v126_integrity_revision/test/oracle.test.mjs
 ```
 
-115 tests: 63 ported from V126 (P17 updated per F2 behavioral change) + 3 F1 regression + 7 F2 regression + 4 F5 regression + 10 EL export/restore + 14 EL relationship-effect + format/import validation + 10 EL P2 corrections (EL-25–EL-34) + 4 EL invariant corrections (EL-35–EL-38).
+120 tests: 63 ported from V126 (P17 updated per F2 behavioral change) + 3 F1 regression + 7 F2 regression + 4 F5 regression + 10 EL export/restore + 14 EL relationship-effect + format/import validation + 10 EL P2 corrections (EL-25–EL-34) + 4 EL invariant corrections (EL-35–EL-38) + 5 EL input boundary trust contract (EL-39–EL-43).
