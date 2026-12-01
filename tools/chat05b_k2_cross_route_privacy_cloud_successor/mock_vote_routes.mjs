@@ -4,11 +4,13 @@
 //
 // Routes:
 //   GET  /v1/battles/:id          — spectator projection (K2 §3) or participant projection (K1 §5)
+//   GET  /v1/battles/:id/votes    — actual PR #461 legacy tally read (active cap)
 //   POST /v1/battles/:id/votes    — ballot submission (Chat05A, capability-gated)
 //   POST /__seed__/:action        — test setup (never accessible in production)
 //
-// Policy references: K2 §1.1 eight states, §3 spectator projection, §4 eligibility
-// POLICY_BOUNDARY_UNRESOLVED: GET /votes — see README.md
+// Policy references: K2 §1.1 eight states, §3 spectator projection, §4 eligibility;
+// PR #461 gameplay-server/src/worker.js legacy GET/POST /votes behavior.
+// POLICY_BOUNDARY_UNRESOLVED: product remedy remains undecided; see README.md
 
 import http from "node:http";
 import { randomUUID } from "node:crypto";
@@ -74,6 +76,57 @@ export async function startMockVoteServer({ port = 0 } = {}) {
   //   recognizedOutcome?: "A_WIN"|"B_WIN"|"DRAW",
   //   finalScore?: { A: int, B: int, total: int }   // only on vote-final (05C)
   // }
+
+  // Mirrors PR #461 authorizeSpectator: active battle-scoped capability plus
+  // legacy gameplay_social_votes.status='open'. Eligibility and participant
+  // role are not checked by this read authorization.
+  function authorizeSpectator(battleId, token) {
+    const battle = battles.get(battleId);
+    const cap = capabilities.get(token);
+    if (!battle || !cap || cap.battleId !== battleId || cap.revoked ||
+        battle.legacyVoteStatus !== "open") return null;
+    return { battle, cap, voteId: battle.legacyVoteId };
+  }
+
+  // Mirrors PR #461 ensureSocialVoteDeadline, closeSocialVoteIfDue and
+  // closedVoteResult at the boundary relevant to GET: deadline state can close
+  // while the legacy vote row remains open until a later lifecycle owner acts.
+  function ensureSocialVoteDeadline(battle) {
+    if (battle.deadlineStatus === "unconfigured") battle.deadlineStatus = "open";
+    return battle.deadlineStatus === "closed" ? closedVoteResult(battle) : { voteStatus: "open" };
+  }
+
+  function closedVoteResult(battle) {
+    const humanBallots = [...ballots.entries()]
+      .filter(([key]) => key.startsWith(`${battle.battleId}:`))
+      .map(([, ballot]) => ballot.choice);
+    const npcBallots = battle.npcBallots ?? [];
+    const countA = humanBallots.filter(x => x === "A").length + npcBallots.filter(x => x === "A").length;
+    const countB = humanBallots.filter(x => x === "B").length + npcBallots.filter(x => x === "B").length;
+    return {
+      voteId: battle.legacyVoteId,
+      voteStatus: battle.deadlineStatus,
+      openedAtMs: battle.openedAtMs,
+      deadlineAtMs: battle.deadlineAtMs,
+      quorum: battle.quorum,
+      humanVotes: humanBallots.length,
+      npcVotes: npcBallots.length,
+      countA,
+      countB,
+      finalChoice: battle.finalChoice,
+      closedAtMs: battle.closedAtMs,
+    };
+  }
+
+  function closeSocialVoteIfDue(battle, now) {
+    const current = ensureSocialVoteDeadline(battle);
+    if (battle.deadlineStatus === "closed") return current;
+    if (now < battle.deadlineAtMs) return { error: "VOTE_NOT_DUE", status: 409 };
+    battle.deadlineStatus = "closed";
+    battle.voteLifecycle = "closed";
+    battle.closedAtMs = now;
+    return closedVoteResult(battle);
+  }
 
   function buildSpectatorProjection(battle, viewerActorId, cap) {
     const vs = voteStatus(battle);
@@ -176,6 +229,15 @@ export async function startMockVoteServer({ port = 0 } = {}) {
             projectionVersion: body.projectionVersion ?? 1,
             phase: body.phase ?? "revealed",
             deadlineAt: body.deadlineAt ?? Date.now() + 3_600_000,
+            openedAtMs: body.openedAtMs ?? Date.now(),
+            deadlineAtMs: body.deadlineAtMs ?? body.deadlineAt ?? Date.now() + 3_600_000,
+            legacyVoteStatus: body.legacyVoteStatus ?? "open",
+            legacyVoteId: body.legacyVoteId ?? randomUUID(),
+            deadlineStatus: body.deadlineStatus ?? (body.voteLifecycle === "closed" ? "closed" : "open"),
+            quorum: body.quorum ?? 3,
+            npcBallots: body.npcBallots ?? [],
+            finalChoice: body.finalChoice ?? null,
+            closedAtMs: body.closedAtMs ?? (body.voteLifecycle === "closed" ? Date.now() : null),
             socialVoteTrigger: body.socialVoteTrigger ?? "DRAW",
             voteLifecycle: body.voteLifecycle ?? "open",
             participants: body.participants,
@@ -207,6 +269,10 @@ export async function startMockVoteServer({ port = 0 } = {}) {
           const b = battles.get(body.battleId);
           if (!b) return sendJson(res, 404, {}, { error: "NOT_FOUND" });
           b.voteLifecycle = body.withFinal ? "final" : "closed";
+          b.deadlineStatus = "closed"; // 05B sidecar closes; legacy vote row can remain open
+          b.closedAtMs = Date.now();
+          if (body.npcBallots) b.npcBallots = body.npcBallots;
+          if (body.finalChoice) b.finalChoice = body.finalChoice;
           b.projectionVersion++; // closure IS a visible state change
           if (body.withFinal) {
             b.phase = "final";
@@ -278,8 +344,23 @@ export async function startMockVoteServer({ port = 0 } = {}) {
       return sendJson(res, 401, {}, { error: "UNAUTHORIZED" });
     }
 
-    // --- POST /v1/battles/:id/votes  (Chat05A ballot route) ---
+    // --- Legacy GET and Chat05A POST /v1/battles/:id/votes ---
     const votePost = path.match(/^\/v1\/battles\/([^/]+)\/votes$/);
+    if (votePost && req.method === "GET") {
+      const battleId = votePost[1];
+      const auth = authorizeSpectator(battleId, token);
+      if (!auth) return sendJson(res, 401, {}, { error: "UNAUTHORIZED" });
+
+      // The legacy read calls the deadline close path, then returns the full
+      // closedVoteResult even while 05C has not projected a public outcome.
+      const deadline = ensureSocialVoteDeadline(auth.battle);
+      if (deadline.error) return sendJson(res, deadline.status || 503, {}, { error: deadline.error });
+      const closed = closeSocialVoteIfDue(auth.battle, Date.now());
+      if (closed.error && closed.error !== "VOTE_NOT_DUE") {
+        return sendJson(res, closed.status || 503, {}, { error: closed.error });
+      }
+      return sendJson(res, 200, {}, closedVoteResult(auth.battle));
+    }
     if (votePost && req.method === "POST") {
       const battleId = votePost[1];
       const battle   = battles.get(battleId);
