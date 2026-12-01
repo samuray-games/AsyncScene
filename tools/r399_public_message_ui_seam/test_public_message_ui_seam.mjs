@@ -163,7 +163,8 @@ check(!rHtml.item.text.includes('&lt;'), 'adapter does not pre-escape (escaping 
 const escaped = escapeHtml(htmlPayload);
 check(escaped === '&lt;img src=x onerror=alert(1)&gt;', 'escapeHtml neutralises angle brackets');
 check(!escaped.includes('<img'), 'escapeHtml removes raw <img tag');
-check(!escaped.includes('onerror=alert'), 'escapeHtml removes onerror handler');
+check(escaped.includes('&lt;img'), 'escapeHtml encodes < so tag cannot be parsed by browser');
+check(escaped.includes('onerror=alert(1)'), 'escapeHtml preserves onerror text as literal characters (non-executable in encoded context)');
 
 const scriptTag = '<script>window.location="https://evil.example/"</script>';
 const escapedScript = escapeHtml(scriptTag);
