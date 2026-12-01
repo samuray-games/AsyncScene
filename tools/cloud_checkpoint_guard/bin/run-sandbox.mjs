@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { readFile as readUtf8 } from 'node:fs/promises';
 import { assertNoUntrackedTaskFiles, verifyRecoveredSnapshot, verifySourceCheckpoint } from '../src/checkpoint-guard.mjs';
 import { githubSource } from '../src/github-source.mjs';
-import { ALLOWED_TEST_PATHS, assertExecutionLimits, assertSafeContainerConfig, PINNED_IMAGE, PINNED_IMAGE_ID, runDocker, SANDBOX_LIMITS } from '../src/sandbox-execution.mjs';
+import { ALLOWED_TEST_PATHS, assertExecutionLimits, assertSafeContainerConfig, PINNED_IMAGE, PINNED_IMAGE_ID, runDocker, SANDBOX_LIMITS, setDockerConfigDirectory } from '../src/sandbox-execution.mjs';
 
 const expected = {
   taskId: 'CLOUD-CHECKPOINT-GUARD-R384',
@@ -33,6 +33,9 @@ const parseJson = (bytes, label) => {
   catch { throw new Error(`${label} did not return valid JSON`); }
 };
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+const dockerConfigDirectory = await mkdtemp(path.join(tmpdir(), 'checkpoint-docker-config-'));
+await writeFile(path.join(dockerConfigDirectory, 'config.json'), '{}\n', { mode: 0o600 });
+setDockerConfigDirectory(dockerConfigDirectory);
 
 function tarEntries(archive) {
   const entries = [];
@@ -216,4 +219,4 @@ main().catch(error => {
   console.error(`BLOCKED: ${error.message}`);
   console.error(JSON.stringify({ ...executionState, candidateExecution: executionState.timedOut ? 'SANDBOX_EXECUTION_TIMEOUT' : 'NOT_RUN' }));
   process.exitCode = 1;
-});
+}).finally(() => rm(dockerConfigDirectory, { recursive: true, force: true }));

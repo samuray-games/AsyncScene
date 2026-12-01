@@ -11,6 +11,12 @@ const MAX_LOG_BYTES = 1024 * 1024;
 const MAX_TIMEOUT_MS = 60_000;
 const MAX_MEMORY_BYTES = 512 * 1024 * 1024;
 const MAX_PIDS = 64;
+let dockerConfigDirectory;
+
+export function setDockerConfigDirectory(directory) {
+  if (typeof directory !== 'string' || !directory.startsWith('/')) throw new Error('Docker config directory must be an absolute isolated path');
+  dockerConfigDirectory = directory;
+}
 
 export function assertAllowlistedCommand(container, expectedEnv) {
   const config = container?.Config;
@@ -50,7 +56,8 @@ export function assertSafeContainerConfig(container, expectedEnv, expectedImageI
 }
 
 export function runDocker(args, { encoding = null, timeout = MAX_TIMEOUT_MS, maxBuffer = MAX_LOG_BYTES } = {}) {
-  const result = spawnSync('docker', args, { encoding, timeout, maxBuffer, env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } });
+  if (!dockerConfigDirectory) throw new Error('isolated Docker client configuration is not initialized');
+  const result = spawnSync('docker', args, { encoding, timeout, maxBuffer, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', DOCKER_CONFIG: dockerConfigDirectory } });
   if (result.error) throw new Error(`docker ${args[0]} failed: ${result.error.message}`);
   if (result.status !== 0) throw new Error(`docker ${args[0]} failed (${result.status}): ${String(result.stderr ?? '').slice(0, 2000)}`);
   return result.stdout;
