@@ -368,11 +368,12 @@ export async function startMockVoteServer({ port = 0 } = {}) {
 
       if (!token) return sendJson(res, 401, {}, { error: "UNAUTHORIZED" });
 
-      const cap = capabilities.get(token);
-      if (!cap || cap.battleId !== battleId) return sendJson(res, 401, {}, { error: "UNAUTHORIZED" });
-      if (cap.revoked) return sendJson(res, 401, {}, { error: "UNAUTHORIZED" });
+      const auth = authorizeSpectator(battleId, token);
+      if (!auth) return sendJson(res, 401, {}, { error: "UNAUTHORIZED" });
+      const { cap } = auth;
 
-      // Participants cannot hold spectator capability or vote (K2 §0, K1 contract)
+      // Participants cannot submit a ballot (K2 §0, K1 contract); this POST
+      // check is distinct from the legacy GET authorization above.
       if (battle.participants?.A === cap.actorId || battle.participants?.B === cap.actorId) {
         return sendJson(res, 403, {}, { error: "PARTICIPANT_CANNOT_VOTE" });
       }
