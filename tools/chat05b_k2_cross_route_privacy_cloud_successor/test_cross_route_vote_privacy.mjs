@@ -326,7 +326,7 @@ async function section9_legacyGetVotesCrossRoute(sv) {
     voteLifecycle: "open",
     deadlineStatus: "open",
     legacyVoteStatus: "open",
-    deadlineAtMs: Date.now() - 10,
+    deadlineAtMs: Date.now() + 60_000,
     quorum: 3,
     npcBallots: ["A", "B"],
   });
