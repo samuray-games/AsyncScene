@@ -371,6 +371,12 @@ export async function startMockVoteServer({ port = 0 } = {}) {
       const auth = authorizeSpectator(battleId, token);
       if (!auth) return sendJson(res, 401, {}, { error: "UNAUTHORIZED" });
       const { cap } = auth;
+      const deadline = ensureSocialVoteDeadline(auth.battle);
+      if (deadline.error) return sendJson(res, deadline.status || 503, {}, { error: deadline.error });
+      const closed = closeSocialVoteIfDue(auth.battle, Date.now());
+      if (closed.error && closed.error !== "VOTE_NOT_DUE") {
+        return sendJson(res, closed.status || 503, {}, { error: closed.error });
+      }
 
       // Participants cannot submit a ballot (K2 §0, K1 contract); this POST
       // check is distinct from the legacy GET authorization above.
