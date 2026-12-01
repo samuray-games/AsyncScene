@@ -1,9 +1,10 @@
-// R399 scoped integration candidate: actual browser client + accepted vote model,
+// R400 scoped integration candidate: actual client + accepted vote model,
 // joined only through an in-process fetch adapter. No socket, browser, or production code.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import test from "node:test";
+import { validateSpectatorProjection, validatePublicBattleList } from "./spectator_dto_validator.mjs";
 import { createCrossRouteVoteModel } from "../chat05b_k2_cross_route_privacy_cloud_successor/cross_route_vote_model.mjs";
 
 const apiSource = await readFile(new URL("../../AsyncScene/Web/social/social-api.js", import.meta.url), "utf8");
@@ -27,6 +28,10 @@ function seedBattle(model, battleId, extra = {}) {
     quorum: 3,
     participants: { A: "actor-a", B: "actor-b" },
     participantNames: { A: "Alpha", B: "Beta" },
+    dialogue: {
+      A: { attack: { text: "Alpha attack", color: "y" }, defense: { text: "Alpha defense", color: "o" } },
+      B: { attack: { text: "Beta attack", color: "r" }, defense: { text: "Beta defense", color: "y" } },
+    },
     socialVoteTrigger: "DRAW",
     voteLifecycle: "open",
     legacyVoteStatus: "open",
@@ -35,18 +40,6 @@ function seedBattle(model, battleId, extra = {}) {
     ...extra,
   });
 }
-function validSpectatorDto(value) {
-  return !!value &&
-    value.schemaVersion === 2 &&
-    typeof value.battleId === "string" &&
-    ["waiting", "revealed", "final", "expired"].includes(value.phase) &&
-    value.participantNames && typeof value.participantNames.A === "string" &&
-    typeof value.participantNames.B === "string" &&
-    value.vote && ["none", "open", "closed"].includes(value.vote.status) &&
-    typeof value.vote.eligible === "boolean" &&
-    (value.vote.myBallot === undefined || ["A", "B"].includes(value.vote.myBallot));
-}
-
 // Small DOM surface sufficient to run the unmodified spectator UI module.
 class FakeElement {
   constructor(tag, doc) {
@@ -193,14 +186,19 @@ function createHarness({ model, battleIds, token }) {
       for (const battleId of battleIds) {
         const projected = model.route({ method: "GET", path: "/v1/battles/" + encodeURIComponent(battleId), token: bearer });
         if (projected.status !== 200) return response(projected.status, projected.body);
-        if (!validSpectatorDto(projected.body)) return response(502, { error: "SPECTATOR_DTO_MISMATCH" });
+        const projectionCheck = validateSpectatorProjection(projected.body, { expectedBattleId: battleId });
+        if (!projectionCheck.ok) return response(502, { error: "SPECTATOR_DTO_MISMATCH", issues: projectionCheck.issues });
         battles.push({
           battleId: projected.body.battleId,
           phase: projected.body.phase,
           participantNames: projected.body.participantNames,
+          voteStatus: projected.body.vote.status,
         });
       }
-      return response(200, { battles });
+      const listDto = { battles };
+      const listCheck = validatePublicBattleList(listDto, { expectedBattleIds: battleIds });
+      if (!listCheck.ok) return response(502, { error: "LIST_DTO_MISMATCH", issues: listCheck.issues });
+      return response(200, listDto);
     }
 
     const result = model.route({ method, path, token: bearer, body });
@@ -211,9 +209,10 @@ function createHarness({ model, battleIds, token }) {
     }
     // SocialApi has no DTO validator. The scoped seam gate rejects participant,
     // malformed, or otherwise non-K2 responses before the actual UI sees them.
-    if (method === "GET" && /^\/v1\/battles\/[^/]+$/.test(path) &&
-        result.status === 200 && !validSpectatorDto(result.body)) {
-      return response(502, { error: "SPECTATOR_DTO_MISMATCH" });
+    if (method === "GET" && /^\/v1\/battles\/[^/]+$/.test(path) && result.status === 200) {
+      const battleId = decodeURIComponent(path.slice("/v1/battles/".length));
+      const projectionCheck = validateSpectatorProjection(result.body, { expectedBattleId: battleId });
+      if (!projectionCheck.ok) return response(502, { error: "SPECTATOR_DTO_MISMATCH", issues: projectionCheck.issues });
     }
     return response(result.status, result.body);
   }
@@ -353,7 +352,7 @@ test("revoked capability: model 401 stays fail-closed in API and UI", async () =
   app.close();
 });
 
-test("eligible own ballot is scoped to its actor; passive spectator sees no ballot", async () => {
+test("strict validator rejects the accepted model own-ballot eligibility mismatch", async () => {
   const model = makeModel();
   const battleId = "r399-ballot";
   seedBattle(model, battleId);
@@ -363,17 +362,20 @@ test("eligible own ballot is scoped to its actor; passive spectator sees no ball
     method: "POST", path: "/v1/battles/" + battleId + "/votes", token: "eligible", body: { choice: "A" },
   });
   assert.equal(cast.status, 200);
-  const app = createHarness({ model, battleIds: [battleId], token: "passive" });
-  const passive = await app.api("passive").getBattle(battleId);
-  const voter = await app.api("eligible").getBattle(battleId);
-  assert.equal(passive.vote.myBallot, undefined);
-  assert.equal(voter.vote.myBallot, "A");
-  assert.equal(voter.vote.eligible, true);
-  assert.equal(passive.vote.eligible, false);
+  const actual = model.route({ method: "GET", path: "/v1/battles/" + battleId, token: "eligible" });
+  assert.equal(actual.status, 200);
+  assert.equal(actual.body.vote.myBallot, "A");
+  assert.equal(actual.body.vote.eligible, true);
+  const checked = validateSpectatorProjection(actual.body, { expectedBattleId: battleId });
+  assert.equal(checked.ok, false);
+  assert.ok(checked.issues.some((entry) => entry.code === "ELIGIBLE_WITH_OWN_BALLOT"));
+  const app = createHarness({ model, battleIds: [battleId], token: "eligible" });
+  await assert.rejects(app.api().getBattle(battleId),
+    (error) => error.status === 502 && error.code === "SPECTATOR_DTO_MISMATCH");
   app.close();
 });
 
-test("participant DTO mismatch is rejected before the spectator UI can render it", async () => {
+test("participant projection is rejected as a spectator DTO", async () => {
   const model = makeModel();
   const battleId = "r399-participant";
   seedBattle(model, battleId);
@@ -383,17 +385,45 @@ test("participant DTO mismatch is rejected before the spectator UI can render it
   assert.equal(actual.body.schemaVersion, 1);
   assert.equal(actual.body.participantNames.self, "Alpha");
   assert.equal(actual.body.participantNames.A, undefined);
-  assert.equal(validSpectatorDto(actual.body), false);
+  const checked = validateSpectatorProjection(actual.body, { expectedBattleId: battleId });
+  assert.equal(checked.ok, false);
+  assert.ok(checked.issues.some((entry) => entry.code === "WRONG_SCHEMA_VERSION"));
   const app = createHarness({ model, battleIds: [battleId], token: "participant-session" });
   await app.start();
   await flush();
   const client = app.api();
-  await assert.rejects(client.getBattle(battleId), (error) => error.status === 502 && error.code === "SPECTATOR_DTO_MISMATCH");
+  await assert.rejects(client.getBattle(battleId),
+    (error) => error.status === 502 && error.code === "SPECTATOR_DTO_MISMATCH");
   assert.equal(rootText(app), "");
   client.dispose();
   app.close();
 });
 
+test("session change clears old UI synchronously and stale detail cannot restore it", async () => {
+  const model = makeModel();
+  const battleId = "r399-session-switch";
+  seedBattle(model, battleId);
+  seed(model, "capability", { token: "passive", actorId: "observer", battleId, eligible: false });
+  seed(model, "capability", { token: "revoked", actorId: "former-observer", battleId, eligible: false });
+  seed(model, "revoke", { token: "revoked" });
+  const app = createHarness({ model, battleIds: [battleId], token: "passive" });
+  await app.start();
+  await waitFor(() => !!app.findBattleItem(battleId));
+  const delayed = app.delayNextDetail("passive");
+  app.findBattleItem(battleId).dispatch("click");
+  await delayed.startedPromise;
+  app.setToken("revoked");
+  app.root.dispatchEvent({ type: "r399-session-change" });
+  assert.equal(app.doc.getElementById("socialSpectatorRoot").children.length, 0,
+    "session change clears the old projection before asynchronous session lookup");
+  await flush();
+  assert.equal(app.findBattleItem(battleId), null, "revoked new session renders no summary");
+  delayed.resolve();
+  await flush();
+  assert.equal(app.doc.getElementById("socialSpectatorRoot").children.length, 0,
+    "late response from the prior session cannot restore old projection");
+  app.close();
+});
 test("session change clears old UI synchronously and stale detail cannot replace new ballot", async () => {
   const model = makeModel();
   const battleId = "r399-session-switch";
@@ -423,5 +453,205 @@ test("session change clears old UI synchronously and stale detail cannot replace
   assert.equal(rootText(app).includes("Твой голос учтён"), true,
     "late passive response cannot overwrite the new session projection");
   app.close();
+});
+
+
+function projectionFixture(options = {}) {
+  const phase = options.phase || "revealed";
+  const voteStatus = options.voteStatus || "none";
+  const eligible = options.eligible ?? false;
+  const dto = {
+    schemaVersion: 2,
+    battleId: options.battleId || "fixture-battle",
+    projectionVersion: 1,
+    rulesVersion: "tactical_v1",
+    phase,
+    participantNames: { A: "Alpha", B: "Beta" },
+    vote: { status: voteStatus, eligible },
+  };
+  if (phase === "revealed" || phase === "final") {
+    dto.dialogue = {
+      A: { attack: { text: "a", color: "y" }, defense: { text: "b", color: "o" } },
+      B: { attack: { text: "c", color: "r" }, defense: { text: "d", color: "k" } },
+    };
+    dto.mechanicalOutcome = "DRAW";
+  }
+  if (options.deadlineAt !== undefined) dto.vote.deadlineAt = options.deadlineAt;
+  if (options.myBallot !== undefined) dto.vote.myBallot = options.myBallot;
+  if (phase === "final" && voteStatus === "closed") {
+    dto.socialOutcome = "A_SUPPORT";
+    dto.recognizedOutcome = "A_WIN";
+    dto.finalScore = { A: 4, B: 3, total: 7 };
+  }
+  if (phase === "final" && voteStatus === "none") {
+    dto.socialOutcome = "NONE";
+    dto.recognizedOutcome = dto.mechanicalOutcome;
+  }
+  return dto;
+}
+function issueCodes(result) {
+  return new Set(result.issues.map((entry) => entry.code));
+}
+function actualModelProjection({ battleId, phase, trigger, lifecycle, eligible = false, close, noVoteFinal = false }) {
+  const model = makeModel();
+  seedBattle(model, battleId, {
+    phase,
+    socialVoteTrigger: trigger,
+    voteLifecycle: lifecycle,
+  });
+  seed(model, "capability", { token: "viewer", actorId: "viewer-actor", battleId, eligible });
+  if (close) {
+    seed(model, "close_vote", {
+      battleId, withFinal: close === "final",
+      npcBallots: close === "final" ? ["A", "A", "B"] : ["A", "B"],
+      finalChoice: "A", socialOutcome: "A_SUPPORT",
+      recognizedOutcome: "A_WIN", finalScore: { A: 4, B: 3, total: 7 },
+    });
+  }
+  if (noVoteFinal) seed(model, "no_vote_final", { battleId, mechanicalOutcome: "DRAW" });
+  return model.route({ method: "GET", path: "/v1/battles/" + battleId, token: "viewer" });
+}
+
+test("actual model output validates across eight semantic states and preserves the revealed-none ambiguity", () => {
+  const rows = [
+    ["waiting", { phase: "waiting", trigger: "DRAW", lifecycle: "none" }, "waiting"],
+    ["revealed-no-trigger", { phase: "revealed", trigger: "NONE", lifecycle: "none" }, "revealed-none-wire-equivalent"],
+    ["revealed-trigger-without-sidecar", { phase: "revealed", trigger: "DRAW", lifecycle: "none" }, "revealed-none-wire-equivalent"],
+    ["vote-open", { phase: "revealed", trigger: "DRAW", lifecycle: "open", eligible: true }, "vote-open"],
+    ["closed-awaiting-finalization", { phase: "revealed", trigger: "DRAW", lifecycle: "open", close: "closed" }, "closed-awaiting-finalization"],
+    ["vote-final", { phase: "revealed", trigger: "DRAW", lifecycle: "open", close: "final" }, "vote-final"],
+    ["no-vote-final", { phase: "revealed", trigger: "NONE", lifecycle: "none", noVoteFinal: true }, "no-vote-final"],
+    ["expired", { phase: "expired", trigger: "DRAW", lifecycle: "none" }, "expired"],
+  ];
+  const outputs = [];
+  for (const [id, config, expectedState] of rows) {
+    const result = actualModelProjection({ battleId: id, ...config });
+    assert.equal(result.status, 200, id);
+    const checked = validateSpectatorProjection(result.body, { expectedBattleId: id });
+    assert.equal(checked.ok, true, id + ": " + JSON.stringify(checked.issues));
+    assert.equal(checked.state, expectedState, id);
+    outputs.push(result.body);
+  }
+  assert.deepEqual(outputs[1], outputs[2],
+    "the two revealed/none states remain wire-equivalent; no hidden trigger is inferred");
+});
+
+test("strict top-level allowlist rejects premature tallies, private IDs and hidden tactics", () => {
+  const forbidden = [
+    "countA", "countB", "humanVotes", "npcVotes", "finalChoice",
+    "voteId", "actorId", "personId", "capability", "socialVoteTrigger",
+    "selections", "committedTexts", "resolution",
+  ];
+  for (const field of forbidden) {
+    const dto = projectionFixture();
+    dto[field] = "not-allowed";
+    assert.equal(validateSpectatorProjection(dto).ok, false, field);
+    assert.ok(issueCodes(validateSpectatorProjection(dto)).has("ADDITIONAL_PROPERTY"), field);
+  }
+  const hiddenTactic = projectionFixture();
+  hiddenTactic.dialogue.A.attack.tacticType = "attack";
+  assert.ok(issueCodes(validateSpectatorProjection(hiddenTactic)).has("ADDITIONAL_PROPERTY"));
+});
+
+test("strict nested allowlist rejects malformed dialogue, names and terminal score", () => {
+  const badDialogue = projectionFixture();
+  badDialogue.dialogue.A.attack = { text: 12, color: "blue" };
+  const dialogueResult = validateSpectatorProjection(badDialogue);
+  assert.ok(issueCodes(dialogueResult).has("EXPECTED_STRING"));
+  assert.ok(issueCodes(dialogueResult).has("INVALID_ENUM"));
+  const badNames = projectionFixture();
+  badNames.participantNames.actorId = "hidden";
+  assert.ok(issueCodes(validateSpectatorProjection(badNames)).has("ADDITIONAL_PROPERTY"));
+  const badScore = projectionFixture({ phase: "final", voteStatus: "closed" });
+  badScore.finalScore.extra = 1;
+  assert.ok(issueCodes(validateSpectatorProjection(badScore)).has("ADDITIONAL_PROPERTY"));
+});
+
+test("participant projection and wrong battle identity fail closed", () => {
+  const participant = {
+    schemaVersion: 1, battleId: "fixture-battle", version: 1,
+    rulesVersion: "tactical_v1", phase: "revealed",
+    participantNames: { self: "Alpha", opponent: "Beta" }, selfSide: "A",
+    selfCommitted: false, opponentCommitted: false, revealed: true,
+    vote: { status: "open", eligible: false },
+  };
+  assert.ok(issueCodes(validateSpectatorProjection(participant)).has("WRONG_SCHEMA_VERSION"));
+  const wrongId = validateSpectatorProjection(projectionFixture(), { expectedBattleId: "another-battle" });
+  assert.ok(issueCodes(wrongId).has("BATTLE_ID_MISMATCH"));
+});
+
+test("eligibility combinations reject open ballot overlap and eligibility outside open", () => {
+  const eligibleWithoutOpen = projectionFixture();
+  eligibleWithoutOpen.vote.eligible = true;
+  assert.ok(issueCodes(validateSpectatorProjection(eligibleWithoutOpen)).has("INELIGIBLE_STATE_MARKED_ELIGIBLE"));
+  const openOverlap = projectionFixture({ voteStatus: "open", eligible: true, myBallot: "A" });
+  const overlap = validateSpectatorProjection(openOverlap);
+  assert.ok(issueCodes(overlap).has("ELIGIBLE_WITH_OWN_BALLOT"));
+  const closedEligible = projectionFixture({ voteStatus: "closed", eligible: true });
+  assert.ok(issueCodes(validateSpectatorProjection(closedEligible)).has("INVALID_STATE_COMBINATION"));
+});
+
+test("own-ballot value is shape-checked without claiming viewer ownership", () => {
+  const validShape = projectionFixture({ voteStatus: "open", eligible: false, myBallot: "A", deadlineAt: 2000 });
+  const accepted = validateSpectatorProjection(validShape, { expectedBattleId: "fixture-battle" });
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.state, "vote-open");
+  const invalidShape = projectionFixture({ voteStatus: "open", eligible: false, myBallot: "actor-17", deadlineAt: 2000 });
+  assert.ok(issueCodes(validateSpectatorProjection(invalidShape)).has("INVALID_ENUM"));
+});
+
+test("terminal fields follow the vote-final and no-vote-final rows only", () => {
+  const closedEarly = projectionFixture({ voteStatus: "closed" });
+  closedEarly.socialOutcome = "A_SUPPORT";
+  assert.ok(issueCodes(validateSpectatorProjection(closedEarly)).has("FIELD_NOT_ALLOWED_IN_STATE"));
+  const prematureFinal = projectionFixture({ phase: "final", voteStatus: "closed" });
+  delete prematureFinal.finalScore;
+  assert.ok(issueCodes(validateSpectatorProjection(prematureFinal)).has("MISSING_PROPERTY"));
+  const noVoteScore = projectionFixture({ phase: "final", voteStatus: "none" });
+  noVoteScore.finalScore = { A: 1, B: 0, total: 1 };
+  assert.ok(issueCodes(validateSpectatorProjection(noVoteScore)).has("FIELD_NOT_ALLOWED_IN_STATE"));
+  const wrongNoVoteResult = projectionFixture({ phase: "final", voteStatus: "none" });
+  wrongNoVoteResult.recognizedOutcome = "A_WIN";
+  assert.ok(issueCodes(validateSpectatorProjection(wrongNoVoteResult)).has("NO_VOTE_OUTCOME_MISMATCH"));
+  const expiredNarrative = projectionFixture({ phase: "expired", voteStatus: "none" });
+  expiredNarrative.narrative = "not terminal";
+  assert.ok(issueCodes(validateSpectatorProjection(expiredNarrative)).has("FIELD_NOT_ALLOWED_IN_STATE"));
+});
+
+test("public-list DTO validates nested summary allowlists, identity and phase/status pairs", () => {
+  const list = {
+    battles: [
+      { battleId: "one", phase: "waiting", participantNames: { A: "Alpha", B: "Beta" }, voteStatus: "none" },
+      { battleId: "two", phase: "revealed", participantNames: { A: "Gamma", B: "Delta" }, voteStatus: "open" },
+      { battleId: "three", phase: "final", participantNames: { A: "Epsilon", B: "Zeta" }, voteStatus: "closed" },
+      { battleId: "four", phase: "expired", participantNames: { A: "Eta", B: "Theta" }, voteStatus: "none" },
+    ],
+    nextCursor: "opaque-cursor",
+  };
+  assert.equal(validatePublicBattleList(list, { expectedBattleIds: ["one", "two", "three", "four"] }).ok, true);
+  const extraRoot = { ...list, total: 4 };
+  assert.ok(issueCodes(validatePublicBattleList(extraRoot)).has("ADDITIONAL_PROPERTY"));
+  const extraNested = JSON.parse(JSON.stringify(list));
+  extraNested.battles[0].participantNames.actorId = "hidden";
+  assert.ok(issueCodes(validatePublicBattleList(extraNested)).has("ADDITIONAL_PROPERTY"));
+  assert.ok(issueCodes(validatePublicBattleList(list, { expectedBattleIds: ["different"] })).has("BATTLE_ID_NOT_EXPECTED"));
+  const badPair = JSON.parse(JSON.stringify(list));
+  badPair.battles[0].voteStatus = "open";
+  assert.ok(issueCodes(validatePublicBattleList(badPair)).has("INVALID_LIST_STATE_COMBINATION"));
+  const duplicate = { battles: [list.battles[0], list.battles[0]] };
+  assert.ok(issueCodes(validatePublicBattleList(duplicate)).has("DUPLICATE_BATTLE_ID"));
+});
+
+test("model output missing required revealed dialogue is rejected without repair", () => {
+  const model = makeModel();
+  const battleId = "r400-no-dialogue";
+  seedBattle(model, battleId, { dialogue: null });
+  seed(model, "capability", { token: "viewer", actorId: "viewer", battleId, eligible: false });
+  const result = model.route({ method: "GET", path: "/v1/battles/" + battleId, token: "viewer" });
+  assert.equal(result.status, 200);
+  assert.equal(Object.hasOwn(result.body, "dialogue"), false);
+  const checked = validateSpectatorProjection(result.body, { expectedBattleId: battleId });
+  assert.equal(checked.ok, false);
+  assert.ok(issueCodes(checked).has("MISSING_PROPERTY"));
 });
 
