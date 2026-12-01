@@ -49,17 +49,20 @@ node --experimental-vm-modules \
 
 Requires Node.js ≥ 18 (uses built-in fetch and http). No additional dependencies.
 
-## V3 Cloud Checkpoint receipt (filled at commit)
+## V3 Cloud Checkpoint receipt
 
 ```
 TASK_ID:           R384-CLOUD-SUCCESSOR-K2-CROSS-ROUTE-VOTE-PRIVACY
 OWNER:             claude/gifted-faraday-hxvotc
 BASELINE_SHA:      aafa6b563ee27eb4198dafecfb9fd2cb542a5b01
 BRANCH:            claude/gifted-faraday-hxvotc
-SNAPSHOT_STAGE:    INITIAL_SOURCE_COMMIT
+SOURCE_COMMIT:     9b94a9b13740e68febd1f15a5f0f57984dd74f31
+SNAPSHOT_STAGE:    SOURCE_COMMITTED_AND_TESTED
 DURABLE_LOCATOR:   github:samuray-games/AsyncScene@claude/gifted-faraday-hxvotc
-READBACK_ROUTE:    git fetch origin claude/gifted-faraday-hxvotc && git show HEAD:tools/...
-PENDING_CHECKS:    independent review, test run evidence
+READBACK_ROUTE:    git fetch origin claude/gifted-faraday-hxvotc && git show HEAD:tools/chat05b_k2_cross_route_privacy_cloud_successor/mock_vote_routes.mjs
+TEST_RESULT:       55/55 PASS (2026-12-01, cloud container)
+PENDING_CHECKS:    independent review (medium risk)
 RESTART_COMMAND:   node tools/chat05b_k2_cross_route_privacy_cloud_successor/test_cross_route_vote_privacy.mjs
 EXCLUSIONS:        gameplay-server/, R56/R333 scope, shared-server writes, remote D1
+POLICY_BOUNDARY:   POLICY_BOUNDARY_UNRESOLVED: legacy GET /votes (§9 — documented, not implemented)
 ```
