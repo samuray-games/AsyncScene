@@ -25,23 +25,26 @@ export function assertAllowlistedCommand(container, expectedEnv) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('container environment differs from pinned image allowlist');
 }
 
-export function assertSafeContainerConfig(container, expectedEnv, expectedImageId) {
+export function assertSafeContainerConfig(container, expectedEnv, expectedImageId, engineSecurityOptions = []) {
   assertAllowlistedCommand(container, expectedEnv);
   if (container.Image !== expectedImageId || container.Config.Image !== expectedImageId) throw new Error('container does not use the inspected immutable candidate image');
   if (container.State?.Status !== 'created' || container.State?.Running) throw new Error('candidate container must be inspected before start');
-  if (container.Mounts?.length !== 0 || container.HostConfig?.Binds?.length || container.HostConfig?.Mounts?.length) throw new Error('host or candidate bind mounts are forbidden');
   const host = container.HostConfig ?? {};
+  const mounts = container.Mounts ?? [];
+  if (mounts.some(mount => mount.Type !== 'tmpfs' || mount.Destination !== '/tmp') || (host.Binds ?? []).length || (host.Mounts ?? []).length) throw new Error('host or candidate bind mounts are forbidden');
   if (host.NetworkMode !== 'none') throw new Error('sandbox network must be disabled');
   if (host.ReadonlyRootfs !== true) throw new Error('sandbox root filesystem must be read-only');
   if (host.Privileged !== false) throw new Error('privileged containers are forbidden');
   if (host.UsernsMode === 'host' || host.PidMode === 'host' || host.IpcMode === 'host') throw new Error('host namespaces are forbidden');
-  if (host.PortBindings || host.Devices?.length || host.DeviceRequests?.length) throw new Error('host devices and published ports are forbidden');
+  if (Object.keys(host.PortBindings ?? {}).length || host.Devices?.length || host.DeviceRequests?.length) throw new Error('host devices and published ports are forbidden');
   if ((host.CapDrop ?? []).join(',') !== 'ALL' || (host.CapAdd ?? []).length !== 0) throw new Error('all Linux capabilities must be dropped');
   const security = host.SecurityOpt ?? [];
-  if (!security.includes('no-new-privileges:true') || !security.includes('seccomp=default')) throw new Error('seccomp and no-new-privileges are required');
+  if (!security.includes('no-new-privileges:true')) throw new Error('no-new-privileges is required');
+  if (security.some(option => option.startsWith('seccomp=') && option !== 'seccomp=builtin')) throw new Error('custom or disabled seccomp profile is forbidden');
+  if (!engineSecurityOptions.some(option => /seccomp,profile=builtin/.test(option))) throw new Error('Docker engine built-in seccomp profile is not verified');
   if (host.PidsLimit !== MAX_PIDS) throw new Error('sandbox process limit mismatch');
   if (host.Memory !== MAX_MEMORY_BYTES || host.NanoCpus !== 1_000_000_000) throw new Error('sandbox resource limits mismatch');
-  if (JSON.stringify(host.Tmpfs) !== JSON.stringify({ '/tmp': 'rw,nosuid,nodev,noexec,size=16777216' })) throw new Error('sandbox temporary storage profile mismatch');
+  if (!host.Tmpfs || Object.keys(host.Tmpfs).length !== 1 || !host.Tmpfs['/tmp'] || host.Tmpfs['/tmp'].split(',').sort().join(',') !== 'nodev,noexec,nosuid,rw,size=16777216') throw new Error('sandbox temporary storage profile mismatch');
   if (host.AutoRemove) throw new Error('automatic container removal is forbidden');
   return true;
 }

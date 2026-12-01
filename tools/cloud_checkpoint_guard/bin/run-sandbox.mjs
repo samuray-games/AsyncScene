@@ -23,6 +23,7 @@ if (!receiptPath || !recoveredRootArg || process.argv.length !== 4) {
 }
 
 const timeoutMs = assertExecutionLimits(SANDBOX_LIMITS.timeoutMs);
+const executionState = { stageContainerId: null, candidateImageId: null, testContainerId: null, timedOut: false };
 const docker = (...args) => {
   const options = args.at(-1) && typeof args.at(-1) === 'object' ? args.pop() : {};
   return runDocker(args, options);
@@ -60,12 +61,11 @@ function verifyCandidateArchive(archive, receipt) {
   const expectedFiles = new Map(receipt.files.map(file => [file.path.slice(expected.scopePrefix.length + 1), file]));
   const seenFiles = new Set();
   for (const entry of tarEntries(archive)) {
-    if (entry.path === 'candidate') {
+    if (entry.path === 'candidate' || entry.path === '.') {
       if (entry.type !== 'directory') throw new Error('candidate root is not a directory in immutable image');
       continue;
     }
-    if (!entry.path.startsWith('candidate/')) throw new Error(`unexpected path in candidate archive: ${entry.path}`);
-    const relative = entry.path.slice('candidate/'.length);
+    const relative = entry.path.startsWith('candidate/') ? entry.path.slice('candidate/'.length) : entry.path;
     if (!relative || relative.split('/').some(part => !part || part === '.' || part === '..' || part.includes('\\'))) throw new Error(`unsafe path in candidate archive: ${entry.path}`);
     if (entry.type === 'directory') continue;
     const expectedFile = expectedFiles.get(relative);
@@ -82,9 +82,9 @@ function normalizedTmpfs(value) {
   return value['/tmp'].split(',').sort().join(',') === 'nodev,noexec,nosuid,rw,size=16777216';
 }
 
-function inspectSafe(config, expectedEnv, derivedImageId) {
+function inspectSafe(config, expectedEnv, derivedImageId, engineSecurityOptions) {
   const container = config;
-  assertSafeContainerConfig(container, expectedEnv, derivedImageId);
+  assertSafeContainerConfig(container, expectedEnv, derivedImageId, engineSecurityOptions);
   const mounts = container.Mounts ?? [];
   if (mounts.some(mount => mount.Type !== 'tmpfs' || mount.Destination !== '/tmp' || mount.RW !== true) || mounts.length > 1) {
     throw new Error('only the bounded temporary tmpfs mount is allowed');
@@ -110,6 +110,10 @@ async function main() {
   if (baseEnv.some(item => !allowedEnvNames.has(item.split('=', 1)[0]) || /TOKEN|SECRET|PASSWORD|PROXY|AUTH/i.test(item.split('=', 1)[0]))) {
     throw new Error('pinned image environment contains a non-allowlisted variable');
   }
+  const engineSecurityOptions = parseJson(runDocker(['info', '--format', '{{json .SecurityOptions}}'], { encoding: 'utf8' }), 'Docker security options');
+  if (!Array.isArray(engineSecurityOptions) || !engineSecurityOptions.some(option => /seccomp,profile=builtin/.test(option))) {
+    throw new Error('Docker engine built-in seccomp profile is unavailable');
+  }
 
   const runId = randomUUID();
   const stageName = `checkpoint-stage-${runId}`;
@@ -118,11 +122,10 @@ async function main() {
   let stageId;
   let candidateImageId;
   let finalId;
-  let timedOut = false;
   try {
     const recoveredScope = path.join(path.resolve(recoveredRootArg), ...expected.scopePrefix.split('/'));
     const stagedScope = path.join(stagingRoot, 'candidate');
-    await mkdir(stagedScope, { recursive: true, mode: 0o555 });
+    await mkdir(stagedScope, { recursive: true, mode: 0o755 });
     for (const file of receipt.files) {
       const suffix = file.path.slice(expected.scopePrefix.length + 1);
       const sourcePath = path.join(recoveredScope, ...suffix.split('/'));
@@ -131,31 +134,32 @@ async function main() {
       const bytes = await readFile(sourcePath);
       if (bytes.length !== file.size || sha256(bytes) !== file.sha256) throw new Error(`recovered candidate changed before sandbox staging: ${file.path}`);
       const target = path.join(stagedScope, ...suffix.split('/'));
-      await mkdir(path.dirname(target), { recursive: true, mode: 0o555 });
+      await mkdir(path.dirname(target), { recursive: true, mode: 0o755 });
       await writeFile(target, bytes, { mode: 0o444, flag: 'wx' });
       await chmod(target, 0o444);
     }
-    for (const dir of [stagingRoot, stagedScope]) await chmod(dir, 0o555);
-
     stageId = Buffer.from(docker('create', '--name', stageName, '--network', 'none', '--entrypoint', '/bin/true', PINNED_IMAGE)).toString('utf8').trim();
+    executionState.stageContainerId = stageId;
     docker('cp', stagedScope, `${stageId}:/candidate`);
     candidateImageId = Buffer.from(docker('commit', '--change', `LABEL checkpoint.base-image=${PINNED_IMAGE}`, '--change', `LABEL checkpoint.manifest-sha256=${sourceEvidence.manifestSha256}`, stageId)).toString('utf8').trim();
+    executionState.candidateImageId = candidateImageId;
     if (!/^sha256:[a-f0-9]{64}$/.test(candidateImageId)) throw new Error('Docker did not return an immutable candidate image ID');
 
     const createArgs = [
       'create', '--name', finalName,
       '--network', 'none', '--read-only', '--user', '65532:65532',
-      '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true', '--security-opt', 'seccomp=default',
+      '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
       '--pids-limit', String(SANDBOX_LIMITS.pids), '--memory', String(SANDBOX_LIMITS.memoryBytes), '--cpus', '1',
       '--tmpfs', `/tmp:rw,nosuid,nodev,noexec,size=${SANDBOX_LIMITS.tmpfsBytes}`,
       '--workdir', '/candidate', '--entrypoint', 'node', candidateImageId,
       '--test', ...ALLOWED_TEST_PATHS.map(testPath => `/candidate/${testPath}`),
     ];
     finalId = Buffer.from(docker(...createArgs)).toString('utf8').trim();
+    executionState.testContainerId = finalId;
     if (!/^[a-f0-9]{64}$/.test(finalId)) throw new Error('Docker did not return a container ID');
 
     const container = parseJson(docker('inspect', finalId, { encoding: 'utf8' }), 'container inspect')[0];
-    inspectSafe(container, baseEnv, candidateImageId);
+    inspectSafe(container, baseEnv, candidateImageId, engineSecurityOptions);
     const imageArchive = docker('cp', `${finalId}:/candidate`, '-');
     const verifiedImagePaths = verifyCandidateArchive(imageArchive, receipt);
 
@@ -165,7 +169,7 @@ async function main() {
       waitResult = runDocker(['wait', finalId], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1024 * 1024 }).trim();
     } catch (error) {
       if (/ETIMEDOUT|timed out/i.test(error.message)) {
-        timedOut = true;
+        executionState.timedOut = true;
         try { docker('kill', finalId); } catch { /* preserve state for inspection */ }
       }
       throw error;
@@ -179,7 +183,7 @@ async function main() {
       recovery: recoveryEvidence.recovery,
       independentContextAttestation: recoveryEvidence.independentContextAttestation,
       privateEvidence: recoveryEvidence.privateEvidence,
-      candidateExecution: timedOut ? 'SANDBOX_EXECUTION_TIMEOUT' : exitCode === 0 ? 'SANDBOX_EXECUTION_PASS' : 'SANDBOX_EXECUTION_FAIL',
+      candidateExecution: executionState.timedOut ? 'SANDBOX_EXECUTION_TIMEOUT' : exitCode === 0 ? 'SANDBOX_EXECUTION_PASS' : 'SANDBOX_EXECUTION_FAIL',
       taskId: receipt.taskId,
       baselineSha: receipt.baselineSha,
       candidateSha: receipt.candidateSha,
@@ -187,6 +191,7 @@ async function main() {
       manifestSha256: sourceEvidence.manifestSha256,
       pinnedImage: PINNED_IMAGE,
       pinnedImageId: PINNED_IMAGE_ID,
+      engineSecurityOptions,
       immutableCandidateImageId: candidateImageId,
       containerId: finalId,
       inspectedContainerState: container.State?.Status,
@@ -209,5 +214,6 @@ async function main() {
 
 main().catch(error => {
   console.error(`BLOCKED: ${error.message}`);
+  console.error(JSON.stringify({ ...executionState, candidateExecution: executionState.timedOut ? 'SANDBOX_EXECUTION_TIMEOUT' : 'NOT_RUN' }));
   process.exitCode = 1;
 });

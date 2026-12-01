@@ -22,7 +22,7 @@ function safeContainer() {
     HostConfig: {
       NetworkMode: 'none', ReadonlyRootfs: true, Privileged: false,
       Binds: [], Mounts: [], PortBindings: null, Devices: [], DeviceRequests: [],
-      CapDrop: ['ALL'], CapAdd: [], SecurityOpt: ['no-new-privileges:true', 'seccomp=default'],
+      CapDrop: ['ALL'], CapAdd: [], SecurityOpt: ['no-new-privileges:true'],
       PidsLimit: SANDBOX_LIMITS.pids, Memory: SANDBOX_LIMITS.memoryBytes, NanoCpus: SANDBOX_LIMITS.nanoCpus,
       Tmpfs: { '/tmp': 'rw,nosuid,nodev,noexec,size=16777216' }, AutoRemove: false,
       PidMode: '', IpcMode: 'private', UsernsMode: '',
@@ -31,48 +31,50 @@ function safeContainer() {
 }
 
 test('accepts the exact inspected fail-closed container profile', () => {
-  assert.equal(assertSafeContainerConfig(safeContainer(), env, PINNED_IMAGE_ID), true);
+  assert.equal(assertSafeContainerConfig(safeContainer(), env, PINNED_IMAGE_ID, ['name=seccomp,profile=builtin']), true);
 });
 
 test('rejects mutable image and non-allowlisted command', () => {
   const image = safeContainer(); image.Image = 'sha256:' + 'd'.repeat(64);
-  assert.throws(() => assertSafeContainerConfig(image, env, PINNED_IMAGE_ID), /immutable candidate image/);
+  assert.throws(() => assertSafeContainerConfig(image, env, PINNED_IMAGE_ID, ['name=seccomp,profile=builtin']), /immutable candidate image/);
   const commandChange = safeContainer(); commandChange.Config.Cmd[1] = '/candidate/test/extra.mjs';
   assert.throws(() => assertAllowlistedCommand(commandChange, env), /not allowlisted/);
 });
 
 test('rejects execution before inspection or as root', () => {
   const running = safeContainer(); running.State.Status = 'running'; running.State.Running = true;
-  assert.throws(() => assertSafeContainerConfig(running, env, PINNED_IMAGE_ID), /inspected before start/);
+  assert.throws(() => assertSafeContainerConfig(running, env, PINNED_IMAGE_ID, ['name=seccomp,profile=builtin']), /inspected before start/);
   const root = safeContainer(); root.Config.User = '0:0';
-  assert.throws(() => assertSafeContainerConfig(root, env, PINNED_IMAGE_ID), /non-root/);
+  assert.throws(() => assertSafeContainerConfig(root, env, PINNED_IMAGE_ID, ['name=seccomp,profile=builtin']), /non-root/);
 });
 
 test('rejects enabled network, writable root, or any source bind mount', () => {
   const network = safeContainer(); network.HostConfig.NetworkMode = 'bridge';
-  assert.throws(() => assertSafeContainerConfig(network, env, PINNED_IMAGE_ID), /network must be disabled/);
+  assert.throws(() => assertSafeContainerConfig(network, env, PINNED_IMAGE_ID, ['name=seccomp,profile=builtin']), /network must be disabled/);
   const writable = safeContainer(); writable.HostConfig.ReadonlyRootfs = false;
-  assert.throws(() => assertSafeContainerConfig(writable, env, PINNED_IMAGE_ID), /root filesystem must be read-only/);
+  assert.throws(() => assertSafeContainerConfig(writable, env, PINNED_IMAGE_ID, ['name=seccomp,profile=builtin']), /root filesystem must be read-only/);
   const bind = safeContainer(); bind.HostConfig.Binds = ['/var/run/docker.sock:/var/run/docker.sock'];
-  assert.throws(() => assertSafeContainerConfig(bind, env, PINNED_IMAGE_ID), /bind mounts are forbidden/);
+  assert.throws(() => assertSafeContainerConfig(bind, env, PINNED_IMAGE_ID, ['name=seccomp,profile=builtin']), /bind mounts are forbidden/);
 });
 
 test('rejects capabilities, missing kernel protections, and resource-limit drift', () => {
   const caps = safeContainer(); caps.HostConfig.CapAdd = ['SYS_ADMIN'];
-  assert.throws(() => assertSafeContainerConfig(caps, env, PINNED_IMAGE_ID), /capabilities must be dropped/);
-  const seccomp = safeContainer(); seccomp.HostConfig.SecurityOpt = ['no-new-privileges:true'];
-  assert.throws(() => assertSafeContainerConfig(seccomp, env, PINNED_IMAGE_ID), /seccomp and no-new-privileges/);
+  assert.throws(() => assertSafeContainerConfig(caps, env, PINNED_IMAGE_ID, ['name=seccomp,profile=builtin']), /capabilities must be dropped/);
+  const seccomp = safeContainer();
+  assert.throws(() => assertSafeContainerConfig(seccomp, env, PINNED_IMAGE_ID, []), /seccomp profile is not verified/);
+  seccomp.HostConfig.SecurityOpt.push('seccomp=unconfined');
+  assert.throws(() => assertSafeContainerConfig(seccomp, env, PINNED_IMAGE_ID, ['name=seccomp,profile=builtin']), /custom or disabled seccomp/);
   for (const key of ['PidsLimit', 'Memory', 'NanoCpus']) {
     const drift = safeContainer(); drift.HostConfig[key]++;
-    assert.throws(() => assertSafeContainerConfig(drift, env, PINNED_IMAGE_ID), /resource limits|process limit/);
+    assert.throws(() => assertSafeContainerConfig(drift, env, PINNED_IMAGE_ID, ['name=seccomp,profile=builtin']), /resource limits|process limit/);
   }
 });
 
 test('rejects secrets and mounts in the container environment', () => {
   const secret = safeContainer(); secret.Config.Env.push('GITHUB_TOKEN=do-not-pass');
-  assert.throws(() => assertSafeContainerConfig(secret, env, PINNED_IMAGE_ID), /environment differs/);
+  assert.throws(() => assertSafeContainerConfig(secret, env, PINNED_IMAGE_ID, ['name=seccomp,profile=builtin']), /environment differs/);
   const mount = safeContainer(); mount.Mounts.push({ Type: 'bind', Destination: '/run/secrets', RW: false });
-  assert.throws(() => assertSafeContainerConfig(mount, env, PINNED_IMAGE_ID), /bind mounts are forbidden/);
+  assert.throws(() => assertSafeContainerConfig(mount, env, PINNED_IMAGE_ID, ['name=seccomp,profile=builtin']), /bind mounts are forbidden/);
 });
 
 test('bounds execution time', () => {
