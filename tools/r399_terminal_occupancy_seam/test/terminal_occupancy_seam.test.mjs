@@ -82,10 +82,10 @@ test('imported consumer completes FINAL only with explicit synthetic authority',
   const s = state(), resolver = authority();
   const result = await applyCommitted05CTerminal(s, command(), resolver);
   assert.equal(result.outcome, 'TERMINAL_FINAL_NO_SETTLEMENT_SIMULATED');
-  assert.equal(s.battle.status, 'FINAL');
-  assert.equal(s.terminalCount, 1);
-  assert.equal(s.occupied.P1, undefined);
-  assert.equal(s.occupied.P2, undefined);
+  assert.equal(result.state.battle.status, 'FINAL');
+  assert.equal(result.state.terminalCount, 1);
+  assert.equal(result.state.occupied.P1, undefined);
+  assert.equal(result.state.occupied.P2, undefined);
   assert.equal(resolver.calls.length, 1);
   assert.equal(result.state.battle.receipt.sourceSystem, '05C');
   assert.equal(result.state.battle.receipt.commitFence, 'SYNTHETIC-COMMIT-FENCE');
@@ -118,9 +118,10 @@ test('stale occupancy generation rejects K2-derived terminal without mutation', 
 });
 
 test('same terminal replay preserves later occupancy generations', async () => {
-  const s = state(), resolver = authority(), request = command();
-  const first = await applyCommitted05CTerminal(s, request, resolver);
+  const resolver = authority(), request = command();
+  const first = await applyCommitted05CTerminal(state(), request, resolver);
   assert.equal(first.outcome, 'TERMINAL_FINAL_NO_SETTLEMENT_SIMULATED');
+  const s = first.state;
   s.occupied = {
     P1: { battleId: 'B2', generation: 8 },
     P2: { battleId: 'B2', generation: 5 },
