@@ -16,6 +16,14 @@ function directHelper(text) {
   return text.slice(start, end);
 }
 
+function configuredStartupDispatcher(text) {
+  const start = text.indexOf("  function startConfiguredGameAtBoot(UI) {");
+  const end = text.indexOf("\n  function boot(UI) {", start);
+  assert.notEqual(start, -1, "configured startup dispatcher is present");
+  assert.notEqual(end, -1, "configured startup dispatcher has an end marker");
+  return text.slice(start, end);
+}
+
 function bootHarness(state) {
   const effects = {hidden: 0, loops: 0, renders: 0, builds: 0, mobile: 0, seeds: 0, nicknames: []};
   const Data = {
@@ -95,13 +103,35 @@ test("mirrored boot files share the authorized direct-entry implementation", () 
     assert.match(text, /const DIRECT_GAME_ENTRY_ENABLED = true;/);
     assert.match(text, /if \(DIRECT_GAME_ENTRY_ENABLED\) return startDirectGameEntry\(UI\);/);
     assert.match(text, /const autoResumeStage715 = !DIRECT_GAME_ENTRY_ENABLED &&/);
-    assert.match(text, /if \(DIRECT_GAME_ENTRY_ENABLED\) \{\s*startGame\(UI\);\s*\} else if \(autoResumeStage715\)/);
+    assert.match(text, /const directEntryHandled = startConfiguredGameAtBoot\(UI\);\s*if \(!directEntryHandled && autoResumeStage715\)/);
+    assert.equal(configuredStartupDispatcher(source), configuredStartupDispatcher(docs));
     assert.match(text, /if \(!DIRECT_GAME_ENTRY_ENABLED && !autoResumeStage715\) keepFreshStartScreenVisible\(UI\);/);
   }
   const helper = directHelper(source);
   for (const forbidden of ["Stage715Demo", "Stage7FirstExperience", "claimResume", "claimFreshStart", "setOnboardingSeen", "resetPlayerState", "S.chat =", "S.battles =", "localStorage"]) {
     assert.equal(helper.includes(forbidden), false, `direct helper must not touch ${forbidden}`);
   }
+});
+
+test("boot dispatcher selects direct entry and leaves the legacy route reversible", () => {
+  const calls = {start: 0, show: 0, content: 0};
+  const directContext = {
+    startGame() { calls.start += 1; return true; },
+    ensureStartScreenVisible() { calls.show += 1; },
+    applyStartScreenContent() { calls.content += 1; },
+  };
+  vm.runInNewContext(`const DIRECT_GAME_ENTRY_ENABLED = true;\n${configuredStartupDispatcher(source)}\nthis.dispatch = startConfiguredGameAtBoot;`, directContext);
+  assert.equal(directContext.dispatch({}), true);
+  assert.deepEqual(calls, {start: 1, show: 0, content: 0});
+
+  const legacyContext = {
+    startGame() { calls.start += 1; return true; },
+    ensureStartScreenVisible() { calls.show += 1; },
+    applyStartScreenContent() { calls.content += 1; },
+  };
+  vm.runInNewContext(`const DIRECT_GAME_ENTRY_ENABLED = false;\n${configuredStartupDispatcher(source)}\nthis.dispatch = startConfiguredGameAtBoot;`, legacyContext);
+  assert.equal(legacyContext.dispatch({}), false);
+  assert.deepEqual(calls, {start: 1, show: 0, content: 0});
 });
 
 test("fresh direct launch starts normal loops without resetting state or completing onboarding", () => {
@@ -147,6 +177,7 @@ test("existing save resumes after reload without tutorial claims, identity chang
   assert.equal(firstPage.run(), true);
   assert.equal(firstPage.effects.loops, 1);
   assert.equal(firstPage.effects.seeds, 0);
+  assert.equal(firstPage.effects.builds, 0, "existing player roster is not rebuilt");
   assert.equal(state.me.name, "Saved Player");
   assert.equal(state.me.points, before.me.points);
   assert.equal(state.rep, before.rep);
