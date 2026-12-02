@@ -139,8 +139,44 @@ function validateDialogue(value, path, issues) {
 }
 function validateFinalScore(value, path, issues) {
   const score = readRecord(value, path, ["A", "B", "total"], [], issues);
-  if (!score) return;
-  for (const key of ["A", "B", "total"]) requireInteger(score[key], path + "." + key, issues);
+  if (!score) return score;
+  let safeIntegers = true;
+  for (const key of ["A", "B", "total"]) {
+    requireInteger(score[key], path + "." + key, issues);
+    if (!Number.isSafeInteger(score[key]) || score[key] < 0) safeIntegers = false;
+  }
+  if (!safeIntegers) return score;
+  const sum = score.A + score.B;
+  if (!Number.isSafeInteger(sum)) {
+    issue(issues, "UNSAFE_FINAL_SCORE_SUM", path);
+  } else if (sum !== score.total) {
+    issue(issues, "FINAL_SCORE_TOTAL_MISMATCH", path + ".total");
+  }
+  return score;
+}
+
+function validateVoteFinalConsistency(dto, issues) {
+  const score = dto.finalScore;
+  if (!score || !["A", "B", "total"].every((key) =>
+    Number.isSafeInteger(score[key]) && score[key] >= 0)) return;
+  const sum = score.A + score.B;
+  if (!Number.isSafeInteger(sum) || sum !== score.total) return;
+
+  if (score.A === score.B) {
+    issue(issues, "FINAL_SCORE_NO_MAJORITY", "$.finalScore");
+    return;
+  }
+  const supportedSide = score.A > score.B ? "A" : "B";
+  const expectedSupport = supportedSide + "_SUPPORT";
+  if (dto.socialOutcome !== expectedSupport) {
+    issue(issues, "SOCIAL_OUTCOME_SCORE_MISMATCH", "$.socialOutcome");
+  }
+  if (dto.mechanicalOutcome === "DRAW") {
+    const expectedRecognized = supportedSide + "_WIN";
+    if (dto.recognizedOutcome !== expectedRecognized) {
+      issue(issues, "DRAW_RECOGNIZED_OUTCOME_MISMATCH", "$.recognizedOutcome");
+    }
+  }
 }
 
 function validateSpectatorProjection(value, options = {}) {
@@ -240,6 +276,7 @@ function validateSpectatorProjection(value, options = {}) {
           present(dto, "recognizedOutcome", "$", issues);
           present(dto, "finalScore", "$", issues);
           if (!["A_SUPPORT", "B_SUPPORT"].includes(dto.socialOutcome)) issue(issues, "INVALID_VOTE_FINAL_OUTCOME", "$.socialOutcome");
+          validateVoteFinalConsistency(dto, issues);
         } else {
           state = "invalid-final-open";
           issue(issues, "INVALID_STATE_COMBINATION", "$.vote.status");
