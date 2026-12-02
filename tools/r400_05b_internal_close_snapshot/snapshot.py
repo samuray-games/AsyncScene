@@ -1,6 +1,6 @@
 from __future__ import annotations
 from pathlib import Path
-import importlib.util, json, sqlite3, sys
+import importlib.util, sqlite3, sys
 from typing import Any
 
 class SnapshotRejected(ValueError):
@@ -42,15 +42,11 @@ def _validate_sidecar(side):
 def _validate_parent_trigger_context(db, battle_id, trigger):
     if trigger not in ("DRAW","BOTH"):
         raise SnapshotRejected("PARENT_VOTE_TRIGGER_UNSUPPORTED")
-    row=_one(db,"SELECT state_json FROM gameplay_battles WHERE battle_id=?",(battle_id,),"PARENT_BATTLE_STATE_MISSING_OR_CONFLICTING")
-    try:
-        state=json.loads(row[0])
-    except (TypeError,ValueError):
-        raise SnapshotRejected("PARENT_VOTE_TRIGGER_STATE_INVALID")
-    if not isinstance(state,dict): raise SnapshotRejected("PARENT_VOTE_TRIGGER_STATE_INVALID")
-    if state.get("phase")!="revealed" or state.get("socialVoteTrigger")!=trigger:
+    row=_one(db,"SELECT json_extract(state_json,'$.phase'),json_extract(state_json,'$.socialVoteTrigger'),json_extract(state_json,'$.mechanicalOutcome') FROM gameplay_battles WHERE battle_id=?",(battle_id,),"PARENT_BATTLE_STATE_MISSING_OR_CONFLICTING")
+    phase,social_vote_trigger,mechanical_outcome=row
+    if phase!="revealed" or social_vote_trigger!=trigger:
         raise SnapshotRejected("PARENT_VOTE_TRIGGER_STATE_MISMATCH")
-    if state.get("mechanicalOutcome")!="DRAW":
+    if mechanical_outcome!="DRAW":
         raise SnapshotRejected("PARENT_VOTE_TRIGGER_MECHANICAL_OUTCOME_INVALID")
     participants=_one(db,"SELECT COUNT(*) FROM gameplay_battle_persons WHERE battle_id=?",(battle_id,),"PARENT_BATTLE_PARTICIPANT_BINDING_INVALID")[0]
     if type(participants) is not int or participants!=2:
