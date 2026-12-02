@@ -42,7 +42,7 @@ candidate makes no policy choice and does not route the K2 client through it.
 
 ## Named checks and evidence limits
 
-The executable file contains 22 individually named Node checks, including
+The executable file contains 23 individually named Node checks, including
 actual model output for the eight states, strict nested and top-level rejection
 cases, list summary validation, terminal boundaries, participant projections,
 revocation, own-ballot shape and stale session responses. Passing DTO checks do
@@ -64,3 +64,10 @@ Run from repository root:
 This is an isolated in-process candidate, not browser, HTTP server, production
 or user acceptance. No existing client module, docs mirror, Worker, shared
 server or accepted model is changed. R333/R56/#487 restrictions are preserved.
+
+
+The R417 follow-up keeps the descriptor-normalized `finalScore` record for all
+subsequent vote-final consistency checks. It never rereads nested score values
+through getters or Proxy `get` traps. Named regression coverage confirms that a
+valid proxy-backed score stays accepted while accessor-backed input is rejected
+without invoking its getters.
