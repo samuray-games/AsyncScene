@@ -15,6 +15,7 @@ window.Game = window.Game || {};
   // Set false to restore the preserved tutorial/start-screen entry path.
   const DIRECT_GAME_ENTRY_ENABLED = true;
   let directGameEntryStarted = false;
+  let directGameEntryLoopsStarted = false;
   const BOOT_DIAG_MAX = 16;
   const bootDiagLines = [];
   window.__uiBootDiagLines = bootDiagLines;
@@ -1434,9 +1435,12 @@ window.Game = window.Game || {};
 
       ensureStartScreenHidden(UI);
       markBootDiag("DIRECT_GAME_ENTRY_STARTED");
-      directGameEntryStarted = true;
-      if (UI.startLoops) UI.startLoops();
+      if (!directGameEntryLoopsStarted && UI.startLoops) {
+        UI.startLoops();
+        directGameEntryLoopsStarted = true;
+      }
       if (UI.renderAll) UI.renderAll();
+      directGameEntryStarted = true;
       return true;
     } catch (err) {
       markBootDiag(`DIRECT_GAME_ENTRY_EXCEPTION:${err && err.message ? err.message : String(err)}`);
