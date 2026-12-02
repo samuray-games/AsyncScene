@@ -480,7 +480,7 @@ function projectionFixture(options = {}) {
       A: { attack: { text: "a", color: "y" }, defense: { text: "b", color: "o" } },
       B: { attack: { text: "c", color: "r" }, defense: { text: "d", color: "k" } },
     };
-    dto.mechanicalOutcome = "DRAW";
+    dto.mechanicalOutcome = options.mechanicalOutcome ?? "DRAW";
   }
   if (options.deadlineAt !== undefined) dto.vote.deadlineAt = options.deadlineAt;
   if (options.myBallot !== undefined) dto.vote.myBallot = options.myBallot;
@@ -608,6 +608,54 @@ test("own-ballot value is shape-checked without claiming viewer ownership", () =
   assert.ok(issueCodes(validateSpectatorProjection(invalidShape)).has("INVALID_ENUM"));
 });
 
+
+test("vote-final score must equal the safe A-plus-B aggregate", () => {
+  const inconsistent = projectionFixture({ phase: "final", voteStatus: "closed" });
+  inconsistent.finalScore = { A: 4, B: 3, total: 6 };
+  assert.ok(issueCodes(validateSpectatorProjection(inconsistent)).has("FINAL_SCORE_TOTAL_MISMATCH"));
+
+  const unsafeSum = projectionFixture({ phase: "final", voteStatus: "closed" });
+  unsafeSum.finalScore = { A: Number.MAX_SAFE_INTEGER, B: 1, total: Number.MAX_SAFE_INTEGER };
+  assert.ok(issueCodes(validateSpectatorProjection(unsafeSum)).has("UNSAFE_FINAL_SCORE_SUM"));
+});
+
+test("vote-final support agrees with a strict score majority without fixing a quorum size", () => {
+  const contradicted = projectionFixture({ phase: "final", voteStatus: "closed" });
+  contradicted.finalScore = { A: 3, B: 4, total: 7 };
+  assert.ok(issueCodes(validateSpectatorProjection(contradicted)).has("SOCIAL_OUTCOME_SCORE_MISMATCH"));
+
+  const tied = projectionFixture({ phase: "final", voteStatus: "closed" });
+  tied.finalScore = { A: 3, B: 3, total: 6 };
+  assert.ok(issueCodes(validateSpectatorProjection(tied)).has("FINAL_SCORE_NO_MAJORITY"));
+});
+
+test("DRAW vote-final recognition maps to the majority side", () => {
+  const validA = projectionFixture({ phase: "final", voteStatus: "closed" });
+  assert.equal(validateSpectatorProjection(validA).ok, true);
+
+  const validB = projectionFixture({ phase: "final", voteStatus: "closed" });
+  validB.socialOutcome = "B_SUPPORT";
+  validB.recognizedOutcome = "B_WIN";
+  validB.finalScore = { A: 3, B: 4, total: 7 };
+  assert.equal(validateSpectatorProjection(validB).ok, true);
+
+  const mismatch = projectionFixture({ phase: "final", voteStatus: "closed" });
+  mismatch.recognizedOutcome = "B_WIN";
+  assert.ok(issueCodes(validateSpectatorProjection(mismatch)).has("DRAW_RECOGNIZED_OUTCOME_MISMATCH"));
+});
+
+test("non-DRAW final keeps mechanical and social outcomes separate", () => {
+  for (const recognizedOutcome of ["A_WIN", "B_WIN"]) {
+    const dto = projectionFixture({
+      phase: "final", voteStatus: "closed", mechanicalOutcome: "A_WIN",
+    });
+    dto.socialOutcome = "B_SUPPORT";
+    dto.recognizedOutcome = recognizedOutcome;
+    dto.finalScore = { A: 3, B: 4, total: 7 };
+    const checked = validateSpectatorProjection(dto);
+    assert.equal(checked.ok, true, recognizedOutcome + " remains permitted by the unspecified non-DRAW lead gate");
+  }
+});
 
 test("no-vote final cannot claim DRAW because DRAW triggers voting", () => {
   const battleId = "r404-no-trigger-draw-final";
