@@ -4,20 +4,38 @@ from pathlib import Path
 from tools.r400_05b_internal_close_snapshot.snapshot import SnapshotRejected, internal_closed_vote_snapshot, terminal_authority_blockers
 
 MIGRATIONS=Path(__file__).resolve().parent.parent/"fixtures"/"migrations"
-def fixture_db(*,parent_status="open",configure=True,close=True):
+def _insert_synthetic_text_commits(db,edited_flags):
+    # Keep the actual 0010 vote guard active; this fixture only seeds minimal
+    # schema-valid commit rows to exercise its published count/edit conditions.
+    db.execute("DROP TRIGGER trg_gameplay_text_catalog_pin_guard")
+    db.execute("DROP TRIGGER trg_gameplay_text_commit_guard")
+    db.execute("INSERT INTO gameplay_battle_text_catalogs VALUES(?,?,?,?,?,?,?)",
+        ("battle-synth","synthetic-v1","chat01-unicode-words-ucd-15.0.0-v2",4,"a"*64,1,1))
+    for side,(attack_edited,defense_edited) in zip(("A","B"),edited_flags):
+        db.execute("INSERT INTO gameplay_battle_text_commits VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("battle-synth",side,"synthetic-v1","chat01-unicode-words-ucd-15.0.0-v2",1,2,
+             "command-"+side,"fingerprint-"+side,"b"*64,1,"attack-"+side,"attack text","attack-signature",
+             attack_edited,"defense-"+side,"defense text","defense-signature",defense_edited,2))
+
+def fixture_db(*,parent_status="open",configure=True,close=True,trigger_reason="DRAW",
+               social_vote_trigger=None,mechanical_outcome="DRAW",edited_flags=None,
+               bypass_vote_gate=False,create_parent=True):
     db=sqlite3.connect(":memory:"); db.execute("PRAGMA foreign_keys=ON")
     names=["0001_tactical_state.sql","0002_battle_capabilities.sql","0003_idempotent_battle_creation.sql","0004_capability_generation.sql","0005_participant_transition_fence.sql","0006_creation_recovery_lifecycle.sql","0007_capability_operator_lifecycle.sql","0008_chat05a_people_and_votes.sql","0009_chat05a_authored_text_commits.sql","0010_chat05a_authored_vote_triggers.sql"]
     for n in names: db.executescript((MIGRATIONS/n).read_text())
-    db.execute("INSERT INTO gameplay_battles VALUES(?,?,?,?,?,?,?)",("battle-synth",1,"tactical_v1","revealed",json.dumps({"phase":"revealed","mechanicalOutcome":"DRAW","socialVoteTrigger":"DRAW"}),1,1))
+    if social_vote_trigger is None: social_vote_trigger=trigger_reason
+    db.execute("INSERT INTO gameplay_battles VALUES(?,?,?,?,?,?,?)",("battle-synth",1,"tactical_v1","revealed",json.dumps({"phase":"revealed","mechanicalOutcome":mechanical_outcome,"socialVoteTrigger":social_vote_trigger}),1,1))
     for person,side in (("person-a","A"),("person-b","B")):
         db.execute("INSERT INTO gameplay_persons VALUES(?,?)",(person,1)); db.execute("INSERT INTO gameplay_battle_persons VALUES(?,?,?)",("battle-synth",side,person))
         db.execute("INSERT INTO gameplay_battle_spectator_capabilities (battle_id,person_id,token_sha256,created_at_ms,status,generation) VALUES(?,?,?,?,?,?)",("battle-synth",person,(person.encode().hex()*32)[:64],1,"active",1))
     for person in ("voter-a","voter-b"):
         db.execute("INSERT INTO gameplay_persons VALUES(?,?)",(person,1))
         db.execute("INSERT INTO gameplay_battle_spectator_capabilities (battle_id,person_id,token_sha256,created_at_ms,status,generation) VALUES(?,?,?,?,?,?)",("battle-synth",person,(person.encode().hex()*32)[:64],1,"active",1))
-    db.execute("INSERT INTO gameplay_social_votes VALUES(?,?,?,?,?)",("vote-synth","battle-synth","DRAW",parent_status,100))
+    if edited_flags is not None: _insert_synthetic_text_commits(db,edited_flags)
+    if bypass_vote_gate: db.execute("DROP TRIGGER trg_gameplay_social_vote_gate")
+    if create_parent: db.execute("INSERT INTO gameplay_social_votes VALUES(?,?,?,?,?)",("vote-synth","battle-synth",trigger_reason,parent_status,100))
     db.executescript((MIGRATIONS/"0011_chat05b_vote_deadlines_and_fill.sql").read_text())
-    if configure:
+    if configure and create_parent:
         db.execute("UPDATE gameplay_social_vote_deadlines SET status='open',duration_ms=10,deadline_at_ms=110,quorum=3 WHERE vote_id='vote-synth'")
         for person,choice in (("voter-a","A"),("voter-b","B")):
             db.execute("INSERT INTO gameplay_social_ballots VALUES(?,?,?,?,?,?)",("vote-synth",person,choice,(person.encode().hex()*32)[:64],1,105))
@@ -112,6 +130,65 @@ class SnapshotTests(unittest.TestCase):
         db.rollback()
         self.assertFalse(db.in_transaction)
         self.assertIsNone(db.execute("SELECT person_id FROM gameplay_persons WHERE person_id='caller-success-sentinel'").fetchone())
+
+    def test_both_snapshot_accepts_actual_draw_with_two_commits_and_an_edit(self):
+        db=fixture_db(trigger_reason="BOTH",edited_flags=((1,0),(0,0)))
+        tables=("gameplay_battles","gameplay_battle_text_catalogs","gameplay_battle_text_commits","gameplay_social_votes","gameplay_social_vote_deadlines","gameplay_social_ballots","gameplay_social_npc_ballots")
+        before=[db.execute("SELECT * FROM "+t+" ORDER BY 1").fetchall() for t in tables]
+        x=internal_closed_vote_snapshot(db,battle_id="battle-synth",vote_id="vote-synth")
+        after=[db.execute("SELECT * FROM "+t+" ORDER BY 1").fetchall() for t in tables]
+        self.assertEqual(before,after)
+        self.assertEqual(x["parentVote"]["triggerReason"],"BOTH")
+        self.assertEqual(x["verdict"],"INTERNAL_CLOSED_VOTE_SNAPSHOT")
+        self.assertEqual(x["terminalAuthority"],"NOT_ESTABLISHED")
+        self.assertEqual(x["ballotRecount"],{"human":2,"npc":1,"A":2,"B":1,"quorum":3,"majorityChoice":"A"})
+
+    def test_both_actual_0010_guard_rejects_missing_or_unedited_commits(self):
+        for flags in (None,((0,0),(0,0))):
+            with self.subTest(flags=flags):
+                db=fixture_db(trigger_reason="BOTH",edited_flags=flags,create_parent=False,configure=False)
+                with self.assertRaisesRegex(sqlite3.IntegrityError,"SOCIAL_VOTE_TRIGGER_NOT_MET"):
+                    db.execute("INSERT INTO gameplay_social_votes VALUES(?,?,?,?,?)",("vote-synth","battle-synth","BOTH","open",100))
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM gameplay_social_votes").fetchone()[0],0)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM gameplay_social_vote_deadlines").fetchone()[0],0)
+
+    def test_both_snapshot_rejects_missing_edited_commit_without_mutation(self):
+        db=fixture_db(trigger_reason="BOTH",bypass_vote_gate=True)
+        tables=("gameplay_battles","gameplay_battle_text_catalogs","gameplay_battle_text_commits","gameplay_social_votes","gameplay_social_vote_deadlines","gameplay_social_ballots","gameplay_social_npc_ballots")
+        before=[db.execute("SELECT * FROM "+t+" ORDER BY 1").fetchall() for t in tables]
+        with self.assertRaisesRegex(SnapshotRejected,"PARENT_VOTE_BOTH_EDITED_COMMITS_REQUIRED"):
+            internal_closed_vote_snapshot(db,battle_id="battle-synth",vote_id="vote-synth")
+        self.assertEqual(before,[db.execute("SELECT * FROM "+t+" ORDER BY 1").fetchall() for t in tables])
+
+    def test_both_snapshot_rejects_non_draw_and_mismatched_state(self):
+        cases=(
+            ({"mechanical_outcome":"A_WIN","edited_flags":((1,0),(0,0))},"PARENT_VOTE_TRIGGER_MECHANICAL_OUTCOME_INVALID"),
+            ({"social_vote_trigger":"DRAW","edited_flags":((1,0),(0,0))},"PARENT_VOTE_TRIGGER_STATE_MISMATCH"),
+        )
+        for options,code in cases:
+            with self.subTest(code=code):
+                db=fixture_db(trigger_reason="BOTH",bypass_vote_gate=True,**options)
+                with self.assertRaisesRegex(SnapshotRejected,code):
+                    internal_closed_vote_snapshot(db,battle_id="battle-synth",vote_id="vote-synth")
+
+    def test_draw_snapshot_preserves_catalog_and_two_unedited_commit_path(self):
+        db=fixture_db(trigger_reason="DRAW",edited_flags=((0,0),(0,0)))
+        x=internal_closed_vote_snapshot(db,battle_id="battle-synth",vote_id="vote-synth")
+        self.assertEqual(x["parentVote"]["triggerReason"],"DRAW")
+        self.assertEqual(x["verdict"],"INTERNAL_CLOSED_VOTE_SNAPSHOT")
+
+    def test_draw_actual_0010_guard_rejects_edited_text_commits(self):
+        db=fixture_db(trigger_reason="DRAW",edited_flags=((1,0),(0,0)),create_parent=False,configure=False)
+        with self.assertRaisesRegex(sqlite3.IntegrityError,"SOCIAL_VOTE_TRIGGER_NOT_MET"):
+            db.execute("INSERT INTO gameplay_social_votes VALUES(?,?,?,?,?)",("vote-synth","battle-synth","DRAW","open",100))
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM gameplay_social_votes").fetchone()[0],0)
+
+    def test_authored_text_remains_unsupported_by_internal_snapshot(self):
+        db=fixture_db(trigger_reason="AUTHORED_TEXT",mechanical_outcome="A_WIN",edited_flags=((1,0),(0,0)))
+        before=db.execute("SELECT * FROM gameplay_social_votes").fetchall()
+        with self.assertRaisesRegex(SnapshotRejected,"PARENT_VOTE_TRIGGER_UNSUPPORTED"):
+            internal_closed_vote_snapshot(db,battle_id="battle-synth",vote_id="vote-synth")
+        self.assertEqual(before,db.execute("SELECT * FROM gameplay_social_votes").fetchall())
 
     def test_authority_blockers_are_explicit(self):
         self.assertEqual(terminal_authority_blockers(),("NO_VERIFIED_V129_FINAL_RECEIPT_OR_ISSUER_PROOF","NO_PERSISTED_05B_SIDECAR_DIGEST","NO_CONFIRMED_BATTLE_SNAPSHOT_BINDING","NO_AUTHENTICATED_TERMINAL_WRITE_AUTHORITY"))
