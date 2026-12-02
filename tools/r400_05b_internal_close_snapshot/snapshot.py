@@ -1,6 +1,6 @@
 from __future__ import annotations
 from pathlib import Path
-import importlib.util, sqlite3, sys
+import importlib.util, json, sqlite3, sys
 from typing import Any
 
 class SnapshotRejected(ValueError):
@@ -39,6 +39,40 @@ def _validate_sidecar(side):
     if side["final_choice"]!=winner: raise SnapshotRejected("CLOSED_SIDECAR_WINNER_MISMATCH")
     return winner
 
+def _validate_parent_trigger_context(db, battle_id, trigger):
+    if trigger not in ("DRAW","BOTH"):
+        raise SnapshotRejected("PARENT_VOTE_TRIGGER_UNSUPPORTED")
+    row=_one(db,"SELECT state_json FROM gameplay_battles WHERE battle_id=?",(battle_id,),"PARENT_BATTLE_STATE_MISSING_OR_CONFLICTING")
+    try:
+        state=json.loads(row[0])
+    except (TypeError,ValueError):
+        raise SnapshotRejected("PARENT_VOTE_TRIGGER_STATE_INVALID")
+    if not isinstance(state,dict): raise SnapshotRejected("PARENT_VOTE_TRIGGER_STATE_INVALID")
+    if state.get("phase")!="revealed" or state.get("socialVoteTrigger")!=trigger:
+        raise SnapshotRejected("PARENT_VOTE_TRIGGER_STATE_MISMATCH")
+    if state.get("mechanicalOutcome")!="DRAW":
+        raise SnapshotRejected("PARENT_VOTE_TRIGGER_MECHANICAL_OUTCOME_INVALID")
+    participants=_one(db,"SELECT COUNT(*) FROM gameplay_battle_persons WHERE battle_id=?",(battle_id,),"PARENT_BATTLE_PARTICIPANT_BINDING_INVALID")[0]
+    if type(participants) is not int or participants!=2:
+        raise SnapshotRejected("PARENT_BATTLE_PARTICIPANT_BINDING_INVALID")
+    catalogs=db.execute("SELECT sealed FROM gameplay_battle_text_catalogs WHERE battle_id=?",(battle_id,)).fetchall()
+    commits=db.execute("SELECT side,attack_words_edited,defense_words_edited FROM gameplay_battle_text_commits WHERE battle_id=? ORDER BY side",(battle_id,)).fetchall()
+    if len(catalogs)>1: raise SnapshotRejected("PARENT_VOTE_TEXT_COMMIT_CONTEXT_INVALID")
+    if any(type(row[1]) is not int or row[1] not in (0,1) or type(row[2]) is not int or row[2] not in (0,1) for row in commits):
+        raise SnapshotRejected("PARENT_VOTE_TEXT_COMMIT_FLAGS_INVALID")
+    sides={row[0] for row in commits}
+    edited=any(row[1]==1 or row[2]==1 for row in commits)
+    sealed=len(catalogs)==1 and type(catalogs[0][0]) is int and catalogs[0][0]==1
+    if trigger=="BOTH":
+        if not sealed or len(commits)!=2 or sides!={"A","B"} or not edited:
+            raise SnapshotRejected("PARENT_VOTE_BOTH_EDITED_COMMITS_REQUIRED")
+        return
+    if not catalogs and not commits:
+        return
+    if sealed and len(commits)==2 and sides=={"A","B"} and not edited:
+        return
+    raise SnapshotRejected("PARENT_VOTE_DRAW_TEXT_COMMIT_CONTEXT_INVALID")
+
 def internal_closed_vote_snapshot(db: sqlite3.Connection, *, battle_id: str, vote_id: str) -> dict[str, Any]:
     """Read actual 05A/05B rows; no writes, reopening, or terminal authority implied."""
     if not isinstance(db,sqlite3.Connection): raise TypeError("SQLITE_CONNECTION_REQUIRED")
@@ -50,7 +84,7 @@ def internal_closed_vote_snapshot(db: sqlite3.Connection, *, battle_id: str, vot
         p=_one(db,"SELECT vote_id,battle_id,trigger_reason,status,created_at_ms FROM gameplay_social_votes WHERE vote_id=?",(vote_id,),"PARENT_VOTE_NOT_FOUND_OR_CONFLICTING")
         pv,pb,trigger,legacy,created=p
         if pv!=vote_id or pb!=battle_id: raise SnapshotRejected("PARENT_VOTE_BATTLE_BINDING_MISMATCH")
-        if trigger!="DRAW": raise SnapshotRejected("PARENT_VOTE_TRIGGER_NOT_DRAW")
+        _validate_parent_trigger_context(db,battle_id,trigger)
         if legacy not in ("open","closed") or type(created) is not int: raise SnapshotRejected("PARENT_VOTE_LEGACY_FIELDS_INVALID")
         parent_rows=db.execute("SELECT vote_id FROM gameplay_social_votes WHERE battle_id=? ORDER BY vote_id",(battle_id,)).fetchall()
         if len(parent_rows)!=1 or parent_rows[0][0]!=vote_id: raise SnapshotRejected("PARENT_VOTE_BATTLE_CARDINALITY_CONFLICT")
