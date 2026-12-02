@@ -42,12 +42,20 @@ candidate makes no policy choice and does not route the K2 client through it.
 
 ## Named checks and evidence limits
 
-The executable file contains 18 individually named Node checks, including
+The executable file contains 22 individually named Node checks, including
 actual model output for the eight states, strict nested and top-level rejection
 cases, list summary validation, terminal boundaries, participant projections,
 revocation, own-ballot shape and stale session responses. Passing DTO checks do
 not prove server authorization, capability safety or ballot ownership. The
 public-list shim does not demonstrate the missing server route.
+
+The R415 follow-up also validates that vote-final `finalScore.A + finalScore.B` is
+a safe integer equal to `total`, and that score majority agrees with
+`socialOutcome`. For mechanical DRAW, `recognizedOutcome` must map from the
+majority side as implemented by the accepted synthetic-only 05C DRAW adapter.
+For non-DRAW, both mechanical-winner retention and a crowd-supported recognized
+winner remain valid; the validator does not decide the K1 lead gate or set a
+quorum constant.
 
 Run from repository root:
 
