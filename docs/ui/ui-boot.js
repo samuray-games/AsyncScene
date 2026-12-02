@@ -1377,8 +1377,9 @@ window.Game = window.Game || {};
     if (!UI || !UI.S) return false;
 
     const G = window.Game || {};
-    const S = UI.S;
     try {
+      const S = G.__S && typeof G.__S === "object" ? G.__S : UI.S;
+      if (UI.S !== S) UI.S = S;
       const stateTargets = getAuthorizedStateTargets(UI);
       if (stateTargets.indexOf(S) < 0) stateTargets.unshift(S);
       const storedPlayerName = (S.me && typeof S.me.name === "string" && S.me.name.trim())
