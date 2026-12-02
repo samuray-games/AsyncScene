@@ -19,12 +19,13 @@ def _insert_synthetic_text_commits(db,edited_flags):
 
 def fixture_db(*,parent_status="open",configure=True,close=True,trigger_reason="DRAW",
                social_vote_trigger=None,mechanical_outcome="DRAW",edited_flags=None,
-               bypass_vote_gate=False,create_parent=True):
+               bypass_vote_gate=False,create_parent=True,state_json_raw=None):
     db=sqlite3.connect(":memory:"); db.execute("PRAGMA foreign_keys=ON")
     names=["0001_tactical_state.sql","0002_battle_capabilities.sql","0003_idempotent_battle_creation.sql","0004_capability_generation.sql","0005_participant_transition_fence.sql","0006_creation_recovery_lifecycle.sql","0007_capability_operator_lifecycle.sql","0008_chat05a_people_and_votes.sql","0009_chat05a_authored_text_commits.sql","0010_chat05a_authored_vote_triggers.sql"]
     for n in names: db.executescript((MIGRATIONS/n).read_text())
     if social_vote_trigger is None: social_vote_trigger=trigger_reason
-    db.execute("INSERT INTO gameplay_battles VALUES(?,?,?,?,?,?,?)",("battle-synth",1,"tactical_v1","revealed",json.dumps({"phase":"revealed","mechanicalOutcome":mechanical_outcome,"socialVoteTrigger":social_vote_trigger}),1,1))
+    battle_state=state_json_raw if state_json_raw is not None else json.dumps({"phase":"revealed","mechanicalOutcome":mechanical_outcome,"socialVoteTrigger":social_vote_trigger})
+    db.execute("INSERT INTO gameplay_battles VALUES(?,?,?,?,?,?,?)",("battle-synth",1,"tactical_v1","revealed",battle_state,1,1))
     for person,side in (("person-a","A"),("person-b","B")):
         db.execute("INSERT INTO gameplay_persons VALUES(?,?)",(person,1)); db.execute("INSERT INTO gameplay_battle_persons VALUES(?,?,?)",("battle-synth",side,person))
         db.execute("INSERT INTO gameplay_battle_spectator_capabilities (battle_id,person_id,token_sha256,created_at_ms,status,generation) VALUES(?,?,?,?,?,?)",("battle-synth",person,(person.encode().hex()*32)[:64],1,"active",1))
@@ -170,6 +171,16 @@ class SnapshotTests(unittest.TestCase):
                 db=fixture_db(trigger_reason="BOTH",bypass_vote_gate=True,**options)
                 with self.assertRaisesRegex(SnapshotRejected,code):
                     internal_closed_vote_snapshot(db,battle_id="battle-synth",vote_id="vote-synth")
+
+    def test_duplicate_json_key_uses_sqlite_0010_first_key_semantics(self):
+        duplicate_state='{"phase":"revealed","mechanicalOutcome":"DRAW","socialVoteTrigger":"DRAW","socialVoteTrigger":"BOTH"}'
+        self.assertEqual(sqlite3.connect(":memory:").execute("SELECT json_extract(?, '$.socialVoteTrigger')",(duplicate_state,)).fetchone()[0],"DRAW")
+        db=fixture_db(trigger_reason="BOTH",edited_flags=((1,0),(0,0)),bypass_vote_gate=True,state_json_raw=duplicate_state)
+        tables=("gameplay_battles","gameplay_battle_text_catalogs","gameplay_battle_text_commits","gameplay_social_votes","gameplay_social_vote_deadlines","gameplay_social_ballots","gameplay_social_npc_ballots")
+        before=[db.execute("SELECT * FROM "+t+" ORDER BY 1").fetchall() for t in tables]
+        with self.assertRaisesRegex(SnapshotRejected,"PARENT_VOTE_TRIGGER_STATE_MISMATCH"):
+            internal_closed_vote_snapshot(db,battle_id="battle-synth",vote_id="vote-synth")
+        self.assertEqual(before,[db.execute("SELECT * FROM "+t+" ORDER BY 1").fetchall() for t in tables])
 
     def test_draw_snapshot_preserves_catalog_and_two_unedited_commit_path(self):
         db=fixture_db(trigger_reason="DRAW",edited_flags=((0,0),(0,0)))
