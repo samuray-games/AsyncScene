@@ -1424,14 +1424,15 @@ window.Game = window.Game || {};
       });
 
       if (!S.locationId) S.locationId = "square";
-      if (!S.players || Object.keys(S.players).length === 0) {
+      const hasExistingPlayerRoster = !!(S.players && Object.keys(S.players).length > 0);
+      if (!hasExistingPlayerRoster) {
         if (G.__A && typeof G.__A.seedPlayers === "function") G.__A.seedPlayers();
         else if (G.NPC && typeof G.NPC.seedPlayers === "function") G.NPC.seedPlayers(S);
+        if (UI.buildPlayers) UI.buildPlayers();
       }
       if (G.Telemetry && typeof G.Telemetry.setGameplayNickname === "function") {
         G.Telemetry.setGameplayNickname((S.me && S.me.name) || playerName);
       }
-      if (UI.buildPlayers) UI.buildPlayers();
       if (UI.applyMobilePanelDefaults) UI.applyMobilePanelDefaults();
 
       ensureStartScreenHidden(UI);
@@ -9222,6 +9223,15 @@ window.Game = window.Game || {};
     }
   }
 
+  function startConfiguredGameAtBoot(UI) {
+    if (!DIRECT_GAME_ENTRY_ENABLED) return false;
+    if (startGame(UI)) return true;
+    // Keep a usable start screen if normal initialization fails; do not claim tutorial completion.
+    ensureStartScreenVisible(UI);
+    applyStartScreenContent(UI);
+    return true;
+  }
+
   function boot(UI) {
     const G = window.Game || {};
     bindLocations(UI);
@@ -9271,9 +9281,8 @@ window.Game = window.Game || {};
     // checkpoint and would otherwise leave the visible surface at the empty
     // pre-start snapshot until the next interaction. Re-render the restored
     // production state immediately, while keeping the start overlay hidden.
-    if (DIRECT_GAME_ENTRY_ENABLED) {
-      startGame(UI);
-    } else if (autoResumeStage715) {
+    const directEntryHandled = startConfiguredGameAtBoot(UI);
+    if (!directEntryHandled && autoResumeStage715) {
       UI.renderAll && UI.renderAll();
       ensureStartScreenHidden(UI);
     }
