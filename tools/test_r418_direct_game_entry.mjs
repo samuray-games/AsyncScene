@@ -134,6 +134,30 @@ test("boot dispatcher selects direct entry and leaves the legacy route reversibl
   assert.deepEqual(calls, {start: 1, show: 0, content: 0});
 });
 
+test("canonical Game.__S state remains authoritative when UI.S is stale", () => {
+  const canonical = freshState();
+  canonical.flags.started = true;
+  canonical.isStarted = true;
+  canonical.me.name = "Canonical Player";
+  canonical.players = {me: {id: "me", name: "Canonical Player", points: 31}};
+  canonical.save.uiProfile = "zoomer";
+  const staleUiState = freshState();
+  staleUiState.me.name = "Stale UI Player";
+  const staleBefore = JSON.parse(JSON.stringify(staleUiState));
+  const harness = bootHarness(canonical);
+  harness.UI.S = staleUiState;
+
+  assert.equal(harness.run(), true);
+  assert.equal(harness.UI.S, canonical);
+  assert.equal(canonical.me.name, "Canonical Player");
+  assert.equal(canonical.me.points, 31);
+  assert.deepEqual(canonical.save.uiProfile, "zoomer");
+  assert.deepEqual(staleUiState, staleBefore);
+  assert.equal(harness.effects.seeds, 0);
+  assert.equal(harness.effects.builds, 0);
+  assert.equal(harness.effects.loops, 1);
+});
+
 test("fresh direct launch starts normal loops without resetting state or completing onboarding", () => {
   const state = freshState();
   const before = JSON.parse(JSON.stringify(state));
