@@ -724,3 +724,35 @@ test("model output missing required revealed dialogue is rejected without repair
   assert.ok(issueCodes(checked).has("MISSING_PROPERTY"));
 });
 
+
+
+test("final score consistency uses descriptor-normalized data without invoking accessors or proxy get traps", () => {
+  let getTrapCalls = 0;
+  const proxied = projectionFixture({ phase: "final", voteStatus: "closed" });
+  proxied.finalScore = new Proxy({ A: 4, B: 3, total: 7 }, {
+    get(target, key, receiver) {
+      getTrapCalls++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  assert.equal(validateSpectatorProjection(proxied).ok, true,
+    "valid proxy-backed score remains accepted");
+  assert.equal(getTrapCalls, 0, "proxy get trap must not run");
+
+  let getterCalls = 0;
+  const accessorScore = {};
+  for (const key of ["A", "B", "total"]) {
+    Object.defineProperty(accessorScore, key, {
+      enumerable: true,
+      get() {
+        getterCalls++;
+        throw new Error("score getter invoked");
+      },
+    });
+  }
+  const hostile = projectionFixture({ phase: "final", voteStatus: "closed" });
+  hostile.finalScore = accessorScore;
+  assert.equal(validateSpectatorProjection(hostile).ok, false,
+    "accessor-backed score fails closed");
+  assert.equal(getterCalls, 0, "score getters must not run");
+});
