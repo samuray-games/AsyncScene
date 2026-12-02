@@ -1,0 +1,171 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+
+const sourcePath = "AsyncScene/Web/ui/ui-boot.js";
+const docsPath = "docs/ui/ui-boot.js";
+const source = readFileSync(sourcePath, "utf8");
+const docs = readFileSync(docsPath, "utf8");
+
+function directHelper(text) {
+  const start = text.indexOf("  function startDirectGameEntry(UI) {");
+  const end = text.indexOf("\n  function startGame(UI) {", start);
+  assert.notEqual(start, -1, "direct-entry helper is present");
+  assert.notEqual(end, -1, "direct-entry helper has an end marker");
+  return text.slice(start, end);
+}
+
+function bootHarness(state) {
+  const effects = {hidden: 0, loops: 0, renders: 0, builds: 0, mobile: 0, seeds: 0, nicknames: []};
+  const Data = {
+    UI_PROFILE_REGISTRY: {supported: ["default", "millennial", "zoomer"]},
+    UI_PROFILE: "default",
+    TEXT_MODE: "millennial",
+    normalizeUiProfile(value) {
+      const normalized = String(value || "").trim().toLowerCase();
+      return this.UI_PROFILE_REGISTRY.supported.includes(normalized) ? normalized : "default";
+    },
+    setUiProfile(value) { this.UI_PROFILE = this.normalizeUiProfile(value); },
+    resolveUiTextMode(value) { return value === "zoomer" ? "zoomer" : "millennial"; },
+  };
+  const Game = {
+    __S: state,
+    Data,
+    __A: {
+      seedPlayers() {
+        effects.seeds += 1;
+        state.players = {me: {id: "me", name: state.me?.name || "Игрок", points: state.me?.points || 0}};
+      },
+      setOnboardingSeen() { throw new Error("direct entry must not write onboarding completion"); },
+    },
+    Telemetry: {setGameplayNickname(name) { effects.nicknames.push(name); }},
+  };
+  Object.defineProperty(Game, "Stage715Demo", {get() { throw new Error("direct entry must not read or resume tutorial state"); }});
+  Object.defineProperty(Game, "Stage7FirstExperience", {get() { throw new Error("direct entry must not claim the tutorial"); }});
+  const window = {
+    Game,
+    localStorage: {
+      setItem() { throw new Error("direct entry must not persist onboarding data"); },
+      removeItem() { throw new Error("direct entry must not clear persisted data"); },
+    },
+  };
+  const context = {
+    window,
+    getAuthorizedStateTargets(UI) { return UI.S === Game.__S ? [UI.S] : [UI.S, Game.__S]; },
+    getStartName() { return "Игрок"; },
+    syncUiTextModeFromUiProfile(profile) { Data.TEXT_MODE = Data.resolveUiTextMode(profile); },
+    ensureStartScreenHidden() { effects.hidden += 1; },
+    markBootDiag() {},
+    effects,
+  };
+  const runnable = `${directHelper(source)}\nthis.runDirectEntry = startDirectGameEntry;`;
+  vm.runInNewContext(`let directGameEntryStarted = false;\n${runnable}`, context);
+  const UI = {
+    S: state,
+    buildPlayers() { effects.builds += 1; },
+    applyMobilePanelDefaults() { effects.mobile += 1; },
+    startLoops() { effects.loops += 1; },
+    renderAll() { effects.renders += 1; },
+  };
+  return {run: () => context.runDirectEntry(UI), UI, effects, Game, Data};
+}
+
+function freshState() {
+  return {
+    flags: {stage715Demo: false, preservedFlag: "keep"},
+    isStarted: false,
+    me: {id: "me", name: "", points: 31, influence: 4, wins: 2},
+    rep: 9,
+    influence: 4,
+    progress: {onboardingSeen: false, weeklyInfluenceGained: 3, preservedTutorialMarker: "keep"},
+    save: {currencyLedger: [{id: "saved-ledger-entry"}], profileNote: "preserve"},
+    players: {},
+    chat: [{id: "existing-chat"}],
+    battles: [{id: "existing-battle"}],
+    events: [{id: "existing-event"}],
+    moneyLog: [{id: "existing-money-log"}],
+    security: {consent: "existing-consent", auth: "existing-auth"},
+  };
+}
+
+test("mirrored boot files share the authorized direct-entry implementation", () => {
+  assert.equal(directHelper(source), directHelper(docs));
+  for (const text of [source, docs]) {
+    assert.match(text, /const DIRECT_GAME_ENTRY_ENABLED = true;/);
+    assert.match(text, /if \(DIRECT_GAME_ENTRY_ENABLED\) return startDirectGameEntry\(UI\);/);
+    assert.match(text, /const autoResumeStage715 = !DIRECT_GAME_ENTRY_ENABLED &&/);
+    assert.match(text, /if \(DIRECT_GAME_ENTRY_ENABLED\) \{\s*startGame\(UI\);\s*\} else if \(autoResumeStage715\)/);
+    assert.match(text, /if \(!DIRECT_GAME_ENTRY_ENABLED && !autoResumeStage715\) keepFreshStartScreenVisible\(UI\);/);
+  }
+  const helper = directHelper(source);
+  for (const forbidden of ["Stage715Demo", "Stage7FirstExperience", "claimResume", "claimFreshStart", "setOnboardingSeen", "resetPlayerState", "S.chat =", "S.battles =", "localStorage"]) {
+    assert.equal(helper.includes(forbidden), false, `direct helper must not touch ${forbidden}`);
+  }
+});
+
+test("fresh direct launch starts normal loops without resetting state or completing onboarding", () => {
+  const state = freshState();
+  const before = JSON.parse(JSON.stringify(state));
+  const harness = bootHarness(state);
+
+  assert.equal(harness.run(), true);
+  assert.equal(harness.run(), true, "same page entry is idempotent");
+  assert.equal(state.flags.started, true);
+  assert.equal(state.isStarted, true);
+  assert.equal(state.me.name, "Игрок");
+  assert.equal(state.flags.stage715Demo, before.flags.stage715Demo);
+  assert.equal(state.flags.preservedFlag, before.flags.preservedFlag);
+  assert.equal(state.me.points, before.me.points);
+  assert.equal(state.me.influence, before.me.influence);
+  assert.equal(state.me.wins, before.me.wins);
+  assert.equal(state.rep, before.rep);
+  assert.equal(state.progress.onboardingSeen, false);
+  assert.equal(state.progress.weeklyInfluenceGained, before.progress.weeklyInfluenceGained);
+  assert.equal(state.progress.preservedTutorialMarker, before.progress.preservedTutorialMarker);
+  assert.deepEqual(state.save, before.save);
+  assert.deepEqual(state.chat, before.chat);
+  assert.deepEqual(state.battles, before.battles);
+  assert.deepEqual(state.events, before.events);
+  assert.deepEqual(state.moneyLog, before.moneyLog);
+  assert.deepEqual(state.security, before.security);
+  assert.equal(harness.Data.UI_PROFILE, "millennial");
+  assert.deepEqual(harness.effects, {hidden: 1, loops: 1, renders: 1, builds: 1, mobile: 1, seeds: 1, nicknames: ["Игрок"]});
+});
+
+test("existing save resumes after reload without tutorial claims, identity changes, or data loss", () => {
+  const state = freshState();
+  state.flags.started = true;
+  state.isStarted = true;
+  state.me.name = "Saved Player";
+  state.players = {me: {id: "me", name: "Saved Player", points: 31}};
+  state.save.uiProfile = "zoomer";
+  const before = JSON.parse(JSON.stringify(state));
+
+  const firstPage = bootHarness(state);
+  assert.equal(firstPage.run(), true);
+  assert.equal(firstPage.run(), true);
+  assert.equal(firstPage.effects.loops, 1);
+  assert.equal(firstPage.effects.seeds, 0);
+  assert.equal(state.me.name, "Saved Player");
+  assert.equal(state.me.points, before.me.points);
+  assert.equal(state.rep, before.rep);
+  assert.equal(state.progress.onboardingSeen, false);
+  assert.deepEqual(state.save, before.save);
+  assert.deepEqual(state.chat, before.chat);
+  assert.deepEqual(state.battles, before.battles);
+  assert.deepEqual(state.events, before.events);
+  assert.deepEqual(state.moneyLog, before.moneyLog);
+  assert.equal(firstPage.Data.UI_PROFILE, "zoomer");
+
+  // A new VM is a reload: one normal startup per page, with the same saved data.
+  const afterFirstPage = JSON.parse(JSON.stringify(state));
+  const reloadedPage = bootHarness(state);
+  assert.equal(reloadedPage.run(), true);
+  assert.equal(reloadedPage.run(), true);
+  assert.equal(reloadedPage.effects.loops, 1);
+  assert.equal(state.me.name, "Saved Player");
+  assert.deepEqual(state.save, afterFirstPage.save);
+  assert.deepEqual(state.moneyLog, afterFirstPage.moneyLog);
+  assert.deepEqual(state.security, afterFirstPage.security);
+});
