@@ -57,11 +57,15 @@ No silent or untraceable economy deltas, duplicate settlements, lost remainders 
 
 ## Ordinary routing
 
-Either implementer uses its configured tooling under the shared repository policy. Follow the risk-based independent review requirements in `ORCHESTRATION.md`. Ordinary work requires no user-operated selector handshake or special continuation command.
+In Codex: Configured Codex agent-team/model routing is the ordinary mechanism. GPT-6.2 Sol at Medium is the proposed default for ordinary development and High for complex tasks, pending a successful inference check in the active Codex Cloud surface. Until then, leave the top-level model unset and keep `critical_reviewer` on the existing GPT-6.1 Sol High configuration. Use GPT-6.2 Astra at High only after its actual invocation is confirmed in the active Codex environment. Route high-risk independent review through `critical_reviewer` with effective read-only permissions. This Codex routing guidance does not set model requirements for Claude Code. It also does not cancel an explicitly selected Luna Medium coordination experiment.
+
+Both implementers use their configured tooling under the shared repository policy and follow the risk-based independent review requirements in `ORCHESTRATION.md`. Ordinary work requires no user-operated selector handshake or special continuation command.
 
 ## Parallel work
 
 Use the configured scope-planning mechanism when multiple tasks exist. Serialize shared registries, boot wiring, smoke exports, runtime mirrors and documentation ownership. Do not merge, rebase or absorb another lane without an explicit integration task.
+
+In Codex, handle small tasks directly. In Codex, delegate substantial, independent routine research, test execution, or large-log analysis to configured Luna roles only when that saves time or resources; do not spawn an agent for every small task. In Codex, keep no more than two subagents active per session. In Codex, the default subagent model and effort do not change an explicitly selected coordinator model. In Codex, subagents inherit the parent session's permission mode. In Codex, an agent's `sandbox_mode` entry does not create a separate effective sandbox. Before spawning `tester`, select and verify `tester-read-only-loopback` on the parent session; it must keep the repository read-only, allow writes only to the Codex temporary directory (`$TMPDIR`), and permit only `localhost` and `127.0.0.1` network destinations. `allow_local_binding` is needed for mock servers, but the profile does not express a port restriction; treat access to every listening loopback port as residual risk. In Codex, verify `:read-only` is effective for review agents. In Codex, check whether a loaded legacy `sandbox_mode` setting prevents named profiles from taking effect. If a required profile cannot be selected or verified, or a check needs repository writes or broader network access, stop and report that limitation instead of assuming or widening permissions.
 
 ## Safety and acceptance
 
