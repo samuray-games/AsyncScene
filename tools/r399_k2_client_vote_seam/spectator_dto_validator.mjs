@@ -155,8 +155,7 @@ function validateFinalScore(value, path, issues) {
   return score;
 }
 
-function validateVoteFinalConsistency(dto, issues) {
-  const score = dto.finalScore;
+function validateVoteFinalConsistency(dto, score, issues) {
   if (!score || !["A", "B", "total"].every((key) =>
     Number.isSafeInteger(score[key]) && score[key] >= 0)) return;
   const sum = score.A + score.B;
@@ -221,7 +220,10 @@ function validateSpectatorProjection(value, options = {}) {
     if (Object.hasOwn(dto, "mechanicalOutcome")) requireEnum(dto.mechanicalOutcome, OUTCOMES, "$.mechanicalOutcome", issues);
     if (Object.hasOwn(dto, "socialOutcome")) requireEnum(dto.socialOutcome, ["NONE", "A_SUPPORT", "B_SUPPORT"], "$.socialOutcome", issues);
     if (Object.hasOwn(dto, "recognizedOutcome")) requireEnum(dto.recognizedOutcome, OUTCOMES, "$.recognizedOutcome", issues);
-    if (Object.hasOwn(dto, "finalScore")) validateFinalScore(dto.finalScore, "$.finalScore", issues);
+    let normalizedFinalScore = null;
+    if (Object.hasOwn(dto, "finalScore")) {
+      normalizedFinalScore = validateFinalScore(dto.finalScore, "$.finalScore", issues);
+    }
     if (Object.hasOwn(dto, "narrative")) requireString(dto.narrative, "$.narrative", issues);
 
     let state = null;
@@ -276,7 +278,7 @@ function validateSpectatorProjection(value, options = {}) {
           present(dto, "recognizedOutcome", "$", issues);
           present(dto, "finalScore", "$", issues);
           if (!["A_SUPPORT", "B_SUPPORT"].includes(dto.socialOutcome)) issue(issues, "INVALID_VOTE_FINAL_OUTCOME", "$.socialOutcome");
-          validateVoteFinalConsistency(dto, issues);
+          validateVoteFinalConsistency(dto, normalizedFinalScore, issues);
         } else {
           state = "invalid-final-open";
           issue(issues, "INVALID_STATE_COMBINATION", "$.vote.status");
