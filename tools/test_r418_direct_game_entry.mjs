@@ -24,7 +24,7 @@ function configuredStartupDispatcher(text) {
   return text.slice(start, end);
 }
 
-function bootHarness(state) {
+function bootHarness(state, {loopFailures = 0, renderFailures = 0} = {}) {
   const effects = {hidden: 0, loops: 0, renders: 0, builds: 0, mobile: 0, seeds: 0, nicknames: []};
   const Data = {
     UI_PROFILE_REGISTRY: {supported: ["default", "millennial", "zoomer"]},
@@ -68,13 +68,19 @@ function bootHarness(state) {
     effects,
   };
   const runnable = `${directHelper(source)}\nthis.runDirectEntry = startDirectGameEntry;`;
-  vm.runInNewContext(`let directGameEntryStarted = false;\n${runnable}`, context);
+  vm.runInNewContext(`let directGameEntryStarted = false;\nlet directGameEntryLoopsStarted = false;\n${runnable}`, context);
   const UI = {
     S: state,
     buildPlayers() { effects.builds += 1; },
     applyMobilePanelDefaults() { effects.mobile += 1; },
-    startLoops() { effects.loops += 1; },
-    renderAll() { effects.renders += 1; },
+    startLoops() {
+      effects.loops += 1;
+      if (loopFailures > 0) { loopFailures -= 1; throw new Error("transient loop startup failure"); }
+    },
+    renderAll() {
+      effects.renders += 1;
+      if (renderFailures > 0) { renderFailures -= 1; throw new Error("transient render failure"); }
+    },
   };
   return {run: () => context.runDirectEntry(UI), UI, effects, Game, Data};
 }
@@ -132,6 +138,40 @@ test("boot dispatcher selects direct entry and leaves the legacy route reversibl
   vm.runInNewContext(`const DIRECT_GAME_ENTRY_ENABLED = false;\n${configuredStartupDispatcher(source)}\nthis.dispatch = startConfiguredGameAtBoot;`, legacyContext);
   assert.equal(legacyContext.dispatch({}), false);
   assert.deepEqual(calls, {start: 1, show: 0, content: 0});
+});
+
+test("boot dispatcher fallback can retry after loop startup throws", () => {
+  const harness = bootHarness(freshState(), {loopFailures: 1});
+  const fallback = {visible: 0, content: 0};
+  const context = {
+    startGame() { return harness.run(); },
+    ensureStartScreenVisible() { fallback.visible += 1; },
+    applyStartScreenContent() { fallback.content += 1; },
+  };
+  vm.runInNewContext(`const DIRECT_GAME_ENTRY_ENABLED = true;\n${configuredStartupDispatcher(source)}\nthis.dispatch = startConfiguredGameAtBoot;`, context);
+
+  assert.equal(context.dispatch({}), true, "failed initialization returns to the usable start screen");
+  assert.equal(fallback.visible, 1);
+  assert.equal(context.dispatch({}), true, "subsequent start retries initialization");
+  assert.equal(harness.effects.loops, 2);
+  assert.equal(harness.effects.renders, 1);
+});
+
+test("render retry after successful loop startup does not start duplicate loops", () => {
+  const harness = bootHarness(freshState(), {renderFailures: 1});
+  const fallback = {visible: 0, content: 0};
+  const context = {
+    startGame() { return harness.run(); },
+    ensureStartScreenVisible() { fallback.visible += 1; },
+    applyStartScreenContent() { fallback.content += 1; },
+  };
+  vm.runInNewContext(`const DIRECT_GAME_ENTRY_ENABLED = true;\n${configuredStartupDispatcher(source)}\nthis.dispatch = startConfiguredGameAtBoot;`, context);
+
+  assert.equal(context.dispatch({}), true, "render failure returns to the usable start screen");
+  assert.equal(fallback.visible, 1);
+  assert.equal(context.dispatch({}), true, "subsequent start retries rendering");
+  assert.equal(harness.effects.loops, 1);
+  assert.equal(harness.effects.renders, 2);
 });
 
 test("canonical Game.__S state remains authoritative when UI.S is stale", () => {
