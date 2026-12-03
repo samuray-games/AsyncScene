@@ -24,7 +24,7 @@ function configuredStartupDispatcher(text) {
   return text.slice(start, end);
 }
 
-function bootHarness(state, {loopFailures = 0, renderFailures = 0} = {}) {
+function bootHarness(state, {loopFailures = 0, renderFailures = 0, storage} = {}) {
   const effects = {hidden: 0, loops: 0, renders: 0, builds: 0, mobile: 0, seeds: 0, nicknames: []};
   const Data = {
     UI_PROFILE_REGISTRY: {supported: ["default", "millennial", "zoomer"]},
@@ -53,7 +53,7 @@ function bootHarness(state, {loopFailures = 0, renderFailures = 0} = {}) {
   Object.defineProperty(Game, "Stage7FirstExperience", {get() { throw new Error("direct entry must not claim the tutorial"); }});
   const window = {
     Game,
-    localStorage: {
+    localStorage: storage || {
       setItem() { throw new Error("direct entry must not persist onboarding data"); },
       removeItem() { throw new Error("direct entry must not clear persisted data"); },
     },
@@ -263,4 +263,42 @@ test("existing save resumes after reload without tutorial claims, identity chang
   assert.deepEqual(state.save, afterFirstPage.save);
   assert.deepEqual(state.moneyLog, afterFirstPage.moneyLog);
   assert.deepEqual(state.security, afterFirstPage.security);
+});
+
+test("legacy Stage715 storage remains byte-identical while direct startup enters the ordinary game", () => {
+  const key = "AsyncScene_stage715_gameplay_v1";
+  const priorBytes = JSON.stringify({
+    version: 1,
+    flags: {stage715Demo: true},
+    me: {name: "Legacy Tutorial Player", points: 99000, influence: 8800, wins: 777},
+    moneyLog: [{id: "legacy-tutorial-credit", amount: 50000}],
+  });
+  let storedBytes = priorBytes;
+  const storageCalls = [];
+  const storage = {
+    getItem(name) { storageCalls.push(["get", name]); return name === key ? storedBytes : null; },
+    setItem(name, value) { storageCalls.push(["set", name, value]); storedBytes = String(value); },
+    removeItem(name) { storageCalls.push(["remove", name]); storedBytes = null; },
+  };
+  const state = freshState();
+  const ordinaryDefaults = JSON.parse(JSON.stringify(state));
+  const harness = bootHarness(state, {storage});
+  const context = {
+    startGame() { return harness.run(); },
+    ensureStartScreenVisible() { throw new Error("direct startup must enter the game"); },
+    applyStartScreenContent() { throw new Error("direct startup must enter the game"); },
+  };
+  vm.runInNewContext(`const DIRECT_GAME_ENTRY_ENABLED = true;\n${configuredStartupDispatcher(source)}\nthis.dispatch = startConfiguredGameAtBoot;`, context);
+
+  assert.equal(context.dispatch({}), true);
+  assert.deepEqual(storageCalls, [], "direct startup does not read, rewrite, or remove the legacy key");
+  assert.equal(storedBytes, priorBytes, "legacy bytes remain exact");
+  assert.equal(state.me.name, "Игрок", "legacy tutorial identity is not restored");
+  assert.equal(state.me.points, ordinaryDefaults.me.points, "legacy tutorial balance is not transferred");
+  assert.equal(state.me.influence, ordinaryDefaults.me.influence);
+  assert.equal(state.me.wins, ordinaryDefaults.me.wins);
+  assert.deepEqual(state.moneyLog, ordinaryDefaults.moneyLog);
+  assert.equal(state.progress.onboardingSeen, false);
+  assert.equal(harness.effects.loops, 1);
+  assert.equal(harness.effects.renders, 1);
 });
