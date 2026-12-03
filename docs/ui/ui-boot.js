@@ -1432,9 +1432,6 @@ window.Game = window.Game || {};
         else if (G.NPC && typeof G.NPC.seedPlayers === "function") G.NPC.seedPlayers(S);
         if (UI.buildPlayers) UI.buildPlayers();
       }
-      if (G.Telemetry && typeof G.Telemetry.setGameplayNickname === "function") {
-        G.Telemetry.setGameplayNickname((S.me && S.me.name) || playerName);
-      }
       if (UI.applyMobilePanelDefaults) UI.applyMobilePanelDefaults();
 
       ensureStartScreenHidden(UI);

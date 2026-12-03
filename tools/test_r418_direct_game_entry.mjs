@@ -224,7 +224,7 @@ test("fresh direct launch starts normal loops without resetting state or complet
   assert.deepEqual(state.moneyLog, before.moneyLog);
   assert.deepEqual(state.security, before.security);
   assert.equal(harness.Data.UI_PROFILE, "millennial");
-  assert.deepEqual(harness.effects, {hidden: 1, loops: 1, renders: 1, builds: 1, mobile: 1, seeds: 1, nicknames: ["Игрок"]});
+  assert.deepEqual(harness.effects, {hidden: 1, loops: 1, renders: 1, builds: 1, mobile: 1, seeds: 1, nicknames: []});
 });
 
 test("existing save resumes after reload without tutorial claims, identity changes, or data loss", () => {
@@ -240,6 +240,7 @@ test("existing save resumes after reload without tutorial claims, identity chang
   assert.equal(firstPage.run(), true);
   assert.equal(firstPage.run(), true);
   assert.equal(firstPage.effects.loops, 1);
+  assert.deepEqual(firstPage.effects.nicknames, [], "saved nickname is not queued by direct entry");
   assert.equal(firstPage.effects.seeds, 0);
   assert.equal(firstPage.effects.builds, 0, "existing player roster is not rebuilt");
   assert.equal(state.me.name, "Saved Player");
@@ -259,6 +260,7 @@ test("existing save resumes after reload without tutorial claims, identity chang
   assert.equal(reloadedPage.run(), true);
   assert.equal(reloadedPage.run(), true);
   assert.equal(reloadedPage.effects.loops, 1);
+  assert.deepEqual(reloadedPage.effects.nicknames, [], "reload does not queue the saved nickname");
   assert.equal(state.me.name, "Saved Player");
   assert.deepEqual(state.save, afterFirstPage.save);
   assert.deepEqual(state.moneyLog, afterFirstPage.moneyLog);
