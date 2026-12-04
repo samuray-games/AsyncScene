@@ -295,8 +295,8 @@ window.Game = window.Game || {};
 
   const START_PROFILE_OVERRIDES = Object.freeze({
     boomer: Object.freeze({
-      title: "Асинхрония",
-      start_title: "Асинхрония",
+      title: "полЕмия",
+      start_title: "полЕмия",
       birth_digits_label: "Последние две цифры года рождения",
       digit_up_first: "Увеличить первую цифру",
       digit_down_first: "Уменьшить первую цифру",
@@ -313,8 +313,8 @@ window.Game = window.Game || {};
       start_action: "Начать"
     }),
     genX: Object.freeze({
-      title: "Асинхрония",
-      start_title: "Асинхрония",
+      title: "полЕмия",
+      start_title: "полЕмия",
       birth_digits_label: "Две последние цифры года рождения",
       digit_up_first: "Увеличить первую цифру",
       digit_down_first: "Уменьшить первую цифру",
@@ -331,8 +331,8 @@ window.Game = window.Game || {};
       start_action: "Начать"
     }),
     millennial: Object.freeze({
-      title: "Асинхрония",
-      start_title: "Асинхрония",
+      title: "полЕмия",
+      start_title: "полЕмия",
       birth_digits_label: "Последние 2 цифры года рождения",
       digit_up_first: "Увеличить первую цифру",
       digit_down_first: "Уменьшить первую цифру",
@@ -349,8 +349,8 @@ window.Game = window.Game || {};
       start_action: "Начать"
     }),
     zoomer: Object.freeze({
-      title: "Асинхрония",
-      start_title: "Асинхрония",
+      title: "полЕмия",
+      start_title: "полЕмия",
       birth_digits_label: "Последние 2 цифры года",
       digit_up_first: "Увеличить первую цифру",
       digit_down_first: "Уменьшить первую цифру",
@@ -367,8 +367,8 @@ window.Game = window.Game || {};
       start_action: "Начать"
     }),
     alpha: Object.freeze({
-      title: "Асинхрония",
-      start_title: "Асинхрония",
+      title: "полЕмия",
+      start_title: "полЕмия",
       birth_digits_label: "2 цифры года рождения",
       digit_up_first: "Увеличить первую цифру",
       digit_down_first: "Уменьшить первую цифру",
