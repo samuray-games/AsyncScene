@@ -137,9 +137,9 @@ function boot() {
   };
 
   class MutationObserver {
-    constructor(fn) { this.fn = fn; this.observations = []; this.calls = 0; observers.push(this); }
-    observe(target, options = {}) { this.observations.push({ target, options }); }
-    disconnect() {}
+    constructor(fn) { this.fn = fn; this.observations = []; this.calls = 0; this.disconnected = false; observers.push(this); }
+    observe(target, options = {}) { this.disconnected = false; this.observations.push({ target, options }); }
+    disconnect() { this.disconnected = true; this.observations = []; }
   }
   const resizeObservers = [];
   class ResizeObserver {
@@ -189,7 +189,15 @@ function boot() {
         if (type === "attributes" && options.attributeFilter && !options.attributeFilter.includes(attributeName)) return false;
         return true;
       });
-      if (matched) { observer.calls += 1; observer.fn([{ target, type, attributeName, removedNodes: removedNodes || [] }]); }
+      if (matched) {
+        const deliver = () => {
+          if (observer.disconnected) return;
+          observer.calls += 1;
+          observer.fn([{ target, type, attributeName, removedNodes: removedNodes || [] }]);
+        };
+        if (target === body && type === "childList" && removedNodes.length) microtasks.push(deliver);
+        else deliver();
+      }
     });
   }
   function mutate(target = app, type = "childList", attributeName) {
@@ -249,6 +257,9 @@ function boot() {
 function delta(env, id) { return env.nodes.get(`stage6DeltaToast_${id}`); }
 function toastResizeObserver(env) {
   return env.resizeObservers.find((observer) => observer.targets.has(env.nodes.get("chatLog")));
+}
+function activeToastRemovalObserver(env) {
+  return env.observers.find((observer) => observer.observations.some((entry) => entry.target === env.body));
 }
 function flush(env) { env.advanceTimers(90); }
 function inside(rect, left, top, right, bottom) {
@@ -517,76 +528,110 @@ function inside(rect, left, top, right, bottom) {
   assert.ok(rep.getBoundingClientRect().bottom <= points.getBoundingClientRect().top);
 }
 
-// Toast ResizeObserver targets stay bounded across dismissal, external removal and recreation.
+// Toast ResizeObserver and direct-child removal observers stay bounded through dismissal and reactivation.
 {
   const env = boot();
   env.anchor("balance", { left: 0, top: 8, width: 320, height: 36 }, { hidden: true });
   env.anchor("topBar", { left: 0, top: 0, width: 320, height: 44 }, { display: "none" });
   env.anchor("chatLog", { left: 0, top: 50, width: 320, height: 400 });
-  let observer = null;
+  let resizeObserver = null;
   let anchorTargetCount = 0;
+  let lastRemovalObserver = null;
 
   for (let i = 0; i < 20; i += 1) {
     env.window.Game.UI.emitStatDelta("points", 1);
     flush(env);
     const toast = delta(env, "points");
     if (i === 0) {
-      observer = toastResizeObserver(env);
-      assert.ok(observer);
-      anchorTargetCount = observer.targets.size - 1;
+      resizeObserver = toastResizeObserver(env);
+      assert.ok(resizeObserver);
+      anchorTargetCount = resizeObserver.targets.size - 1;
     }
-    assert.ok(toast && observer.targets.has(toast), "active fallback toast should be observed");
+    assert.ok(toast && resizeObserver.targets.has(toast), "active fallback toast should be observed");
+    const removalObserver = activeToastRemovalObserver(env);
+    assert.ok(removalObserver, "the cleanup observer should exist only while a toast is tracked");
+    assert.equal(JSON.stringify(removalObserver.observations.at(-1).options), "{\"childList\":true}", "cleanup observes only direct child additions/removals");
+    if (lastRemovalObserver) assert.notEqual(removalObserver, lastRemovalObserver, "a future toast safely creates a fresh cleanup observer");
+
+    if (i === 0) {
+      const calls = removalObserver.calls;
+      const child = { parentElement: null, isConnected: false, id: "nested" };
+      toast.appendChild(child);
+      env.mutate(toast, "childList");
+      env.attributeChange(toast, "style");
+      assert.equal(removalObserver.calls, calls, "unrelated descendant and attribute mutations must be ignored");
+    }
+
     toast.onclick({ stopPropagation() {} });
-    assert.equal(observer.targets.has(toast), false, "dismissal must immediately unobserve the toast");
+    assert.equal(resizeObserver.targets.has(toast), false, "dismissal must immediately unobserve the toast");
+    assert.equal(activeToastRemovalObserver(env), undefined, "the last active dismissal must disconnect the removal observer");
     env.resize();
     assert.equal(env.nodes.has("stage6DeltaToast_points"), false, "a later layout event must not revive a dismissed toast");
-    assert.equal(observer.targets.size, anchorTargetCount, "detached toast targets must not accumulate");
+    assert.equal(resizeObserver.targets.size, anchorTargetCount, "detached toast targets must not accumulate");
+    lastRemovalObserver = removalObserver;
   }
 
   env.window.Game.UI.emitStatDelta("rep", 1);
   flush(env);
   const removed = delta(env, "rep");
-  assert.ok(observer.targets.has(removed));
+  const removalObserver = activeToastRemovalObserver(env);
+  assert.ok(resizeObserver.targets.has(removed));
   removed.remove();
-  assert.equal(observer.targets.has(removed), false, "external disconnection must release the observer target");
+  assert.ok(resizeObserver.targets.has(removed), "external removal cleanup is delivered asynchronously");
+  assert.ok(activeToastRemovalObserver(env), "the cleanup observer remains until delivery");
+  env.runMicrotasks();
+  assert.equal(resizeObserver.targets.has(removed), false, "delivery must release a disconnected toast target");
+  assert.equal(activeToastRemovalObserver(env), undefined, "the cleanup observer stops when its tracked set empties");
+  assert.equal(removalObserver.calls, 1);
   env.resize();
   assert.equal(env.nodes.has("stage6DeltaToast_rep"), false, "external removal must not resurrect an old notice");
-  assert.equal(observer.targets.size, anchorTargetCount);
+
+  env.window.Game.UI.emitStatDelta("rep", 2);
+  flush(env);
+  const replacement = delta(env, "rep");
+  assert.ok(replacement && resizeObserver.targets.has(replacement));
+  assert.ok(activeToastRemovalObserver(env), "the next toast safely starts a fresh cleanup observer");
+  assert.notEqual(activeToastRemovalObserver(env), removalObserver);
+  replacement.onclick({ stopPropagation() {} });
+  assert.equal(activeToastRemovalObserver(env), undefined);
+  assert.equal(resizeObserver.targets.size, anchorTargetCount);
 }
 
-// Unified and named fallback notices release their observation on dismissal and stay absent after reflow.
+// Unified and named fallback notices also retire direct-child cleanup observation when dismissed.
 {
   const env = boot();
   env.anchor("balance", { left: 0, top: 8, width: 320, height: 36 }, { hidden: true });
   env.anchor("topBar", { left: 0, top: 0, width: 320, height: 44 }, { display: "none" });
-  const chat = env.anchor("chatLog", { left: 0, top: 50, width: 320, height: 400 });
+  env.anchor("chatLog", { left: 0, top: 50, width: 320, height: 400 });
   const chip = env.chip("points", { left: 20, top: 10, width: 70, height: 24 });
   chip.style.display = "none";
   env.load();
-  let observer = null;
-  let anchorTargetCount = 0;
-
   env.window.Game.UI.showStatToast("wins", "Уведомление для проверки очистки.");
   flush(env);
   const unified = env.nodes.get("stage6UnifiedStatToast");
-  observer = toastResizeObserver(env);
-  assert.ok(observer);
-  anchorTargetCount = observer.targets.size - 1;
-  assert.ok(unified && observer.targets.has(unified));
+  const resizeObserver = toastResizeObserver(env);
+  const anchorTargetCount = resizeObserver.targets.size - 1;
+  assert.ok(unified && resizeObserver.targets.has(unified));
+  const unifiedRemovalObserver = activeToastRemovalObserver(env);
+  assert.ok(unifiedRemovalObserver);
   unified.onclick();
-  assert.equal(observer.targets.has(unified), false, "unified dismissal must unobserve its node");
+  assert.equal(resizeObserver.targets.has(unified), false, "unified dismissal must unobserve its node");
+  assert.equal(activeToastRemovalObserver(env), undefined);
   env.resize();
   assert.equal(unified.style.display, "none");
-  assert.equal(observer.targets.size, anchorTargetCount);
+  assert.equal(resizeObserver.targets.size, anchorTargetCount);
 
   chip.handlers.click[0]();
   const named = env.nodes.get("stage6DeltaNameToast_points");
-  assert.ok(named && observer.targets.has(named), "named fallback toast should be observed while active");
+  assert.ok(named && resizeObserver.targets.has(named), "named fallback toast should be observed while active");
+  const namedRemovalObserver = activeToastRemovalObserver(env);
+  assert.ok(namedRemovalObserver && namedRemovalObserver !== unifiedRemovalObserver);
   named.onclick();
-  assert.equal(observer.targets.has(named), false, "named dismissal must unobserve its node");
+  assert.equal(resizeObserver.targets.has(named), false, "named dismissal must unobserve its node");
+  assert.equal(activeToastRemovalObserver(env), undefined);
   env.resize();
   assert.equal(env.nodes.has("stage6DeltaNameToast_points"), false);
-  assert.equal(observer.targets.size, anchorTargetCount);
+  assert.equal(resizeObserver.targets.size, anchorTargetCount);
 }
 
 // Missing/zero chat geometry hides active stat toasts; valid geometry recovers them.
@@ -625,4 +670,4 @@ function inside(rect, left, top, right, bottom) {
   assert.equal(env.nodes.has("stage6DeltaToast_points"), false);
 }
 
-console.log("R588 toast observer lifecycle and R585 fullscreen geometry scenarios passed");
+console.log("R591 bounded removal observer and R588/R585 toast scenarios passed");
