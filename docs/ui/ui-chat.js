@@ -449,6 +449,164 @@ window.Game = window.Game || {};
   // - if at bottom: stick to bottom
   // - if user scrolled up: keep viewport anchored (no jumps)
   let autoScroll = true;
+  let activeChallenge = null;
+  let challengePanel = null;
+  let challengeNoticeTimeout = null;
+
+  // Local participant presentation only. The engine still owns the battle.
+  const chatDuels = new Map();
+  UI.hasInlineNpcChatDuel = (id) => chatDuels.has(String(id));
+  UI.getInlineNpcChatDuelHost = (id) => chatDuels.get(String(id))?.host || null;
+  UI.prepareInlineNpcChatDuelHosts = () => {
+    const ids = new Set((getS().battles || []).map(b => String(b.id)));
+    for (const [id, item] of chatDuels) {
+      if (!ids.has(id)) {
+        item.host.remove();
+        chatDuels.delete(id);
+      } else {
+        item.host.replaceChildren();
+      }
+    }
+  };
+
+  const showInlineNpcChatDuel = (messageId, targetId, battle) => {
+    const id = String(battle && battle.id || "");
+    const box = $("chatLog");
+    if (!box || !id || String(battle.opponentId) !== targetId) return false;
+    const host = document.createElement("section");
+    host.className = "inlineNpcChatDuel";
+    host.dataset.inlineNpcDuel = id;
+    host.id = "chat-duel-" + id;
+    host.setAttribute("aria-label", "Спор в переписке");
+    chatDuels.set(id, {messageId, targetId, host});
+    UI.renderChatSmart();
+    if (typeof UI.renderBattles === "function") UI.renderBattles();
+    if (host.scrollIntoView) host.scrollIntoView({block:"nearest"});
+    return true;
+  };
+
+  UI.showIncomingLocalDraftDuelInChat = (battle, target) => {
+    if (!battle || battle.localDraftMode !== "two-role-v1" || !battle.fromThem || !target || !target.id) return false;
+    const messageId = "npc-invite-" + String(battle.id);
+    UI.pushChat({id: messageId, speakerId: target.id, name: target.name, text: "Вызываю тебя на спор.", preserveText: true, sourceTag: "local_draft_invite"});
+    return showInlineNpcChatDuel(messageId, String(target.id), battle);
+  };
+
+  const isChallengeEligibleMessage = (message) => {
+    if (!message || isSystemMsg(message) || !message.id || !message.speakerId) return false;
+    if ((message.battleId && message.action === "battle") || message.eventId || message.sourceTag === "local_draft_invite") return false;
+
+    const state = getS();
+    const speakerId = String(message.speakerId);
+    const meId = String((state.me && state.me.id) || "me");
+    if (speakerId === "me" || speakerId === meId) return false;
+
+    const players = Game.__S && Game.__S.players;
+    const player = players && players[speakerId];
+    return !!(player && player.npc === true
+      && UI && typeof UI.canStartOrdinaryNpcChatChallenge === "function"
+      && UI.canStartOrdinaryNpcChatChallenge(speakerId));
+  };
+
+  const openChallengeMenu = (box, m) => {
+    const messageId = String(m.id);
+    const targetId = String(m.speakerId);
+    const menu = document.createElement("div");
+    menu.className = "chatChallengeMenu";
+    menu.dataset.chatChallengeMenu = "true";
+    menu.style.cssText = "display:flex;flex:0 0 auto;gap:8px;align-items:center;justify-content:flex-end;padding:4px 8px";
+    const caption = document.createElement("span");
+    caption.textContent = m.name ? "Спор: " + m.name : "Начать спор?";
+    menu.appendChild(caption);
+
+    const confirm = document.createElement("button");
+    confirm.type = "button";
+    confirm.textContent = "Вызвать";
+    confirm.dataset.chatChallengeAction = "confirm";
+    confirm.style.cssText = "font:inherit;min-height:44px;padding:4px 12px;border:1px solid currentColor;border-radius:10px;background:transparent;color:inherit;cursor:pointer";
+    confirm.onclick = (actionEvent) => {
+      if (actionEvent && actionEvent.preventDefault) actionEvent.preventDefault();
+      if (actionEvent && actionEvent.stopPropagation) actionEvent.stopPropagation();
+
+      const selection = activeChallenge;
+      if (!selection || selection.menu !== menu || selection.messageId !== messageId || selection.targetId !== targetId) return;
+      activeChallenge = null;
+      menu.hidden = true;
+
+      const currentState = getS();
+      const currentMessage = (currentState.chat || []).find(row =>
+        row && String(row.id) === messageId && String(row.speakerId) === targetId
+      );
+      const showFailure = (reason) => {
+        const messages = {
+          cooldown: "Этот соперник ещё не готов к новому спору. Подожди немного.",
+          no_points: "Не хватает очков, чтобы начать спор.",
+          insufficient: "Не хватает очков, чтобы начать спор.",
+          security_blocked: "Служба безопасности не дала начать спор.",
+          target_missing: "Не удалось найти собеседника.",
+          not_eligible: "Сейчас этого собеседника нельзя вызвать."
+        };
+        const text = Object.prototype.hasOwnProperty.call(messages, reason)
+          ? messages[reason] : "Не удалось начать спор. Попробуй ещё раз.";
+        menu.hidden = false;
+        menu.replaceChildren();
+        const status = document.createElement("span");
+        status.setAttribute("role", "status");
+        status.textContent = text;
+        menu.appendChild(status);
+        clearTimeout(challengeNoticeTimeout);
+        challengeNoticeTimeout = setTimeout(() => menu.remove(), 4200);
+      };
+      if (!isChallengeEligibleMessage(currentMessage)) {
+        showFailure("not_eligible");
+        return;
+      }
+      let result = null;
+      try {
+        if (typeof UI.startOrdinaryNpcChatChallenge === "function") {
+          result = UI.startOrdinaryNpcChatChallenge(targetId);
+        }
+      } catch (_) {}
+      if (!result || result.ok !== true) {
+        showFailure(result && result.reason);
+        return;
+      }
+      menu.remove();
+      showInlineNpcChatDuel(messageId, targetId, result.battle);
+    };
+
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.textContent = "×";
+    dismiss.dataset.chatChallengeAction = "dismiss";
+    dismiss.setAttribute("aria-label", "Закрыть вызов");
+    dismiss.style.cssText = "font:inherit;min-width:44px;min-height:44px;padding:4px 8px;border:0;background:transparent;color:inherit;cursor:pointer";
+    dismiss.onclick = (dismissEvent) => {
+      if (dismissEvent && dismissEvent.preventDefault) dismissEvent.preventDefault();
+      if (dismissEvent && dismissEvent.stopPropagation) dismissEvent.stopPropagation();
+      if (activeChallenge && activeChallenge.menu === menu) activeChallenge = null;
+      menu.remove();
+    };
+
+    const dm = document.createElement("button");
+    dm.type = "button";
+    dm.className = "btn small";
+    dm.style.minHeight = "44px";
+    dm.textContent = "Личка";
+    dm.onclick = event => {
+      event.stopPropagation();
+      if (activeChallenge?.menu === menu) activeChallenge = null;
+      menu.remove();
+      UI.openDMBySpeakerId?.(targetId);
+    };
+    menu.append(confirm, dm, dismiss);
+    // Chat repaints all bubbles frequently. Keep the pending button outside
+    // that replaceable list so it cannot disappear between pointerdown and click.
+    if (challengePanel) challengePanel.remove();
+    challengePanel = menu;
+    box.insertAdjacentElement("afterend", menu);
+    activeChallenge = { messageId, targetId, menu };
+  };
 
   const chatBox = $("chatLog");
   if (chatBox && !chatBox.__autoScrollBound) {
@@ -460,6 +618,7 @@ window.Game = window.Game || {};
   }
 
   UI.renderChatSmart = () => {
+    if (UI.isLocalDuelPointerHeld?.()) return;
     const box = $("chatLog");
     if (!box) return;
     const S = getS();
@@ -472,6 +631,17 @@ window.Game = window.Game || {};
     if (nearBottom) autoScroll = true;
 
     box.innerHTML = "";
+    const presentBattleIds = new Set((S.battles || []).map(b => String(b.id)));
+    for (const [id, item] of chatDuels) {
+      if (!presentBattleIds.has(id)) {
+        chatDuels.delete(id);
+        continue;
+      }
+      // If the original bubble has aged out, keep the dispute above newer messages.
+      if (!S.chat.some(row => row && String(row.id) === item.messageId && String(row.speakerId) === item.targetId)) {
+        box.appendChild(item.host);
+      }
+    }
     S.chat.forEach(m => {
       const el = document.createElement("div");
       const sys = isSystemMsg(m);
@@ -514,7 +684,26 @@ window.Game = window.Game || {};
         <div class="txt">${rendered}</div>
       `;
 
-      el.onclick = () => {
+      el.onclick = (event) => {
+        if (isChallengeEligibleMessage(m)) {
+          // The legacy chatLog click listener opens DM when this click bubbles.
+          // This bubble handled the tap; leave that fallback to other bubbles.
+          if (event && event.preventDefault) event.preventDefault();
+          if (event && event.stopPropagation) event.stopPropagation();
+          if (activeChallenge && activeChallenge.messageId === String(m.id)
+            && activeChallenge.targetId === String(m.speakerId)) {
+            if (activeChallenge.menu) activeChallenge.menu.remove();
+            activeChallenge = null;
+          } else {
+            if (activeChallenge && activeChallenge.menu) activeChallenge.menu.remove();
+            openChallengeMenu(box, m);
+          }
+          return;
+        }
+
+        if (activeChallenge && activeChallenge.menu) activeChallenge.menu.remove();
+        activeChallenge = null;
+
         // For system bubbles: allow battle navigation, but do not open DM.
         const isSystem = sys;
 
@@ -571,8 +760,30 @@ window.Game = window.Game || {};
       };
 
       box.appendChild(el);
+      for (const item of chatDuels.values()) {
+        if (String(m.id) === item.messageId && String(m.speakerId) === item.targetId) box.appendChild(item.host);
+      }
+
     });
 
+    for (const [id, item] of chatDuels) {
+      const duel = (S.battles || []).find(b => b && String(b.id) === id && b.localDraftExchange);
+      if (!duel) continue;
+      const npc = S.players && S.players[item.targetId];
+      const notice = document.createElement("a");
+      notice.className = "inlineDuelNotice";
+      const anchor = UI.localDraftDuelResultId?.(id) || item.host.id;
+      notice.href = "#" + anchor;
+      notice.textContent = "Спор завершён" + (npc?.name ? " (" + npc.name + ")" : "") + ". К разбору";
+      notice.style.cssText = "display:block;padding:8px 4px";
+      notice.onclick = event => {
+        event.preventDefault();
+        const spot = document.getElementById(anchor) || item.host;
+        spot.scrollIntoView?.({block:"start"});
+        spot.querySelector("h3")?.focus({preventScroll:true});
+      };
+      box.appendChild(notice);
+    }
     if (autoScroll) {
       box.scrollTop = box.scrollHeight;
     } else {
