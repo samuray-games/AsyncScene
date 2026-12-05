@@ -833,6 +833,7 @@ window.Game = window.Game || {};
     pending: emptyBurst(),
     visible: { deltas: Object.create(null), messages: [], lastUpdateAt: 0 },
     flushTimer: null,
+    el: null,
   };
 
   const deltaToastStates = Object.create(null);
@@ -892,12 +893,22 @@ window.Game = window.Game || {};
 
   function positionDeltaToast(kind, el) {
     const anchor = deltaAnchor(kind);
-    if (!anchor || !anchor.getBoundingClientRect || !el) return false;
-    const r = anchor.getBoundingClientRect();
-    el.style.left = `${Math.round(r.left + (r.width / 2))}px`;
-    el.style.top = `${Math.round(r.bottom + 8)}px`;
-    el.style.transform = "translateX(-50%)";
-    return true;
+    if (!el) return false;
+    const r = visibleLayoutRect(anchor);
+    if (r) {
+      el.style.maxWidth = "";
+      el.style.boxSizing = "";
+      el.style.left = `${Math.round(r.left + (r.width / 2))}px`;
+      el.style.top = `${Math.round(r.bottom + 8)}px`;
+      el.style.transform = "translateX(-50%)";
+      return true;
+    }
+    const index = STAT_KINDS.indexOf(String(kind || ""));
+    const stackOffset = STAT_KINDS.slice(0, Math.max(0, index)).reduce((offset, earlierKind) => {
+      const entry = deltaToastStates[earlierKind];
+      return offset + (entry && entry.state.total && entry.state.el ? 40 : 0);
+    }, 0);
+    return positionWithinVisibleChat(el, stackOffset);
   }
 
   function startupNameToastId(kind) {
@@ -1077,9 +1088,13 @@ window.Game = window.Game || {};
     const entry = getDeltaToastState(kind);
     const state = entry.state;
     if (!state.total) return;
-    const anchor = deltaAnchor(entry.key);
-    if (!anchor) return;
     let el = state.el;
+    if (el && !el.isConnected) {
+      state.total = 0;
+      state.pending = 0;
+      state.el = null;
+      return;
+    }
     if (!el || !el.isConnected) {
       el = document.createElement("div");
       el.id = `stage6DeltaToast_${entry.key}`;
@@ -1097,9 +1112,19 @@ window.Game = window.Game || {};
       state.el = el;
     }
     el.textContent = namedDeltaText(entry.key, state.total);
-    positionDeltaToast(entry.key, el);
+    if (!positionDeltaToast(entry.key, el)) {
+      el.style.display = "none";
+      return;
+    }
     el.style.display = "block";
     el.style.opacity = "1";
+  }
+
+  function repositionActiveDeltaToasts() {
+    STAT_KINDS.forEach((kind) => {
+      const entry = deltaToastStates[kind];
+      if (entry && entry.state.total) renderDeltaToast(kind);
+    });
   }
 
   function showNamedDeltaToast(kind, delta) {
@@ -1331,30 +1356,18 @@ window.Game = window.Game || {};
     return STAT_KINDS.some((kind) => !!toastState.visible.deltas[kind]) || toastState.visible.messages.length > 0;
   }
 
-  function positionUnifiedToast(el) {
-    if (!el || typeof document === "undefined") return false;
-    const visibleRect = (node) => {
-      if (!node || node.hidden || typeof node.getBoundingClientRect !== "function") return null;
-      const style = typeof window.getComputedStyle === "function" ? window.getComputedStyle(node) : null;
-      if (style && (style.display === "none" || style.visibility === "hidden")) return null;
-      if (node.style && (node.style.display === "none" || node.style.visibility === "hidden")) return null;
-      const rect = node.getBoundingClientRect();
-      return rect && rect.width > 0 && rect.height > 0 ? rect : null;
-    };
-    const normalAnchor = [document.getElementById("balance"), document.getElementById("topBar")]
-      .find((node) => visibleRect(node));
-    if (normalAnchor) {
-      const r = normalAnchor.getBoundingClientRect();
-      el.style.maxWidth = "";
-      el.style.boxSizing = "";
-      el.style.left = `${Math.round(r.left + (r.width / 2))}px`;
-      el.style.top = `${Math.round(r.bottom + 8)}px`;
-      el.style.transform = "translateX(-50%)";
-      return true;
-    }
+  function visibleLayoutRect(node) {
+    if (!node || node.hidden || typeof node.getBoundingClientRect !== "function") return null;
+    const style = typeof window.getComputedStyle === "function" ? window.getComputedStyle(node) : null;
+    if (style && (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0)) return null;
+    if (node.style && (node.style.display === "none" || node.style.visibility === "hidden" || node.style.opacity === "0")) return null;
+    const rect = node.getBoundingClientRect();
+    return rect && rect.width > 0 && rect.height > 0 ? rect : null;
+  }
 
-    const chatAnchor = document.getElementById("chatLog");
-    const chatRect = visibleRect(chatAnchor);
+  function positionWithinVisibleChat(el, stackOffset = 0) {
+    if (!el || typeof document === "undefined") return false;
+    const chatRect = visibleLayoutRect(document.getElementById("chatLog"));
     const viewport = window.visualViewport;
     const root = document.documentElement || {};
     const viewportLeft = Number(viewport && viewport.offsetLeft) || 0;
@@ -1373,6 +1386,8 @@ window.Game = window.Game || {};
 
     const previousDisplay = el.style.display;
     const previousVisibility = el.style.visibility;
+    const previousMaxWidth = el.style.maxWidth;
+    const previousBoxSizing = el.style.boxSizing;
     el.style.maxWidth = `${Math.floor(safeWidth)}px`;
     el.style.boxSizing = "border-box";
     el.style.visibility = "hidden";
@@ -1382,20 +1397,57 @@ window.Game = window.Game || {};
     const height = Math.max(Number(el.offsetHeight) || 0, Number(bounds && bounds.height) || 0, Number(el.scrollHeight) || 0);
     el.style.visibility = previousVisibility || "";
     el.style.display = previousDisplay || "";
-    if (width <= 0 || height <= 0 || width > safeWidth || height > safeHeight) return false;
+    if (width <= 0 || height <= 0 || width > safeWidth || height + stackOffset > safeHeight) {
+      el.style.maxWidth = previousMaxWidth || "";
+      el.style.boxSizing = previousBoxSizing || "";
+      return false;
+    }
 
     const halfWidth = width / 2;
     const center = Math.min(safeRight - halfWidth, Math.max(safeLeft + halfWidth, chatRect.left + (chatRect.width / 2)));
-    const top = safeBottom - height;
-    if (center - halfWidth < safeLeft || center + halfWidth > safeRight || top < safeTop || top + height > safeBottom) return false;
+    const top = safeBottom - height - stackOffset;
+    if (center - halfWidth < safeLeft || center + halfWidth > safeRight || top < safeTop || top + height > safeBottom - stackOffset) {
+      el.style.maxWidth = previousMaxWidth || "";
+      el.style.boxSizing = previousBoxSizing || "";
+      return false;
+    }
     el.style.left = `${Math.round(center)}px`;
     el.style.top = `${Math.round(top)}px`;
     el.style.transform = "translateX(-50%)";
     return true;
   }
 
+  function activeDeltaToastCount() {
+    return STAT_KINDS.reduce((count, kind) => {
+      const entry = deltaToastStates[kind];
+      return count + (entry && entry.state.total && entry.state.el ? 1 : 0);
+    }, 0);
+  }
+
+  function positionUnifiedToast(el) {
+    if (!el || typeof document === "undefined") return false;
+    const normalAnchor = [document.getElementById("balance"), document.getElementById("topBar")]
+      .find((node) => visibleLayoutRect(node));
+    if (normalAnchor) {
+      const r = normalAnchor.getBoundingClientRect();
+      el.style.maxWidth = "";
+      el.style.boxSizing = "";
+      el.style.left = `${Math.round(r.left + (r.width / 2))}px`;
+      el.style.top = `${Math.round(r.bottom + 8)}px`;
+      el.style.transform = "translateX(-50%)";
+      return true;
+    }
+
+    return positionWithinVisibleChat(el, activeDeltaToastCount() * 40);
+  }
+
   function ensureUnifiedToast() {
     let el = document.getElementById("stage6UnifiedStatToast");
+    if (!el && toastState.el && !toastState.el.isConnected) {
+      toastState.el = null;
+      toastState.visible = { deltas: Object.create(null), messages: [], lastUpdateAt: 0 };
+      return null;
+    }
     if (!el) {
       el = document.createElement("div");
       el.id = "stage6UnifiedStatToast";
@@ -1407,12 +1459,14 @@ window.Game = window.Game || {};
       };
       document.body.appendChild(el);
     }
+    toastState.el = el;
     return el;
   }
 
   function rerenderVisibleToast(forceVisible = false) {
     if (!hasVisibleToastState()) return false;
     const el = ensureUnifiedToast();
+    if (!el) return false;
     const text = renderBurstText(activeProfile(), toastState.visible);
     if (!text) return false;
     if (el.textContent !== text) el.textContent = text;
@@ -1499,16 +1553,15 @@ window.Game = window.Game || {};
     const show = function stage6UnifiedShowStatToastV4(kind, text) {
       const key = STAT_KINDS.includes(String(kind || "")) ? String(kind) : "points";
       const candidate = parseDeltaCandidate(key, text);
-      if (candidate) addCandidate(key, candidate, text);
+      if (candidate) queueDeltaToast(key, candidate);
       else addUniqueMessage(toastState.pending.messages, canonicalNonDeltaToast(key, text));
-      scheduleToastFlush();
+      if (!candidate) scheduleToastFlush();
       return null;
     };
     show.__stage6UnifiedToastV4 = true;
 
     const emit = function stage6UnifiedEmitStatDeltaV4(kind, delta) {
-      addAuthoritativeDelta(kind, delta);
-      scheduleToastFlush();
+      queueDeltaToast(kind, delta);
       return null;
     };
     emit.__stage6UnifiedToastV4 = true;
@@ -1518,15 +1571,15 @@ window.Game = window.Game || {};
     UI.showInfluenceToast = (text) => UI.showStatToast("influence", text);
 
     window.addEventListener("resize", () => {
+      repositionActiveDeltaToasts();
       rerenderVisibleToast();
-      STAT_KINDS.forEach((kind) => {
-        const state = deltaToastStates[kind];
-        if (state && state.el && state.el.style.display !== "none") positionDeltaToast(kind, state.el);
-      });
       repositionVisibleStartupNameToast();
     });
     if (window.visualViewport && typeof window.visualViewport.addEventListener === "function") {
-      window.visualViewport.addEventListener("resize", () => rerenderVisibleToast());
+      window.visualViewport.addEventListener("resize", () => {
+        repositionActiveDeltaToasts();
+        rerenderVisibleToast();
+      });
     }
     window.addEventListener("load", bindDeltaChipTaps, { once: true });
   }
@@ -1659,6 +1712,7 @@ window.Game = window.Game || {};
     } finally {
       syncing = false;
     }
+    repositionActiveDeltaToasts();
     rerenderVisibleToast();
   }
 

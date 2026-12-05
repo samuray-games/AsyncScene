@@ -13,6 +13,7 @@ function boot() {
   const listeners = Object.create(null);
   const microtasks = [];
   const nodes = new Map();
+  const chips = new Map();
   const observers = [];
   const viewportListeners = Object.create(null);
 
@@ -23,22 +24,35 @@ function boot() {
       this.dataset = {};
       this.style = {};
       this.hidden = false;
+      this.isConnected = false;
       this.textContent = "";
       this.children = [];
       this.attributes = {};
       this.rect = { left: 0, top: 0, width: 0, height: 0 };
+      this.handlers = Object.create(null);
     }
     appendChild(child) {
+      child.isConnected = true;
       this.children.push(child);
       if (child.id) nodes.set(child.id, child);
       return child;
     }
-    remove() { nodes.delete(this.id); }
+    remove() {
+      this.isConnected = false;
+      nodes.delete(this.id);
+    }
     setAttribute(key, value) { this.attributes[key] = String(value); }
-    querySelector() { return null; }
+    addEventListener(type, fn) { (this.handlers[type] ||= []).push(fn); }
+    querySelector(selector) {
+      if (selector === ".pointsValue") return this.pointsValue || null;
+      if (selector === ".statValue") return this.statValue || null;
+      return null;
+    }
     querySelectorAll() { return []; }
     getBoundingClientRect() {
-      if (this.id !== "stage6UnifiedStatToast") return { ...this.rect, right: this.rect.left + this.rect.width, bottom: this.rect.top + this.rect.height };
+      if (this.id !== "stage6UnifiedStatToast" && !this.id.startsWith("stage6DeltaToast_") && !this.id.startsWith("stage6DeltaNameToast_")) {
+        return { ...this.rect, right: this.rect.left + this.rect.width, bottom: this.rect.top + this.rect.height };
+      }
       const rawWidth = Math.max(90, this.textContent.length * 7 + 24);
       const cap = Number.parseFloat(this.style.maxWidth) || 1000;
       const width = Math.min(rawWidth, cap);
@@ -62,9 +76,17 @@ function boot() {
     documentElement: { clientWidth: 320, clientHeight: 500 },
     fonts: { ready: { then() {} } },
     getElementById(id) { return id === "app" ? app : (nodes.get(id) || null); },
-    createElement(tag) { return new Element(tag === "div" ? "" : tag); },
-    querySelector() { return null; },
-    querySelectorAll() { return []; },
+    createElement() { return new Element(); },
+    querySelector(selector) {
+      const match = String(selector).match(/data-profile-stat="([^"]+)"/);
+      if (match) return chips.get(match[1]) || null;
+      if (selector === ".statToast--delta") return [...nodes.values()].find((node) => node.className.includes("statToast--delta")) || null;
+      return null;
+    },
+    querySelectorAll(selector) {
+      if (selector.includes("statToast--delta")) return [...nodes.values()].filter((node) => node.className.includes("statToast--delta"));
+      return [];
+    },
     createTreeWalker() { return { nextNode() { return null; } }; }
   };
 
@@ -91,14 +113,14 @@ function boot() {
     innerWidth: 320,
     innerHeight: 500,
     visualViewport: {
-      width: 320,
-      height: 500,
+      offsetLeft: 0, offsetTop: 0, width: 320, height: 500,
       addEventListener(type, fn) { (viewportListeners[type] ||= []).push(fn); }
     },
     sessionStorage: { getItem() { return null; }, setItem() {} },
-    getComputedStyle(node) { return { display: node.style.display || "block", visibility: node.style.visibility || "visible" }; },
-    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
-    requestAnimationFrame(fn) { return setTimeout(fn, 0); }
+    getComputedStyle(node) {
+      return { display: node.style.display || "block", visibility: node.style.visibility || "visible", opacity: node.style.opacity || "1" };
+    },
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); }
   };
 
   class MutationObserver {
@@ -136,90 +158,147 @@ function boot() {
     while (microtasks.length) microtasks.shift()();
     advanceTimers(0);
   }
-  function resize() { (listeners.resize || []).forEach((fn) => fn()); }
-  function anchor(id, rect) {
+  function resize() {
+    (listeners.resize || []).forEach((fn) => fn());
+    (viewportListeners.resize || []).forEach((fn) => fn());
+  }
+  function anchor(id, rect, options = {}) {
     const node = new Element(id);
     node.rect = { ...rect };
+    node.hidden = !!options.hidden;
+    if (options.display) node.style.display = options.display;
     nodes.set(id, node);
     return node;
   }
-  return { window, nodes, anchor, advanceTimers, mutate, resize, observers, viewportListeners };
+  function chip(kind, rect) {
+    const node = new Element(`chip-${kind}`);
+    node.rect = { ...rect };
+    chips.set(kind, node);
+    return node;
+  }
+  return { window, nodes, chips, anchor, chip, advanceTimers, mutate, resize, observers };
 }
 
-function emitAndFlush(env, text = "Вы получили +2 💰.") {
-  env.window.Game.UI.showStatToast("points", text);
-  env.advanceTimers(90);
-  return env.nodes.get("stage6UnifiedStatToast");
+function delta(env, id) { return env.nodes.get(`stage6DeltaToast_${id}`); }
+function flush(env) { env.advanceTimers(90); }
+function inside(rect, left, top, right, bottom) {
+  assert.ok(rect.left >= left && rect.top >= top && rect.right <= right && rect.bottom <= bottom, JSON.stringify(rect));
 }
 
-// Ordinary mode keeps the established balance-anchor coordinates exactly.
+// Existing profile/startup smoke remains healthy before any notification is emitted.
 {
   const env = boot();
-  env.anchor("balance", { left: 10, top: 10, width: 100, height: 32 });
-  const toast = emitAndFlush(env);
-  assert.equal(toast.style.display, "block");
-  assert.equal(toast.style.left, "60px");
-  assert.equal(toast.style.top, "50px");
+  assert.equal(env.window.Game.__DEV.smokeStage6FinalVisualToneRepairOnce().ok, true);
 }
 
-// Focus mode hides the balance/top bar; the visible chat becomes the anchor.
+// Original public APIs keep independent per-stat state, amounts, classes and dismissal.
 {
   const env = boot();
-  const balance = env.anchor("balance", { left: 0, top: 0, width: 100, height: 30 });
-  const topbar = env.anchor("topBar", { left: 0, top: 0, width: 200, height: 30 });
-  const toast = emitAndFlush(env);
-  assert.equal(toast.style.display, "block");
-  assert.equal(toast.style.left, "50px");
+  const balance = env.anchor("balance", { left: 0, top: 8, width: 320, height: 36 });
+  env.anchor("topBar", { left: 0, top: 0, width: 320, height: 44 });
+  const pointsChip = env.chip("points", { left: 20, top: 10, width: 70, height: 24 });
+  const repChip = env.chip("rep", { left: 110, top: 10, width: 70, height: 24 });
+
+  env.window.Game.UI.showStatToast("points", "Вы получили +2 💰.");
+  env.window.Game.UI.emitStatDelta("rep", -1);
+  flush(env);
+  const points = delta(env, "points");
+  const rep = delta(env, "rep");
+  assert.ok(points && rep && points !== rep);
+  assert.equal(points.className, "statToast statToast--delta statToast--stage6-delta");
+  assert.equal(points.textContent, "Баланс: +2");
+  assert.equal(rep.textContent, "Репутация: -1");
+  assert.equal(points.style.left, "55px");
+  assert.equal(points.style.top, "42px");
+  assert.equal(rep.style.left, "145px");
+  assert.equal(rep.style.top, "42px");
+  assert.equal(env.nodes.has("stage6UnifiedStatToast"), false);
+
+  // Hiding the ordinary profile row moves both active items into separate chat-stack slots.
   balance.hidden = true;
-  topbar.style.display = "none";
+  env.nodes.get("topBar").style.display = "none";
+  pointsChip.style.display = "none";
+  repChip.style.display = "none";
   env.anchor("chatLog", { left: 20, top: 80, width: 280, height: 300 });
   env.mutate();
-  assert.equal(toast.style.display, "block");
-  const rect = toast.getBoundingClientRect();
-  assert.ok(rect.left >= 8 && rect.right <= 312);
-  assert.ok(rect.top >= 88 && rect.bottom <= 372);
+  assert.equal(points.style.display, "block");
+  assert.equal(rep.style.display, "block");
+  const pointsRect = points.getBoundingClientRect();
+  const repRect = rep.getBoundingClientRect();
+  inside(pointsRect, 28, 88, 292, 372);
+  inside(repRect, 28, 88, 292, 372);
+  assert.ok(repRect.top + 40 <= pointsRect.top, "per-stat toasts must retain separate stacked positions");
 
-  // Leaving focus mode immediately restores the normal anchor without changing it.
+  // A message remains a separate unified notification above the per-stat stack.
+  env.window.Game.UI.showStatToast("wins", "Награда сохранена.");
+  flush(env);
+  const message = env.nodes.get("stage6UnifiedStatToast");
+  assert.ok(message && message !== points && message !== rep);
+  assert.ok(message.className.includes("statToast--stage6-unified"));
+  assert.ok(message.textContent.includes("Награда сохранена."));
+  inside(message.getBoundingClientRect(), 28, 88, 292, 372);
+  assert.ok(message.getBoundingClientRect().top + 40 <= repRect.top, "unified message must not collapse into the per-stat stack");
+
+  // Focus exit restores the unchanged normal-mode coordinates.
   balance.hidden = false;
-  balance.rect = { left: 12, top: 4, width: 96, height: 30 };
+  env.nodes.get("topBar").style.display = "block";
+  pointsChip.style.display = "block";
+  repChip.style.display = "block";
   env.resize();
-  assert.equal(toast.style.left, "60px");
-  assert.equal(toast.style.top, "42px");
+  assert.equal(points.style.left, "55px");
+  assert.equal(points.style.top, "42px");
+
+  // Dismiss points, then reflow; rep and message remain active while points stays gone.
+  points.onclick({ stopPropagation() {} });
+  balance.hidden = true;
+  env.nodes.get("topBar").style.display = "none";
+  pointsChip.style.display = "none";
+  repChip.style.display = "none";
+  env.mutate();
+  assert.equal(points.isConnected, false);
+  assert.equal(rep.style.display, "block");
+  assert.equal(message.style.display, "block");
+  env.resize();
+  assert.equal(points.isConnected, false);
+  message.remove();
+  env.resize();
+  assert.equal(env.nodes.has("stage6UnifiedStatToast"), false);
 }
 
-// A missing/zero-sized chat anchor and an undersized viewport fail closed.
-{
-  const missing = boot();
-  const hidden = missing.anchor("balance", { left: 0, top: 0, width: 80, height: 20 });
-  hidden.hidden = true;
-  assert.equal(emitAndFlush(missing).style.display, "none");
-
-  const zero = boot();
-  const zeroAnchor = zero.anchor("chatLog", { left: 0, top: 0, width: 0, height: 0 });
-  zeroAnchor.style.display = "none";
-  const zeroToast = emitAndFlush(zero);
-  assert.equal(zeroToast.style.display, "none");
-
-  const tiny = boot();
-  tiny.anchor("chatLog", { left: 0, top: 0, width: 20, height: 20 });
-  const tinyToast = emitAndFlush(tiny);
-  assert.equal(tinyToast.style.display, "none");
-}
-
-// A hidden active toast returns when geometry becomes safe; dismissal clears it permanently.
+// Missing/zero chat geometry hides active stat toasts; valid geometry recovers them.
 {
   const env = boot();
-  env.anchor("chatLog", { left: 0, top: 0, width: 0, height: 0 });
-  const toast = emitAndFlush(env);
+  const chip = env.chip("points", { left: 0, top: 0, width: 0, height: 0 });
+  chip.style.display = "none";
+  env.window.Game.UI.showStatToast("points", "Вы получили +3 💰.");
+  flush(env);
+  const toast = delta(env, "points");
+  assert.ok(toast);
   assert.equal(toast.style.display, "none");
-  env.nodes.get("chatLog").rect = { left: 10, top: 60, width: 300, height: 400 };
-  env.mutate();
-  assert.equal(toast.style.display, "block");
-  toast.onclick();
-  env.anchor("balance", { left: 10, top: 10, width: 100, height: 30 });
+
+  const zero = env.anchor("chatLog", { left: 0, top: 0, width: 0, height: 0 });
+  zero.style.display = "none";
   env.resize();
+  assert.equal(toast.style.display, "none");
+
+  zero.style.display = "block";
+  zero.rect = { left: 0, top: 0, width: 20, height: 20 };
   env.mutate();
   assert.equal(toast.style.display, "none");
+
+  zero.rect = { left: 40, top: 60, width: 260, height: 380 };
+  env.window.visualViewport.offsetLeft = 40;
+  env.window.visualViewport.offsetTop = 20;
+  env.window.visualViewport.width = 280;
+  env.window.visualViewport.height = 400;
+  env.resize();
+  assert.equal(toast.style.display, "block");
+  inside(toast.getBoundingClientRect(), 48, 68, 312, 412);
+
+  // Removal represents an expired toast: later layout updates cannot recreate its old content.
+  toast.remove();
+  env.resize();
+  assert.equal(env.nodes.has("stage6DeltaToast_points"), false);
 }
 
-console.log("R573 public chat stat-toast synthetic scenarios passed");
+console.log("R575 public stat-toast placement and routing scenarios passed");
