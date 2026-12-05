@@ -327,7 +327,8 @@ class GitLifecycleTests(unittest.TestCase):
             proposed_manifest_path=str(manifest_file), changed_path_file=str(paths),
         ), "bootstrap-candidate")
 
-    def _make_installed_control_upgrade(self, *, include_workflow=False):
+    def _make_installed_control_upgrade(self, *, include_workflow=False,
+                                        include_manifest=False, test_only=False):
         from chat05b_source_fence import (
             CONTROL_UPGRADE_REVIEW_MARKER, FENCE_CONTROL_PATHS, MANIFEST_PATH,
         )
@@ -343,14 +344,20 @@ class GitLifecycleTests(unittest.TestCase):
         run(self.repo, "commit", "-m", "install fence controls for upgrade fixture")
         installed_base = run(self.repo, "rev-parse", "HEAD").stdout.strip()
         run(self.repo, "switch", "-c", "control-upgrade", installed_base)
-        for path in (
+        upgrade_paths = ("tools/test_chat05b_source_fence.py",) if test_only else (
             "tools/chat05b_source_fence.py",
             "tools/test_chat05b_source_fence.py",
-        ):
+        )
+        for path in upgrade_paths:
             (self.repo / path).write_text("repaired control\n")
         if include_workflow:
             (self.repo / ".github/workflows/chat05b-source-fence.yml").write_text(
                 "unapproved workflow mutation\n")
+        if include_manifest:
+            manifest_path = self.repo / MANIFEST_PATH
+            manifest = json.loads(manifest_path.read_text())
+            manifest["generation"] += 1
+            manifest_path.write_text(json.dumps(manifest, sort_keys=True) + "\n")
         run(self.repo, "add", ".")
         run(self.repo, "commit", "-m", "controlled F1 upgrade fixture")
         head = run(self.repo, "rev-parse", "HEAD").stdout.strip()
@@ -394,6 +401,19 @@ class GitLifecycleTests(unittest.TestCase):
         event, review, manifest, paths = self._make_installed_control_upgrade(
             include_workflow=True)
         with self.assertRaisesRegex(FenceRejected, "validator/control-path modification"):
+            validate_pull(self.repo, event=event, reviews=[review],
+                          manifest_path=str(manifest), proposed_manifest_path=str(manifest),
+                          changed_path_file=str(paths))
+
+    def test_control_upgrade_rejects_manifest_change_mixed_with_validator_test(self):
+        from chat05b_source_fence import FenceRejected, MANIFEST_PATH, validate_pull
+        event, review, manifest, paths = self._make_installed_control_upgrade(
+            include_manifest=True, test_only=True)
+        self.assertEqual(set(paths.read_text().splitlines()), {
+            MANIFEST_PATH, "tools/test_chat05b_source_fence.py",
+        })
+        with self.assertRaisesRegex(FenceRejected,
+                                    "manifest transition must be the complete PR diff"):
             validate_pull(self.repo, event=event, reviews=[review],
                           manifest_path=str(manifest), proposed_manifest_path=str(manifest),
                           changed_path_file=str(paths))
