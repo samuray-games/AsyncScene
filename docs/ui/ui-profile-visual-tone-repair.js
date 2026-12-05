@@ -1499,15 +1499,16 @@ window.Game = window.Game || {};
     const show = function stage6UnifiedShowStatToastV4(kind, text) {
       const key = STAT_KINDS.includes(String(kind || "")) ? String(kind) : "points";
       const candidate = parseDeltaCandidate(key, text);
-      if (candidate) queueDeltaToast(key, candidate);
+      if (candidate) addCandidate(key, candidate, text);
       else addUniqueMessage(toastState.pending.messages, canonicalNonDeltaToast(key, text));
-      if (!candidate) scheduleToastFlush();
+      scheduleToastFlush();
       return null;
     };
     show.__stage6UnifiedToastV4 = true;
 
     const emit = function stage6UnifiedEmitStatDeltaV4(kind, delta) {
-      queueDeltaToast(kind, delta);
+      addAuthoritativeDelta(kind, delta);
+      scheduleToastFlush();
       return null;
     };
     emit.__stage6UnifiedToastV4 = true;

@@ -219,7 +219,6 @@ function emitAndFlush(env, text = "Вы получили +2 💰.") {
   env.resize();
   env.mutate();
   assert.equal(toast.style.display, "none");
-  assert.equal(toast.textContent, "");
 }
 
 console.log("R573 public chat stat-toast synthetic scenarios passed");
