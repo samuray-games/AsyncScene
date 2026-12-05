@@ -140,6 +140,25 @@ function makeNode(tag, id) {
   return node;
 }
 
+function dispatchClick(target) {
+  const event = {
+    type: "click",
+    target,
+    stopped: false,
+    preventDefault() {},
+    stopPropagation() { this.stopped = true; },
+  };
+  let current = target;
+  while (current) {
+    const listener = current.listeners && current.listeners.click;
+    if (listener) listener(event);
+    if (!event.stopped && typeof current.onclick === "function") current.onclick(event);
+    if (event.stopped) break;
+    current = current._parent || null;
+  }
+  return event;
+}
+
 function runChatRenderRegression() {
   const source = fs.readFileSync("AsyncScene/Web/ui/ui-chat.js", "utf8");
   const chatLog = makeNode("div", "chatLog");
@@ -235,14 +254,24 @@ function runChatRenderRegression() {
   assert.strictEqual(host.dataset.battleId, "battle_r638");
   assert.strictEqual(UI.getInlineBattleEventCardHost("missing"), null);
 
+  assert.strictEqual(host.children.length, 0, "hidden host begins empty");
+  assert.strictEqual(openedBattles, 0);
+  dispatchClick(firstBattleBubble);
+  assert.strictEqual(openedBattles, 2, "a hidden empty host must preserve ordinary battle-bubble navigation");
+
   const futureCard = makeNode("div");
   host.appendChild(futureCard);
   host.hidden = false;
-  const stop = { stopped: false, stopPropagation() { this.stopped = true; } };
-  host.listeners.click(stop);
-  assert.strictEqual(stop.stopped, true, "future card interaction must not trigger the parent bubble");
-  firstBattleBubble.onclick({});
-  assert.strictEqual(openedBattles, 0, "trusted inline card reference must not navigate to Battles");
+  const outsideCardBody = makeNode("span");
+  firstBattleBubble.appendChild(outsideCardBody);
+  openedBattles = 0;
+  dispatchClick(outsideCardBody);
+  assert.strictEqual(openedBattles, 2, "clicks elsewhere in an opted-in bubble must keep ordinary navigation");
+
+  openedBattles = 0;
+  const insideCardEvent = dispatchClick(futureCard);
+  assert.strictEqual(insideCardEvent.stopped, true, "the opted-in host must stop only clicks from inside the card");
+  assert.strictEqual(openedBattles, 0, "an inside-card click must not reach the ordinary bubble handler");
 
   UI.renderChatSmart();
   assert.strictEqual(UI.getInlineBattleEventCardHost("battle_r638"), host, "rerender must reuse the same host");

@@ -758,9 +758,7 @@ window.Game = window.Game || {};
         }
 
         // optional: jump to battle if explicitly marked
-        const hasInlineBattleCard = sys && m.action === "battle"
-          && m.battleId != null && chatBattleEventCards.has(String(m.battleId));
-        if (!hasInlineBattleCard && m.battleId && m.action === "battle" && typeof UI.pinBattleToTop === "function") {
+        if (m.battleId && m.action === "battle" && typeof UI.pinBattleToTop === "function") {
           UI.pinBattleToTop(m.battleId);
           if (typeof UI.openBattlesAndScroll === "function") {
             UI.openBattlesAndScroll();
