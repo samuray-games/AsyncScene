@@ -906,7 +906,7 @@ window.Game = window.Game || {};
     const index = STAT_KINDS.indexOf(String(kind || ""));
     const stackOffset = STAT_KINDS.slice(0, Math.max(0, index)).reduce((offset, earlierKind) => {
       const entry = deltaToastStates[earlierKind];
-      return offset + (entry && entry.state.total && entry.state.el ? 40 : 0);
+      return offset + (entry && entry.total && entry.el ? 40 : 0);
     }, 0);
     return positionWithinVisibleChat(el, stackOffset);
   }
@@ -1123,7 +1123,7 @@ window.Game = window.Game || {};
   function repositionActiveDeltaToasts() {
     STAT_KINDS.forEach((kind) => {
       const entry = deltaToastStates[kind];
-      if (entry && entry.state.total) renderDeltaToast(kind);
+      if (entry && entry.total) renderDeltaToast(kind);
     });
   }
 
@@ -1420,7 +1420,7 @@ window.Game = window.Game || {};
   function activeDeltaToastCount() {
     return STAT_KINDS.reduce((count, kind) => {
       const entry = deltaToastStates[kind];
-      return count + (entry && entry.state.total && entry.state.el ? 1 : 0);
+      return count + (entry && entry.total && entry.el ? 1 : 0);
     }, 0);
   }
 
