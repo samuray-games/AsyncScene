@@ -833,6 +833,7 @@ window.Game = window.Game || {};
     pending: emptyBurst(),
     visible: { deltas: Object.create(null), messages: [], lastUpdateAt: 0 },
     flushTimer: null,
+    el: null,
   };
 
   const deltaToastStates = Object.create(null);
@@ -885,19 +886,26 @@ window.Game = window.Game || {};
     state.total = 0;
     state.flushTimer = null;
     if (state.el) {
+      untrackToastRemovalObservation(state.el);
       try { state.el.remove(); } catch (_) { state.el.style.display = "none"; }
     }
     state.el = null;
+    queueToastReposition();
   }
 
   function positionDeltaToast(kind, el) {
     const anchor = deltaAnchor(kind);
-    if (!anchor || !anchor.getBoundingClientRect || !el) return false;
-    const r = anchor.getBoundingClientRect();
-    el.style.left = `${Math.round(r.left + (r.width / 2))}px`;
-    el.style.top = `${Math.round(r.bottom + 8)}px`;
-    el.style.transform = "translateX(-50%)";
-    return true;
+    if (!el) return false;
+    const r = visibleLayoutRect(anchor);
+    if (r) {
+      el.style.maxWidth = "";
+      el.style.boxSizing = "";
+      el.style.left = `${Math.round(r.left + (r.width / 2))}px`;
+      el.style.top = `${Math.round(r.bottom + 8)}px`;
+      el.style.transform = "translateX(-50%)";
+      return true;
+    }
+    return positionWithinVisibleChat(el);
   }
 
   function startupNameToastId(kind) {
@@ -1077,9 +1085,12 @@ window.Game = window.Game || {};
     const entry = getDeltaToastState(kind);
     const state = entry.state;
     if (!state.total) return;
-    const anchor = deltaAnchor(entry.key);
-    if (!anchor) return;
     let el = state.el;
+    if (el && !el.isConnected) {
+      untrackToastRemovalObservation(el);
+      clearRemovedToastState(el);
+      return;
+    }
     if (!el || !el.isConnected) {
       el = document.createElement("div");
       el.id = `stage6DeltaToast_${entry.key}`;
@@ -1091,15 +1102,21 @@ window.Game = window.Game || {};
         state.total = 0;
         state.pending = 0;
         state.el = null;
+        untrackToastRemovalObservation(el);
         try { el.remove(); } catch (_) { el.style.display = "none"; }
+        queueToastReposition();
       };
       document.body.appendChild(el);
       state.el = el;
     }
     el.textContent = namedDeltaText(entry.key, state.total);
-    positionDeltaToast(entry.key, el);
     el.style.display = "block";
     el.style.opacity = "1";
+    repositionToastStack();
+  }
+
+  function repositionActiveDeltaToasts() {
+    repositionToastStack();
   }
 
   function showNamedDeltaToast(kind, delta) {
@@ -1111,13 +1128,18 @@ window.Game = window.Game || {};
       el = document.createElement("div");
       el.id = id;
       el.className = "statToast statToast--delta statToast--stage6-delta-name";
-      el.onclick = () => { try { el.remove(); } catch (_) { el.style.display = "none"; } };
+      el.onclick = () => {
+        untrackToastRemovalObservation(el);
+        try { el.remove(); } catch (_) { el.style.display = "none"; }
+        queueToastReposition();
+      };
       document.body.appendChild(el);
     }
     el.textContent = delta ? namedDeltaText(kind, delta) : deltaName(kind);
     positionDeltaToast(kind, el);
     el.style.display = "block";
     el.style.opacity = "1";
+    repositionToastStack();
   }
 
   function bindDeltaChipTaps() {
@@ -1331,18 +1353,364 @@ window.Game = window.Game || {};
     return STAT_KINDS.some((kind) => !!toastState.visible.deltas[kind]) || toastState.visible.messages.length > 0;
   }
 
-  function positionUnifiedToast(el) {
-    if (!el || typeof document === "undefined") return;
-    const anchor = document.getElementById("balance") || document.getElementById("topBar");
-    if (!anchor || !anchor.getBoundingClientRect) return;
-    const r = anchor.getBoundingClientRect();
+  function visibleLayoutRect(node) {
+    if (!node || node.hidden || typeof node.getBoundingClientRect !== "function") return null;
+    const style = typeof window.getComputedStyle === "function" ? window.getComputedStyle(node) : null;
+    if (style && (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0)) return null;
+    if (node.style && (node.style.display === "none" || node.style.visibility === "hidden" || node.style.opacity === "0")) return null;
+    const rect = node.getBoundingClientRect();
+    return rect && rect.width > 0 && rect.height > 0 ? rect : null;
+  }
+
+  function positionWithinVisibleChat(el, stackOffset = 0) {
+    if (!el || typeof document === "undefined") return false;
+    const chatRect = visibleLayoutRect(document.getElementById("chatLog"));
+    const viewport = window.visualViewport;
+    const root = document.documentElement || {};
+    const viewportLeft = Number(viewport && viewport.offsetLeft) || 0;
+    const viewportTop = Number(viewport && viewport.offsetTop) || 0;
+    const viewportWidth = Number(viewport && viewport.width) || Number(window.innerWidth) || Number(root.clientWidth) || 0;
+    const viewportHeight = Number(viewport && viewport.height) || Number(window.innerHeight) || Number(root.clientHeight) || 0;
+    if (!chatRect || viewportWidth <= 16 || viewportHeight <= 16) return false;
+
+    const safeLeft = Math.max(viewportLeft, chatRect.left) + 8;
+    const safeRight = Math.min(viewportLeft + viewportWidth, chatRect.right) - 8;
+    const safeTop = Math.max(viewportTop, chatRect.top) + 8;
+    const safeBottom = Math.min(viewportTop + viewportHeight, chatRect.bottom) - 8;
+    const safeWidth = safeRight - safeLeft;
+    const safeHeight = safeBottom - safeTop;
+    if (safeWidth <= 0 || safeHeight <= 0) return false;
+
+    const previousDisplay = el.style.display;
+    const previousVisibility = el.style.visibility;
+    const previousMaxWidth = el.style.maxWidth;
+    const previousBoxSizing = el.style.boxSizing;
+    el.style.maxWidth = `${Math.floor(safeWidth)}px`;
+    el.style.boxSizing = "border-box";
+    el.style.visibility = "hidden";
+    el.style.display = "block";
+    const bounds = el.getBoundingClientRect();
+    const width = Math.max(Number(el.offsetWidth) || 0, Number(bounds && bounds.width) || 0, Number(el.scrollWidth) || 0);
+    const height = Math.max(Number(el.offsetHeight) || 0, Number(bounds && bounds.height) || 0, Number(el.scrollHeight) || 0);
+    el.style.visibility = previousVisibility || "";
+    el.style.display = previousDisplay || "";
+    if (width <= 0 || height <= 0 || width > safeWidth || height + stackOffset > safeHeight) {
+      el.style.maxWidth = previousMaxWidth || "";
+      el.style.boxSizing = previousBoxSizing || "";
+      return false;
+    }
+
+    const halfWidth = width / 2;
+    const center = Math.min(safeRight - halfWidth, Math.max(safeLeft + halfWidth, chatRect.left + (chatRect.width / 2)));
+    const top = safeBottom - height - stackOffset;
+    if (center - halfWidth < safeLeft || center + halfWidth > safeRight || top < safeTop || top + height > safeBottom - stackOffset) {
+      el.style.maxWidth = previousMaxWidth || "";
+      el.style.boxSizing = previousBoxSizing || "";
+      return false;
+    }
+    el.style.left = `${Math.round(center)}px`;
+    el.style.top = `${Math.round(top)}px`;
+    el.style.transform = "translateX(-50%)";
+    return true;
+  }
+
+  function toastSafeChatBounds() {
+    const chatRect = visibleLayoutRect(document.getElementById("chatLog"));
+    const viewport = window.visualViewport;
+    const root = document.documentElement || {};
+    const viewportLeft = Number(viewport && viewport.offsetLeft) || 0;
+    const viewportTop = Number(viewport && viewport.offsetTop) || 0;
+    const viewportWidth = Number(viewport && viewport.width) || Number(window.innerWidth) || Number(root.clientWidth) || 0;
+    const viewportHeight = Number(viewport && viewport.height) || Number(window.innerHeight) || Number(root.clientHeight) || 0;
+    if (!chatRect || viewportWidth <= 16 || viewportHeight <= 16) return null;
+    const safeLeft = Math.max(viewportLeft, chatRect.left) + 8;
+    const safeRight = Math.min(viewportLeft + viewportWidth, chatRect.right) - 8;
+    const safeTop = Math.max(viewportTop, chatRect.top) + 8;
+    const safeBottom = Math.min(viewportTop + viewportHeight, chatRect.bottom) - 8;
+    if (safeRight - safeLeft <= 0 || safeBottom - safeTop <= 0) return null;
+    return { chatRect, safeLeft, safeRight, safeTop, safeBottom, safeWidth: safeRight - safeLeft };
+  }
+
+  function measureToastForStack(el, safeWidth) {
+    const previousDisplay = el.style.display;
+    const previousVisibility = el.style.visibility;
+    const previousMaxWidth = el.style.maxWidth;
+    const previousBoxSizing = el.style.boxSizing;
+    el.style.maxWidth = `${Math.floor(safeWidth)}px`;
+    el.style.boxSizing = "border-box";
+    el.style.visibility = "hidden";
+    el.style.display = "block";
+    const bounds = el.getBoundingClientRect();
+    const width = Math.max(Number(el.offsetWidth) || 0, Number(bounds && bounds.width) || 0, Number(el.scrollWidth) || 0);
+    const height = Math.max(Number(el.offsetHeight) || 0, Number(bounds && bounds.height) || 0, Number(el.scrollHeight) || 0);
+    el.style.visibility = previousVisibility || "";
+    el.style.display = previousDisplay || "";
+    if (width <= 0 || height <= 0 || width > safeWidth) {
+      el.style.maxWidth = previousMaxWidth || "";
+      el.style.boxSizing = previousBoxSizing || "";
+      return null;
+    }
+    return { width, height, previousMaxWidth, previousBoxSizing };
+  }
+
+  function setToastAnchorPosition(el, anchor) {
+    const r = visibleLayoutRect(anchor);
+    if (!r) return false;
+    el.style.maxWidth = "";
+    el.style.boxSizing = "";
     el.style.left = `${Math.round(r.left + (r.width / 2))}px`;
     el.style.top = `${Math.round(r.bottom + 8)}px`;
     el.style.transform = "translateX(-50%)";
+    el.style.display = "block";
+    el.style.opacity = "1";
+    return true;
+  }
+
+  let toastLayoutMutationObserver = null;
+  let toastLayoutResizeObserver = null;
+  let toastLayoutRemovalObserver = null;
+  const observedToastAnchors = new WeakSet();
+  const observedToastElements = new Set();
+
+  function releaseToastResizeObservation(el) {
+    if (!el || !observedToastElements.has(el)) return;
+    if (toastLayoutResizeObserver && typeof toastLayoutResizeObserver.unobserve === "function") {
+      toastLayoutResizeObserver.unobserve(el);
+    }
+    observedToastElements.delete(el);
+  }
+
+  function clearRemovedToastState(el) {
+    STAT_KINDS.forEach((kind) => {
+      const entry = deltaToastStates[kind];
+      if (!entry || entry.el !== el) return;
+      if (entry.flushTimer) clearTimeout(entry.flushTimer);
+      entry.flushTimer = null;
+      entry.pending = 0;
+      entry.total = 0;
+      entry.el = null;
+    });
+    if (toastState.el === el) {
+      toastState.el = null;
+      toastState.visible = { deltas: Object.create(null), messages: [], lastUpdateAt: 0 };
+    }
+  }
+
+  function stopToastRemovalObserverWhenIdle() {
+    if (trackedToastElements.size || !toastLayoutRemovalObserver) return;
+    toastLayoutRemovalObserver.disconnect();
+    toastLayoutRemovalObserver = null;
+  }
+
+  function untrackToastRemovalObservation(el) {
+    if (!el || !trackedToastElements.delete(el)) return;
+    releaseToastResizeObservation(el);
+    stopToastRemovalObserverWhenIdle();
+  }
+
+  function syncToastRemovalTracking(elements) {
+    const next = new Set((elements || []).filter((el) => el && el.isConnected));
+    Array.from(trackedToastElements).forEach((el) => {
+      if (next.has(el) && el.isConnected) return;
+      trackedToastElements.delete(el);
+      releaseToastResizeObservation(el);
+    });
+    next.forEach((el) => trackedToastElements.add(el));
+    if (trackedToastElements.size && !toastLayoutRemovalObserver
+      && typeof MutationObserver === "function" && document.body) {
+      toastLayoutRemovalObserver = new MutationObserver(releaseRemovedToastObservations);
+      toastLayoutRemovalObserver.observe(document.body, { childList: true });
+    }
+    stopToastRemovalObserverWhenIdle();
+  }
+
+  function pruneDisconnectedToastElements() {
+    Array.from(trackedToastElements).forEach((el) => {
+      if (el.isConnected) return;
+      trackedToastElements.delete(el);
+      releaseToastResizeObservation(el);
+      clearRemovedToastState(el);
+    });
+    stopToastRemovalObserverWhenIdle();
+  }
+
+  function releaseRemovedToastObservations(records) {
+    let removedActiveToast = false;
+    (records || []).forEach((record) => {
+      Array.from(record && record.removedNodes || []).forEach((removed) => {
+        if (!trackedToastElements.has(removed)) return;
+        trackedToastElements.delete(removed);
+        releaseToastResizeObservation(removed);
+        clearRemovedToastState(removed);
+        removedActiveToast = true;
+      });
+    });
+    stopToastRemovalObserverWhenIdle();
+    if (removedActiveToast) queueToastReposition();
+  }
+
+  function syncToastResizeObservations(elements) {
+    const next = new Set((elements || []).filter((el) => el && el.isConnected));
+    Array.from(observedToastElements).forEach((el) => {
+      if (!next.has(el) || !el.isConnected) releaseToastResizeObservation(el);
+    });
+    if (!toastLayoutResizeObserver) return;
+    next.forEach((el) => {
+      if (observedToastElements.has(el)) return;
+      observedToastElements.add(el);
+      toastLayoutResizeObserver.observe(el);
+    });
+  }
+
+  const trackedToastElements = new Set();
+
+  function observeRelevantToastAnchors() {
+    const root = document.getElementById("app");
+    if (!toastLayoutMutationObserver && typeof MutationObserver === "function" && root) {
+      toastLayoutMutationObserver = new MutationObserver(queueToastReposition);
+      toastLayoutMutationObserver.observe(root, { attributes: true, attributeFilter: ["data-chat-focus"] });
+    }
+    if (!toastLayoutResizeObserver && typeof ResizeObserver === "function") {
+      toastLayoutResizeObserver = new ResizeObserver(queueToastReposition);
+    }
+    ["chatLog", "balance", "topBar"].forEach((id) => {
+      const anchor = document.getElementById(id);
+      if (!anchor || observedToastAnchors.has(anchor)) return;
+      observedToastAnchors.add(anchor);
+      if (toastLayoutMutationObserver) {
+        toastLayoutMutationObserver.observe(anchor, { attributes: true, attributeFilter: ["class", "hidden", "style"] });
+      }
+      if (toastLayoutResizeObserver) toastLayoutResizeObserver.observe(anchor);
+    });
+  }
+
+  function observeToastElements(elements) {
+    syncToastResizeObservations(elements);
+  }
+
+  function renderedToastSize(el) {
+    const bounds = el.getBoundingClientRect();
+    const width = Math.max(Number(el.offsetWidth) || 0, Number(bounds && bounds.width) || 0, Number(el.scrollWidth) || 0);
+    const height = Math.max(Number(el.offsetHeight) || 0, Number(bounds && bounds.height) || 0, Number(el.scrollHeight) || 0);
+    return { bounds, width, height };
+  }
+
+  function hasActiveToastLayout() {
+    if (STAT_KINDS.some((kind) => {
+      const entry = deltaToastStates[kind];
+      return !!(entry && entry.total && entry.el && entry.el.isConnected);
+    })) return true;
+    if (hasVisibleToastState() && toastState.el && toastState.el.isConnected) return true;
+    return STAT_KINDS.some((kind) => {
+      const named = document.getElementById(`stage6DeltaNameToast_${kind}`);
+      return !!(named && named.isConnected && named.style.display !== "none");
+    });
+  }
+
+  function repositionToastStack() {
+    pruneDisconnectedToastElements();
+    if (!hasActiveToastLayout()) {
+      syncToastRemovalTracking([]);
+      observeToastElements([]);
+      return true;
+    }
+    observeRelevantToastAnchors();
+    const fallbackItems = [];
+    const activeToastItems = [];
+    STAT_KINDS.forEach((kind) => {
+      const entry = deltaToastStates[kind];
+      if (entry && entry.total && entry.el && entry.el.isConnected) {
+        activeToastItems.push(entry.el);
+        const anchor = deltaAnchor(kind);
+        if (!setToastAnchorPosition(entry.el, anchor)) fallbackItems.push(entry.el);
+      }
+      const named = document.getElementById(`stage6DeltaNameToast_${kind}`);
+      if (named && named.isConnected && named.style.display !== "none") {
+        activeToastItems.push(named);
+        fallbackItems.push(named);
+      }
+    });
+
+    const unified = toastState.el;
+    if (hasVisibleToastState() && unified && unified.isConnected) {
+      activeToastItems.push(unified);
+      const normalAnchor = [document.getElementById("balance"), document.getElementById("topBar")]
+        .find((node) => visibleLayoutRect(node));
+      if (normalAnchor) setToastAnchorPosition(unified, normalAnchor);
+      else fallbackItems.push(unified);
+    }
+
+    syncToastRemovalTracking(activeToastItems);
+    observeToastElements(fallbackItems);
+    if (!fallbackItems.length) return true;
+    const bounds = toastSafeChatBounds();
+    if (!bounds) {
+      fallbackItems.forEach((el) => { el.style.display = "none"; });
+      return false;
+    }
+
+    let cursor = bounds.safeBottom;
+    const gap = 8;
+    fallbackItems.forEach((el) => {
+      const measured = measureToastForStack(el, bounds.safeWidth);
+      if (!measured || measured.height > bounds.safeBottom - bounds.safeTop) {
+        el.style.display = "none";
+        return;
+      }
+      let width = measured.width;
+      let height = measured.height;
+      let placedTop = null;
+      let placed = false;
+      for (let pass = 0; pass < 3; pass += 1) {
+        if (width > bounds.safeWidth || height > bounds.safeBottom - bounds.safeTop) break;
+        const top = cursor - height;
+        if (top < bounds.safeTop) break;
+        const center = Math.min(bounds.safeRight - width / 2,
+          Math.max(bounds.safeLeft + width / 2, bounds.chatRect.left + bounds.chatRect.width / 2));
+        if (center - width / 2 < bounds.safeLeft || center + width / 2 > bounds.safeRight) break;
+        el.style.left = `${Math.round(center)}px`;
+        el.style.top = `${Math.round(top)}px`;
+        el.style.transform = "translateX(-50%)";
+        el.style.display = "block";
+        el.style.opacity = "1";
+
+        // The hidden preflight size can differ from the visible box after final wrapping/layout.
+        const rendered = renderedToastSize(el);
+        const actualTop = Number(rendered.bounds && rendered.bounds.top);
+        const actualLeft = Number(rendered.bounds && rendered.bounds.left);
+        const actualRight = Number(rendered.bounds && rendered.bounds.right);
+        const actualBottom = Number(rendered.bounds && rendered.bounds.bottom);
+        if (![actualTop, actualLeft, actualRight, actualBottom].every(Number.isFinite)) break;
+        if (rendered.width > bounds.safeWidth || rendered.height > bounds.safeBottom - bounds.safeTop) break;
+        width = rendered.width;
+        height = rendered.height;
+        if (actualTop >= bounds.safeTop && actualBottom <= cursor
+          && actualLeft >= bounds.safeLeft && actualRight <= bounds.safeRight
+          && Math.abs(actualTop - (cursor - height)) <= 1) {
+          placedTop = actualTop;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        el.style.display = "none";
+        el.style.maxWidth = measured.previousMaxWidth || "";
+        el.style.boxSizing = measured.previousBoxSizing || "";
+        return;
+      }
+      cursor = placedTop - gap;
+    });
+    return true;
   }
 
   function ensureUnifiedToast() {
     let el = document.getElementById("stage6UnifiedStatToast");
+    if (!el && toastState.el && !toastState.el.isConnected) {
+      const detached = toastState.el;
+      untrackToastRemovalObservation(detached);
+      clearRemovedToastState(detached);
+      return null;
+    }
     if (!el) {
       el = document.createElement("div");
       el.id = "stage6UnifiedStatToast";
@@ -1351,22 +1719,26 @@ window.Game = window.Game || {};
       el.onclick = () => {
         el.style.display = "none";
         toastState.visible = { deltas: Object.create(null), messages: [], lastUpdateAt: 0 };
+        untrackToastRemovalObservation(el);
+        queueToastReposition();
       };
       document.body.appendChild(el);
     }
+    toastState.el = el;
     return el;
   }
 
   function rerenderVisibleToast(forceVisible = false) {
     if (!hasVisibleToastState()) return false;
     const el = ensureUnifiedToast();
+    if (!el) return false;
     const text = renderBurstText(activeProfile(), toastState.visible);
     if (!text) return false;
-    el.textContent = text;
-    positionUnifiedToast(el);
-    if (forceVisible || el.style.display !== "block") el.style.display = "block";
+    if (el.textContent !== text) el.textContent = text;
+    el.style.display = "block";
+    repositionToastStack();
     el.style.opacity = "1";
-    return true;
+    return el.style.display === "block";
   }
 
   function resolvePendingBurst() {
@@ -1461,14 +1833,14 @@ window.Game = window.Game || {};
     UI.showInfluenceToast = (text) => UI.showStatToast("influence", text);
 
     window.addEventListener("resize", () => {
-      const el = document.getElementById("stage6UnifiedStatToast");
-      if (el && el.style.display !== "none") positionUnifiedToast(el);
-      STAT_KINDS.forEach((kind) => {
-        const state = deltaToastStates[kind];
-        if (state && state.el && state.el.style.display !== "none") positionDeltaToast(kind, state.el);
-      });
+      queueToastReposition();
       repositionVisibleStartupNameToast();
     });
+    window.addEventListener("scroll", queueToastReposition, true);
+    if (window.visualViewport && typeof window.visualViewport.addEventListener === "function") {
+      window.visualViewport.addEventListener("resize", queueToastReposition);
+      window.visualViewport.addEventListener("scroll", queueToastReposition);
+    }
     window.addEventListener("load", bindDeltaChipTaps, { once: true });
   }
 
@@ -1602,6 +1974,18 @@ window.Game = window.Game || {};
     }
   }
 
+  let toastRepositionQueued = false;
+  function queueToastReposition() {
+    if ((!hasActiveToastLayout() && observedToastElements.size === 0) || toastRepositionQueued) return;
+    toastRepositionQueued = true;
+    const run = () => {
+      toastRepositionQueued = false;
+      repositionToastStack();
+    };
+    if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(run);
+    else setTimeout(run, 16);
+  }
+
   let syncQueued = false;
   function queueSync() {
     if (syncQueued) return;
@@ -1615,8 +1999,10 @@ window.Game = window.Game || {};
     if (typeof Data.setUiProfile !== "function" || Data.setUiProfile.__stage6FinalPresentationV4Wrapped) return;
     const original = Data.setUiProfile;
     const wrapped = function stage6ProfileSetV4(profile) {
+      const previousProfile = activeProfile();
       const result = original.call(this, profile);
       queueSync();
+      if (activeProfile() !== previousProfile && hasVisibleToastState()) rerenderVisibleToast(true);
       return result;
     };
     wrapped.__stage6FinalPresentationV4Wrapped = true;
@@ -1629,7 +2015,11 @@ window.Game = window.Game || {};
     const root = document.getElementById("app");
     if (!root) return null;
     const observer = new MutationObserver(() => queueSync());
-    observer.observe(root, { childList: true, subtree: true, characterData: true });
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      characterData: true
+    });
     return observer;
   }
 
@@ -1657,6 +2047,7 @@ window.Game = window.Game || {};
   installProfileChangeHook();
   syncVisibleProfileCopy();
   const observer = installScopedObserver();
+  observeRelevantToastAnchors();
   const profileWatcher = installProfileWatcher();
 
   Game.__DEV.__stage6FinalPresentationV4Installed = true;
