@@ -497,6 +497,13 @@ function inside(rect, left, top, right, bottom) {
   assert.ok(unifiedRect.bottom + 8 <= repRect.top, "ResizeObserver reflow must reserve the latest visible height");
   assert.ok(repRect.bottom + 8 <= pointsRect.top);
   inside(unifiedRect, 9, 75, 381, 766);
+
+  unified.visibleHeightAfterPosition = 700;
+  env.resizeElement(unified);
+  assert.equal(unified.style.display, "none", "a no-fit long notice must yield space to the stat hit targets");
+  assert.equal(points.style.display, "block");
+  assert.equal(rep.style.display, "block");
+  assert.ok(rep.getBoundingClientRect().bottom <= points.getBoundingClientRect().top);
 }
 
 // Missing/zero chat geometry hides active stat toasts; valid geometry recovers them.
