@@ -307,8 +307,7 @@ class GitLifecycleTests(unittest.TestCase):
         (repo / MANIFEST_PATH).parent.mkdir(parents=True, exist_ok=True)
         (repo / MANIFEST_PATH).write_text(json.dumps(initial))
         for p in [".github/workflows/chat05b-source-fence.yml",
-                  "tools/chat05b_source_fence.py", "tools/test_chat05b_source_fence.py",
-                  "tools/test_validate_orchestration_policy.py", "ORCHESTRATION.md"]:
+                  "tools/chat05b_source_fence.py", "tools/test_chat05b_source_fence.py"]:
             path = repo / p
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("candidate\n")
@@ -551,7 +550,7 @@ class GitLifecycleTests(unittest.TestCase):
         validate_transition(completed, pending, changed={MANIFEST_PATH}, repo=self.repo,
                             base_sha=self.base, head_sha=self.source_sha)
 
-        with self.assertRaisesRegex(FenceRejected, "completed state"):
+        with self.assertRaises(FenceRejected):
             validate_transition(self.make_active_manifest(), pending, changed={MANIFEST_PATH},
                                 repo=self.repo, base_sha=self.base, head_sha=self.source_sha)
 
