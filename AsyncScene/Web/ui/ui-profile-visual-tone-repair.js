@@ -886,7 +886,7 @@ window.Game = window.Game || {};
     state.total = 0;
     state.flushTimer = null;
     if (state.el) {
-      releaseToastResizeObservation(state.el);
+      untrackToastRemovalObservation(state.el);
       try { state.el.remove(); } catch (_) { state.el.style.display = "none"; }
     }
     state.el = null;
@@ -1087,7 +1087,7 @@ window.Game = window.Game || {};
     if (!state.total) return;
     let el = state.el;
     if (el && !el.isConnected) {
-      releaseToastResizeObservation(el);
+      untrackToastRemovalObservation(el);
       clearRemovedToastState(el);
       return;
     }
@@ -1102,7 +1102,9 @@ window.Game = window.Game || {};
         state.total = 0;
         state.pending = 0;
         state.el = null;
+        untrackToastRemovalObservation(el);
         try { el.remove(); } catch (_) { el.style.display = "none"; }
+        queueToastReposition();
       };
       document.body.appendChild(el);
       state.el = el;
@@ -1127,7 +1129,7 @@ window.Game = window.Game || {};
       el.id = id;
       el.className = "statToast statToast--delta statToast--stage6-delta-name";
       el.onclick = () => {
-        releaseToastResizeObservation(el);
+        untrackToastRemovalObservation(el);
         try { el.remove(); } catch (_) { el.style.display = "none"; }
         queueToastReposition();
       };
@@ -1470,13 +1472,6 @@ window.Game = window.Game || {};
   const observedToastAnchors = new WeakSet();
   const observedToastElements = new Set();
 
-  function toastNodeContains(root, target) {
-    for (let node = target; node; node = node.parentElement) {
-      if (node === root) return true;
-    }
-    return false;
-  }
-
   function releaseToastResizeObservation(el) {
     if (!el || !observedToastElements.has(el)) return;
     if (toastLayoutResizeObserver && typeof toastLayoutResizeObserver.unobserve === "function") {
@@ -1501,25 +1496,56 @@ window.Game = window.Game || {};
     }
   }
 
+  function stopToastRemovalObserverWhenIdle() {
+    if (trackedToastElements.size || !toastLayoutRemovalObserver) return;
+    toastLayoutRemovalObserver.disconnect();
+    toastLayoutRemovalObserver = null;
+  }
+
+  function untrackToastRemovalObservation(el) {
+    if (!el || !trackedToastElements.delete(el)) return;
+    releaseToastResizeObservation(el);
+    stopToastRemovalObserverWhenIdle();
+  }
+
+  function syncToastRemovalTracking(elements) {
+    const next = new Set((elements || []).filter((el) => el && el.isConnected));
+    Array.from(trackedToastElements).forEach((el) => {
+      if (next.has(el) && el.isConnected) return;
+      trackedToastElements.delete(el);
+      releaseToastResizeObservation(el);
+    });
+    next.forEach((el) => trackedToastElements.add(el));
+    if (trackedToastElements.size && !toastLayoutRemovalObserver
+      && typeof MutationObserver === "function" && document.body) {
+      toastLayoutRemovalObserver = new MutationObserver(releaseRemovedToastObservations);
+      toastLayoutRemovalObserver.observe(document.body, { childList: true });
+    }
+    stopToastRemovalObserverWhenIdle();
+  }
+
+  function pruneDisconnectedToastElements() {
+    Array.from(trackedToastElements).forEach((el) => {
+      if (el.isConnected) return;
+      trackedToastElements.delete(el);
+      releaseToastResizeObservation(el);
+      clearRemovedToastState(el);
+    });
+    stopToastRemovalObserverWhenIdle();
+  }
+
   function releaseRemovedToastObservations(records) {
     let removedActiveToast = false;
-    const knownToastElements = new Set(observedToastElements);
-    STAT_KINDS.forEach((kind) => {
-      const entry = deltaToastStates[kind];
-      if (entry && entry.el) knownToastElements.add(entry.el);
-    });
-    if (toastState.el) knownToastElements.add(toastState.el);
     (records || []).forEach((record) => {
       Array.from(record && record.removedNodes || []).forEach((removed) => {
-        Array.from(knownToastElements).forEach((el) => {
-          if (!toastNodeContains(removed, el)) return;
-          releaseToastResizeObservation(el);
-          clearRemovedToastState(el);
-          knownToastElements.delete(el);
-          removedActiveToast = true;
-        });
+        if (!trackedToastElements.has(removed)) return;
+        trackedToastElements.delete(removed);
+        releaseToastResizeObservation(removed);
+        clearRemovedToastState(removed);
+        removedActiveToast = true;
       });
     });
+    stopToastRemovalObserverWhenIdle();
     if (removedActiveToast) queueToastReposition();
   }
 
@@ -1536,6 +1562,8 @@ window.Game = window.Game || {};
     });
   }
 
+  const trackedToastElements = new Set();
+
   function observeRelevantToastAnchors() {
     const root = document.getElementById("app");
     if (!toastLayoutMutationObserver && typeof MutationObserver === "function" && root) {
@@ -1544,10 +1572,6 @@ window.Game = window.Game || {};
     }
     if (!toastLayoutResizeObserver && typeof ResizeObserver === "function") {
       toastLayoutResizeObserver = new ResizeObserver(queueToastReposition);
-    }
-    if (!toastLayoutRemovalObserver && typeof MutationObserver === "function" && document.body) {
-      toastLayoutRemovalObserver = new MutationObserver(releaseRemovedToastObservations);
-      toastLayoutRemovalObserver.observe(document.body, { childList: true, subtree: true });
     }
     ["chatLog", "balance", "topBar"].forEach((id) => {
       const anchor = document.getElementById(id);
@@ -1584,30 +1608,39 @@ window.Game = window.Game || {};
   }
 
   function repositionToastStack() {
+    pruneDisconnectedToastElements();
     if (!hasActiveToastLayout()) {
+      syncToastRemovalTracking([]);
       observeToastElements([]);
       return true;
     }
     observeRelevantToastAnchors();
     const fallbackItems = [];
+    const activeToastItems = [];
     STAT_KINDS.forEach((kind) => {
       const entry = deltaToastStates[kind];
       if (entry && entry.total && entry.el && entry.el.isConnected) {
+        activeToastItems.push(entry.el);
         const anchor = deltaAnchor(kind);
         if (!setToastAnchorPosition(entry.el, anchor)) fallbackItems.push(entry.el);
       }
       const named = document.getElementById(`stage6DeltaNameToast_${kind}`);
-      if (named && named.isConnected && named.style.display !== "none") fallbackItems.push(named);
+      if (named && named.isConnected && named.style.display !== "none") {
+        activeToastItems.push(named);
+        fallbackItems.push(named);
+      }
     });
 
     const unified = toastState.el;
     if (hasVisibleToastState() && unified && unified.isConnected) {
+      activeToastItems.push(unified);
       const normalAnchor = [document.getElementById("balance"), document.getElementById("topBar")]
         .find((node) => visibleLayoutRect(node));
       if (normalAnchor) setToastAnchorPosition(unified, normalAnchor);
       else fallbackItems.push(unified);
     }
 
+    syncToastRemovalTracking(activeToastItems);
     observeToastElements(fallbackItems);
     if (!fallbackItems.length) return true;
     const bounds = toastSafeChatBounds();
@@ -1673,8 +1706,9 @@ window.Game = window.Game || {};
   function ensureUnifiedToast() {
     let el = document.getElementById("stage6UnifiedStatToast");
     if (!el && toastState.el && !toastState.el.isConnected) {
-      toastState.el = null;
-      toastState.visible = { deltas: Object.create(null), messages: [], lastUpdateAt: 0 };
+      const detached = toastState.el;
+      untrackToastRemovalObservation(detached);
+      clearRemovedToastState(detached);
       return null;
     }
     if (!el) {
@@ -1685,7 +1719,7 @@ window.Game = window.Game || {};
       el.onclick = () => {
         el.style.display = "none";
         toastState.visible = { deltas: Object.create(null), messages: [], lastUpdateAt: 0 };
-        releaseToastResizeObservation(el);
+        untrackToastRemovalObservation(el);
         queueToastReposition();
       };
       document.body.appendChild(el);
