@@ -16,6 +16,7 @@ function boot() {
   const chips = new Map();
   const observers = [];
   const viewportListeners = Object.create(null);
+  const frames = [];
 
   class Element {
     constructor(id = "") {
@@ -30,6 +31,7 @@ function boot() {
       this.attributes = {};
       this.rect = { left: 0, top: 0, width: 0, height: 0 };
       this.handlers = Object.create(null);
+      this.testHeight = null;
     }
     appendChild(child) {
       child.isConnected = true;
@@ -57,7 +59,7 @@ function boot() {
       const cap = Number.parseFloat(this.style.maxWidth) || 1000;
       const width = Math.min(rawWidth, cap);
       const lines = Math.max(1, Math.ceil(rawWidth / Math.max(1, width)));
-      const height = 34 * lines;
+      const height = this.testHeight || 34 * lines;
       const positionedLeft = Number.parseFloat(this.style.left) || 0;
       const left = this.style.transform === "translateX(-50%)" ? positionedLeft - width / 2 : positionedLeft;
       const top = Number.parseFloat(this.style.top) || 0;
@@ -120,7 +122,8 @@ function boot() {
     getComputedStyle(node) {
       return { display: node.style.display || "block", visibility: node.style.visibility || "visible", opacity: node.style.opacity || "1" };
     },
-    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); }
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    requestAnimationFrame(fn) { frames.push(fn); return frames.length; }
   };
 
   class MutationObserver {
@@ -158,10 +161,19 @@ function boot() {
     while (microtasks.length) microtasks.shift()();
     advanceTimers(0);
   }
+  function runFrames() {
+    while (frames.length) frames.shift()(0);
+  }
   function resize() {
     (listeners.resize || []).forEach((fn) => fn());
     (viewportListeners.resize || []).forEach((fn) => fn());
+    runFrames();
   }
+  function queueScroll() {
+    (listeners.scroll || []).forEach((fn) => fn());
+    (viewportListeners.scroll || []).forEach((fn) => fn());
+  }
+  function scroll() { queueScroll(); runFrames(); }
   function anchor(id, rect, options = {}) {
     const node = new Element(id);
     node.rect = { ...rect };
@@ -176,7 +188,7 @@ function boot() {
     chips.set(kind, node);
     return node;
   }
-  return { window, nodes, chips, anchor, chip, advanceTimers, mutate, resize, observers };
+  return { window, nodes, chips, anchor, chip, advanceTimers, mutate, resize, queueScroll, scroll, runFrames, pendingFrames: () => frames.length, observers };
 }
 
 function delta(env, id) { return env.nodes.get(`stage6DeltaToast_${id}`); }
@@ -200,13 +212,14 @@ function inside(rect, left, top, right, bottom) {
   const repChip = env.chip("rep", { left: 110, top: 10, width: 70, height: 24 });
 
   env.window.Game.UI.showStatToast("points", "Вы получили +2 💰.");
+  env.window.Game.UI.showStatToast("points", "Вы получили +2 💰.");
   env.window.Game.UI.emitStatDelta("rep", -1);
   flush(env);
   const points = delta(env, "points");
   const rep = delta(env, "rep");
   assert.ok(points && rep && points !== rep);
   assert.equal(points.className, "statToast statToast--delta statToast--stage6-delta");
-  assert.equal(points.textContent, "Баланс: +2");
+  assert.equal(points.textContent, "Баланс: +4");
   assert.equal(rep.textContent, "Репутация: -1");
   assert.equal(points.style.left, "55px");
   assert.equal(points.style.top, "42px");
@@ -227,7 +240,7 @@ function inside(rect, left, top, right, bottom) {
   const repRect = rep.getBoundingClientRect();
   inside(pointsRect, 28, 88, 292, 372);
   inside(repRect, 28, 88, 292, 372);
-  assert.ok(repRect.top + 40 <= pointsRect.top, "per-stat toasts must retain separate stacked positions");
+  assert.ok(repRect.bottom + 8 <= pointsRect.top, "per-stat toasts must stack by measured height and gap");
 
   // A message remains a separate unified notification above the per-stat stack.
   env.window.Game.UI.showStatToast("wins", "Награда сохранена.");
@@ -237,7 +250,7 @@ function inside(rect, left, top, right, bottom) {
   assert.ok(message.className.includes("statToast--stage6-unified"));
   assert.ok(message.textContent.includes("Награда сохранена."));
   inside(message.getBoundingClientRect(), 28, 88, 292, 372);
-  assert.ok(message.getBoundingClientRect().top + 40 <= repRect.top, "unified message must not collapse into the per-stat stack");
+  assert.ok(message.getBoundingClientRect().bottom + 8 <= repRect.top, "unified message must stack by measured height and gap");
 
   // Focus exit restores the unchanged normal-mode coordinates.
   balance.hidden = false;
@@ -263,6 +276,84 @@ function inside(rect, left, top, right, bottom) {
   message.remove();
   env.resize();
   assert.equal(env.nodes.has("stage6UnifiedStatToast"), false);
+}
+
+// Narrow chat wrapping is measured, all fallback toast kinds share one ordered stack, and scroll-only movement reflows once.
+{
+  const env = boot();
+  const balance = env.anchor("balance", { left: 0, top: 8, width: 320, height: 36 }, { hidden: true });
+  const topBar = env.anchor("topBar", { left: 0, top: 0, width: 320, height: 44 }, { display: "none" });
+  const pointsChip = env.chip("points", { left: 10, top: 10, width: 70, height: 24 });
+  const repChip = env.chip("rep", { left: 100, top: 10, width: 70, height: 24 });
+  pointsChip.style.display = "none";
+  repChip.style.display = "none";
+  const chat = env.anchor("chatLog", { left: 40, top: 60, width: 110, height: 240 });
+  env.window.Game.UI.showStatToast("points", "Вы получили +2 💰.");
+  env.window.Game.UI.showStatToast("points", "Вы получили +2 💰.");
+  env.window.Game.UI.emitStatDelta("rep", -1);
+  env.window.Game.UI.showStatToast("wins", "Награда сохранена.");
+  flush(env);
+
+  const points = delta(env, "points");
+  const rep = delta(env, "rep");
+  const message = env.nodes.get("stage6UnifiedStatToast");
+  assert.equal(points.textContent, "Баланс: +4", "identical successive amounts must still accumulate");
+  assert.ok(points && rep && message);
+  const pointsRect = points.getBoundingClientRect();
+  const repRect = rep.getBoundingClientRect();
+  const messageRect = message.getBoundingClientRect();
+  assert.ok(repRect.height > 40, `narrow width should wrap a toast taller than 40px (got ${repRect.height})`);
+  assert.ok(repRect.bottom + 8 <= pointsRect.top, "wrapped rep toast must not overlap points toast");
+  assert.ok(messageRect.bottom + 8 <= repRect.top, "non-delta notice must not overlap the wrapped stat stack");
+  inside(pointsRect, 48, 68, 142, 292);
+  inside(repRect, 48, 68, 142, 292);
+  inside(messageRect, 48, 68, 142, 292);
+
+  // Simulate a scroll-only move: neither resize nor a profile mutation fires.
+  const before = { ...message.getBoundingClientRect() };
+  chat.rect.left += 15;
+  chat.rect.top += 25;
+  env.window.visualViewport.offsetLeft += 15;
+  env.window.visualViewport.offsetTop += 25;
+  env.queueScroll();
+  assert.equal(env.pendingFrames(), 1, "window and visualViewport scroll should coalesce into one frame");
+  env.runFrames();
+  const after = message.getBoundingClientRect();
+  assert.equal(after.left, before.left + 15);
+  assert.equal(after.top, before.top + 25);
+  assert.equal(points.style.display, "block");
+  assert.equal(rep.style.display, "block");
+  assert.equal(message.style.display, "block");
+}
+
+// A no-fit item reserves no space for later items and recovers when its measured height fits again.
+{
+  const env = boot();
+  env.anchor("balance", { left: 0, top: 8, width: 320, height: 36 }, { hidden: true });
+  env.anchor("topBar", { left: 0, top: 0, width: 320, height: 44 }, { display: "none" });
+  const pointsChip = env.chip("points", { left: 10, top: 10, width: 70, height: 24 });
+  const repChip = env.chip("rep", { left: 100, top: 10, width: 70, height: 24 });
+  pointsChip.style.display = "none";
+  repChip.style.display = "none";
+  const chat = env.anchor("chatLog", { left: 20, top: 40, width: 280, height: 220 });
+  env.window.Game.UI.emitStatDelta("points", 2);
+  env.window.Game.UI.emitStatDelta("rep", 1);
+  flush(env);
+  const points = delta(env, "points");
+  const rep = delta(env, "rep");
+  const safeBottom = chat.rect.top + chat.rect.height - 8;
+
+  points.testHeight = 400;
+  env.scroll();
+  assert.equal(points.style.display, "none", "oversized toast must fail closed");
+  assert.equal(rep.style.display, "block");
+  assert.equal(rep.style.top, `${Math.round(safeBottom - rep.getBoundingClientRect().height)}px`, "no-fit toast must not reserve stack height");
+
+  points.testHeight = null;
+  env.scroll();
+  assert.equal(points.style.display, "block", "active toast should recover when viewport space returns");
+  assert.equal(rep.style.display, "block");
+  assert.ok(rep.getBoundingClientRect().bottom + 8 <= points.getBoundingClientRect().top);
 }
 
 // Missing/zero chat geometry hides active stat toasts; valid geometry recovers them.
@@ -301,4 +392,4 @@ function inside(rect, left, top, right, bottom) {
   assert.equal(env.nodes.has("stage6DeltaToast_points"), false);
 }
 
-console.log("R575 public stat-toast placement and routing scenarios passed");
+console.log("R578 measured stat-toast stacking and scroll scenarios passed");
