@@ -3567,6 +3567,34 @@
     return { ok: true, closed: active.length, failed: [] };
   };
 
+  C.resolveLocalDraftExchange = function (battleId, attack, defense) {
+    const b = (Game.__S.battles || []).find(row => row && String(row.id) === String(battleId));
+    const opponent = b && Game.__S.players && Game.__S.players[b.opponentId];
+    const draft = Game.LocalDraftDuel;
+    if (!b || b.localDraftMode !== "two-role-v1" || b.resolved || b.finished
+      || b.status !== (b.fromThem ? "pickDefense" : "pickAttack")
+      || !opponent || opponent.npc !== true || opponent.role !== "crowd" || !draft) {
+      return {ok: false, reason: "not_pending"};
+    }
+    const exchange = draft.reveal(attack, defense, b.fromThem === true);
+    if (!exchange) return {ok: false, reason: "choose_both"};
+    b.localDraftExchange = exchange;
+    b.result = exchange.verdict;
+    b.attack = null;
+    b.defense = null;
+    b.attackHidden = false;
+    b.draw = false;
+    b.crowd = null;
+    b.resolved = true;
+    b.finished = true;
+    b.status = "finished";
+    b.updatedAt = now();
+    b.resultLine = exchange.verdict === "win" ? "Победа" : exchange.verdict === "lose" ? "Поражение" : "Ничья";
+    // Ordinary win/loss goes through existing settlement; the local draft has no crowd vote.
+    if (exchange.verdict !== "draw") applyEconomyForOutcome(exchange.verdict, b);
+    return {ok: true, battle: b};
+  };
+
   C.finalize = function (battleId, outcome) {
     const b = Game.__S.battles.find(x => x.id === battleId);
     if (!b || b.resolved) return;

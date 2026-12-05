@@ -1,0 +1,76 @@
+/* Local two-role draft: one uninterrupted fight in the ordinary chat. */
+.inlineNpcChatDuel {
+  width: auto;
+  flex: 0 0 auto;
+  align-self: stretch;
+  min-width: 0;
+  margin: 2px 0;
+  padding: 0;
+  border: 0;
+  background: rgba(120,180,255,.10);
+}
+.inlineNpcChatDuel:has(.localDraftCard) { background: none; }
+.localDraftCard.battleCard {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 18px clamp(10px, 3vw, 18px);
+  border: 0;
+  border-radius: 0;
+  background: #241f1a;
+  box-shadow: none;
+  color: #f6f2ef;
+}
+.localDraftCard h2, .localDraftCard h3 { margin: 0; line-height: 1.2; font-size: 1.35rem; }
+.localDraftCard p { margin: 0; }
+.localDraftCard .localDraftHint { margin-top: 5px; color: #d8ccc1; }
+.localDraftTurns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 16px; }
+.localDraftBubble {
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(87%, 440px);
+  min-width: 0;
+  justify-self: start;
+  padding: 9px 12px;
+  border: 3px solid #7d776f;
+  border-radius: 17px 17px 17px 6px;
+  background: #d4cbc0;
+  color: #181411;
+  font-size: 1rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.localDraftBubble.isNpc { justify-self: end; border-radius: 17px 17px 6px 17px; }
+.localDraftBubble.isPick { width: 100%; }
+.localDraftCaption { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 9px; margin-bottom: 4px; font-size: .875rem; }
+.localDraftCaption span { font-size: .75rem; text-transform: uppercase; font-weight: 750; letter-spacing: .055em; }
+.localDraftBubble[data-duel-tone=hidden] { background: #454545; border-color: #6a6a6a; color: #fff; }
+.localDraftBubble[data-duel-tone=ready] { background: #e6d9bd; border-color: #bba878; }
+.localDraftBubble[data-duel-tone=pressure] { background: #f78574; border-color: #b84435; }
+.localDraftBubble[data-duel-tone=claim] { background: #f8bb67; border-color: #ac651b; }
+.localDraftBubble[data-duel-tone=joke] { background: #a1d48e; border-color: #51814b; }
+.localDraftBubble[data-duel-tone=calm] { background: #a0c8ee; border-color: #476c9e; }
+.localDraftBubble[data-duel-tone=ordinary] { background: #f3d481; border-color: #a87a31; }
+.localDraftBubble[data-duel-tone=firm] { background: #dda4d8; border-color: #954d8e; }
+.localDraftChoices { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.localDraftCard .localDraftControl {
+  font: inherit;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 6px 9px;
+  border: 1px solid currentColor;
+  border-radius: 9px;
+  color: #1d1a18;
+  background: #fff9ed;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.localDraftCard .localDraftControl[aria-pressed=true] { background: #2b241e; color: #fff8e9; font-weight: 750; }
+.localDraftCard .localDraftControl:focus-visible { outline: 3px solid #224d83; outline-offset: 2px; }
+.localDraftCard .localDraftReveal { width: 100%; margin-top: 15px; color: #211910; background: #f7d476; font-weight: 750; border-color: transparent; }
+.localDraftCard .localDraftControl:disabled { opacity: .5; cursor: default; }
+.localDraftResult { margin-top: 18px; padding-top: 14px; border-top: 1px solid #ffffff35; scroll-margin-top: 8px; }
+.localDraftResult h3 { margin-bottom: 8px; }
+.localDraftCoach { margin-top: 15px; color: #e0d7cf; }
+.localDraftCoach h4 { margin: 0 0 5px; color: #fffaf1; }
+.localDraftCoach p + p { margin-top: 8px; }

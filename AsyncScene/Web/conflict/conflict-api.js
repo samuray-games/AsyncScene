@@ -637,6 +637,17 @@
      return pts >= cost;
    }
 
+   function markLocalDraftBattle(battle, opponentId, opts) {
+     const p = Game.__S && Game.__S.players && Game.__S.players[opponentId];
+     const stage7 = Game.Stage7FirstExperience;
+     const stage715 = Game.Stage715Demo;
+     if (battle && opts && opts.inlineDraftExchange === true && Game.LocalDraftDuel
+       && p && p.npc === true && p.role === "crowd"
+       && stage7 && stage7.isPending?.() === false && stage715 && stage715.isActive?.() === false) {
+       battle.localDraftMode = "two-role-v1";
+     }
+   }
+
    Game.Conflict = {
      __ready: true,
 
@@ -661,6 +672,7 @@
       return { ok: false, reason: "security_blocked", blocker: blockerReason };
     }
     let res = Core.startWith(opponentId);
+    markLocalDraftBattle(res && res.ok === true && res.battle, opponentId, opts);
 
        // Keep newly created battle at the top (active battles should be visible immediately).
        const bid = (res && res.battle && res.battle.id) ? res.battle.id : (res && res.battleId) ? res.battleId : null;
@@ -759,6 +771,7 @@
        });
 
        if (ok && battle) {
+         markLocalDraftBattle(battle, opponentId, opts);
          // Keep newly created incoming battle at the top (active battles should be visible immediately).
          if (battle.id) pinBattleToTop(battle.id);
 
@@ -778,6 +791,13 @@
        }
 
        return { ok: false, reason: reason || "unknown" };
+     },
+
+     commitLocalDraftExchange(battleId, attack, defense) {
+       if (typeof Core.resolveLocalDraftExchange !== "function") return {ok:false};
+       const outcome = Core.resolveLocalDraftExchange(battleId, attack, defense);
+       if (outcome && outcome.ok) render();
+       return outcome;
      },
 
      escape(battleId, mode) {
