@@ -44,7 +44,8 @@ function boot() {
       const width = Math.min(rawWidth, cap);
       const lines = Math.max(1, Math.ceil(rawWidth / Math.max(1, width)));
       const height = 34 * lines;
-      const left = Number.parseFloat(this.style.left) || 0;
+      const positionedLeft = Number.parseFloat(this.style.left) || 0;
+      const left = this.style.transform === "translateX(-50%)" ? positionedLeft - width / 2 : positionedLeft;
       const top = Number.parseFloat(this.style.top) || 0;
       return { left, top, width, height, right: left + width, bottom: top + height };
     }
