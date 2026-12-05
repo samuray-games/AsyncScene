@@ -484,4 +484,4 @@ function inside(rect, left, top, right, bottom) {
   assert.equal(env.nodes.has("stage6DeltaToast_points"), false);
 }
 
-console.log("R578 measured stat-toast stacking and scroll scenarios passed");
+console.log("R582 scoped observation and measured toast layout scenarios passed");
