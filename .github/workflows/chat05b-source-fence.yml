@@ -9,8 +9,8 @@ permissions:
   pull-requests: read
 
 jobs:
-  validate:
-    name: validate
+  chat05b-source-fence:
+    name: chat05b-source-fence
     runs-on: ubuntu-latest
     steps:
       - name: Check out trusted base implementation
