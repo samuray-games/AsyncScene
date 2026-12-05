@@ -32,6 +32,7 @@ function boot() {
       this.rect = { left: 0, top: 0, width: 0, height: 0 };
       this.handlers = Object.create(null);
       this.testHeight = null;
+      this.visibleHeightAfterPosition = null;
       this.parentElement = null;
     }
     appendChild(child) {
@@ -61,7 +62,8 @@ function boot() {
       const cap = Number.parseFloat(this.style.maxWidth) || 1000;
       const width = Math.min(rawWidth, cap);
       const lines = Math.max(1, Math.ceil(rawWidth / Math.max(1, width)));
-      const height = this.testHeight || 34 * lines;
+      const isPlacedVisible = this.style.display === "block" && this.style.visibility !== "hidden" && this.style.top !== undefined;
+      const height = (isPlacedVisible && this.visibleHeightAfterPosition) || this.testHeight || 34 * lines;
       const positionedLeft = Number.parseFloat(this.style.left) || 0;
       const left = this.style.transform === "translateX(-50%)" ? positionedLeft - width / 2 : positionedLeft;
       const top = Number.parseFloat(this.style.top) || 0;
@@ -199,6 +201,10 @@ function boot() {
     resizeObservers.filter((observer) => observer.targets.has(target)).forEach((observer) => observer.fn([{ target }]));
     runFrames();
   }
+  function resizeElement(target) {
+    resizeObservers.filter((observer) => observer.targets.has(target)).forEach((observer) => observer.fn([{ target }]));
+    runFrames();
+  }
   function runMicrotasks() { while (microtasks.length) microtasks.shift()(); }
   function runFrames() {
     while (frames.length) frames.shift()(0);
@@ -229,7 +235,7 @@ function boot() {
     chips.set(kind, node);
     return node;
   }
-  return { window, nodes, chips, anchor, chip, advanceTimers, mutate, resize, queueScroll, scroll, focus, attributeChange, resizeAnchor, runFrames, runMicrotasks, pendingFrames: () => frames.length, pendingMicrotasks: () => microtasks.length, observers, app };
+  return { window, nodes, chips, anchor, chip, advanceTimers, mutate, resize, queueScroll, scroll, focus, attributeChange, resizeAnchor, resizeElement, runFrames, runMicrotasks, pendingFrames: () => frames.length, pendingMicrotasks: () => microtasks.length, observers, app };
 }
 
 function delta(env, id) { return env.nodes.get(`stage6DeltaToast_${id}`); }
@@ -448,6 +454,51 @@ function inside(rect, left, top, right, bottom) {
   assert.ok(rep.getBoundingClientRect().bottom + 8 <= points.getBoundingClientRect().top);
 }
 
+// Fullscreen placement uses the final visible height and reacts to a later real size change.
+{
+  const env = boot();
+  env.window.innerWidth = 390;
+  env.window.innerHeight = 844;
+  env.window.visualViewport.width = 390;
+  env.window.visualViewport.height = 844;
+  env.anchor("balance", { left: 0, top: 8, width: 320, height: 36 }, { hidden: true });
+  env.anchor("topBar", { left: 0, top: 0, width: 320, height: 44 }, { display: "none" });
+  env.chip("points", { left: 10, top: 10, width: 70, height: 24 }).style.display = "none";
+  env.chip("rep", { left: 100, top: 10, width: 70, height: 24 }).style.display = "none";
+  env.anchor("chatLog", { left: 1, top: 67, width: 388, height: 707 });
+  env.window.Game.UI.showStatToast("points", "Вы получили +2 💰.");
+  env.window.Game.UI.emitStatDelta("rep", -1);
+  const longNotice = "Важное длинное уведомление для игрока, которое переносится на несколько строк и должно оставаться выше интерактивных уведомлений.";
+  env.window.Game.UI.showStatToast("wins", longNotice);
+  flush(env);
+
+  const points = delta(env, "points");
+  const rep = delta(env, "rep");
+  const unified = env.nodes.get("stage6UnifiedStatToast");
+  assert.ok(points && rep && unified);
+  unified.visibleHeightAfterPosition = 252;
+  env.resizeElement(unified);
+  let pointsRect = points.getBoundingClientRect();
+  let repRect = rep.getBoundingClientRect();
+  let unifiedRect = unified.getBoundingClientRect();
+  assert.equal(unifiedRect.height, 252, "final rendered height may be taller than hidden preflight measurement");
+  assert.ok(repRect.bottom + 8 <= pointsRect.top, "two independent fullscreen stat toasts must stay separated");
+  assert.ok(unifiedRect.bottom + 8 <= repRect.top, "long unified notice must not overlap either stat toast");
+  inside(pointsRect, 9, 75, 381, 766);
+  inside(repRect, 9, 75, 381, 766);
+  inside(unifiedRect, 9, 75, 381, 766);
+
+  unified.visibleHeightAfterPosition = 300;
+  env.resizeElement(unified);
+  pointsRect = points.getBoundingClientRect();
+  repRect = rep.getBoundingClientRect();
+  unifiedRect = unified.getBoundingClientRect();
+  assert.equal(unifiedRect.height, 300);
+  assert.ok(unifiedRect.bottom + 8 <= repRect.top, "ResizeObserver reflow must reserve the latest visible height");
+  assert.ok(repRect.bottom + 8 <= pointsRect.top);
+  inside(unifiedRect, 9, 75, 381, 766);
+}
+
 // Missing/zero chat geometry hides active stat toasts; valid geometry recovers them.
 {
   const env = boot();
@@ -484,4 +535,4 @@ function inside(rect, left, top, right, bottom) {
   assert.equal(env.nodes.has("stage6DeltaToast_points"), false);
 }
 
-console.log("R582 scoped observation and measured toast layout scenarios passed");
+console.log("R585 fullscreen rendered-size and nonoverlap scenarios passed");
