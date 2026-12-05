@@ -24,7 +24,7 @@
   }, true);
   document.addEventListener("pointerup", deferRelease, true);
   document.addEventListener("pointercancel", releasePointer, true);
-  UI.isLocalDuelPointerHeld = () => pointerHeld;
+  UI.isLocalDuelPointerHeld = () => pointerHeld || document.activeElement?.classList.contains("localDraftPhraseEditor") === true;
 
   const el = (tag, text, className) => {
     const node = document.createElement(tag);
@@ -154,8 +154,11 @@
     const status = el("div");
     status.setAttribute("role", "status");
     const reveal = control("Раскрыть бой", () => {
-      if (!Number.isInteger(choice.attack) || !Number.isInteger(choice.defense)) return;
-      const outcome = Game.Conflict?.commitLocalDraftExchange?.(battle.id, choice.attack, choice.defense);
+      if (!choice.attack || !choice.defense) return;
+      const outcome = Game.Conflict?.commitLocalDraftExchange?.(
+        battle.id, choice.attack.index, choice.defense.index,
+        {attack: choice.attack.text, defense: choice.defense.text}
+      );
       if (outcome?.ok) {
         UI.requestRenderAll?.();
         requestAnimationFrame(() => document.getElementById(resultId(battle.id))?.querySelector("h3")?.focus({preventScroll:true}));
@@ -164,7 +167,7 @@
       }
     });
     reveal.classList.add("localDraftReveal");
-    const update = () => { reveal.disabled = !Number.isInteger(choice.attack) || !Number.isInteger(choice.defense); };
+    const update = () => { reveal.disabled = !choice.attack || !choice.defense; };
     const group = (key, label, options) => {
       const box = el("div", null, "localDraftBubble isMine isPick");
       box.dataset.duelSide = "me";
@@ -173,16 +176,50 @@
       row.setAttribute("aria-label", label);
       const mark = () => {
         box.dataset.duelTone = "plain";
-        const text = Draft.playerLine?.(key, choice[key], incoming);
-        phrase.textContent = text || "";
-        phrase.hidden = !text;
-        buttons.forEach((n, j) => n.setAttribute("aria-pressed", String(choice[key] === j)));
+        const selected = choice[key];
+        phrase.textContent = selected?.text || "";
+        phrase.hidden = !selected;
+        buttons.forEach((n, j) => n.setAttribute("aria-pressed", String(selected?.index === j)));
       };
-      const phrase = el("p", null, "localDraftPreview");
+      let editor;
+      const finishEdit = (save, focus) => {
+        if (!editor) return;
+        const input = editor;
+        editor = null;
+        if (save && choice[key]) choice[key].text = Draft.cleanLine(input.value) || choice[key].text;
+        input.remove();
+        mark();
+        if (focus) phrase.focus({preventScroll: true});
+      };
+      const phrase = control("", () => {
+        if (!choice[key] || editor || battle.resolved || battle.finished) return;
+        editor = el("textarea", null, "localDraftPhraseEditor");
+        editor.dataset.localDraftControl = "true";
+        editor.setAttribute("aria-label", "Редактировать реплику: " + label);
+        editor.rows = 2;
+        editor.maxLength = Draft.MAX_LINE_LENGTH;
+        editor.value = choice[key].text;
+        editor.addEventListener("click", event => event.stopPropagation());
+        editor.addEventListener("blur", () => finishEdit(true, false));
+        editor.addEventListener("keydown", event => {
+          if (event.isComposing || (event.key !== "Escape" && (event.key !== "Enter" || event.shiftKey))) return;
+          event.preventDefault();
+          event.stopPropagation();
+          finishEdit(event.key === "Enter", true);
+        });
+        phrase.after(editor);
+        phrase.hidden = true;
+        editor.focus({preventScroll: true});
+      });
+      phrase.classList.add("localDraftPreview");
+      phrase.title = "Редактировать реплику";
       const buttons = options.map((text, i) => {
         const button = control(text, () => {
           if (battle.resolved || battle.finished) return;
-          choice[key] = i;
+          finishEdit(true, false);
+          const prev = choice[key];
+          const variant = prev?.index === i ? (prev.variant + 1) % Draft.LINE_VARIANTS : 0;
+          choice[key] = {index: i, variant, text: Draft.playerLine(key, i, incoming, variant)};
           mark();
           update();
         });

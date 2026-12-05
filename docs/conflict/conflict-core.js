@@ -3584,7 +3584,7 @@
       : {attack: playerColor, defense: opponentColor};
   }
 
-  C.resolveLocalDraftExchange = function (battleId, attack, defense) {
+  C.resolveLocalDraftExchange = function (battleId, attack, defense, playerLines) {
     const b = (Game.__S.battles || []).find(row => row && String(row.id) === String(battleId));
     const opponent = b && Game.__S.players && Game.__S.players[b.opponentId];
     const draft = Game.LocalDraftDuel;
@@ -3593,7 +3593,7 @@
       || !opponent || opponent.npc !== true || opponent.role !== "crowd" || !draft) {
       return {ok: false, reason: "not_pending"};
     }
-    const exchange = draft.reveal(attack, defense, b.fromThem === true);
+    const exchange = draft.reveal(attack, defense, b.fromThem === true, playerLines);
     if (!exchange) return {ok: false, reason: "choose_both"};
     const settlementColors = localDraftSettlementColors(b, opponent);
     if (exchange.verdict !== "draw" && !settlementColors) return {ok: false, reason: "settlement_rank_unavailable"};

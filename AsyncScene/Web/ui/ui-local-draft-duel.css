@@ -99,3 +99,29 @@ html[data-ui-color-mode="dark"] .inlineNpcChatDuel > .localDraftCard.battleCard 
 .localDraftAnalysis ul { margin: 6px 0 10px; padding-inline-start: 22px; }
 .localDraftAnalysis li + li { margin-top: 4px; }
 .localDraftAnalysis p + p { margin-top: 8px; }
+
+.localDraftCard .localDraftPreview {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-decoration: underline dotted;
+  text-underline-offset: .18em;
+}
+.localDraftCard .localDraftPreview[hidden] { display: none; }
+.localDraftPhraseEditor {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  font-size: max(16px, 1em);
+  color: inherit;
+  background: var(--surface, Canvas);
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  padding: 6px 8px;
+  resize: vertical;
+}
