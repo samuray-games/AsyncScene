@@ -1619,7 +1619,7 @@
 
   // Economy + progress: SINGLE source of truth is Web/conflict/conflict-economy.js (Game._ConflictEconomy).
   // conflict-core.js must not mutate points/wins/influence directly to avoid double-charges and inconsistent unlock logic.
-  function applyEconomyForOutcome(outcome, battle){
+  function applyEconomyForOutcome(outcome, battle, settlementColors){
     try {
       const Econ = (Game && Game._ConflictEconomy) ? Game._ConflictEconomy : null;
       if (!Econ || typeof Econ.applyResult !== "function") return;
@@ -1649,8 +1649,8 @@
         id: b.id || b.battleId || null,
         status: b.status || null,
         // Settlement depends on the resolved argument colours for its tone delta.
-        attack: b.attack || null,
-        defense: b.defense || null,
+        attack: settlementColors ? {color: settlementColors.attack} : (b.attack || null),
+        defense: settlementColors ? {color: settlementColors.defense} : (b.defense || null),
       };
 
       Econ.applyResult(battleLike);
@@ -3567,6 +3567,23 @@
     return { ok: true, closed: active.length, failed: [] };
   };
 
+  function localDraftSettlementColors(battle, opponent) {
+    const D = Game.Data;
+    const player = Game.__S && Game.__S.me;
+    if (!player || !opponent || typeof D?.tierKeyByInfluence !== "function"
+      || typeof D?.colorFromTierKey !== "function") return null;
+    const color = actor => D.colorFromTierKey(D.tierKeyByInfluence(actor.influence, actor.role));
+    const playerColor = color(player);
+    const opponentColor = color(opponent);
+    const valid = value => value === "y" || value === "o" || value === "r" || value === "k";
+    if (!valid(playerColor) || !valid(opponentColor)) return null;
+    // The existing economy accepts the attacker/defender rank colours in this order.
+    // The draft's decorative choices do not determine a participant's rank.
+    return battle.fromThem
+      ? {attack: opponentColor, defense: playerColor}
+      : {attack: playerColor, defense: opponentColor};
+  }
+
   C.resolveLocalDraftExchange = function (battleId, attack, defense) {
     const b = (Game.__S.battles || []).find(row => row && String(row.id) === String(battleId));
     const opponent = b && Game.__S.players && Game.__S.players[b.opponentId];
@@ -3578,6 +3595,8 @@
     }
     const exchange = draft.reveal(attack, defense, b.fromThem === true);
     if (!exchange) return {ok: false, reason: "choose_both"};
+    const settlementColors = exchange.verdict === "draw" ? null : localDraftSettlementColors(b, opponent);
+    if (exchange.verdict !== "draw" && !settlementColors) return {ok: false, reason: "settlement_rank_unavailable"};
     b.localDraftExchange = exchange;
     b.result = exchange.verdict;
     b.attack = null;
@@ -3591,7 +3610,7 @@
     b.updatedAt = now();
     b.resultLine = exchange.verdict === "win" ? "Победа" : exchange.verdict === "lose" ? "Поражение" : "Ничья";
     // Ordinary win/loss goes through existing settlement; the local draft has no crowd vote.
-    if (exchange.verdict !== "draw") applyEconomyForOutcome(exchange.verdict, b);
+    if (exchange.verdict !== "draw") applyEconomyForOutcome(exchange.verdict, b, settlementColors);
     return {ok: true, battle: b};
   };
 
