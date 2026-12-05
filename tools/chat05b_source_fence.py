@@ -42,6 +42,13 @@ FENCE_CONTROL_PATHS = frozenset({
     MANIFEST_PATH, ".github/workflows/chat05b-source-fence.yml",
     "tools/chat05b_source_fence.py", "tools/test_chat05b_source_fence.py",
 })
+# A future repair may change only the validator and its regression tests. The
+# workflow and manifest remain outside this route because they define the trust
+# boundary and reservation state themselves.
+CONTROL_UPGRADE_PATHS = frozenset({
+    "tools/chat05b_source_fence.py", "tools/test_chat05b_source_fence.py",
+})
+CONTROL_UPGRADE_REVIEW_MARKER = "05B-CONTROL-UPGRADE: R372 F1"
 # General repository policy and policy-test edits do not change this fence.
 # Keeping them out prevents an unrelated policy fix from being self-locked.
 CONTROL_PATHS = FENCE_CONTROL_PATHS
@@ -453,6 +460,18 @@ def validate_pull(repo: str | Path, *, event: dict, reviews: list[dict],
             )
         return "manifest"
     if control_paths:
+        if changed and changed <= CONTROL_UPGRADE_PATHS:
+            installed = {p for p in FENCE_CONTROL_PATHS
+                         if blob_at(repo, base_sha, p) is not None}
+            if installed == FENCE_CONTROL_PATHS:
+                if not is_ancestor(repo, base_sha, head_sha):
+                    raise FenceRejected("control upgrade must descend from its exact base")
+                require_owner_review(
+                    reviews, author=author, head_sha=head_sha,
+                    markers=(CONTROL_UPGRADE_REVIEW_MARKER,),
+                )
+                return "control-upgrade-candidate"
+            raise FenceRejected("controlled upgrade requires all installed fence controls")
         # Bootstrap may add control files only while none existed in the trusted base.
         preexisting = {p for p in FENCE_CONTROL_PATHS if blob_at(repo, base_sha, p) is not None}
         if preexisting:
@@ -514,6 +533,9 @@ def main() -> int:
     print(f"PASS: {outcome}")
     if outcome == "bootstrap-candidate":
         print("LIMIT: bootstrap candidate is not enforcement until the check is required by protected main")
+    elif outcome == "control-upgrade-candidate":
+        print("LIMIT: F1 control-upgrade validation is candidate-only; it does not establish "
+              "required-check status, protected-branch policy, or production enforcement")
     return 0
 
 if __name__ == "__main__":

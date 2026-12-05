@@ -327,6 +327,77 @@ class GitLifecycleTests(unittest.TestCase):
             proposed_manifest_path=str(manifest_file), changed_path_file=str(paths),
         ), "bootstrap-candidate")
 
+    def _make_installed_control_upgrade(self, *, include_workflow=False):
+        from chat05b_source_fence import (
+            CONTROL_UPGRADE_REVIEW_MARKER, FENCE_CONTROL_PATHS, MANIFEST_PATH,
+        )
+        installed_branch = "installed-controls"
+        run(self.repo, "switch", "-c", installed_branch, "main")
+        for path in FENCE_CONTROL_PATHS:
+            if path == MANIFEST_PATH:
+                continue
+            target = self.repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("installed trusted control\n")
+        run(self.repo, "add", ".")
+        run(self.repo, "commit", "-m", "install fence controls for upgrade fixture")
+        installed_base = run(self.repo, "rev-parse", "HEAD").stdout.strip()
+        run(self.repo, "switch", "-c", "control-upgrade", installed_base)
+        for path in (
+            "tools/chat05b_source_fence.py",
+            "tools/test_chat05b_source_fence.py",
+        ):
+            (self.repo / path).write_text("repaired control\n")
+        if include_workflow:
+            (self.repo / ".github/workflows/chat05b-source-fence.yml").write_text(
+                "unapproved workflow mutation\n")
+        run(self.repo, "add", ".")
+        run(self.repo, "commit", "-m", "controlled F1 upgrade fixture")
+        head = run(self.repo, "rev-parse", "HEAD").stdout.strip()
+        changed = run(self.repo, "diff", "--name-only", installed_base, head).stdout.splitlines()
+        paths = Path(self.tmp.name) / "control-upgrade-paths.txt"
+        paths.write_text("\n".join(sorted(changed)) + "\n")
+        manifest = Path(self.tmp.name) / "control-upgrade-manifest.json"
+        manifest.write_text(run(self.repo, "show", f"{installed_base}:{MANIFEST_PATH}").stdout)
+        event = {"pull_request": {"base": {"sha": installed_base},
+                                  "head": {"sha": head},
+                                  "user": {"login": "distinct-implementer"},
+                                  "number": 907, "body": ""}}
+        review = {"user": {"login": "samuray-games"}, "state": "APPROVED",
+                  "commit_id": head, "dismissed_at": None,
+                  "body": CONTROL_UPGRADE_REVIEW_MARKER}
+        return event, review, manifest, paths
+
+    def test_control_upgrade_candidate_requires_fresh_distinct_owner_approval(self):
+        from chat05b_source_fence import FenceRejected, validate_pull
+        event, review, manifest, paths = self._make_installed_control_upgrade()
+        args = {"repo": self.repo, "event": event, "manifest_path": str(manifest),
+                "proposed_manifest_path": str(manifest), "changed_path_file": str(paths)}
+        self.assertEqual(validate_pull(reviews=[review], **args),
+                         "control-upgrade-candidate")
+        head = event["pull_request"]["head"]["sha"]
+        with self.assertRaisesRegex(FenceRejected, "missing authenticated owner approval"):
+            validate_pull(reviews=[], **args)
+        with self.assertRaisesRegex(FenceRejected, "exact PR HEAD"):
+            validate_pull(reviews=[{**review, "commit_id": "f" * 40}], **args)
+        with self.assertRaisesRegex(FenceRejected, "not active approval"):
+            validate_pull(reviews=[{**review, "dismissed_at": "2026-12-05T00:00:00Z"}], **args)
+        with self.assertRaisesRegex(FenceRejected, "required task/checkpoint"):
+            validate_pull(reviews=[{**review, "body": "05B-CONTROL-UPGRADE: stale"}], **args)
+        owner_authored = {**event, "pull_request": {
+            **event["pull_request"], "user": {"login": "samuray-games"}}}
+        with self.assertRaisesRegex(FenceRejected, "cannot approve"):
+            validate_pull(reviews=[review], **{**args, "event": owner_authored})
+
+    def test_control_upgrade_rejects_workflow_or_manifest_piggyback(self):
+        from chat05b_source_fence import FenceRejected, validate_pull
+        event, review, manifest, paths = self._make_installed_control_upgrade(
+            include_workflow=True)
+        with self.assertRaisesRegex(FenceRejected, "validator/control-path modification"):
+            validate_pull(self.repo, event=event, reviews=[review],
+                          manifest_path=str(manifest), proposed_manifest_path=str(manifest),
+                          changed_path_file=str(paths))
+
     def test_unrelated_pr_is_classified_without_reservation(self):
         run(self.repo, "switch", "-c", "unrelated", "main")
         (self.repo / "README.md").write_text("normal unrelated change\n")
