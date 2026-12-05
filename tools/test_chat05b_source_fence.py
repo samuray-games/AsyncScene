@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 10285)
-Total output lines: 684
-
 import json
 import os
 from pathlib import Path
@@ -325,7 +322,27 @@ class GitLifecycleTests(unittest.TestCase):
             set(run(repo, "diff", "--name-only", base, head).stdout.splitlines()))) + "\n")
         event = {"pull_request": {"base": {"sha": base}, "head": {"sha": head},
                                   "user": {"login": OWNER_LOGIN}, "number": 903}}
-        from chat05b_sour…285 tokens truncated…,
+        from chat05b_source_fence import validate_pull
+        self.assertEqual(validate_pull(
+            repo, event=event, reviews=[], manifest_path=str(manifest_file),
+            proposed_manifest_path=str(manifest_file), changed_path_file=str(paths),
+        ), "bootstrap-candidate")
+
+    def test_unrelated_pr_is_classified_without_reservation(self):
+        run(self.repo, "switch", "-c", "unrelated", "main")
+        (self.repo / "README.md").write_text("normal unrelated change\n")
+        run(self.repo, "add", "README.md")
+        run(self.repo, "commit", "-m", "unrelated")
+        head = run(self.repo, "rev-parse", "HEAD").stdout.strip()
+        base_manifest = self.repo / "base-manifest.json"
+        base_manifest.write_text(json.dumps(self.main_manifest))
+        changed_file = self.repo / "changed.txt"
+        changed_file.write_text("README.md\n")
+        from chat05b_source_fence import validate_pull
+        event_file = self.repo / "event.json"
+        event_file.write_text(json.dumps({"pull_request": {
+            "base": {"sha": self.base}, "head": {"sha": head}, "user": {"login": "author"},
+            "number": 900, "body": "",
         }}))
         self.assertEqual(validate_pull(
             self.repo, event=json.loads(event_file.read_text()), reviews=[],
