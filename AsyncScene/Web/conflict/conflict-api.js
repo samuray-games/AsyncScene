@@ -793,9 +793,9 @@
        return { ok: false, reason: reason || "unknown" };
      },
 
-     commitLocalDraftExchange(battleId, attack, defense) {
+     commitLocalDraftExchange(battleId, attack, defense, playerLines) {
        if (typeof Core.resolveLocalDraftExchange !== "function") return {ok:false};
-       const outcome = Core.resolveLocalDraftExchange(battleId, attack, defense);
+       const outcome = Core.resolveLocalDraftExchange(battleId, attack, defense, playerLines);
        if (outcome && outcome.ok) render();
        return outcome;
      },
