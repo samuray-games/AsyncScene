@@ -42,10 +42,9 @@ FENCE_CONTROL_PATHS = frozenset({
     MANIFEST_PATH, ".github/workflows/chat05b-source-fence.yml",
     "tools/chat05b_source_fence.py", "tools/test_chat05b_source_fence.py",
 })
-CONTROL_PATHS = FENCE_CONTROL_PATHS | frozenset({
-    "ORCHESTRATION.md", ".github/workflows/orchestration-policy.yml",
-    "tools/test_validate_orchestration_policy.py",
-})
+# General repository policy and policy-test edits do not change this fence.
+# Keeping them out prevents an unrelated policy fix from being self-locked.
+CONTROL_PATHS = FENCE_CONTROL_PATHS
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -106,10 +105,40 @@ def validate_shape(manifest: dict) -> None:
         raise FenceRejected("scope or historical UNKNOWN changed")
     if not isinstance(manifest.get("generation"), int) or isinstance(manifest.get("generation"), bool):
         raise FenceRejected("generation is missing or invalid")
-    if manifest.get("status") not in {"blocked", "active", "fence_lost", "completed"}:
+    status = manifest.get("status")
+    if status not in {"blocked", "active", "fence_lost", "completed",
+                      "release_pending", "released"}:
         raise FenceRejected("invalid reservation status")
     if manifest.get("reservation") is not None and not isinstance(manifest["reservation"], dict):
         raise FenceRejected("reservation must be an object or null")
+    if status in {"release_pending", "released"}:
+        reservation = manifest.get("reservation")
+        release = manifest.get("release")
+        if not isinstance(reservation, dict) or not isinstance(release, dict):
+            raise FenceRejected("release state requires the preserved reservation and release record")
+        decision_id = release.get("decision_id")
+        request_id = release.get("request_id")
+        published_head = release.get("published_head_sha")
+        if not isinstance(decision_id, str) or not decision_id.strip():
+            raise FenceRejected("release decision ID is missing")
+        if request_id != reservation.get("request_id"):
+            raise FenceRejected("release request does not match the preserved reservation")
+        if decision_id == request_id:
+            raise FenceRejected("release decision must be distinct from the reservation request")
+        if not isinstance(published_head, str) or not HEX40.fullmatch(published_head):
+            raise FenceRejected("release must preserve the exact published source head")
+        if manifest.get("published_head_sha") != published_head:
+            raise FenceRejected("release source head differs from completed evidence")
+        if release.get("generation") != manifest.get("generation"):
+            raise FenceRejected("release generation differs from manifest generation")
+        if status == "release_pending" and release.get("approval_id") is not None:
+            raise FenceRejected("pending release cannot contain final approval")
+        if status == "released":
+            approval_id = release.get("approval_id")
+            if not isinstance(approval_id, str) or not approval_id.strip():
+                raise FenceRejected("released state requires a distinct approval ID")
+            if approval_id == decision_id:
+                raise FenceRejected("release approval must be distinct from the request decision")
 
 
 def require_owner_review(reviews: list[dict], *, author: str, head_sha: str,
@@ -151,7 +180,7 @@ def validate_transition(previous: dict, proposed: dict, *, changed: set[str],
     if not isinstance(new_ids, list) or len(set(new_ids)) != len(new_ids):
         raise FenceRejected("request IDs must be unique")
     if new_status == "active":
-        if old_status not in {"blocked", "completed", "fence_lost"}:
+        if old_status not in {"blocked", "completed", "fence_lost", "released"}:
             raise FenceRejected("an active reservation already exists")
         if not isinstance(new_claim, dict):
             raise FenceRejected("reservation is missing")
@@ -192,7 +221,7 @@ def validate_transition(previous: dict, proposed: dict, *, changed: set[str],
             if new_claim.get("recovery_readback_attested") is not True:
                 raise FenceRejected("recovery requires owner review of private checkpoint raw-byte readback")
         else:
-            if old_status in {"blocked", "completed"} and not new_claim.get("succession_decision_id"):
+            if old_status in {"blocked", "completed", "released"} and not new_claim.get("succession_decision_id"):
                 raise FenceRejected("new acquisition requires owner succession record")
     elif new_status == "fence_lost":
         if old_status != "active" or not isinstance(old_claim, dict):
@@ -209,6 +238,41 @@ def validate_transition(previous: dict, proposed: dict, *, changed: set[str],
         published_head = proposed.get("published_head_sha")
         if not isinstance(published_head, str) or not HEX40.fullmatch(published_head):
             raise FenceRejected("completion must identify the exact reviewed source head")
+    elif new_status == "release_pending":
+        if old_status != "completed" or new_claim != old_claim or new_ids != old_ids:
+            raise FenceRejected("release request requires completed state and preserved claim history")
+        if proposed.get("invalidated_generation") != previous.get("invalidated_generation"):
+            raise FenceRejected("release request must preserve completion invalidation")
+        if previous.get("invalidated_generation") != (old_claim or {}).get("generation"):
+            raise FenceRejected("completed state does not identify the invalidated reservation")
+        if proposed.get("published_head_sha") != previous.get("published_head_sha"):
+            raise FenceRejected("release request must preserve exact completion evidence")
+        release = proposed.get("release") or {}
+        if release.get("published_head_sha") != previous.get("published_head_sha"):
+            raise FenceRejected("release request is not bound to the exact completed source head")
+        if release.get("request_id") != (old_claim or {}).get("request_id"):
+            raise FenceRejected("release request must preserve the original reservation identity")
+        if release.get("approval_id") is not None:
+            raise FenceRejected("release request must remain pending for separate approval")
+    elif new_status == "released":
+        if old_status != "release_pending" or new_claim != old_claim or new_ids != old_ids:
+            raise FenceRejected("release approval requires a pending phase and preserved claim history")
+        if proposed.get("invalidated_generation") != previous.get("invalidated_generation"):
+            raise FenceRejected("release approval must invalidate the original reservation generation")
+        if proposed.get("published_head_sha") != previous.get("published_head_sha"):
+            raise FenceRejected("release approval must preserve exact completion evidence")
+        old_release = previous.get("release") or {}
+        new_release = proposed.get("release") or {}
+        for key in ("decision_id", "request_id", "published_head_sha"):
+            if new_release.get(key) != old_release.get(key):
+                raise FenceRejected("release approval must preserve the pending release record")
+        if new_release.get("generation") != new:
+            raise FenceRejected("release approval generation differs from manifest generation")
+        approval_id = new_release.get("approval_id")
+        if not isinstance(approval_id, str) or not approval_id.strip():
+            raise FenceRejected("release approval ID is missing")
+        if approval_id == new_release.get("decision_id"):
+            raise FenceRejected("release approval must be distinct from its request decision")
     else:
         raise FenceRejected("direct release or idle state is forbidden")
 
@@ -217,6 +281,19 @@ def validate_source_publication(repo: str | Path, *, base_sha: str, head_sha: st
                                 generation: int | None, target_pr: int,
                                 changed: set[str], manifest: dict) -> None:
     validate_shape(manifest)
+    if manifest["status"] == "released":
+        claim = manifest["reservation"]
+        if CONTROL_PATHS & changed:
+            raise FenceRejected("release does not authorize validator or workflow control changes")
+        if target_pr == claim.get("target_pr"):
+            raise FenceRejected("original reserved PR is not reopened by the release transition")
+        if IMMUTABLE_PATHS & changed:
+            raise FenceRejected("released routing never permits rewriting immutable migration 0011")
+        if not changed:
+            raise FenceRejected("empty released-routing diff")
+        if not is_ancestor(repo, base_sha, head_sha):
+            raise FenceRejected("released-routing PR head is not based on current main")
+        return
     if manifest["status"] != "active" or not isinstance(manifest.get("reservation"), dict):
         raise FenceRejected("there is no active reservation on current main")
     claim = manifest["reservation"]
@@ -286,6 +363,11 @@ def validate_pull(repo: str | Path, *, event: dict, reviews: list[dict],
     if designated_source or source_paths:
         if control_paths:
             raise FenceRejected("gameplay publication cannot modify its validator, workflow, manifest, or tests")
+        if manifest.get("status") == "released":
+            validate_source_publication(repo, base_sha=base_sha, head_sha=head_sha,
+                                        generation=None, target_pr=int(pr_number),
+                                        changed=changed, manifest=manifest)
+            return "released-routing"
         if not changed or not changed <= WRITE_PATHS:
             raise FenceRejected("designated source PR must contain only the complete authorized write scope")
         m = re.search(r"(?m)^05B-SOURCE-GENERATION:\s*(\d+)\s*$", body)
@@ -353,6 +435,21 @@ def validate_pull(repo: str | Path, *, event: dict, reviews: list[dict],
             require_owner_review(
                 reviews, author=author, head_sha=head_sha,
                 markers=(f"05B-COMPLETE: {claim.get('request_id')}",),
+            )
+        elif proposed.get("status") == "release_pending":
+            release = proposed["release"]
+            require_owner_review(
+                reviews, author=author, head_sha=head_sha,
+                markers=(f"05B-RELEASE-REQUEST: {release['decision_id']}",
+                         f"05B-RELEASE-COMPLETION: {release['published_head_sha']}"),
+            )
+        elif proposed.get("status") == "released":
+            release = proposed["release"]
+            require_owner_review(
+                reviews, author=author, head_sha=head_sha,
+                markers=(f"05B-RELEASE-APPROVED: {release['approval_id']}",
+                         f"05B-RELEASE-REQUEST: {release['decision_id']}",
+                         f"05B-RELEASE-COMPLETION: {release['published_head_sha']}"),
             )
         return "manifest"
     if control_paths:

@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 10285)
+Total output lines: 684
+
 import json
 import os
 from pathlib import Path
@@ -10,6 +13,7 @@ import zlib
 
 from chat05b_source_fence import (
     FenceRejected, MANIFEST_PATH, OWNER_LOGIN, WRITE_PATHS, IMMUTABLE_PATHS,
+    CONTROL_PATHS,
     IMMUTABLE_BLOB_SHA,
     REQUIRED_STABLE_READS, stable_snapshot, path_state, blob_at,
     validate_transition, validate_source_publication, require_owner_review,
@@ -95,6 +99,29 @@ class GitLifecycleTests(unittest.TestCase):
             "status": "active", "generation": 1, "invalidated_generation": None,
             "reservation": claim, "history_request_ids": [claim["request_id"]],
         }
+
+    def make_completed_manifest(self):
+        active = self.make_active_manifest()
+        return {**active, "status": "completed", "generation": 2,
+                "invalidated_generation": 1, "published_head_sha": self.source_sha}
+
+    def make_release_pending_manifest(self, completed=None, decision_id="release-decision-1"):
+        completed = completed or self.make_completed_manifest()
+        generation = completed["generation"] + 1
+        return {**completed, "status": "release_pending", "generation": generation,
+                "invalidated_generation": completed["invalidated_generation"],
+                "release": {"decision_id": decision_id,
+                            "request_id": completed["reservation"]["request_id"],
+                            "published_head_sha": completed["published_head_sha"],
+                            "generation": generation, "approval_id": None}}
+
+    def make_released_manifest(self, pending=None, approval_id="release-approval-1"):
+        pending = pending or self.make_release_pending_manifest()
+        generation = pending["generation"] + 1
+        return {**pending, "status": "released", "generation": generation,
+                "invalidated_generation": pending["invalidated_generation"],
+                "release": {**pending["release"], "generation": generation,
+                            "approval_id": approval_id}}
 
     def acquisition_branch(self, branch, req):
         run(self.repo, "switch", "-c", branch, self.base)
@@ -298,27 +325,7 @@ class GitLifecycleTests(unittest.TestCase):
             set(run(repo, "diff", "--name-only", base, head).stdout.splitlines()))) + "\n")
         event = {"pull_request": {"base": {"sha": base}, "head": {"sha": head},
                                   "user": {"login": OWNER_LOGIN}, "number": 903}}
-        from chat05b_source_fence import validate_pull
-        self.assertEqual(validate_pull(
-            repo, event=event, reviews=[], manifest_path=str(manifest_file),
-            proposed_manifest_path=str(manifest_file), changed_path_file=str(paths),
-        ), "bootstrap-candidate")
-
-    def test_unrelated_pr_is_classified_without_reservation(self):
-        run(self.repo, "switch", "-c", "unrelated", "main")
-        (self.repo / "README.md").write_text("normal unrelated change\n")
-        run(self.repo, "add", "README.md")
-        run(self.repo, "commit", "-m", "unrelated")
-        head = run(self.repo, "rev-parse", "HEAD").stdout.strip()
-        base_manifest = self.repo / "base-manifest.json"
-        base_manifest.write_text(json.dumps(self.main_manifest))
-        changed_file = self.repo / "changed.txt"
-        changed_file.write_text("README.md\n")
-        from chat05b_source_fence import validate_pull
-        event_file = self.repo / "event.json"
-        event_file.write_text(json.dumps({"pull_request": {
-            "base": {"sha": self.base}, "head": {"sha": head}, "user": {"login": "author"},
-            "number": 900, "body": "",
+        from chat05b_sour…285 tokens truncated…,
         }}))
         self.assertEqual(validate_pull(
             self.repo, event=json.loads(event_file.read_text()), reviews=[],
@@ -483,6 +490,176 @@ class GitLifecycleTests(unittest.TestCase):
         text = workflow.read_text()
         self.assertIn("pull_request_target:", text)
         self.assertNotIn("pull_request_review:", text)
+
+    def test_general_policy_paths_do_not_depend_on_the_fence(self):
+        self.assertNotIn("ORCHESTRATION.md", CONTROL_PATHS)
+        self.assertNotIn(".github/workflows/orchestration-policy.yml", CONTROL_PATHS)
+        self.assertNotIn("tools/test_validate_orchestration_policy.py", CONTROL_PATHS)
+
+        run(self.repo, "switch", "-c", "install-controls", self.base)
+        for rel, body in {
+            ".github/workflows/chat05b-source-fence.yml": "trusted base workflow\n",
+            "tools/chat05b_source_fence.py": "trusted base validator\n",
+            "tools/test_chat05b_source_fence.py": "trusted base tests\n",
+        }.items():
+            path = self.repo / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        run(self.repo, "add", ".")
+        run(self.repo, "commit", "-m", "install trusted fence controls")
+        trusted_base = run(self.repo, "rev-parse", "HEAD").stdout.strip()
+        run(self.repo, "switch", "-c", "unrelated-policy-fix")
+        (self.repo / "ORCHESTRATION.md").write_text("unrelated policy correction\n")
+        run(self.repo, "add", "ORCHESTRATION.md")
+        run(self.repo, "commit", "-m", "edit unrelated policy")
+        head = run(self.repo, "rev-parse", "HEAD").stdout.strip()
+        from chat05b_source_fence import validate_pull
+        manifest_file = Path(self.tmp.name) / "policy-manifest.json"
+        manifest_file.write_text(json.dumps(self.main_manifest, sort_keys=True) + "\n")
+        policy_paths = Path(self.tmp.name) / "policy-paths.txt"
+        policy_paths.write_text("ORCHESTRATION.md\n")
+        self.assertEqual(validate_pull(
+            self.repo,
+            event={"pull_request": {"base": {"sha": trusted_base},
+                                    "head": {"sha": head}, "user": {"login": "contributor"},
+                                    "number": 904, "body": ""}},
+            reviews=[], manifest_path=str(manifest_file),
+            proposed_manifest_path=str(manifest_file),
+            changed_path_file=str(policy_paths),
+        ), "unrelated")
+
+    def test_release_request_requires_completed_exact_generation_and_head(self):
+        completed = self.make_completed_manifest()
+        pending = self.make_release_pending_manifest(completed)
+        validate_transition(completed, pending, changed={MANIFEST_PATH}, repo=self.repo,
+                            base_sha=self.base, head_sha=self.source_sha)
+
+        with self.assertRaisesRegex(FenceRejected, "completed state"):
+            validate_transition(self.make_active_manifest(), pending, changed={MANIFEST_PATH},
+                                repo=self.repo, base_sha=self.base, head_sha=self.source_sha)
+
+        stale = self.make_release_pending_manifest(completed)
+        stale["generation"] += 1
+        stale["release"]["generation"] += 1
+        with self.assertRaisesRegex(FenceRejected, "exactly one generation"):
+            validate_transition(completed, stale, changed={MANIFEST_PATH}, repo=self.repo,
+                                base_sha=self.base, head_sha=self.source_sha)
+
+        wrong_head = self.make_release_pending_manifest(completed)
+        wrong_head["release"]["published_head_sha"] = "f" * 40
+        with self.assertRaisesRegex(FenceRejected, "release source head differs"):
+            validate_transition(completed, wrong_head, changed={MANIFEST_PATH}, repo=self.repo,
+                                base_sha=self.base, head_sha=self.source_sha)
+
+    def test_release_approval_is_separate_and_preserves_completion(self):
+        pending = self.make_release_pending_manifest()
+        released = self.make_released_manifest(pending)
+        validate_transition(pending, released, changed={MANIFEST_PATH}, repo=self.repo,
+                            base_sha=self.base, head_sha=self.source_sha)
+
+        self_approval = self.make_released_manifest(
+            pending, approval_id=pending["release"]["decision_id"])
+        with self.assertRaisesRegex(FenceRejected, "distinct"):
+            validate_transition(pending, self_approval, changed={MANIFEST_PATH}, repo=self.repo,
+                                base_sha=self.base, head_sha=self.source_sha)
+
+        changed_completion = self.make_released_manifest(pending)
+        changed_completion["published_head_sha"] = "e" * 40
+        changed_completion["release"]["published_head_sha"] = "e" * 40
+        with self.assertRaisesRegex(FenceRejected, "exact completion evidence"):
+            validate_transition(pending, changed_completion, changed={MANIFEST_PATH},
+                                repo=self.repo, base_sha=self.base, head_sha=self.source_sha)
+
+        unknown = {**released, "status": "mystery"}
+        from chat05b_source_fence import validate_shape
+        with self.assertRaisesRegex(FenceRejected, "invalid reservation status"):
+            validate_shape(unknown)
+
+    def test_release_transitions_require_exact_owner_reviews_without_self_approval(self):
+        completed = self.make_completed_manifest()
+        base_sha = self.repo_manifest_commit(completed, "synthetic exact completed base")
+        pending = self.make_release_pending_manifest(completed)
+        pending_head = self.repo_manifest_commit(pending, "request release")
+        base_file = Path(self.tmp.name) / "completed.json"
+        proposed_file = Path(self.tmp.name) / "pending.json"
+        paths_file = Path(self.tmp.name) / "pending-paths.txt"
+        base_file.write_text(json.dumps(completed, sort_keys=True) + "\n")
+        proposed_file.write_text(json.dumps(pending, sort_keys=True) + "\n")
+        paths_file.write_text(MANIFEST_PATH + "\n")
+        from chat05b_source_fence import validate_pull
+        event = {"pull_request": {"base": {"sha": base_sha}, "head": {"sha": pending_head},
+                                  "user": {"login": "codex-implementer"}, "number": 905,
+                                  "body": ""}}
+        release = pending["release"]
+        markers = (f"05B-RELEASE-REQUEST: {release['decision_id']}\n"
+                   f"05B-RELEASE-COMPLETION: {release['published_head_sha']}")
+        review = {"user": {"login": OWNER_LOGIN}, "state": "APPROVED",
+                  "commit_id": pending_head, "body": markers}
+        self.assertEqual(validate_pull(
+            self.repo, event=event, reviews=[review], manifest_path=str(base_file),
+            proposed_manifest_path=str(proposed_file), changed_path_file=str(paths_file),
+        ), "manifest")
+        with self.assertRaisesRegex(FenceRejected, "cannot approve"):
+            validate_pull(
+                self.repo,
+                event={"pull_request": {**event["pull_request"],
+                                        "user": {"login": OWNER_LOGIN}}},
+                reviews=[review], manifest_path=str(base_file),
+                proposed_manifest_path=str(proposed_file), changed_path_file=str(paths_file),
+            )
+        stale_review = {**review, "commit_id": "f" * 40}
+        with self.assertRaisesRegex(FenceRejected, "exact PR HEAD"):
+            validate_pull(self.repo, event=event, reviews=[stale_review],
+                          manifest_path=str(base_file), proposed_manifest_path=str(proposed_file),
+                          changed_path_file=str(paths_file))
+
+        run(self.repo, "switch", "main")
+        run(self.repo, "merge", "--ff-only", pending_head)
+        pending_base = run(self.repo, "rev-parse", "HEAD").stdout.strip()
+        released = self.make_released_manifest(pending)
+        released_head = self.repo_manifest_commit(released, "approve release")
+        pending_file = Path(self.tmp.name) / "pending-base.json"
+        released_file = Path(self.tmp.name) / "released.json"
+        pending_file.write_text(json.dumps(pending, sort_keys=True) + "\n")
+        released_file.write_text(json.dumps(released, sort_keys=True) + "\n")
+        approval_markers = (f"05B-RELEASE-APPROVED: {released['release']['approval_id']}\n"
+                            f"05B-RELEASE-REQUEST: {release['decision_id']}\n"
+                            f"05B-RELEASE-COMPLETION: {release['published_head_sha']}")
+        approval = {"user": {"login": OWNER_LOGIN}, "state": "APPROVED",
+                    "commit_id": released_head, "body": approval_markers}
+        self.assertEqual(validate_pull(
+            self.repo,
+            event={"pull_request": {"base": {"sha": pending_base},
+                                    "head": {"sha": released_head},
+                                    "user": {"login": "codex-implementer"},
+                                    "number": 906, "body": ""}},
+            reviews=[approval], manifest_path=str(pending_file),
+            proposed_manifest_path=str(released_file), changed_path_file=str(paths_file),
+        ), "manifest")
+
+    def repo_manifest_commit(self, manifest, message):
+        path = self.repo / MANIFEST_PATH
+        path.write_text(json.dumps(manifest, sort_keys=True) + "\n")
+        run(self.repo, "add", MANIFEST_PATH)
+        run(self.repo, "commit", "-m", message)
+        return run(self.repo, "rev-parse", "HEAD").stdout.strip()
+
+    def test_released_routing_never_reopens_original_461_or_mutates_0011(self):
+        released = self.make_released_manifest()
+        validate_source_publication(
+            self.repo, base_sha=self.base, head_sha=self.source_sha, generation=None,
+            target_pr=902, changed={"gameplay-server/src/worker.js"}, manifest=released,
+        )
+        with self.assertRaisesRegex(FenceRejected, "original reserved PR"):
+            validate_source_publication(
+                self.repo, base_sha=self.base, head_sha=self.source_sha, generation=None,
+                target_pr=461, changed={"gameplay-server/src/worker.js"}, manifest=released,
+            )
+        with self.assertRaisesRegex(FenceRejected, "immutable migration 0011"):
+            validate_source_publication(
+                self.repo, base_sha=self.base, head_sha=self.source_sha, generation=None,
+                target_pr=902, changed=set(IMMUTABLE_PATHS), manifest=released,
+            )
 
 
 if __name__ == "__main__":
