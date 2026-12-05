@@ -1462,6 +1462,7 @@ window.Game = window.Game || {};
   let toastLayoutMutationObserver = null;
   let toastLayoutResizeObserver = null;
   const observedToastAnchors = new WeakSet();
+  const observedToastElements = new WeakSet();
 
   function observeRelevantToastAnchors() {
     const root = document.getElementById("app");
@@ -1481,6 +1482,22 @@ window.Game = window.Game || {};
       }
       if (toastLayoutResizeObserver) toastLayoutResizeObserver.observe(anchor);
     });
+  }
+
+  function observeToastElements(elements) {
+    if (!toastLayoutResizeObserver) return;
+    elements.forEach((el) => {
+      if (!el || observedToastElements.has(el)) return;
+      observedToastElements.add(el);
+      toastLayoutResizeObserver.observe(el);
+    });
+  }
+
+  function renderedToastSize(el) {
+    const bounds = el.getBoundingClientRect();
+    const width = Math.max(Number(el.offsetWidth) || 0, Number(bounds && bounds.width) || 0, Number(el.scrollWidth) || 0);
+    const height = Math.max(Number(el.offsetHeight) || 0, Number(bounds && bounds.height) || 0, Number(el.scrollHeight) || 0);
+    return { bounds, width, height };
   }
 
   function hasActiveToastLayout() {
@@ -1524,6 +1541,7 @@ window.Game = window.Game || {};
       return false;
     }
 
+    observeToastElements(fallbackItems);
     let cursor = bounds.safeBottom;
     const gap = 8;
     fallbackItems.forEach((el) => {
@@ -1532,27 +1550,48 @@ window.Game = window.Game || {};
         el.style.display = "none";
         return;
       }
-      const top = cursor - measured.height;
-      if (top < bounds.safeTop) {
+      let width = measured.width;
+      let height = measured.height;
+      let placedTop = null;
+      let placed = false;
+      for (let pass = 0; pass < 3; pass += 1) {
+        if (width > bounds.safeWidth || height > bounds.safeBottom - bounds.safeTop) break;
+        const top = cursor - height;
+        if (top < bounds.safeTop) break;
+        const center = Math.min(bounds.safeRight - width / 2,
+          Math.max(bounds.safeLeft + width / 2, bounds.chatRect.left + bounds.chatRect.width / 2));
+        if (center - width / 2 < bounds.safeLeft || center + width / 2 > bounds.safeRight) break;
+        el.style.left = `${Math.round(center)}px`;
+        el.style.top = `${Math.round(top)}px`;
+        el.style.transform = "translateX(-50%)";
+        el.style.display = "block";
+        el.style.opacity = "1";
+
+        // The hidden preflight size can differ from the visible box after final wrapping/layout.
+        const rendered = renderedToastSize(el);
+        const actualTop = Number(rendered.bounds && rendered.bounds.top);
+        const actualLeft = Number(rendered.bounds && rendered.bounds.left);
+        const actualRight = Number(rendered.bounds && rendered.bounds.right);
+        const actualBottom = Number(rendered.bounds && rendered.bounds.bottom);
+        if (![actualTop, actualLeft, actualRight, actualBottom].every(Number.isFinite)) break;
+        if (rendered.width > bounds.safeWidth || rendered.height > bounds.safeBottom - bounds.safeTop) break;
+        width = rendered.width;
+        height = rendered.height;
+        if (actualTop >= bounds.safeTop && actualBottom <= cursor
+          && actualLeft >= bounds.safeLeft && actualRight <= bounds.safeRight
+          && Math.abs(actualTop - (cursor - height)) <= 1) {
+          placedTop = actualTop;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
         el.style.display = "none";
         el.style.maxWidth = measured.previousMaxWidth || "";
         el.style.boxSizing = measured.previousBoxSizing || "";
         return;
       }
-      const center = Math.min(bounds.safeRight - measured.width / 2,
-        Math.max(bounds.safeLeft + measured.width / 2, bounds.chatRect.left + bounds.chatRect.width / 2));
-      if (center - measured.width / 2 < bounds.safeLeft || center + measured.width / 2 > bounds.safeRight) {
-        el.style.display = "none";
-        el.style.maxWidth = measured.previousMaxWidth || "";
-        el.style.boxSizing = measured.previousBoxSizing || "";
-        return;
-      }
-      el.style.left = `${Math.round(center)}px`;
-      el.style.top = `${Math.round(top)}px`;
-      el.style.transform = "translateX(-50%)";
-      el.style.display = "block";
-      el.style.opacity = "1";
-      cursor = top - gap;
+      cursor = placedTop - gap;
     });
     return true;
   }
