@@ -3595,9 +3595,14 @@
     }
     const exchange = draft.reveal(attack, defense, b.fromThem === true);
     if (!exchange) return {ok: false, reason: "choose_both"};
-    const settlementColors = exchange.verdict === "draw" ? null : localDraftSettlementColors(b, opponent);
+    const settlementColors = localDraftSettlementColors(b, opponent);
     if (exchange.verdict !== "draw" && !settlementColors) return {ok: false, reason: "settlement_rank_unavailable"};
-    b.localDraftExchange = exchange;
+    // Snapshot the two actor ranks at reveal, before settlement can change influence.
+    // A draw still works even if rank data is unavailable.
+    const actorRanks = settlementColors ? Object.freeze(b.fromThem
+      ? {me: settlementColors.defense, npc: settlementColors.attack}
+      : {me: settlementColors.attack, npc: settlementColors.defense}) : null;
+    b.localDraftExchange = Object.freeze({ ...exchange, actorRanks });
     b.result = exchange.verdict;
     b.attack = null;
     b.defense = null;
