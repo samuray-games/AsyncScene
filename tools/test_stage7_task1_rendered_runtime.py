@@ -119,7 +119,17 @@ function makeNode(tag, id) {
     setAttribute(name, value) { this.attributes[name] = String(value); },
     addEventListener(name, fn) { this.listeners[name] = fn; },
     appendChild(child) { this.children.push(child); child._parent = this; child.isConnected = true; return child; },
-    remove() { this.isConnected = false; this.hidden = true; if (this._onRemove) this._onRemove(this); if (this._parent && this._parent._onRemove) this._parent._onRemove(this); },
+    remove() {
+      this.isConnected = false;
+      this.hidden = true;
+      if (this._onRemove) this._onRemove(this);
+      if (this._parent && this._parent._onRemove) this._parent._onRemove(this);
+      if (this._parent && Array.isArray(this._parent.children)) {
+        const index = this._parent.children.indexOf(this);
+        if (index >= 0) this._parent.children.splice(index, 1);
+      }
+      this._parent = null;
+    },
     querySelector() { return null; },
     querySelectorAll() { return []; },
     getBoundingClientRect() { return this.rect || { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; },
@@ -133,6 +143,16 @@ function makeNode(tag, id) {
 function runChatRenderRegression() {
   const source = fs.readFileSync("AsyncScene/Web/ui/ui-chat.js", "utf8");
   const chatLog = makeNode("div", "chatLog");
+  Object.defineProperty(chatLog, "innerHTML", {
+    get() { return this._innerHTML || ""; },
+    set(value) {
+      this._innerHTML = String(value);
+      if (this._innerHTML === "") {
+        this.children.forEach((child) => { child.isConnected = false; child._parent = null; });
+        this.children = [];
+      }
+    },
+  });
   const nodes = { chatLog };
   const player = { id: "me", name: "РайханИгрок", npc: false, influence: 7 };
   const npcs = [
@@ -142,6 +162,7 @@ function runChatRenderRegression() {
   ];
   const state = { me: player, players: { me: player }, chat: [] };
   npcs.forEach((npc) => { state.players[npc.id] = npc; });
+  let openedBattles = 0;
   const UI = {
     S: state,
     $: (id) => nodes[id] || null,
@@ -151,6 +172,8 @@ function runChatRenderRegression() {
     getPlayerByName: (name) => Object.values(state.players).find((p) => p && p.name === name) || null,
     isDevBalanceEnabled: () => false,
     requestRenderAll() {},
+    pinBattleToTop() { openedBattles += 1; },
+    openBattlesAndScroll() { openedBattles += 1; },
   };
   const sandbox = {
     window: null, Game: { UI, __S: state, NPC: { getAll: () => npcs }, Data: {} }, document: {
@@ -190,6 +213,56 @@ function runChatRenderRegression() {
   assert(visible.every((text) => !text.includes("[mention игрока]")));
   assert(visible[4].includes("РайханИгрок"));
   assert(visible[0].includes("!!!") && visible[1].endsWith("!"));
+
+  state.battles = [{ id: "battle_r638" }];
+  state.chat = [
+    { id: "before", name: "Система", system: true, text: "До боя" },
+    { id: "battle_ref_1", name: "Система", system: true, action: "battle", battleId: "battle_r638", text: "Событие боя" },
+    { id: "battle_ref_2", name: "Система", system: true, action: "battle", battleId: "battle_r638", text: "Повторная ссылка" },
+    { id: "after", name: "Система", system: true, text: "После боя" },
+  ];
+  UI.renderChatSmart();
+  const firstBattleBubble = chatLog.children[1];
+  const secondBattleBubble = chatLog.children[2];
+  const host = UI.getInlineBattleEventCardHost("battle_r638");
+  assert.strictEqual(chatLog.children.length, 4, "battle card must not add a duplicate chat row");
+  assert.strictEqual(chatLog.children[0].dataset.msgId, "before");
+  assert.strictEqual(chatLog.children[3].dataset.msgId, "after");
+  assert.strictEqual(firstBattleBubble.children.length, 1, "the first canonical reference owns the inline host");
+  assert.strictEqual(firstBattleBubble.children[0], host);
+  assert.strictEqual(secondBattleBubble.children.length, 0, "duplicate references must not create duplicate hosts");
+  assert.strictEqual(host.hidden, true, "the structural host stays inert until an authorized mount opts in");
+  assert.strictEqual(host.dataset.battleId, "battle_r638");
+  assert.strictEqual(UI.getInlineBattleEventCardHost("missing"), null);
+
+  const futureCard = makeNode("div");
+  host.appendChild(futureCard);
+  host.hidden = false;
+  const stop = { stopped: false, stopPropagation() { this.stopped = true; } };
+  host.listeners.click(stop);
+  assert.strictEqual(stop.stopped, true, "future card interaction must not trigger the parent bubble");
+  firstBattleBubble.onclick({});
+  assert.strictEqual(openedBattles, 0, "trusted inline card reference must not navigate to Battles");
+
+  UI.renderChatSmart();
+  assert.strictEqual(UI.getInlineBattleEventCardHost("battle_r638"), host, "rerender must reuse the same host");
+  assert.strictEqual(host.children[0], futureCard, "rerender must preserve future opt-in content");
+  assert.strictEqual(chatLog.children.length, 4);
+
+  state.chat = state.chat.filter((message) => message.id !== "battle_ref_1" && message.id !== "battle_ref_2");
+  UI.renderChatSmart();
+  assert.strictEqual(UI.getInlineBattleEventCardHost("battle_r638"), null, "host must be released when its reference disappears");
+  assert.strictEqual(host.isConnected, false);
+
+  state.chat = [
+    { id: "battle_ref_3", name: "Система", system: true, action: "battle", battleId: "battle_r638", text: "Событие боя" },
+  ];
+  UI.renderChatSmart();
+  const recreatedHost = UI.getInlineBattleEventCardHost("battle_r638");
+  assert(recreatedHost && recreatedHost !== host, "a current reference must restore its host");
+  state.battles = [];
+  UI.renderChatSmart();
+  assert.strictEqual(UI.getInlineBattleEventCardHost("battle_r638"), null, "host must be released when the battle disappears");
 }
 
 function runStartupLifecycleRegression(options = {}) {

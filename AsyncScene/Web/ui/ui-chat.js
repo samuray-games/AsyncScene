@@ -455,6 +455,47 @@ window.Game = window.Game || {};
 
   // Local participant presentation only. The engine still owns the battle.
   const chatDuels = new Map();
+  const chatBattleEventCards = new Map();
+
+  UI.getInlineBattleEventCardHost = (battleId) =>
+    chatBattleEventCards.get(String(battleId))?.host || null;
+
+  const syncChatBattleEventCards = (state) => {
+    const existingBattleIds = new Set(
+      (Array.isArray(state.battles) ? state.battles : [])
+        .filter(battle => battle && battle.id != null && String(battle.id))
+        .map(battle => String(battle.id))
+    );
+    const references = new Map();
+    for (const message of (Array.isArray(state.chat) ? state.chat : [])) {
+      if (!isSystemMsg(message) || message.action !== "battle" || message.id == null || message.battleId == null) continue;
+      const battleId = String(message.battleId);
+      const messageId = String(message.id);
+      if (!battleId || !messageId || !existingBattleIds.has(battleId) || references.has(battleId)) continue;
+      references.set(battleId, messageId);
+    }
+
+    for (const [battleId, item] of chatBattleEventCards) {
+      if (references.get(battleId) !== item.messageId) {
+        item.host.remove();
+        chatBattleEventCards.delete(battleId);
+      }
+    }
+    for (const [battleId, messageId] of references) {
+      if (chatBattleEventCards.has(battleId)) continue;
+      const host = document.createElement("section");
+      host.className = "inlineBattleEventCardHost";
+      host.hidden = true;
+      host.dataset.chatBattleEventCard = "true";
+      host.dataset.battleId = battleId;
+      host.setAttribute("aria-label", "Карточка боя");
+      host.addEventListener("click", event => {
+        if (event && event.stopPropagation) event.stopPropagation();
+      });
+      chatBattleEventCards.set(battleId, {messageId, host});
+    }
+  };
+
   UI.hasInlineNpcChatDuel = (id) => chatDuels.has(String(id));
   UI.getInlineNpcChatDuelHost = (id) => chatDuels.get(String(id))?.host || null;
   UI.prepareInlineNpcChatDuelHosts = () => {
@@ -623,6 +664,7 @@ window.Game = window.Game || {};
     if (!box) return;
     const S = getS();
     S.chat = S.chat || [];
+    syncChatBattleEventCards(S);
 
     const prevScrollTop = box.scrollTop;
     const prevScrollHeight = box.scrollHeight;
@@ -716,7 +758,9 @@ window.Game = window.Game || {};
         }
 
         // optional: jump to battle if explicitly marked
-        if (m.battleId && m.action === "battle" && typeof UI.pinBattleToTop === "function") {
+        const hasInlineBattleCard = sys && m.action === "battle"
+          && m.battleId != null && chatBattleEventCards.has(String(m.battleId));
+        if (!hasInlineBattleCard && m.battleId && m.action === "battle" && typeof UI.pinBattleToTop === "function") {
           UI.pinBattleToTop(m.battleId);
           if (typeof UI.openBattlesAndScroll === "function") {
             UI.openBattlesAndScroll();
@@ -760,6 +804,10 @@ window.Game = window.Game || {};
       };
 
       box.appendChild(el);
+      if (sys && m.action === "battle" && m.id != null && m.battleId != null) {
+        const item = chatBattleEventCards.get(String(m.battleId));
+        if (item && item.messageId === String(m.id)) el.appendChild(item.host);
+      }
       for (const item of chatDuels.values()) {
         if (String(m.id) === item.messageId && String(m.speakerId) === item.targetId) box.appendChild(item.host);
       }
