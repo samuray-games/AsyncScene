@@ -625,4 +625,4 @@ function inside(rect, left, top, right, bottom) {
   assert.equal(env.nodes.has("stage6DeltaToast_points"), false);
 }
 
-console.log("R585 fullscreen rendered-size and nonoverlap scenarios passed");
+console.log("R588 toast observer lifecycle and R585 fullscreen geometry scenarios passed");
