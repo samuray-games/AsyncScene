@@ -32,9 +32,11 @@ function boot() {
       this.rect = { left: 0, top: 0, width: 0, height: 0 };
       this.handlers = Object.create(null);
       this.testHeight = null;
+      this.parentElement = null;
     }
     appendChild(child) {
       child.isConnected = true;
+      child.parentElement = this;
       this.children.push(child);
       if (child.id) nodes.set(child.id, child);
       return child;
@@ -127,11 +129,18 @@ function boot() {
   };
 
   class MutationObserver {
-    constructor(fn) { this.fn = fn; observers.push(this); }
-    observe() {}
+    constructor(fn) { this.fn = fn; this.observations = []; this.calls = 0; observers.push(this); }
+    observe(target, options = {}) { this.observations.push({ target, options }); }
+    disconnect() {}
+  }
+  const resizeObservers = [];
+  class ResizeObserver {
+    constructor(fn) { this.fn = fn; this.targets = new Set(); resizeObservers.push(this); }
+    observe(target) { this.targets.add(target); }
+    disconnect() { this.targets.clear(); }
   }
   const context = {
-    window, document: doc, MutationObserver, NodeFilter: { SHOW_TEXT: 4 },
+    window, document: doc, MutationObserver, ResizeObserver, NodeFilter: { SHOW_TEXT: 4 },
     console: { warn() {}, error() {} },
     setTimeout(fn, delay = 0) { const timer = { fn, delay, cleared: false }; timers.push(timer); return timer; },
     clearTimeout(timer) { if (timer) timer.cleared = true; },
@@ -156,11 +165,41 @@ function boot() {
       }
     }
   }
-  function mutate() {
-    observers.forEach((observer) => observer.fn());
-    while (microtasks.length) microtasks.shift()();
-    advanceTimers(0);
+  function isWithin(target, root) {
+    for (let node = target; node; node = node.parentElement) if (node === root) return true;
+    return false;
   }
+  function dispatchMutation(target, type, attributeName) {
+    observers.forEach((observer) => {
+      const matched = observer.observations.some(({ target: root, options }) => {
+        const direct = target === root;
+        if (!direct && !(options.subtree && isWithin(target, root))) return false;
+        if (type === "attributes" && !options.attributes) return false;
+        if (type === "childList" && !options.childList) return false;
+        if (type === "characterData" && !options.characterData) return false;
+        if (type === "attributes" && options.attributeFilter && !options.attributeFilter.includes(attributeName)) return false;
+        return true;
+      });
+      if (matched) { observer.calls += 1; observer.fn([{ target, type, attributeName }]); }
+    });
+  }
+  function mutate(target = app, type = "childList", attributeName) {
+    dispatchMutation(target, type, attributeName);
+  }
+  function focus() {
+    app.attributes["data-chat-focus"] = "true";
+    dispatchMutation(app, "attributes", "data-chat-focus");
+    runFrames();
+  }
+  function attributeChange(target, attributeName) {
+    dispatchMutation(target, "attributes", attributeName);
+    runFrames();
+  }
+  function resizeAnchor(target) {
+    resizeObservers.filter((observer) => observer.targets.has(target)).forEach((observer) => observer.fn([{ target }]));
+    runFrames();
+  }
+  function runMicrotasks() { while (microtasks.length) microtasks.shift()(); }
   function runFrames() {
     while (frames.length) frames.shift()(0);
   }
@@ -178,6 +217,7 @@ function boot() {
     const node = new Element(id);
     node.rect = { ...rect };
     node.hidden = !!options.hidden;
+    node.parentElement = app;
     if (options.display) node.style.display = options.display;
     nodes.set(id, node);
     return node;
@@ -185,10 +225,11 @@ function boot() {
   function chip(kind, rect) {
     const node = new Element(`chip-${kind}`);
     node.rect = { ...rect };
+    node.parentElement = app;
     chips.set(kind, node);
     return node;
   }
-  return { window, nodes, chips, anchor, chip, advanceTimers, mutate, resize, queueScroll, scroll, runFrames, pendingFrames: () => frames.length, observers };
+  return { window, nodes, chips, anchor, chip, advanceTimers, mutate, resize, queueScroll, scroll, focus, attributeChange, resizeAnchor, runFrames, runMicrotasks, pendingFrames: () => frames.length, pendingMicrotasks: () => microtasks.length, observers, app };
 }
 
 function delta(env, id) { return env.nodes.get(`stage6DeltaToast_${id}`); }
@@ -233,7 +274,7 @@ function inside(rect, left, top, right, bottom) {
   pointsChip.style.display = "none";
   repChip.style.display = "none";
   env.anchor("chatLog", { left: 20, top: 80, width: 280, height: 300 });
-  env.mutate();
+  env.focus();
   assert.equal(points.style.display, "block");
   assert.equal(rep.style.display, "block");
   const pointsRect = points.getBoundingClientRect();
@@ -267,7 +308,7 @@ function inside(rect, left, top, right, bottom) {
   env.nodes.get("topBar").style.display = "none";
   pointsChip.style.display = "none";
   repChip.style.display = "none";
-  env.mutate();
+  env.focus();
   assert.equal(points.isConnected, false);
   assert.equal(rep.style.display, "block");
   assert.equal(message.style.display, "block");
@@ -276,6 +317,57 @@ function inside(rect, left, top, right, bottom) {
   message.remove();
   env.resize();
   assert.equal(env.nodes.has("stage6UnifiedStatToast"), false);
+}
+
+// Profile-copy observation stays baseline-bounded; unrelated attributes do not trigger copy sync or toast layout.
+{
+  const env = boot();
+  env.anchor("balance", { left: 0, top: 8, width: 320, height: 36 }, { hidden: true });
+  env.anchor("topBar", { left: 0, top: 0, width: 320, height: 44 }, { display: "none" });
+  const chip = env.chip("points", { left: 10, top: 10, width: 70, height: 24 });
+  chip.style.display = "none";
+  const chat = env.anchor("chatLog", { left: 20, top: 50, width: 280, height: 260 });
+  env.window.Game.UI.emitStatDelta("points", 2);
+  flush(env);
+
+  const profileObserver = env.window.Game.__DEV.__stage6FinalPresentationV4Observer;
+  const profileObservation = profileObserver.observations.find((entry) => entry.target === env.app);
+  assert.ok(profileObservation);
+  assert.equal(profileObservation.options.childList, true);
+  assert.equal(profileObservation.options.subtree, true);
+  assert.equal(profileObservation.options.characterData, true);
+  assert.equal(profileObservation.options.attributes, undefined, "profile-copy observer must not scan attributes");
+  assert.equal(profileObservation.options.attributeFilter, undefined);
+
+  const unrelated = env.anchor("unrelated", { left: 0, top: 0, width: 10, height: 10 });
+  env.attributeChange(unrelated, "class");
+  env.attributeChange(unrelated, "style");
+  env.attributeChange(unrelated, "hidden");
+  assert.equal(env.pendingMicrotasks(), 0, "unrelated class/style/hidden changes must not queue profile copy sync");
+  assert.equal(env.pendingFrames(), 0, "unrelated class/style/hidden changes must not queue toast layout");
+
+  env.mutate(unrelated, "characterData");
+  assert.equal(env.pendingMicrotasks(), 1, "baseline characterData observation should still queue profile copy sync");
+  env.runMicrotasks();
+  assert.equal(env.pendingFrames(), 0, "generic profile-copy sync must not reposition toasts");
+
+  const toast = delta(env, "points");
+  const before = toast.getBoundingClientRect();
+  chat.rect.top += 24;
+  env.focus();
+  assert.equal(toast.getBoundingClientRect().top, before.top + 24, "focus-root attribute should reposition an active toast");
+  const afterFocus = toast.getBoundingClientRect();
+  chat.rect.left += 12;
+  const layoutObserver = env.observers.find((observer) => observer.observations.some((entry) => entry.target === chat));
+  assert.ok(layoutObserver, "toast observer should watch the actual chat anchor directly");
+  env.attributeChange(chat, "style");
+  assert.equal(toast.getBoundingClientRect().left, afterFocus.left + 12, "direct anchor visibility/style change should reposition");
+  const callbackCount = layoutObserver.calls;
+  chat.rect.top += 11;
+  env.resizeAnchor(chat);
+  assert.equal(toast.getBoundingClientRect().top, afterFocus.top + 11, "ResizeObserver should track real anchor geometry changes");
+  assert.equal(layoutObserver.calls, callbackCount, "toast style writes must not recursively fire the anchor observer");
+  assert.equal(env.pendingFrames(), 0, "reflow must not create another scheduled frame");
 }
 
 // Narrow chat wrapping is measured, all fallback toast kinds share one ordered stack, and scroll-only movement reflows once.
@@ -374,7 +466,7 @@ function inside(rect, left, top, right, bottom) {
 
   zero.style.display = "block";
   zero.rect = { left: 0, top: 0, width: 20, height: 20 };
-  env.mutate();
+  env.attributeChange(zero, "style");
   assert.equal(toast.style.display, "none");
 
   zero.rect = { left: 40, top: 60, width: 260, height: 380 };

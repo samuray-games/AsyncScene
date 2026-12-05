@@ -1459,7 +1459,45 @@ window.Game = window.Game || {};
     return true;
   }
 
+  let toastLayoutMutationObserver = null;
+  let toastLayoutResizeObserver = null;
+  const observedToastAnchors = new WeakSet();
+
+  function observeRelevantToastAnchors() {
+    const root = document.getElementById("app");
+    if (!toastLayoutMutationObserver && typeof MutationObserver === "function" && root) {
+      toastLayoutMutationObserver = new MutationObserver(queueToastReposition);
+      toastLayoutMutationObserver.observe(root, { attributes: true, attributeFilter: ["data-chat-focus"] });
+    }
+    if (!toastLayoutResizeObserver && typeof ResizeObserver === "function") {
+      toastLayoutResizeObserver = new ResizeObserver(queueToastReposition);
+    }
+    ["chatLog", "balance", "topBar"].forEach((id) => {
+      const anchor = document.getElementById(id);
+      if (!anchor || observedToastAnchors.has(anchor)) return;
+      observedToastAnchors.add(anchor);
+      if (toastLayoutMutationObserver) {
+        toastLayoutMutationObserver.observe(anchor, { attributes: true, attributeFilter: ["class", "hidden", "style"] });
+      }
+      if (toastLayoutResizeObserver) toastLayoutResizeObserver.observe(anchor);
+    });
+  }
+
+  function hasActiveToastLayout() {
+    if (STAT_KINDS.some((kind) => {
+      const entry = deltaToastStates[kind];
+      return !!(entry && entry.total && entry.el && entry.el.isConnected);
+    })) return true;
+    if (hasVisibleToastState() && toastState.el && toastState.el.isConnected) return true;
+    return STAT_KINDS.some((kind) => {
+      const named = document.getElementById(`stage6DeltaNameToast_${kind}`);
+      return !!(named && named.isConnected && named.style.display !== "none");
+    });
+  }
+
   function repositionToastStack() {
+    if (!hasActiveToastLayout()) return true;
+    observeRelevantToastAnchors();
     const fallbackItems = [];
     STAT_KINDS.forEach((kind) => {
       const entry = deltaToastStates[kind];
@@ -1785,17 +1823,15 @@ window.Game = window.Game || {};
     } finally {
       syncing = false;
     }
-    repositionActiveDeltaToasts();
-    rerenderVisibleToast();
   }
 
   let toastRepositionQueued = false;
   function queueToastReposition() {
-    if (toastRepositionQueued) return;
+    if (!hasActiveToastLayout() || toastRepositionQueued) return;
     toastRepositionQueued = true;
     const run = () => {
       toastRepositionQueued = false;
-      repositionToastStack();
+      if (hasActiveToastLayout()) repositionToastStack();
     };
     if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(run);
     else setTimeout(run, 16);
@@ -1814,8 +1850,10 @@ window.Game = window.Game || {};
     if (typeof Data.setUiProfile !== "function" || Data.setUiProfile.__stage6FinalPresentationV4Wrapped) return;
     const original = Data.setUiProfile;
     const wrapped = function stage6ProfileSetV4(profile) {
+      const previousProfile = activeProfile();
       const result = original.call(this, profile);
       queueSync();
+      if (activeProfile() !== previousProfile && hasVisibleToastState()) rerenderVisibleToast(true);
       return result;
     };
     wrapped.__stage6FinalPresentationV4Wrapped = true;
@@ -1831,9 +1869,7 @@ window.Game = window.Game || {};
     observer.observe(root, {
       childList: true,
       subtree: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ["class", "hidden", "style", "data-chat-focus"]
+      characterData: true
     });
     return observer;
   }
@@ -1862,6 +1898,7 @@ window.Game = window.Game || {};
   installProfileChangeHook();
   syncVisibleProfileCopy();
   const observer = installScopedObserver();
+  observeRelevantToastAnchors();
   const profileWatcher = installProfileWatcher();
 
   Game.__DEV.__stage6FinalPresentationV4Installed = true;
