@@ -5,6 +5,7 @@
   const Draft = Game && Game.LocalDraftDuel;
   if (!UI || !Draft) return;
   const picks = new WeakMap();
+  const openAnalysis = new WeakMap();
   let pointerHeld = false;
   let pointerTimer;
   const releasePointer = () => {
@@ -42,19 +43,20 @@
     });
     return node;
   };
-  const tone = (role, index) => role === "Защита"
-    ? ["calm", "ordinary", "firm"][index]
-    : ["pressure", "claim", "joke"][index];
+  const rankCodes = new Set(["y", "o", "r", "k"]);
   const resultId = id => "chat-duel-result-" + String(id);
   UI.localDraftDuelResultId = resultId;
   const caption = (who, role) => {
     const cap = el("div", null, "localDraftCaption");
-    cap.append(el("strong", who), el("span", role));
+    cap.append(el("strong", who));
+    if (role) cap.append(el("span", role));
     return cap;
   };
-  const bubble = (who, role, text, mine, tint) => {
+  const bubble = (who, role, text, mine, hidden = false, rank) => {
     const row = el("div", null, "localDraftBubble " + (mine ? "isMine" : "isNpc"));
-    row.dataset.duelTone = tint || "hidden";
+    row.dataset.duelTone = hidden ? "hidden" : "plain";
+    if (!hidden && rankCodes.has(rank)) row.dataset.duelRank = rank;
+    row.dataset.duelSide = mine ? "me" : "npc";
     row.append(caption(who, role), el("p", text));
     return row;
   };
@@ -63,37 +65,86 @@
     const turn = battle.localDraftExchange;
     const attackChoices = ["наезжаю", "кидаю предъяву", "делаю подкол"];
     const defenseChoices = ["спокойно", "обычно", "агрессивно"];
+    const defenseKinds = ["Спокойная защита", "Обычная защита", "Агрессивная защита"];
     if (!turn && (battle.finished || battle.resolved)) return false;
     card.classList.add("localDraftCard");
-    card.append(el("h2", incoming ? npcName + " вызывает тебя" : "Ты вызвал: " + npcName));
-    if (!turn) card.append(el("p", incoming ? "Его реплики откроются после твоего выбора." : "Выбери атаку и защиту.", "localDraftHint"));
+    card.dataset.duelPhase = turn ? "revealed" : "choosing";
+    card.append(el("h2", incoming ? npcName + " тебя атаковал!" : "Твой вызов: " + npcName));
     const turns = el("div", null, "localDraftTurns");
     card.append(turns);
     if (turn) {
-      for (const [side, type, text] of turn.sequence) {
+      for (const [step, [side, type, text]] of turn.sequence.entries()) {
         const mine = side === "me";
         const role = type === "Защита" ? "Защита" : "Атака";
-        const index = mine ? (role === "Защита" ? turn.defense : turn.attack)
-          : role === "Защита" ? (incoming ? 1 : 0) : (incoming ? 0 : 1);
-        const name = mine ? (role === "Защита" ? "Я защищаюсь" : incoming ? "В ответ я" : "Я") : npcName;
-        turns.append(bubble(name, mine ? "" : role, text, mine, tone(role, index)));
+        const name = mine ? "Я" : npcName;
+        const row = bubble(name, "", text, mine, false, turn.actorRanks?.[side]);
+        row.dataset.duelStep = String(step + 1);
+        turns.append(row);
       }
-      const title = turn.verdict === "win" ? "Ты выиграл спор"
-        : turn.verdict === "lose" ? npcName + " выиграл спор" : "Спор закончился вничью";
+      const playerName = String(Game.__S?.me?.name || "Ты");
+      const title = turn.verdict === "win" ? "Победитель боя: " + playerName
+        : turn.verdict === "lose" ? "Победитель боя: " + npcName : "Бой закончился вничью";
       const result = el("section", null, "localDraftResult");
       result.id = resultId(battle.id);
       result.setAttribute("aria-label", "Итог спора");
       const heading = el("h3", title);
       heading.tabIndex = -1;
-      result.append(heading, el("p", turn.scene));
-      const coach = el("div", null, "localDraftCoach");
-      coach.append(el("h4", "Разбор спора"));
-      const attack = el("p", (incoming ? "Твой ответ: " : "Твой первый ход: ") + Draft.ATTACK[turn.attack] + ". " + turn.attackWhy);
-      const defense = el("p", "Ты защищался " + Draft.DEFENSE[turn.defense].toLowerCase() + ". " + turn.defenseWhy);
-      if (incoming) coach.append(defense, attack);
-      else coach.append(attack, defense);
-      if (turn.alternative) coach.append(el("p", turn.alternative));
-      coach.append(el("p", "В жизни: прежде чем язвить в ответ, попробуй попросить один конкретный пример. Так проще вернуть разговор к делу."));
+      result.append(heading);
+      const coach = el("details", null, "localDraftCoach");
+      coach.open = openAnalysis.get(battle) === true;
+      const summary = el("summary", "Разбор спора");
+      summary.dataset.localDraftControl = "true";
+      summary.addEventListener("click", event => {
+        releasePointer();
+        event.stopPropagation();
+        openAnalysis.set(battle, !coach.open);
+      });
+      coach.append(summary);
+      const section = el("div", null, "localDraftAnalysis");
+      const line = (label, detail) => {
+        const p = el("p");
+        p.append(el("strong", label), el("span", " " + detail));
+        return p;
+      };
+      const defenseGenitive = ["спокойной защиты", "обычной защиты", "агрессивной защиты"];
+      const describeMatch = (attackType, defenseIndex, hit) => attackType && defenseGenitive[defenseIndex]
+        ? `«${attackType}» против ${defenseGenitive[defenseIndex]}: ${hit ? "выпад прошёл" : "защита выдержала"}.`
+        : (hit ? "Выпад прошёл." : "Защита выдержала.");
+      section.append(
+        line("Мой выпад.", describeMatch(Draft.ATTACK[turn.attack], turn.npcDefense, turn.ours)),
+        line("Выпад соперника.", describeMatch(Draft.ATTACK[turn.npcAttack], turn.defense, turn.theirs))
+      );
+
+      const vulnerability = [];
+      if (typeof Draft.judge === "function") {
+        Draft.ATTACK.forEach((attackType, attackIndex) => {
+          const vulnerable = defenseKinds.filter((_, defenseIndex) => Draft.judge(attackIndex, 0, 0, defenseIndex)?.ours === true);
+          if (vulnerable.length) vulnerability.push([attackType, vulnerable]);
+        });
+      }
+      if (vulnerability.length) {
+        section.append(el("h4", "Какая атака пробивает какую защиту"));
+        const pairs = el("ul");
+        for (const [attackType, vulnerable] of vulnerability) {
+          pairs.append(el("li", attackType + " → " + vulnerable.map(x => x.toLowerCase()).join(", ")));
+        }
+        section.append(pairs, el("p", "Другие защиты останавливают этот выпад. Если оба выпада прошли или оба остановлены, это ничья."));
+      }
+
+      const score = {lose: 0, draw: 1, win: 2};
+      const verdictText = {lose: "поражение", draw: "ничья", win: "победа"};
+      let best = null;
+      const compare = (label, attack, defense) => {
+        const alternative = Draft.judge?.(attack, defense, turn.npcAttack, turn.npcDefense);
+        if (alternative && score[alternative.verdict] > score[best?.verdict ?? turn.verdict]) {
+          best = {label, verdict: alternative.verdict};
+        }
+      };
+      Draft.ATTACK.forEach((type, i) => { if (i !== turn.attack) compare("«" + type + "»", i, turn.defense); });
+      defenseKinds.forEach((type, i) => { if (i !== turn.defense) compare("«" + type + "»", turn.attack, i); });
+      if (best) section.append(line("Что изменить.", `При тех же ходах соперника: ${best.label} → ${verdictText[best.verdict]}.`));
+      section.append(el("p", "Цвет показывает уровень бойца. В этом локальном споре попадания определяет пара приёмов, а не цвет."));
+      coach.append(section);
       result.append(coach);
       card.append(result);
       return true;
@@ -115,13 +166,13 @@
     reveal.classList.add("localDraftReveal");
     const update = () => { reveal.disabled = !Number.isInteger(choice.attack) || !Number.isInteger(choice.defense); };
     const group = (key, label, options) => {
-      const role = key === "attack" ? "Атака" : "Защита";
       const box = el("div", null, "localDraftBubble isMine isPick");
+      box.dataset.duelSide = "me";
       const row = el("div", null, "localDraftChoices");
       row.setAttribute("role", "group");
       row.setAttribute("aria-label", label);
       const mark = () => {
-        box.dataset.duelTone = tone(role, choice[key]) || "ready";
+        box.dataset.duelTone = "plain";
         const text = Draft.playerLine?.(key, choice[key], incoming);
         phrase.textContent = text || "";
         phrase.hidden = !text;
@@ -142,7 +193,7 @@
       mark();
       turns.append(box);
     };
-    const hidden = role => turns.append(bubble(npcName, role, "Скрыто", false));
+    const hidden = role => turns.append(bubble(npcName, role, "Скрыто", false, true));
     if (incoming) {
       hidden("Атака");
       group("defense", "Я защищаюсь", defenseChoices);
@@ -154,6 +205,7 @@
       hidden("Атака");
       group("defense", "Я защищаюсь", defenseChoices);
     }
+    Array.from(turns.children).forEach((row, step) => { row.dataset.duelStep = String(step + 1); });
     update();
     card.append(reveal, status);
     return true;

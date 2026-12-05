@@ -44,7 +44,7 @@
       : judged.verdict === "lose" ? "Твоя реплика прозвучала, но последнее слово осталось за соперником."
       : judged.ours ? "Оба нашли слабое место. Ни одна реплика не перевесила."
       : "Оба отбили выпады, и спор выдохся.";
-    return Object.freeze({ ...judged, sequence, attack, defense, attackWhy, defenseWhy, alternative, scene });
+    return Object.freeze({ ...judged, sequence, attack, defense, npcAttack, npcDefense, attackWhy, defenseWhy, alternative, scene });
   }
   const api = Object.freeze({ATTACK, DEFENSE, judge, reveal, playerLine});
   if (typeof module !== "undefined" && module.exports) module.exports = api;

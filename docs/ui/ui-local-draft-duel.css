@@ -4,54 +4,64 @@
   flex: 0 0 auto;
   align-self: stretch;
   min-width: 0;
-  margin: 2px 0;
+  margin: 2px -14px; /* Continue the chat surface across its 14px gutters. */
   padding: 0;
   border: 0;
-  background: rgba(120,180,255,.10);
+  background: transparent;
 }
-.inlineNpcChatDuel:has(.localDraftCard) { background: none; }
-.localDraftCard.battleCard {
+.inlineNpcChatDuel > .localDraftCard.battleCard {
   box-sizing: border-box;
   width: 100%;
   margin: 0;
   padding: 18px clamp(10px, 3vw, 18px);
   border: 0;
   border-radius: 0;
-  background: #241f1a;
+  background: color-mix(in srgb, #6f91b2 9%, transparent);
   box-shadow: none;
-  color: #f6f2ef;
+  color: var(--text, CanvasText);
+}
+html[data-ui-color-mode="dark"] .inlineNpcChatDuel > .localDraftCard.battleCard {
+  background: color-mix(in srgb, #41669e 15%, transparent);
 }
 .localDraftCard h2, .localDraftCard h3 { margin: 0; line-height: 1.2; font-size: 1.35rem; }
 .localDraftCard p { margin: 0; }
-.localDraftCard .localDraftHint { margin-top: 5px; color: #d8ccc1; }
-.localDraftTurns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 16px; }
+.localDraftTurns {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 10px 0;
+  margin-top: 16px;
+}
 .localDraftBubble {
   box-sizing: border-box;
   width: max-content;
-  max-width: min(87%, 440px);
+  max-width: min(100%, 440px);
   min-width: 0;
+  grid-column: 1 / 10;
   justify-self: start;
-  padding: 9px 12px;
-  border: 3px solid #7d776f;
-  border-radius: 17px 17px 17px 6px;
-  background: #d4cbc0;
-  color: #181411;
+  padding: 10px 12px;
+  border: 1px solid var(--line, currentColor);
+  border-radius: 16px;
+  background: var(--surface, Canvas);
+  color: inherit;
   font-size: 1rem;
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
-.localDraftBubble.isNpc { justify-self: end; border-radius: 17px 17px 6px 17px; }
+.localDraftBubble.isNpc { grid-column: 4 / 13; justify-self: end; }
+.localDraftBubble.isNpc p { min-width: 5ch; }
 .localDraftBubble.isPick { width: 100%; }
 .localDraftCaption { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 9px; margin-bottom: 4px; font-size: .875rem; }
 .localDraftCaption span { font-size: .75rem; text-transform: uppercase; font-weight: 750; letter-spacing: .055em; }
-.localDraftBubble[data-duel-tone=hidden] { background: #454545; border-color: #6a6a6a; color: #fff; }
-.localDraftBubble[data-duel-tone=ready] { background: #e6d9bd; border-color: #bba878; }
-.localDraftBubble[data-duel-tone=pressure] { background: #f78574; border-color: #b84435; }
-.localDraftBubble[data-duel-tone=claim] { background: #f8bb67; border-color: #ac651b; }
-.localDraftBubble[data-duel-tone=joke] { background: #a1d48e; border-color: #51814b; }
-.localDraftBubble[data-duel-tone=calm] { background: #a0c8ee; border-color: #476c9e; }
-.localDraftBubble[data-duel-tone=ordinary] { background: #f3d481; border-color: #a87a31; }
-.localDraftBubble[data-duel-tone=firm] { background: #dda4d8; border-color: #954d8e; }
+.localDraftBubble[data-duel-tone=hidden] {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--text, CanvasText) 3%, var(--surface, Canvas));
+}
+.localDraftBubble[data-duel-tone=hidden] p { color: var(--muted, currentColor); }
+/* Revealed turns use the actor's snapshotted game rank, never a tactic. */
+.localDraftBubble[data-duel-rank=y] { background: color-mix(in srgb, var(--y, #ffd700) 72%, white); border-color: var(--ybd, #b38b1d); color: #171717; }
+.localDraftBubble[data-duel-rank=o] { background: color-mix(in srgb, var(--o, #ff8c00) 72%, white); border-color: var(--obd, #b06212); color: #171717; }
+.localDraftBubble[data-duel-rank=r] { background: color-mix(in srgb, var(--rcol, #ff4646) 72%, white); border-color: var(--rbd, #aa4242); color: #171717; }
+.localDraftBubble[data-duel-rank=k] { background: color-mix(in srgb, var(--kcol, #151923) 88%, #303746); border-color: var(--kbd, #6c7284); color: var(--onDark, white); }
 .localDraftChoices { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
 .localDraftCard .localDraftControl {
   font: inherit;
@@ -60,17 +70,32 @@
   padding: 6px 9px;
   border: 1px solid currentColor;
   border-radius: 9px;
-  color: #1d1a18;
-  background: #fff9ed;
+  color: inherit;
+  background: var(--surface, Canvas);
   cursor: pointer;
   touch-action: manipulation;
 }
-.localDraftCard .localDraftControl[aria-pressed=true] { background: #2b241e; color: #fff8e9; font-weight: 750; }
-.localDraftCard .localDraftControl:focus-visible { outline: 3px solid #224d83; outline-offset: 2px; }
-.localDraftCard .localDraftReveal { width: 100%; margin-top: 15px; color: #211910; background: #f7d476; font-weight: 750; border-color: transparent; }
+.localDraftCard .localDraftControl[aria-pressed=true] {
+  background: color-mix(in srgb, var(--text, CanvasText) 8%, var(--surface, Canvas));
+  box-shadow: inset 0 0 0 1px currentColor;
+  font-weight: 750;
+}
+.localDraftCard .localDraftControl:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.localDraftCard .localDraftReveal { width: 100%; margin-top: 15px; color: inherit; background: color-mix(in srgb, var(--text, CanvasText) 8%, var(--surface, Canvas)); font-weight: 750; border-color: var(--line, currentColor); }
 .localDraftCard .localDraftControl:disabled { opacity: .5; cursor: default; }
-.localDraftResult { margin-top: 18px; padding-top: 14px; border-top: 1px solid #ffffff35; scroll-margin-top: 8px; }
+.localDraftResult { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line, currentColor); scroll-margin-top: 8px; }
 .localDraftResult h3 { margin-bottom: 8px; }
-.localDraftCoach { margin-top: 15px; color: #e0d7cf; }
-.localDraftCoach h4 { margin: 0 0 5px; color: #fffaf1; }
-.localDraftCoach p + p { margin-top: 8px; }
+.localDraftCoach { margin-top: 12px; color: inherit; }
+.localDraftCoach > summary {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 10px 0;
+  font-weight: 700;
+  cursor: pointer;
+}
+.localDraftCoach > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.localDraftAnalysis { border-top: 1px solid var(--line, currentColor); padding: 12px 0 3px; }
+.localDraftAnalysis h4 { margin: 16px 0 6px; font-size: 1rem; }
+.localDraftAnalysis ul { margin: 6px 0 10px; padding-inline-start: 22px; }
+.localDraftAnalysis li + li { margin-top: 4px; }
+.localDraftAnalysis p + p { margin-top: 8px; }
