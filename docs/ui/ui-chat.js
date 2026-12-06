@@ -617,6 +617,182 @@ window.Game = window.Game || {};
     chatBox.__autoScrollBound = true;
   }
 
+  const chatRowKey = (id, speakerId) => JSON.stringify([String(id ?? ""), String(speakerId ?? "")]);
+
+  const isAppendableOrdinaryChatMessage = message => !!message
+    && !isSystemMsg(message)
+    && message.id != null && String(message.id).trim() !== ""
+    && message.speakerId != null && String(message.speakerId).trim() !== ""
+    && message.action == null && message.battleId == null && message.eventId == null
+    && !message.sourceTag;
+
+  const appendMissingFocusedOrdinaryChatRows = (box, state) => {
+    const active = document.activeElement;
+    if (!active?.classList?.contains("localDraftPhraseEditor") || !box.contains(active)) return false;
+
+    const messages = Array.isArray(state.chat) ? state.chat : [];
+    const children = Array.from(box.children || []);
+    const bubbles = children.filter(child => child.classList?.contains("bubble"));
+    if (bubbles.length > messages.length) return false;
+
+    const messageKeys = new Set();
+    for (let index = 0; index < messages.length; index += 1) {
+      const message = messages[index];
+      if (!message || message.id == null || String(message.id).trim() === "") return false;
+      const key = chatRowKey(message.id, message.speakerId);
+      if (messageKeys.has(key)) return false;
+      messageKeys.add(key);
+      if (index < bubbles.length) {
+        const bubble = bubbles[index];
+        const bubbleKey = chatRowKey(bubble.dataset?.msgId, bubble.dataset?.speakerId);
+        if (bubbleKey !== key) return false;
+      }
+    }
+
+    const firstNoticeIndex = children.findIndex(child => child.classList?.contains("inlineDuelNotice"));
+    if (firstNoticeIndex >= 0
+        && children.slice(firstNoticeIndex).some(child => !child.classList?.contains("inlineDuelNotice"))) {
+      return false;
+    }
+
+    const missing = messages.slice(bubbles.length);
+    if (missing.some(message => !isAppendableOrdinaryChatMessage(message))) return false;
+    if (missing.length === 0) return true;
+
+    const previousScrollTop = box.scrollTop;
+    const wasAtBottom = (box.scrollHeight - (box.scrollTop + box.clientHeight)) < 40;
+    if (wasAtBottom) autoScroll = true;
+    const noticeBefore = firstNoticeIndex >= 0 ? children[firstNoticeIndex] : null;
+
+    for (const message of missing) {
+      const bubble = createChatBubbleElement(message, box);
+      box.insertBefore(bubble, noticeBefore);
+    }
+
+    box.scrollTop = wasAtBottom ? box.scrollHeight : previousScrollTop;
+    return true;
+  };
+
+  const createChatBubbleElement = (m, box) => {
+      const el = document.createElement("div");
+      const sys = isSystemMsg(m);
+      el.className = "bubble" + (sys ? " sys" : "");
+      el.dataset.msgId = m.id;
+      if (m.speakerId) el.dataset.speakerId = m.speakerId;
+
+      if (m.action) el.dataset.action = m.action;
+      if (m.battleId) el.dataset.battleId = m.battleId;
+      if (m.eventId) el.dataset.eventId = m.eventId;
+
+      let expanded = expandTemplates(m.text);
+      if (!UI.isDevBalanceEnabled || !UI.isDevBalanceEnabled()) {
+        expanded = expanded.replace(/\s*\[\d+\]/g, "");
+      }
+      // Enforce NPC chat style at render-time (safety net)
+      // Cop and Mafioso messages must keep perfect punctuation and casing.
+      if (isNpcSpeaker(m) && !isCopSpeaker(m) && !isMafiaSpeaker(m) && m.preserveText !== true) {
+        expanded = normalizeNpcChatText(expanded);
+      }
+      let rendered = renderMentionsLocal(expanded, { speakerName: m.name });
+      // Cop messages: do NOT prefix text with "Name:" — name is shown in meta.
+      try {
+        if (isCopSpeaker(m)) {
+          // intentionally leave 'rendered' unchanged so chat text has no "Name:" prefix
+        }
+      } catch (_) {}
+
+      // Mark bubble if it mentions me
+      const S = getS();
+      const meName = (S.me && S.me.name) ? S.me.name : "";
+      const mentionsMe = meName ? new RegExp(`(^|[^\\p{L}0-9_\-])${escapeRe(meName)}([^\\p{L}0-9_\-]|$)`, "iu").test(expanded) : false;
+      if (mentionsMe) el.className += " meMention";
+
+      el.innerHTML = `
+        <div class="meta">
+          <span class="name">${renderNameWithInfluence(m.name, sys)}</span>
+          <span class="time">${escapeHtml(m.t)}</span>
+        </div>
+        <div class="txt">${rendered}</div>
+      `;
+
+      el.onclick = (event) => {
+        if (isChallengeEligibleMessage(m)) {
+          // The legacy chatLog click listener opens DM when this click bubbles.
+          // This bubble handled the tap; leave that fallback to other bubbles.
+          if (event && event.preventDefault) event.preventDefault();
+          if (event && event.stopPropagation) event.stopPropagation();
+          if (activeChallenge && activeChallenge.messageId === String(m.id)
+            && activeChallenge.targetId === String(m.speakerId)) {
+            if (activeChallenge.menu) activeChallenge.menu.remove();
+            activeChallenge = null;
+          } else {
+            if (activeChallenge && activeChallenge.menu) activeChallenge.menu.remove();
+            openChallengeMenu(box, m);
+          }
+          return;
+        }
+
+        if (activeChallenge && activeChallenge.menu) activeChallenge.menu.remove();
+        activeChallenge = null;
+
+        // For system bubbles: allow battle navigation, but do not open DM.
+        const isSystem = sys;
+
+        if (!isSystem) {
+          if (m.speakerId && typeof UI.openDMBySpeakerId === "function") {
+            UI.openDMBySpeakerId(m.speakerId);
+          } else if (m.name && typeof UI.openDMByName === "function") {
+            UI.openDMByName(m.name);
+          }
+        }
+
+        // optional: jump to battle if explicitly marked
+        if (m.battleId && m.action === "battle" && typeof UI.pinBattleToTop === "function") {
+          UI.pinBattleToTop(m.battleId);
+          if (typeof UI.openBattlesAndScroll === "function") {
+            UI.openBattlesAndScroll();
+          }
+        }
+        // jump to related event (e.g., draw)
+        if (m.eventId) {
+          const evId = m.eventId;
+
+          // Ensure state flags exist
+          try {
+            const SS = getS();
+            SS.flags = SS.flags || {};
+            SS.flags.eventsOpen = true;
+            SS.flags.eventsCollapsed = false;
+            SS.flags.activeEventId = evId;
+            SS.flags.selectedEventId = evId;
+            SS.flags.highlightEventId = evId;
+          } catch (_) {}
+
+          // Prefer explicit UI helpers if present
+          try {
+            if (typeof UI.openEventsPanel === "function") UI.openEventsPanel();
+          } catch (_) {}
+
+          try {
+            if (typeof UI.selectEvent === "function") UI.selectEvent(evId);
+            else if (typeof UI.setActiveEvent === "function") UI.setActiveEvent(evId);
+          } catch (_) {}
+
+          try {
+            if (typeof UI.scrollToEvent === "function") UI.scrollToEvent(evId);
+          } catch (_) {}
+
+          // Ensure UI updates (avoid double-click feel)
+          try {
+            if (typeof UI.requestRenderAll === "function") UI.requestRenderAll();
+            else if (typeof UI.renderAll === "function") UI.renderAll();
+          } catch (_) {}
+        }
+      };
+
+    return el;
+  };
+
   UI.renderChatSmart = () => {
     if (UI.isLocalDuelPointerHeld?.()) return;
     const box = $("chatLog");
