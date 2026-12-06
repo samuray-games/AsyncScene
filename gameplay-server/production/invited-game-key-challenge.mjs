@@ -3,6 +3,7 @@ import { bindInvitedGameDeviceKeyBinding } from "./invited-game-device-key-bindi
 const CHALLENGE_VERSION = "INVITED-GAME-KEY-CHALLENGE-V1";
 const BINDING_VERSION = "INVITED-GAME-DEVICE-KEY-BINDING-V1";
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const PURPOSE_CODES = Object.freeze({ registration: 1, login: 2 });
 const INPUT_FIELDS = Object.freeze(["version", "purpose", "publicJwk"]);
 const VERIFY_FIELDS = Object.freeze([
@@ -37,7 +38,8 @@ function isPlainRecord(value) {
 function snapshotDataFields(value, allowedFields, requiredFields) {
   if (!isPlainRecord(value)) return null;
   const keys = Reflect.ownKeys(value);
-  if (keys.some(key => typeof key !== "string" || !allowedFields.includes(key))
+  if (keys.length > allowedFields.length
+      || keys.some(key => typeof key !== "string" || !allowedFields.includes(key))
       || requiredFields.some(key => !keys.includes(key))) {
     return null;
   }
@@ -59,9 +61,49 @@ function snapshotDataFields(value, allowedFields, requiredFields) {
   return Object.freeze(snapshot);
 }
 
+function isCanonicalCoordinate(value) {
+  if (typeof value !== "string" || value.length !== 43) return false;
+  let accumulator = 0;
+  let bitCount = 0;
+  let byteCount = 0;
+  for (const character of value) {
+    const digit = BASE64URL.indexOf(character);
+    if (digit < 0) return false;
+    accumulator = (accumulator << 6) | digit;
+    bitCount += 6;
+    if (bitCount >= 8) {
+      bitCount -= 8;
+      byteCount += 1;
+      accumulator &= bitCount === 0 ? 0 : (1 << bitCount) - 1;
+    }
+  }
+  return byteCount === 32 && bitCount === 2 && accumulator === 0;
+}
+
+function isVerifyOnlyKeyOps(value) {
+  if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype) return false;
+  const length = Object.getOwnPropertyDescriptor(value, "length");
+  if (length === undefined || length.value !== 1) return false;
+  const keys = Reflect.ownKeys(value);
+  if (keys.length !== 2 || !keys.includes("0") || !keys.includes("length")) return false;
+  const item = Object.getOwnPropertyDescriptor(value, "0");
+  return item !== undefined && Object.hasOwn(item, "value") && item.value === "verify";
+}
+
 function snapshotPublicJwk(value) {
   const jwk = snapshotDataFields(value, JWK_ALLOWED_FIELDS, JWK_REQUIRED_FIELDS);
-  if (jwk === null || Object.hasOwn(jwk, "d")) return null;
+  if (jwk === null
+      || jwk.kty !== "EC"
+      || jwk.crv !== "P-256"
+      || !isCanonicalCoordinate(jwk.x)
+      || !isCanonicalCoordinate(jwk.y)
+      || Object.hasOwn(jwk, "d")
+      || Object.hasOwn(jwk, "ext") && jwk.ext !== true
+      || Object.hasOwn(jwk, "key_ops") && !isVerifyOnlyKeyOps(jwk.key_ops)
+      || Object.hasOwn(jwk, "use") && jwk.use !== "sig"
+      || Object.hasOwn(jwk, "alg") && jwk.alg !== "ES256") {
+    return null;
+  }
   return jwk;
 }
 
@@ -73,8 +115,7 @@ function cryptoProvider() {
       || typeof subtle !== "object"
       || typeof subtle.importKey !== "function"
       || typeof subtle.exportKey !== "function"
-      || typeof subtle.digest !== "function"
-      || typeof provider.getRandomValues !== "function") {
+      || typeof subtle.digest !== "function") {
     return null;
   }
   return { provider, subtle };
@@ -134,7 +175,7 @@ function frame(purpose, fingerprintBytes, randomBytes) {
   let offset = 0;
   result.set(DOMAIN, offset);
   offset += DOMAIN.length;
-  result[offset++] = 1; // Binary frame version 1.
+  result[offset++] = 1;
   result[offset++] = PURPOSE_CODES[purpose];
   result.set(fingerprintBytes, offset);
   offset += FINGERPRINT_LENGTH;
@@ -151,6 +192,8 @@ function parseFrame(bytes) {
   const purposeCode = bytes[offset++];
   if (purposeCode !== PURPOSE_CODES.registration && purposeCode !== PURPOSE_CODES.login) return null;
   const fingerprintBytes = bytes.slice(offset, offset + FINGERPRINT_LENGTH);
+  const randomBytes = bytes.slice(offset + FINGERPRINT_LENGTH);
+  if (randomBytes.length !== RANDOM_LENGTH || randomBytes.every(byte => byte === 0)) return null;
   return { purposeCode, fingerprintBytes };
 }
 
@@ -179,19 +222,19 @@ export async function issueInvitedGameKeyChallenge(input) {
     const jwk = snapshotPublicJwk(request.publicJwk);
     if (jwk === null) return REJECTED;
     const crypto = cryptoProvider();
-    if (crypto === null) return UNAVAILABLE;
+    if (crypto === null || typeof crypto.provider.getRandomValues !== "function") return UNAVAILABLE;
     const fingerprint = await publicKeyFingerprint(jwk, crypto.subtle);
     if (fingerprint === UNAVAILABLE) return UNAVAILABLE;
     if (fingerprint === null) return REJECTED;
 
     const randomBytes = new Uint8Array(RANDOM_LENGTH);
-    crypto.provider.getRandomValues(randomBytes);
+    crypto.provider.getRandomValues.call(crypto.provider, randomBytes);
     return Object.freeze({
       outcome: "issued",
       challengeBytes: frame(request.purpose, fingerprint.digestBytes, randomBytes),
     });
   } catch (_) {
-    return REJECTED;
+    return UNAVAILABLE;
   }
 }
 
