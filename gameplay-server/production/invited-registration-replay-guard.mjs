@@ -203,6 +203,7 @@ export function decideInvitedRegistration(snapshot) {
         || !hasCompleteConsumptionEvidence(invite)
         || invite.consumedAtMs < invite.issuedAtMs
         || invite.consumedAtMs >= invite.expiresAtMs
+        || invite.consumedAtMs > input.nowMs
         || invite.consumedIssuer !== proof.issuer
         || invite.consumedActorId !== proof.actorId
         || invite.consumedDeviceId !== proof.deviceId

@@ -127,6 +127,10 @@ test("rejects invite, issuer, actor, device, person, key, and epoch mismatches",
     replayEvidence({ invite: { ...base.invite, consumedActorEpoch: 5 } }),
     replayEvidence({ invite: { ...base.invite, consumedSessionEpoch: 9 } }),
     replayEvidence({ invite: { ...base.invite, consumedDeviceKeyEpoch: 4 } }),
+    replayEvidence({ actor: { ...base.actor, actorEpoch: 5 } }),
+    replayEvidence({ actor: { ...base.actor, sessionEpoch: 9 } }),
+    replayEvidence({ device: { ...base.device, deviceKeyEpoch: 4 } }),
+    replayEvidence({ invite: { ...base.invite, consumedAtMs: NOW + 1 } }),
   ];
   for (const snapshot of cases) {
     assert.deepEqual(decideInvitedRegistration(snapshot), { outcome: "rejected" });
