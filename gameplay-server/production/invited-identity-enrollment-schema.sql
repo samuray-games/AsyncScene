@@ -53,6 +53,17 @@ BEGIN
   SELECT RAISE(ABORT, 'IDENTITY_AUTH_ACTOR_ALREADY_BOUND');
 END;
 
+CREATE TRIGGER gameplay_identity_auth_actor_fixed_issuer
+BEFORE INSERT ON gameplay_identity_auth_actor_bindings
+WHEN EXISTS (
+  SELECT 1
+  FROM gameplay_identity_auth_actor_bindings
+  WHERE issuer <> NEW.issuer
+)
+BEGIN
+  SELECT RAISE(ABORT, 'IDENTITY_AUTH_ISSUER_MISMATCH');
+END;
+
 CREATE TRIGGER gameplay_identity_auth_actor_no_update
 BEFORE UPDATE ON gameplay_identity_auth_actor_bindings
 BEGIN
