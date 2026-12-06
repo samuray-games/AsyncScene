@@ -191,6 +191,7 @@ test("two missing messages append in state order without moving the user's scrol
   const rig = makeRig([makeMessage("old")]);
   rig.UI.renderChatSmart();
   const {host, editor} = attachEditor(rig);
+  rig.chatLog.classList.add("expanded");
   rig.chatLog.clientHeight = 40;
   rig.chatLog.scrollTop = 12;
 
@@ -199,6 +200,7 @@ test("two missing messages append in state order without moving the user's scrol
 
   assert.deepEqual(bubbleIds(rig.chatLog), ["old", "second", "third"]);
   assert.equal(rig.chatLog.scrollTop, 12);
+  assert.equal(rig.chatLog.classList.contains("expanded"), true);
   assert.equal(rig.chatLog.children.includes(host), true);
   assert.equal(rig.document.activeElement, editor);
 });
