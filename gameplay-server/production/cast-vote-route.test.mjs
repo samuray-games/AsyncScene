@@ -99,44 +99,74 @@ test("matches only canonical vote route and rejects noncanonical IDs, query, met
 test("authenticates the untouched Request and exact body before parsing and one transaction call", async () => {
   const events = [];
   let captured;
+  let originalRequest;
+  let verifiedRaw;
+  let transactionCalls = 0;
   const handler = makeRoute({
     verifyProof: async (req, expected) => {
       events.push("proof");
+      assert.notEqual(req, originalRequest);
       assert.equal(req.bodyUsed, false);
       assert.deepEqual(expected, {
         expectedMethod: "POST",
         expectedPath: ROUTE_PATH,
         expectedDestinationOrigin: DESTINATION,
       });
-      const raw = new Uint8Array(await req.clone().arrayBuffer());
+      verifiedRaw = new Uint8Array(await req.clone().arrayBuffer());
       return {
         ok: true,
         verifiedRequest: {
           ...TRUSTED_FACTS,
           path: expected.expectedPath,
           destinationOrigin: expected.expectedDestinationOrigin,
-          bodySha256: await digest(raw),
+          bodySha256: await digest(verifiedRaw),
         },
       };
     },
     castVote: async input => {
       events.push("transaction");
+      transactionCalls++;
       captured = input;
+      assert.equal(input.request, originalRequest);
+      assert.equal(input.request.bodyUsed, false);
+      const serviceRaw = new Uint8Array(await input.request.clone().arrayBuffer());
+      assert.deepEqual(serviceRaw, verifiedRaw);
+      assert.equal(input.request.bodyUsed, false);
       return { outcome: "committed", choice: "A", voteId: "must-not-leak" };
     },
   });
   const raw = ' { "choice" : "A" }\n';
-  const req = request(raw);
-  const response = await handler(req);
+  originalRequest = request(raw);
+  const response = await handler(originalRequest);
 
   assert.deepEqual(events, ["proof", "transaction"]);
+  assert.equal(transactionCalls, 1);
   assert.equal(captured.battleId, BATTLE_ID);
   assert.equal(captured.choice, "A");
   assert.equal(captured.verifiedRequest.actorId, TRUSTED_FACTS.actorId);
   assert.equal(captured.verifiedRequest.nonce, TRUSTED_FACTS.nonce);
+  assert.equal(originalRequest.bodyUsed, false);
   assert.deepEqual(await response.json(), { choice: "A", replayed: false });
   assert.equal(response.headers.get("Cache-Control"), "no-store");
   assert.equal(response.headers.get("Set-Cookie"), null);
+});
+
+test("rejects oversized or already-used request bodies without calling the transaction", async () => {
+  let transactions = 0;
+  const handler = makeRoute({
+    castVote: async () => { transactions++; return { outcome: "committed", choice: "A" }; },
+  });
+
+  const oversized = await handler(request(`${" ".repeat(1025)}{\"choice\":\"A\"}`));
+  assert.equal(oversized.status, 400);
+  assert.deepEqual(await oversized.json(), { error: "INVALID_INPUT" });
+
+  const used = request('{"choice":"A"}');
+  await used.text();
+  const usedResponse = await handler(used);
+  assert.equal(usedResponse.status, 503);
+  assert.deepEqual(await usedResponse.json(), { error: "COMMIT_REJECTED" });
+  assert.equal(transactions, 0);
 });
 
 test("rejects invalid JSON and every non-exact A/B body without a transaction", async () => {
@@ -217,6 +247,11 @@ test("only authoritative commit and replay outcomes return the public ballot rec
   const rejected = await wrongChoice(request('{"choice":"A"}'));
   assert.equal(rejected.status, 503);
   assert.deepEqual(await rejected.json(), { error: "COMMIT_REJECTED" });
+
+  const unconfirmed = makeRoute({ castVote: async () => ({ ok: true, choice: "A" }) });
+  const unconfirmedResponse = await unconfirmed(request('{"choice":"A"}'));
+  assert.equal(unconfirmedResponse.status, 503);
+  assert.deepEqual(await unconfirmedResponse.json(), { error: "COMMIT_REJECTED" });
 });
 
 test("authoritative safe rejections are projected without private identifiers", async () => {
