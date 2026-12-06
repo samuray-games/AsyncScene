@@ -1,0 +1,174 @@
+-- Unnumbered, source-only schema fragment for future invited identity enrollment.
+-- Allocate a migration number only during a separately authorized migration plan.
+-- Apply only after gameplay_persons exists and after shared ordering with the
+-- read-only R724 identity schema is agreed. This source does not apply either schema.
+--
+-- The actor binding is the single persisted relation from the one explicitly
+-- configured trusted issuer's validated stable actor subject to canonical
+-- gameplay_persons.person_id. Issuer syntax checks below are not an issuer trust
+-- policy. Future server code must require the exact injected fixed issuer and
+-- verify the provider proof; a proof actor by itself is never authorization.
+--
+-- Registration must be one trusted D1 transaction: validate the admin-issued
+-- invite against its SHA-256 digest, expiry, revocation and unused state; verify
+-- the fixed issuer and actor; create a new canonical person and its device/key
+-- plus the actor binding; then atomically record invite consumption evidence.
+-- This source implements no writer, route, admin issuance, identity decision,
+-- session, device assignment, restore or migration. No raw invite token, names,
+-- email addresses, or real enrollment rows belong in these tables.
+
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE gameplay_identity_auth_actor_bindings (
+  issuer TEXT NOT NULL CHECK (
+    length(issuer) BETWEEN 1 AND 128
+    AND issuer = trim(issuer)
+    AND substr(issuer, 1, 1) GLOB '[A-Za-z0-9]'
+    AND issuer NOT GLOB '*[^A-Za-z0-9._:-]*'
+  ),
+  actor_id TEXT NOT NULL CHECK (
+    length(actor_id) BETWEEN 16 AND 128
+    AND actor_id NOT GLOB '*[^A-Za-z0-9_-]*'
+  ),
+  person_id TEXT NOT NULL
+    REFERENCES gameplay_persons(person_id) ON DELETE RESTRICT,
+  linked_at_ms INTEGER NOT NULL CHECK (
+    typeof(linked_at_ms) = 'integer'
+    AND linked_at_ms BETWEEN 0 AND 9007199254740991
+  ),
+  PRIMARY KEY (issuer, actor_id),
+  UNIQUE (issuer, actor_id, person_id)
+);
+
+-- Reject replacement writes so a stable issuer/actor can never be reassigned.
+CREATE TRIGGER gameplay_identity_auth_actor_no_replace
+BEFORE INSERT ON gameplay_identity_auth_actor_bindings
+WHEN EXISTS (
+  SELECT 1
+  FROM gameplay_identity_auth_actor_bindings
+  WHERE issuer = NEW.issuer
+    AND actor_id = NEW.actor_id
+)
+BEGIN
+  SELECT RAISE(ABORT, 'IDENTITY_AUTH_ACTOR_ALREADY_BOUND');
+END;
+
+CREATE TRIGGER gameplay_identity_auth_actor_no_update
+BEFORE UPDATE ON gameplay_identity_auth_actor_bindings
+BEGIN
+  SELECT RAISE(ABORT, 'IDENTITY_AUTH_ACTOR_IMMUTABLE');
+END;
+
+CREATE TRIGGER gameplay_identity_auth_actor_no_delete
+BEFORE DELETE ON gameplay_identity_auth_actor_bindings
+BEGIN
+  SELECT RAISE(ABORT, 'IDENTITY_AUTH_ACTOR_IMMUTABLE');
+END;
+
+CREATE TABLE gameplay_identity_registration_invites (
+  invite_digest_sha256 TEXT NOT NULL PRIMARY KEY CHECK (
+    length(invite_digest_sha256) = 64
+    AND invite_digest_sha256 NOT GLOB '*[^0-9a-f]*'
+  ),
+  issued_at_ms INTEGER NOT NULL CHECK (
+    typeof(issued_at_ms) = 'integer'
+    AND issued_at_ms BETWEEN 0 AND 9007199254740991
+  ),
+  expires_at_ms INTEGER NOT NULL CHECK (
+    typeof(expires_at_ms) = 'integer'
+    AND expires_at_ms BETWEEN 0 AND 9007199254740991
+    AND expires_at_ms > issued_at_ms
+  ),
+  revoked_at_ms INTEGER CHECK (
+    revoked_at_ms IS NULL OR (
+      typeof(revoked_at_ms) = 'integer'
+      AND revoked_at_ms BETWEEN issued_at_ms AND 9007199254740991
+    )
+  ),
+  consumed_at_ms INTEGER CHECK (
+    consumed_at_ms IS NULL OR (
+      typeof(consumed_at_ms) = 'integer'
+      AND consumed_at_ms BETWEEN issued_at_ms AND 9007199254740991
+      AND consumed_at_ms < expires_at_ms
+    )
+  ),
+  consumed_issuer TEXT,
+  consumed_actor_id TEXT,
+  consumed_person_id TEXT
+    REFERENCES gameplay_persons(person_id) ON DELETE RESTRICT,
+  CHECK (
+    (consumed_at_ms IS NULL
+      AND consumed_issuer IS NULL
+      AND consumed_actor_id IS NULL
+      AND consumed_person_id IS NULL)
+    OR
+    (consumed_at_ms IS NOT NULL
+      AND consumed_issuer IS NOT NULL
+      AND consumed_actor_id IS NOT NULL
+      AND consumed_person_id IS NOT NULL)
+  ),
+  CHECK (revoked_at_ms IS NULL OR consumed_at_ms IS NULL),
+  FOREIGN KEY (consumed_issuer, consumed_actor_id, consumed_person_id)
+    REFERENCES gameplay_identity_auth_actor_bindings(issuer, actor_id, person_id)
+    ON DELETE RESTRICT
+);
+
+CREATE TRIGGER gameplay_identity_registration_invite_no_replace
+BEFORE INSERT ON gameplay_identity_registration_invites
+WHEN EXISTS (
+  SELECT 1
+  FROM gameplay_identity_registration_invites
+  WHERE invite_digest_sha256 = NEW.invite_digest_sha256
+)
+BEGIN
+  SELECT RAISE(ABORT, 'IDENTITY_INVITE_ALREADY_ISSUED');
+END;
+
+-- Issued records start unused and unrevoked; only the digest is persisted.
+CREATE TRIGGER gameplay_identity_registration_invite_initial_state
+BEFORE INSERT ON gameplay_identity_registration_invites
+WHEN NEW.revoked_at_ms IS NOT NULL
+  OR NEW.consumed_at_ms IS NOT NULL
+  OR NEW.consumed_issuer IS NOT NULL
+  OR NEW.consumed_actor_id IS NOT NULL
+  OR NEW.consumed_person_id IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT, 'IDENTITY_INVITE_MUST_START_UNUSED');
+END;
+
+-- Preserve the issued digest/window; revocation and consumption are one-way.
+CREATE TRIGGER gameplay_identity_registration_invite_guard_update
+BEFORE UPDATE ON gameplay_identity_registration_invites
+WHEN NEW.invite_digest_sha256 IS NOT OLD.invite_digest_sha256
+  OR NEW.issued_at_ms IS NOT OLD.issued_at_ms
+  OR NEW.expires_at_ms IS NOT OLD.expires_at_ms
+  OR (
+    OLD.revoked_at_ms IS NOT NULL
+    AND NEW.revoked_at_ms IS NOT OLD.revoked_at_ms
+  )
+  OR (
+    OLD.consumed_at_ms IS NOT NULL
+    AND (
+      NEW.consumed_at_ms IS NOT OLD.consumed_at_ms
+      OR NEW.consumed_issuer IS NOT OLD.consumed_issuer
+      OR NEW.consumed_actor_id IS NOT OLD.consumed_actor_id
+      OR NEW.consumed_person_id IS NOT OLD.consumed_person_id
+    )
+  )
+  OR (
+    OLD.revoked_at_ms IS NOT NULL
+    AND NEW.consumed_at_ms IS NOT NULL
+  )
+  OR (
+    OLD.consumed_at_ms IS NOT NULL
+    AND NEW.revoked_at_ms IS NOT NULL
+  )
+BEGIN
+  SELECT RAISE(ABORT, 'IDENTITY_INVITE_STATE_IMMUTABLE');
+END;
+
+CREATE TRIGGER gameplay_identity_registration_invite_no_delete
+BEFORE DELETE ON gameplay_identity_registration_invites
+BEGIN
+  SELECT RAISE(ABORT, 'IDENTITY_INVITE_IMMUTABLE');
+END;
