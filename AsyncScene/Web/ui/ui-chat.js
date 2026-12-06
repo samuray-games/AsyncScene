@@ -628,7 +628,8 @@ window.Game = window.Game || {};
 
   const appendMissingFocusedOrdinaryChatRows = (box, state) => {
     const active = document.activeElement;
-    if (!active?.classList?.contains("localDraftPhraseEditor") || !box.contains(active)) return false;
+    if (String(active?.tagName || "").toUpperCase() !== "TEXTAREA"
+        || !active?.classList?.contains("localDraftPhraseEditor") || !box.contains(active)) return false;
 
     const messages = Array.isArray(state.chat) ? state.chat : [];
     const children = Array.from(box.children || []);
