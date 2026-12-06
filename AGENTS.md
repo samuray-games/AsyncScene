@@ -10,15 +10,14 @@ LOCAL_WORKTREE_SAFETY: CONDITIONAL
 - Ordinary work starts from the current fetched `main` on an isolated remote GitHub branch.
 - A local/Codex worktree is optional execution infrastructure and is not required for ordinary work.
 - Changes enter `main` only through a reviewed pull request.
-- Required GitHub checks and independent review must pass for the exact PR head. The Dot carries out eligible or specifically owner-approved merges under the rule below.
+- Required GitHub checks and independent review must pass for the exact PR head. The Dot carries out code merges under the standing owner delegation below.
 - Preserve unrelated or concurrent work; never reset, clean, stash, force-push or rewrite history without explicit authorization.
 - Runtime changes require source/deployed mirror checks and remain subject to user-owned Safari acceptance.
 
-### The Dot carries out agreed merges
-- This rule applies only to `samuray-games/AsyncScene`. The Dot may merge one routine change from the agreed plan at a time without another owner confirmation. The exact PR head must have a passing independent review and all required GitHub checks. Confirm the expected head, current main, scope and compatibility; stop when any requirement is uncertain.
-- For a high-risk change, including repository rules, access, servers or player data, obtain the owner's separate approval for the specific reviewed PR and exact head before the Dot performs the merge. An approval for one PR or head does not authorize another. Keep the applicable critical review, ownership, handoff, recovery and separate operational approvals. If GitHub or an applicable rule still reserves the operation for the owner, hand it back rather than bypassing that rule.
-- Only the repository's existing automatic publication triggered by an agreed merge is included. After each merge, check the ordinary game URL and report the verified effect for players or state that nothing changed in the game. Do not claim device acceptance without evidence. Manual publication, private-data disclosure, deletions and new expenses continue to require separate owner approval.
-- This delegation does not change GitHub protections, permissions or platform confirmation requirements. This current policy governs over historical notes about earlier merges. A proposal changing this rule never authorizes its own merge.
+### The Dot merges reviewed code from the agreed plan
+- For `samuray-games/AsyncScene` only, the Dot merges all code changes within the owner-agreed plan, including high-risk changes, one PR at a time without a separate per-PR merge confirmation. Independent review and all required GitHub checks must have passed on the same exact head; high-risk code needs independent critical review. Verify the expected head, current main, scope and compatibility. Stop if checks or review are missing or failed, the head changes, or the scope is uncertain.
+- This is merge delegation only. It never supplies, replaces, or bypasses separate approvals that apply to modifying policy or access, manual publication, server operations, actions on real player data, private-data disclosure, deleting data, expenses, or anything a workspace or platform requires. Retain the applicable ownership, handoff, privacy and recovery gates, GitHub protections and platform confirmations. A change to this rule never authorizes its own merge.
+- Existing automatic publication triggered by an agreed code merge is included. Check the ordinary game URL after publication and report the verified player-visible change or say that nothing changed for players. Do not claim device acceptance without evidence. This current policy governs over historical notes about earlier merges.
 
 ## Project identity and roles
 

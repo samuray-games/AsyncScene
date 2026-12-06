@@ -7,7 +7,7 @@ NO_OP_COMPLETION: FORBIDDEN
 
 ## Canonical loop
 
-`owner scope -> ChatGPT technical direction -> current main -> isolated remote branch -> Claude Code or Codex implementation -> checks -> independent review of exact HEAD -> applicable owner approval -> authorized merge by the Dot`
+`owner scope -> ChatGPT technical direction -> current main -> isolated remote branch -> Claude Code or Codex implementation -> checks -> independent review of exact HEAD -> applicable separate operational approvals -> authorized code merge by the Dot`
 
 Deployment verification and owner runtime acceptance follow. Only the existing automatic publication tied to an agreed merge is covered by the rule in `AGENTS.md`; other actions requiring separate authorization remain unchanged.
 
@@ -75,7 +75,7 @@ Classify risk before implementation and update it when scope changes.
 
 Use a reviewer agent separate from the author and its implementation session. Claude Code and Codex can review each other's code. In Codex, route standard work to `reviewer` and high-risk work to `critical_reviewer`. A critical review on any surface requires the corresponding independent, read-only critical-review capability. If that capability is unavailable, record the gap and block promotion. A standard review cannot satisfy it.
 
-The reviewer reads the diff and relevant context at the exact base and HEAD, verifies scope and available checks, and records the reviewer/session identity, base SHA, full HEAD SHA, evidence, findings and verdict. A new HEAD invalidates the previous verdict. Keep the PR pending until an independent verdict covers the current HEAD and required checks have passed. The Dot performs only eligible merges under the agreed-merge rule in `AGENTS.md`. For high-risk changes, including policy changes, the owner must first approve the exact PR and head; the Dot performs the merge only where the applicable rules allow it.
+The reviewer reads the diff and relevant context at the exact base and HEAD, verifies scope and available checks, and records the reviewer/session identity, base SHA, full HEAD SHA, evidence, findings and verdict. A new HEAD invalidates the previous verdict. Keep the PR pending until an independent verdict covers the current HEAD and required checks have passed. The Dot may merge agreed code without a separate per-PR confirmation under `AGENTS.md`. High-risk code requires independent critical review on the exact head. Separate approvals for policy changes, other sensitive operations, and workspace or platform requirements are not removed.
 
 ## Completion modes
 
