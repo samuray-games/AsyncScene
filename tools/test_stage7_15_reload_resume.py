@@ -35,7 +35,7 @@ for source, deployed, label in (
 
 for path in (DATA, DATA_DOCS, PROFILE, PROFILE_DOCS):
     text = path.read_text(encoding="utf-8")
-    require(text.count("Асинхрония") >= 5, f"{path} does not expose all five canonical profile titles")
+    require(text.count("полЕмия") >= 5, f"{path} does not expose all five canonical profile titles")
     require('start_title: "Asynchronia"' not in text, f"stale visible title in {path}")
 
 stage_text = STAGE.read_text(encoding="utf-8")

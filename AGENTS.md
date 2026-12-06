@@ -22,7 +22,7 @@ LOCAL_WORKTREE_SAFETY: CONDITIONAL
 
 ## Project identity and roles
 
-- Project: Asynchronia; legacy repository paths may use `AsyncScene`.
+- Project: полЕмия (polEmia); legacy repository paths may use `AsyncScene`.
 - Architecture: static HTML and JavaScript.
 - The owner decides product policy and user acceptance and gives approvals for sensitive operations. The Dot carries out agreed merges only under the rule above.
 - ChatGPT provides technical leadership. It sets architecture and technical priorities, coordinates scope and integration order, and routes independent review.
