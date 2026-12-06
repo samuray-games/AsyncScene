@@ -150,15 +150,23 @@ test("closed or unconfirmed voting state never reaches the atomic writer", async
 });
 
 test("atomic adapter owns replay and a close race; seam relays only its safe status", async () => {
-  const replay = adapters({ recordVoteAtomically: async () => ({ status: "replayed", ballot: "private" }) });
-  const closeRace = adapters({ recordVoteAtomically: async () => ({ status: "closed" }) });
+  let replayCalls = 0;
+  let closeCalls = 0;
+  const replay = adapters({ recordVoteAtomically: async () => {
+    replayCalls += 1;
+    return { status: "replayed", ballot: "private" };
+  } });
+  const closeRace = adapters({ recordVoteAtomically: async () => {
+    closeCalls += 1;
+    return { status: "closed" };
+  } });
   const replayResult = await castSpectatorSessionVote({ request: request(), battleId, adapters: replay });
   const closeResult = await castSpectatorSessionVote({ request: request(), battleId, adapters: closeRace });
   assert.deepEqual(replayResult, { ok: true, status: "replayed" });
   assert.deepEqual(closeResult, { ok: false, status: "closed" });
   assert.equal(Object.hasOwn(replayResult, "ballot"), false);
-  assert.equal(replay.calls.writes.length, 1);
-  assert.equal(closeRace.calls.writes.length, 1);
+  assert.equal(replayCalls, 1);
+  assert.equal(closeCalls, 1);
 });
 
 test("missing trusted adapters fail closed", async () => {
