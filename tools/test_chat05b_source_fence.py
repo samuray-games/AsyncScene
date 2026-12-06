@@ -20,6 +20,25 @@ _ORIGINAL_0011_ZLIB_B64 = (
     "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"
 )
 
+_PINNED_SOCIAL_BATTLES_CSS_ZLIB_B64 = (
+    "eNqtV81u4zYQvucpprsomgSRYyVer2GhPexeChTbS4pcih4ocWQRpkiBpOK4xV72ZXropT3vLU+QfaMOKdmxY0neFIUBweLPN8Nv"
+    "Zr6hLs/hRmeCSUiZcxItnP4Un43gJtMVcnAaXtsw/66Zfid1thzBey21sWCwtgiuQFiwEr+zkBWigjtmBEtp8QjOL0869sPIppGr"
+    "jYI/IPNIc7/nNIrK2iE/SyDXykUrFIvCzWE6HifwsRfHaO0IhwtbSbaeQy7xPgnPiAuDmRNazb2ZulQJ+VnNIR5XtKRinAu12Lz2"
+    "W0BjtHnuqqE38rRkZiEIf9BFLCu3voC+aeuYq20fF19lISuYlKgWeMhEOPGs2nCyMv7dP/vwLEpirdvdtHZOU9hOIMRoDkIVaIRL"
+    "9n13eO/I9ZRly4XRteKbCZ8fP2PtDOEuzhKCSbXhSBvj6h6sloJ3rAxLPF74ExnGRW1py9VeGOmM7VApVFS02TPxwT3pPunmNJDV"
+    "xnrvKy2UQ9PHTLN+TgT79Oa0UVcsE464Hk2TLQrHnNXSDcaLGb+97/BSKOw479QfTt+hyaVezaEQnKM6ZoaYYN7WSnBX+GQff5uA"
+    "D1DEpFhQYknMXbJ1ZXxgdjDxUs3X/0/1XZ7D+wKthdYRvVKkL5UUpEnexQsiu9IKldsOGx9iOP2FkZmMJOw2hoc/4yncvjkblB5O"
+    "g3pR40sdvxrWCSuDEpWMqqwhezYlrl9iYjpswfNAFkLgIqrTvAH1CmIG861hqmMnKp60o8JhaXeHh08aOUGD/arm1pUnOEi5Fb/j"
+    "hr9Okes35bSWtkfVpi9QNY9FAA6pYawO8fYoyLBRgd2QUHrekEwbQuCQCykvQJIyI3BmlqGeLqgRCrIUBI8WNWUEp7ez4WwMXgVJ"
+    "3dTg9X/QwtlBUUE88dIHeyF465d5edkKZDy6frONyus4jp8kpqWVqfWKVB5ponZ+7xwUFWKfqvoz+eJ9klXPztG4jISNkAtH/gdl"
+    "pKwuGPc6Nw4/Sp797jIge5HXpMPus37ibS8L1yk/gqc78XQPnj6KZzrx2jtFF6Q5CrnshFz2Qy4D5CbweZ4P4zfdpsnTzr7+Y1jg"
+    "23qnuZ0lmxzuv/u12Trp791Ne1MZypA1Xnd3uv71dK8cJr4ajtzyMl2W4rlGWmfQZcWzG+nbIzdStNT+t+2dJKzqbfGti82a2bCH"
+    "VH3kJIYW094J6TcJIrhD2hEUvKdyE2rgOtp8DzxZ8ewNHpijY4JUutrZdNVs6lF7L6cfdCokEgMKJZSak++2IG0mFbXtqFZyTVdM"
+    "K3jzlfHw1+M/j39/+fTl0+Pnh8/gWNooa+pdsb9y5ljkLwN3GNHcb/BD5yF3xN/rGHwjykobx1QjUt1g379qP5BefQWs7yl7sH1N"
+    "/+PJv86cqH8="
+)
+PINNED_SOCIAL_BATTLES_CSS_BLOB = "1075ce53b3829d3dd6ede833126edbb83912aeeb"
+
 GEN = 1
 
 
@@ -42,15 +61,14 @@ class GitLifecycleTests(unittest.TestCase):
             path = self.repo / p
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("stable " + p + "\n")
-        css_pair = (
-            "#socialBattlesBlock .sb-root { display: flex; }\n"
-            "#blocks[data-active-tab] > #socialBattlesBlock { display: none; }\n"
-        )
-        for p in ("AsyncScene/Web/social/social-battles.css",
-                  "docs/social/social-battles.css"):
+        css_pair = zlib.decompress(
+            base64.b64decode(_PINNED_SOCIAL_BATTLES_CSS_ZLIB_B64))
+        css_paths = ("AsyncScene/Web/social/social-battles.css",
+                     "docs/social/social-battles.css")
+        for p in css_paths:
             path = self.repo / p
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(css_pair)
+            path.write_bytes(css_pair)
         # Main has authoritative absence for both historical candidate files.
         manifest = {
             "schema_version": 1, "scope_id": "chat05b", "historical_claim": "UNKNOWN",
@@ -62,6 +80,9 @@ class GitLifecycleTests(unittest.TestCase):
         run(self.repo, "add", ".")
         run(self.repo, "commit", "-m", "main baseline")
         self.base = run(self.repo, "rev-parse", "HEAD").stdout.strip()
+        for path in css_paths:
+            self.assertEqual(blob_at(self.repo, self.base, path),
+                             PINNED_SOCIAL_BATTLES_CSS_BLOB)
         self.main_manifest = manifest
 
         run(self.repo, "switch", "-c", "candidate-source")
@@ -247,6 +268,52 @@ class GitLifecycleTests(unittest.TestCase):
             self.repo, base_sha=current, head_sha=head, generation=1,
             target_pr=461, changed=changed, manifest=active,
         )
+
+    def test_pinned_real_css_mirror_accepts_exact_quoted_tab_context_selector(self):
+        css = zlib.decompress(base64.b64decode(_PINNED_SOCIAL_BATTLES_CSS_ZLIB_B64)).decode("utf-8")
+        quoted_selector = '#blocks[data-active-tab="battles"] > #socialBattlesBlock'
+        self.assertIn(quoted_selector, css)
+        changed_css = css.replace(
+            '#blocks[data-active-tab="battles"] > #socialBattlesBlock { display: flex !important;',
+            '#blocks[data-active-tab="battles"] > #socialBattlesBlock { display: grid !important;',
+            1,
+        )
+        self.assertNotEqual(changed_css, css)
+        active, claim_head = self.acquisition_branch("claim-pinned-css", "req-pinned-css")
+        run(self.repo, "switch", "main")
+        run(self.repo, "merge", "--ff-only", claim_head)
+        current = self._commit_unrelated_css_pair(changed_css)
+        run(self.repo, "switch", "-c", "source-pinned-css-progress", self.source_sha)
+        run(self.repo, "merge", "--no-ff", current, "-m", "advance source to current main")
+        worker = self.repo / "gameplay-server/src/worker.js"
+        worker.write_text(worker.read_text() + "// authorized source update\n")
+        run(self.repo, "add", "gameplay-server/src/worker.js")
+        run(self.repo, "commit", "-m", "publish authorized generation")
+        head = run(self.repo, "rev-parse", "HEAD").stdout.strip()
+        validate_source_publication(
+            self.repo, base_sha=current, head_sha=head, generation=1,
+            target_pr=461, changed={"gameplay-server/src/worker.js"}, manifest=active,
+        )
+
+    def test_quotes_remain_rejected_in_declarations_and_other_selectors(self):
+        css_cases = (
+            ('#blocks[data-active-tab="other"] > #socialBattlesBlock { display: none; }\n', "other-selector"),
+            ('#socialBattlesBlock .sb-root { content: "quoted"; }\n', "declaration"),
+        )
+        for css, label in css_cases:
+            with self.subTest(label=label):
+                active, claim_head = self.acquisition_branch("claim-quote-" + label,
+                                                             "req-quote-" + label)
+                run(self.repo, "switch", "main")
+                run(self.repo, "merge", "--ff-only", claim_head)
+                current = self._commit_unrelated_css_pair(css)
+                with self.assertRaisesRegex(FenceRejected, "main changed beyond"):
+                    validate_source_publication(
+                        self.repo, base_sha=current, head_sha=current, generation=1,
+                        target_pr=461, changed={"gameplay-server/src/worker.js"},
+                        manifest=active,
+                    )
+                run(self.repo, "switch", "-C", "main", self.base)
 
     def test_protected_unknown_and_mixed_intervening_paths_still_stop(self):
         for path, suffix in (("ORCHESTRATION.md", "protected"),

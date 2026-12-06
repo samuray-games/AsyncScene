@@ -106,6 +106,40 @@ def changed_paths(repo: str | Path, base: str, head: str) -> frozenset[str]:
     return frozenset(line for line in names.splitlines() if line)
 
 
+def _tokenize_css_selector_list(selector_list: str) -> list[str] | None:
+    """Split top-level selector commas while preserving quoted attribute values."""
+    selectors: list[str] = []
+    start = 0
+    bracket_depth = 0
+    quote: str | None = None
+    for index, char in enumerate(selector_list):
+        if quote is not None:
+            if char == "\\":
+                return None
+            if char == quote:
+                quote = None
+            continue
+        if char in {"\"", "'"}:
+            if bracket_depth != 1:
+                return None
+            quote = char
+        elif char == "[":
+            bracket_depth += 1
+            if bracket_depth > 1:
+                return None
+        elif char == "]":
+            if bracket_depth != 1:
+                return None
+            bracket_depth = 0
+        elif char == "," and bracket_depth == 0:
+            selectors.append(selector_list[start:index].strip())
+            start = index + 1
+    if quote is not None or bracket_depth != 0:
+        return None
+    selectors.append(selector_list[start:].strip())
+    return selectors
+
+
 def is_proven_unrelated_css_progression(repo: str | Path, base_sha: str,
                                        intervening: frozenset[str]) -> bool:
     """Accept only the one exact, mirrored, locally scoped CSS pair authorized by R646."""
@@ -124,7 +158,7 @@ def is_proven_unrelated_css_progression(repo: str | Path, base_sha: str,
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     if "/*" in css or "*/" in css:
         return False
-    if not css.strip() or "\\" in css or "\"" in css or "'" in css:
+    if not css.strip() or "\\" in css or "'" in css:
         return False
     if re.search(r"(?i)@|url\s*\(|expression\s*\(|-moz-binding|behavior\s*:", css):
         return False
@@ -143,11 +177,15 @@ def is_proven_unrelated_css_progression(repo: str | Path, base_sha: str,
         '#blocks[data-active-tab="battles"] > #socialBattlesBlock',
     }
     for selectors, declarations in rules:
-        for selector in selectors.split(","):
-            selector = selector.strip()
+        tokenized = _tokenize_css_selector_list(selectors)
+        if tokenized is None:
+            return False
+        for selector in tokenized:
+            if ('"' in selector or "'" in selector) and selector not in allowed_context:
+                return False
             if selector not in allowed_context and not scoped_descendant.fullmatch(selector):
                 return False
-        if not declarations.strip():
+        if not declarations.strip() or '"' in declarations or "'" in declarations:
             return False
     return True
 
