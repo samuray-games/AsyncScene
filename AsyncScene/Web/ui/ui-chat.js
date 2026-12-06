@@ -624,7 +624,7 @@ window.Game = window.Game || {};
     && message.id != null && String(message.id).trim() !== ""
     && message.speakerId != null && String(message.speakerId).trim() !== ""
     && message.action == null && message.battleId == null && message.eventId == null
-    && !message.sourceTag;
+    && (message.sourceTag == null || message.sourceTag === "" || message.sourceTag === "ambient_npc_chat");
 
   const appendMissingFocusedOrdinaryChatRows = (box, state) => {
     const active = document.activeElement;
