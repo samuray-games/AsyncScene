@@ -255,11 +255,9 @@ export async function issueInvitedGameKeyChallenge(input) {
 export async function verifyInvitedGameKeyChallenge(input) {
   try {
     const request = snapshotDataFields(input, VERIFY_FIELDS, VERIFY_FIELDS);
-    if (request === null
-        || request.version !== CHALLENGE_VERSION
-        || !Object.hasOwn(PURPOSE_CODES, request.purpose)) {
-      return REJECTED;
-    }
+    if (request === null) return REJECTED;
+    if (!isPurpose(request.purpose)) return REJECTED;
+    if (request.version !== CHALLENGE_VERSION) return REJECTED;
     const jwk = snapshotPublicJwk(request.publicJwk);
     if (jwk === null) return REJECTED;
     const verifiedBytes = exactChallengeBytes(request.verifiedCeremonyChallengeBytes);
