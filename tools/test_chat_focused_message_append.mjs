@@ -156,6 +156,7 @@ test("one ordinary append is idempotent and preserves editor, host, scroll, root
   const notice = new FakeElement("a");
   notice.className = "inlineDuelNotice";
   root.appendChild(notice);
+  root.scrollTop = 200;
   editor.selectionStart = 3;
   editor.selectionEnd = 8;
   editor.selectionDirection = "backward";
