@@ -1,0 +1,41 @@
+{
+  "package": "Chat10B V129 strict terminal regression",
+  "truth": "SYNTHETIC_OFFLINE_ONLY",
+  "references": [
+    {
+      "pr": 478,
+      "commit": "04d1a799307b7fd7316aa35cb8a5779b215897ed",
+      "path": "tools/chat09b_v129_cancel_antifarm/terminal-bridge.mjs",
+      "fixturePath": "fixtures/pr478/terminal-bridge.mjs",
+      "sha256": "9f3c8a283e2516eb197d513770266aeaf7d3fa8c0f5542d7e58bbfd8f42ce590",
+      "copiedByteIdentically": true
+    },
+    {
+      "pr": 478,
+      "commit": "04d1a799307b7fd7316aa35cb8a5779b215897ed",
+      "path": "tools/chat09b_v129_cancel_antifarm/vendor/v128/product-model.mjs",
+      "fixturePath": "fixtures/pr478/vendor/v128/product-model.mjs",
+      "sha256": "0fd4dd85fc71ff5871afc92ad12d8ea52b48c1fd10e2b0a0df50570985b9f79e",
+      "copiedByteIdentically": true
+    },
+    {
+      "pr": 479,
+      "commit": "a12ddf8dfa09f0c32bb7e307ee9f2bdb6c9fc7ca",
+      "path": "tools/chat10b_negative_e2e/test/source-chat09b-v127.test.mjs",
+      "fixturePath": null,
+      "cases": [
+        "V127-09B-06",
+        "V127-09B-07",
+        "V127-09B-10",
+        "V127-09B-11",
+        "V127-09B-12"
+      ],
+      "copiedByteIdentically": false
+    }
+  ],
+  "authority": "syntheticOnly",
+  "liveData": false,
+  "worker": false,
+  "d1": false,
+  "deployment": false
+}

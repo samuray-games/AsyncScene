@@ -3226,12 +3226,10 @@ window.Game = window.Game || {};
     return `нефиг дерзить тут сопля, пошли в ${currentBattlesPanelLabel().toLowerCase()}, пообщаемся 1на1 коль не ссыш`;
   }
 
-  function isActive(nextContext) {
-    const state = stateFor(nextContext);
-    return active
-      || queryEnabled()
-      || !!(state && state.flags && state.flags[DEMO_STATE_FLAG] === true)
-      || hasPersistedCheckpoint();
+  function isActive() {
+    // A saved checkpoint is resume material, not an active tutorial session.
+    // Only an explicitly active session or the explicit query opt-in enables tutorial UI.
+    return active || queryEnabled();
   }
 
   function clearTimers() {
@@ -6516,8 +6514,10 @@ window.Game = window.Game || {};
   }
 
   function claimResume(nextContext) {
-    restorePersistedStage715State(nextContext);
-    if (!isActive(nextContext)) return { claimed: false };
+    // Resume is an explicit legacy path. Require and restore a valid checkpoint here;
+    // ordinary direct boot never imports it and never removes the stored key.
+    if (!hasPersistedCheckpoint()) return { claimed: false };
+    if (!restorePersistedStage715State(nextContext)) return { claimed: false };
     const result = start(nextContext, "resume");
     installChatHook();
     installDemoInteractionGuards();

@@ -280,13 +280,22 @@ test("privacy and schema: every mock response matches the wire schema", async (t
   await env.raw(a, "POST", path + "/commit", commitBody("x", { textIntent: { attack: { offerId: "attack-N-1", finalText: "Секрет" }, defense: { offerId: "defense-S-1" } } }));
   const peek = await env.raw(b, "GET", path);
   assert.ok(!JSON.stringify(peek.data).includes("Секрет"));
+  // K2 §2: a non-participant GET now returns a spectator projection (200), not 404.
+  // A missing battle still returns 404; those two cases must remain distinguishable per §9.
   const foreign = await env.raw(c, "GET", path);
+  assert.equal(foreign.status, 200, "non-participant GET yields K2 spectator projection");
+  assert.ok(foreign.data && foreign.data.schemaVersion === "k2-spectator-v1", "spectator schema present");
+  assert.ok(!JSON.stringify(foreign.data).includes("actor-a"), "spectator projection omits actorId a");
+  assert.ok(!JSON.stringify(foreign.data).includes("actor-b"), "spectator projection omits actorId b");
+  assert.ok(!JSON.stringify(foreign.data).includes("Секрет"), "spectator projection omits pre-reveal text");
   const missing = await env.raw(c, "GET", "/v1/battles/00000000-0000-0000-0000-000000000000");
-  assert.deepEqual([foreign.status, foreign.data], [missing.status, missing.data], "foreign == missing");
+  assert.equal(missing.status, 404, "missing battle still 404 — public and missing are distinguishable");
   await env.raw(b, "GET", "/v1/battles?scope=mine");
   await env.raw(b, "POST", path + "/commit", commitBody("y"));
   await env.raw(a, "GET", path);
   for (const r of env.responses) {
+    // K2 spectator projections are not in the K1 wire schema; skip them.
+    if (r.data && r.data.schemaVersion === "k2-spectator-v1") continue;
     const name = r.status === 200 ? def(r.path) : "error";
     assert.deepEqual(validate(name, r.data), [], r.path + " " + r.status);
   }

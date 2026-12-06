@@ -1,6 +1,6 @@
 /* Mobile-first tabs keep the existing panel DOM mounted and only change visibility. */
 .mobilePanelShell{display:contents}
-.mobilePanelTabs{display:none}
+.mobilePanelTabs,.chatFocusToggle{display:none}
 .mobileLongPressHint{position:fixed;z-index:240;display:none;max-width:min(300px,calc(100vw - 24px));padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--text);box-shadow:var(--shadow);font-size:13px;font-weight:700;line-height:1.35;white-space:normal;pointer-events:none}
 .mobileLongPressHint.is-visible{display:block}
 @media (max-width: 860px){
@@ -27,6 +27,26 @@
     min-height:0;height:var(--mobile-chat-height);max-height:var(--mobile-chat-height);
   }
   #right,.right{height:100%;min-height:0;overflow:hidden;padding-top:0;display:block}
+  #chatHeader{align-items:center;gap:6px;flex-wrap:wrap}
+  #chatFocusToggle:not([disabled]){
+    display:inline-flex;align-items:center;justify-content:center;margin-inline-start:auto;
+    flex:0 0 auto;min-height:44px;padding:4px 10px;border:1px solid var(--line);
+    border-radius:9px;background:var(--surface);color:var(--text);font:inherit;font-size:.84rem;
+    touch-action:manipulation;white-space:nowrap;
+  }
+  #chatFocusToggle:focus-visible{outline:2px solid #78b4ff;outline-offset:2px}
+  #app[data-chat-focus] #right,
+  #app[data-chat-focus] #chatResizeHandle,
+  #app[data-chat-focus] #locPill,
+  #app[data-chat-focus] #localDraftRoleEntrypoints,
+  #app[data-chat-focus] #locDropdown{display:none!important}
+  #app[data-chat-focus] > #left{
+    top:calc(var(--mobile-vv-top) + var(--mobile-safe-top) + var(--mobile-edge));
+    height:calc(var(--mobile-vv-height) - var(--mobile-safe-top) - var(--mobile-safe-bottom) - var(--mobile-edge) * 2);
+    min-height:0;max-height:none;
+  }
+  #app[data-chat-focus] #chatLog{flex:1 1 0;min-height:0}
+
   #mobilePanelShell.mobilePanelShell{
     position:fixed;top:var(--mobile-panels-top);
     left:calc(env(safe-area-inset-left, 0px) + var(--mobile-edge));

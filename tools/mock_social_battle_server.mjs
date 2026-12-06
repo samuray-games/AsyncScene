@@ -134,6 +134,80 @@ export async function startMockServer({ pageOrigin, port = 0, deadlineMs = 36000
     return out;
   }
 
+  // K2: coarse spectator phase derived from K1 lifecycle phase per §3 mapping.
+  // Fail closed: unknown K1 phase is not silently treated as a terminal state.
+  function spectatorPhase(k1phase) {
+    if (["created", "waiting", "committed"].includes(k1phase)) return "waiting";
+    if (k1phase === "revealed") return "revealed";
+    if (k1phase === "final") return "final";
+    if (k1phase === "expired") return "expired";
+    return null; // unknown phase — caller must check
+  }
+
+  // K2 §3: spectator projection (privacy-safe field allowlist, no actorIds/personIds/votes).
+  function spectatorProjection(record) {
+    settle(record);
+    const { state } = record;
+    const phase = spectatorPhase(state.phase);
+    if (phase === null) return null; // unknown K1 phase: caller must 404
+    const proj = {
+      schemaVersion: "k2-spectator-v1",
+      battleId: state.battleId,
+      projectionVersion: { waiting: 1, revealed: 2, final: 3, expired: 4 }[phase] ?? 0,
+      rulesVersion: "tactical_v1",
+      phase,
+      participantNames: {
+        A: actors.get(state.participants.A.id).displayName,
+        B: actors.get(state.participants.B.id).displayName
+      },
+      vote: { status: "none", eligible: false }
+    };
+    if (["revealed", "final"].includes(phase) && record.texts.A && record.texts.B &&
+        state.commits && state.commits.A && state.commits.B) {
+      proj.dialogue = {
+        A: {
+          attack: { text: record.texts.A.attack.text, color: state.commits.A.selection.attackColor },
+          defense: { text: record.texts.A.defense.text, color: state.commits.A.selection.defenseColor }
+        },
+        B: {
+          attack: { text: record.texts.B.attack.text, color: state.commits.B.selection.attackColor },
+          defense: { text: record.texts.B.defense.text, color: state.commits.B.selection.defenseColor }
+        }
+      };
+      let mech = state.mechanicalOutcome;
+      if (!mech && state.commits.A && state.commits.B) {
+        try {
+          mech = globalThis.Game.TacticalCombatV1.resolve(
+            state.commits.A.selection, state.commits.B.selection, "tactical_v1"
+          ).mechanicalOutcome;
+        } catch (_) {}
+      }
+      if (mech) proj.mechanicalOutcome = mech;
+    }
+    if (phase === "final") {
+      proj.socialOutcome = "NONE";
+      let mech = state.mechanicalOutcome;
+      if (!mech && proj.mechanicalOutcome) mech = proj.mechanicalOutcome;
+      if (mech) proj.recognizedOutcome = mech;
+    }
+    return proj;
+  }
+
+  // K2: abbreviated summary for the public battle list.
+  function spectatorSummary(record) {
+    settle(record);
+    const { state } = record;
+    return {
+      battleId: state.battleId,
+      phase: spectatorPhase(state.phase),
+      participantNames: {
+        A: actors.get(state.participants.A.id).displayName,
+        B: actors.get(state.participants.B.id).displayName
+      },
+      voteStatus: "none"
+    };
+  }
+
   function summary(record, actor) {
     const { state } = record;
     const side = sideOf(state, actor.actorId);
@@ -251,6 +325,12 @@ export async function startMockServer({ pageOrigin, port = 0, deadlineMs = 36000
         .map((a) => ({ actorId: a.actorId, displayName: a.displayName })) });
     }
     if (url.pathname === "/v1/battles" && req.method === "GET") {
+      const scope = url.searchParams.get("scope") || "mine";
+      if (scope === "public") {
+        const pub = [...battles.values()].filter((r) => !sideOf(settle(r).state, actor.actorId))
+          .map(spectatorSummary).reverse();
+        return send(res, 200, { battles: pub, nextCursor: null });
+      }
       const mine = [...battles.values()].filter((r) => sideOf(r.state, actor.actorId)).map((r) => summary(r, actor)).reverse();
       return send(res, 200, { battles: mine, awaitingMyAction: mine.filter((b) => b.awaitingMyAction).length });
     }
@@ -276,17 +356,27 @@ export async function startMockServer({ pageOrigin, port = 0, deadlineMs = 36000
       return send(res, 200, { battleId, replayed: false });
     }
     const m = /^\/v1\/battles\/([0-9a-f-]{36})(\/commit)?$/.exec(url.pathname);
-    const record = m && battles.get(m[1]);
-    // Foreign and missing battles are indistinguishable.
-    if (!record || !sideOf(record.state, actor.actorId)) return send(res, 404, { error: "NOT_FOUND" });
-    settle(record);
-    if (!m[2] && req.method === "GET") return send(res, 200, projection(record, actor));
-    if (m[2] && req.method === "POST") {
-      if (invalid("commitRequest")) return send(res, 400, { error: "INVALID_INPUT" });
-      const [status, payload] = commit(record, actor, body);
-      return send(res, status, payload);
+    if (m) {
+      const record = battles.get(m[1]);
+      if (!record) return send(res, 404, { error: "NOT_FOUND" });
+      settle(record);
+      const isParticipant = !!sideOf(record.state, actor.actorId);
+      // K2 §2: non-participant on a public battle gets spectator projection.
+      if (!isParticipant && !m[2] && req.method === "GET") {
+        const sp = spectatorProjection(record);
+        if (!sp) return send(res, 404, { error: "NOT_FOUND" });
+        return send(res, 200, sp);
+      }
+      if (!isParticipant) return send(res, 404, { error: "NOT_FOUND" });
+      if (!m[2] && req.method === "GET") return send(res, 200, projection(record, actor));
+      if (m[2] && req.method === "POST") {
+        if (invalid("commitRequest")) return send(res, 400, { error: "INVALID_INPUT" });
+        const [status, payload] = commit(record, actor, body);
+        return send(res, status, payload);
+      }
+      return send(res, 405, { error: "METHOD_NOT_ALLOWED" });
     }
-    return send(res, 405, { error: "METHOD_NOT_ALLOWED" });
+    return send(res, 404, { error: "NOT_FOUND" });
   }
 
   await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));

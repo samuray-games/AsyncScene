@@ -1,0 +1,26 @@
+{
+  "candidate": "CHAT08B-V126-DERIVED-SUCCESSOR",
+  "truth": "SYNTHETIC_OFFLINE_ONLY",
+  "source": {
+    "pr": 477,
+    "commit": "81b700a57f682229b87673d648db184b79322d4f",
+    "path": "tools/chat08b_v126_source_cap/oracle.py",
+    "fixturePath": "fixtures/pr477/oracle.py",
+    "sha256": "87e995e0ad4a1dbc6a019e49261de280caa59289b8a020715cbcb49a29bbd2f9",
+    "copiedByteIdentically": true
+  },
+  "historicalTestReference": {
+    "pr": 477,
+    "commit": "81b700a57f682229b87673d648db184b79322d4f",
+    "path": "tools/chat08b_v126_source_cap/test_oracle.py",
+    "sha256": "577b5136be34bcefa2e476375b0b706dee7a74d8e77237818822a84d3c8b4bb7",
+    "copiedByteIdentically": false,
+    "reexecuted": false
+  },
+  "v127OriginalRecovered": false,
+  "ownerPrivateArchiveAccessed": false,
+  "ownerPrivateArchiveModified": false,
+  "runtimeAuthority": false,
+  "d1": false,
+  "deployment": false
+}

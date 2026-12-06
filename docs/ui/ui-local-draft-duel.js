@@ -1,0 +1,250 @@
+/* Participant view for an actual local NPC battle, rendered in the chat host. */
+(() => {
+  const Game = window.Game;
+  const UI = Game && Game.UI;
+  const Draft = Game && Game.LocalDraftDuel;
+  if (!UI || !Draft) return;
+  const picks = new WeakMap();
+  const openAnalysis = new WeakMap();
+  let pointerHeld = false;
+  let pointerTimer;
+  const releasePointer = () => {
+    clearTimeout(pointerTimer);
+    pointerHeld = false;
+  };
+  const deferRelease = () => {
+    clearTimeout(pointerTimer);
+    pointerTimer = setTimeout(releasePointer, 100);
+  };
+  document.addEventListener("pointerdown", event => {
+    if (!event.target?.closest("[data-inline-npc-duel] [data-local-draft-control]")) return;
+    pointerHeld = true;
+    clearTimeout(pointerTimer);
+    pointerTimer = setTimeout(releasePointer, 900);
+  }, true);
+  document.addEventListener("pointerup", deferRelease, true);
+  document.addEventListener("pointercancel", releasePointer, true);
+  UI.isLocalDuelPointerHeld = () => pointerHeld || document.activeElement?.classList.contains("localDraftPhraseEditor") === true;
+
+  const el = (tag, text, className) => {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  };
+  const control = (text, run) => {
+    const node = el("button", text, "localDraftControl");
+    node.type = "button";
+    node.dataset.localDraftControl = "true";
+    node.addEventListener("click", event => {
+      releasePointer();
+      event.stopPropagation();
+      run();
+    });
+    return node;
+  };
+  const rankCodes = new Set(["y", "o", "r", "k"]);
+  const resultId = id => "chat-duel-result-" + String(id);
+  UI.localDraftDuelResultId = resultId;
+  const caption = (who, role) => {
+    const cap = el("div", null, "localDraftCaption");
+    cap.append(el("strong", who));
+    if (role) cap.append(el("span", role));
+    return cap;
+  };
+  const bubble = (who, role, text, mine, hidden = false, rank) => {
+    const row = el("div", null, "localDraftBubble " + (mine ? "isMine" : "isNpc"));
+    row.dataset.duelTone = hidden ? "hidden" : "plain";
+    if (!hidden && rankCodes.has(rank)) row.dataset.duelRank = rank;
+    row.dataset.duelSide = mine ? "me" : "npc";
+    row.append(caption(who, role), el("p", text));
+    return row;
+  };
+  UI.renderLocalDraftDuel = (card, battle, npcName) => {
+    const incoming = battle.fromThem === true;
+    const turn = battle.localDraftExchange;
+    const attackChoices = ["наезжаю", "кидаю предъяву", "делаю подкол"];
+    const defenseChoices = ["спокойно", "обычно", "агрессивно"];
+    const defenseKinds = ["Спокойная защита", "Обычная защита", "Агрессивная защита"];
+    if (!turn && (battle.finished || battle.resolved)) return false;
+    card.classList.add("localDraftCard");
+    card.dataset.duelPhase = turn ? "revealed" : "choosing";
+    card.append(el("h2", incoming ? npcName + " тебя атаковал!" : "Твой вызов: " + npcName));
+    const turns = el("div", null, "localDraftTurns");
+    card.append(turns);
+    if (turn) {
+      for (const [step, [side, type, text]] of turn.sequence.entries()) {
+        const mine = side === "me";
+        const role = type === "Защита" ? "Защита" : "Атака";
+        const name = mine ? "Я" : npcName;
+        const row = bubble(name, "", text, mine, false, turn.actorRanks?.[side]);
+        row.dataset.duelStep = String(step + 1);
+        turns.append(row);
+      }
+      const playerName = String(Game.__S?.me?.name || "Ты");
+      const title = turn.verdict === "win" ? "Победитель боя: " + playerName
+        : turn.verdict === "lose" ? "Победитель боя: " + npcName : "Бой закончился вничью";
+      const result = el("section", null, "localDraftResult");
+      result.id = resultId(battle.id);
+      result.setAttribute("aria-label", "Итог спора");
+      const heading = el("h3", title);
+      heading.tabIndex = -1;
+      result.append(heading);
+      const coach = el("details", null, "localDraftCoach");
+      coach.open = openAnalysis.get(battle) === true;
+      const summary = el("summary", "Разбор спора");
+      summary.dataset.localDraftControl = "true";
+      summary.addEventListener("click", event => {
+        releasePointer();
+        event.stopPropagation();
+        openAnalysis.set(battle, !coach.open);
+      });
+      coach.append(summary);
+      const section = el("div", null, "localDraftAnalysis");
+      const line = (label, detail) => {
+        const p = el("p");
+        p.append(el("strong", label), el("span", " " + detail));
+        return p;
+      };
+      const defenseGenitive = ["спокойной защиты", "обычной защиты", "агрессивной защиты"];
+      const describeMatch = (attackType, defenseIndex, hit) => attackType && defenseGenitive[defenseIndex]
+        ? `«${attackType}» против ${defenseGenitive[defenseIndex]}: ${hit ? "выпад прошёл" : "защита выдержала"}.`
+        : (hit ? "Выпад прошёл." : "Защита выдержала.");
+      section.append(
+        line("Мой выпад.", describeMatch(Draft.ATTACK[turn.attack], turn.npcDefense, turn.ours)),
+        line("Выпад соперника.", describeMatch(Draft.ATTACK[turn.npcAttack], turn.defense, turn.theirs))
+      );
+
+      const vulnerability = [];
+      if (typeof Draft.judge === "function") {
+        Draft.ATTACK.forEach((attackType, attackIndex) => {
+          const vulnerable = defenseKinds.filter((_, defenseIndex) => Draft.judge(attackIndex, 0, 0, defenseIndex)?.ours === true);
+          if (vulnerable.length) vulnerability.push([attackType, vulnerable]);
+        });
+      }
+      if (vulnerability.length) {
+        section.append(el("h4", "Какая атака пробивает какую защиту"));
+        const pairs = el("ul");
+        for (const [attackType, vulnerable] of vulnerability) {
+          pairs.append(el("li", attackType + " → " + vulnerable.map(x => x.toLowerCase()).join(", ")));
+        }
+        section.append(pairs, el("p", "Другие защиты останавливают этот выпад. Если оба выпада прошли или оба остановлены, это ничья."));
+      }
+
+      const score = {lose: 0, draw: 1, win: 2};
+      const verdictText = {lose: "поражение", draw: "ничья", win: "победа"};
+      let best = null;
+      const compare = (label, attack, defense) => {
+        const alternative = Draft.judge?.(attack, defense, turn.npcAttack, turn.npcDefense);
+        if (alternative && score[alternative.verdict] > score[best?.verdict ?? turn.verdict]) {
+          best = {label, verdict: alternative.verdict};
+        }
+      };
+      Draft.ATTACK.forEach((type, i) => { if (i !== turn.attack) compare("«" + type + "»", i, turn.defense); });
+      defenseKinds.forEach((type, i) => { if (i !== turn.defense) compare("«" + type + "»", turn.attack, i); });
+      if (best) section.append(line("Что изменить.", `При тех же ходах соперника: ${best.label} → ${verdictText[best.verdict]}.`));
+      section.append(el("p", "Цвет показывает уровень бойца. В этом локальном споре попадания определяет пара приёмов, а не цвет."));
+      coach.append(section);
+      result.append(coach);
+      card.append(result);
+      return true;
+    }
+    const choice = picks.get(battle) || {};
+    picks.set(battle, choice);
+    const status = el("div");
+    status.setAttribute("role", "status");
+    const reveal = control("Раскрыть бой", () => {
+      if (!choice.attack || !choice.defense) return;
+      const outcome = Game.Conflict?.commitLocalDraftExchange?.(
+        battle.id, choice.attack.index, choice.defense.index,
+        {attack: choice.attack.text, defense: choice.defense.text}
+      );
+      if (outcome?.ok) {
+        UI.requestRenderAll?.();
+        requestAnimationFrame(() => document.getElementById(resultId(battle.id))?.querySelector("h3")?.focus({preventScroll:true}));
+      } else {
+        status.textContent = "Не удалось раскрыть спор. Проверь, не завершился ли он.";
+      }
+    });
+    reveal.classList.add("localDraftReveal");
+    const update = () => { reveal.disabled = !choice.attack || !choice.defense; };
+    const group = (key, label, options) => {
+      const box = el("div", null, "localDraftBubble isMine isPick");
+      box.dataset.duelSide = "me";
+      const row = el("div", null, "localDraftChoices");
+      row.setAttribute("role", "group");
+      row.setAttribute("aria-label", label);
+      const mark = () => {
+        box.dataset.duelTone = "plain";
+        const selected = choice[key];
+        phrase.textContent = selected?.text || "";
+        phrase.hidden = !selected;
+        buttons.forEach((n, j) => n.setAttribute("aria-pressed", String(selected?.index === j)));
+      };
+      let editor;
+      const finishEdit = (save, focus) => {
+        if (!editor) return;
+        const input = editor;
+        editor = null;
+        if (save && choice[key]) choice[key].text = Draft.cleanLine(input.value) || choice[key].text;
+        input.remove();
+        mark();
+        if (focus) phrase.focus({preventScroll: true});
+      };
+      const phrase = control("", () => {
+        if (!choice[key] || editor || battle.resolved || battle.finished) return;
+        editor = el("textarea", null, "localDraftPhraseEditor");
+        editor.dataset.localDraftControl = "true";
+        editor.setAttribute("aria-label", "Редактировать реплику: " + label);
+        editor.rows = 2;
+        editor.maxLength = Draft.MAX_LINE_LENGTH;
+        editor.value = choice[key].text;
+        editor.addEventListener("click", event => event.stopPropagation());
+        editor.addEventListener("blur", () => finishEdit(true, false));
+        editor.addEventListener("keydown", event => {
+          if (event.isComposing || (event.key !== "Escape" && (event.key !== "Enter" || event.shiftKey))) return;
+          event.preventDefault();
+          event.stopPropagation();
+          finishEdit(event.key === "Enter", true);
+        });
+        phrase.after(editor);
+        phrase.hidden = true;
+        editor.focus({preventScroll: true});
+      });
+      phrase.classList.add("localDraftPreview");
+      phrase.title = "Редактировать реплику";
+      const buttons = options.map((text, i) => {
+        const button = control(text, () => {
+          if (battle.resolved || battle.finished) return;
+          finishEdit(true, false);
+          const prev = choice[key];
+          const variant = prev?.index === i ? (prev.variant + 1) % Draft.LINE_VARIANTS : 0;
+          choice[key] = {index: i, variant, text: Draft.playerLine(key, i, incoming, variant)};
+          mark();
+          update();
+        });
+        row.append(button);
+        return button;
+      });
+      box.append(caption(label, ""), phrase, row);
+      mark();
+      turns.append(box);
+    };
+    const hidden = role => turns.append(bubble(npcName, role, "Скрыто", false, true));
+    if (incoming) {
+      hidden("Атака");
+      group("defense", "Я защищаюсь", defenseChoices);
+      group("attack", "В ответ я", attackChoices);
+      hidden("Защита");
+    } else {
+      group("attack", "Я", attackChoices);
+      hidden("Защита");
+      hidden("Атака");
+      group("defense", "Я защищаюсь", defenseChoices);
+    }
+    Array.from(turns.children).forEach((row, step) => { row.dataset.duelStep = String(step + 1); });
+    update();
+    card.append(reveal, status);
+    return true;
+  };
+})();
