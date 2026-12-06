@@ -153,8 +153,10 @@
     picks.set(battle, choice);
     const status = el("div");
     status.setAttribute("role", "status");
+    const commitOpenEditors = [];
     const reveal = control("Раскрыть бой", () => {
       if (!choice.attack || !choice.defense) return;
+      commitOpenEditors.forEach(commit => commit());
       const outcome = Game.Conflict?.commitLocalDraftExchange?.(
         battle.id, choice.attack.index, choice.defense.index,
         {attack: choice.attack.text, defense: choice.defense.text}
@@ -191,6 +193,7 @@
         mark();
         if (focus) phrase.focus({preventScroll: true});
       };
+      commitOpenEditors.push(() => finishEdit(true, false));
       const phrase = control("", () => {
         if (!choice[key] || editor || battle.resolved || battle.finished) return;
         editor = el("textarea", null, "localDraftPhraseEditor");
