@@ -206,6 +206,62 @@ test("two missing messages append in state order without moving the user's scrol
   assert.equal(rig.document.activeElement, editor);
 });
 
+test("baseline tag guard rejected ambient NPC producer; focused path appends it once before normal chat", () => {
+  const ambient = makeMessage("ambient-1", "ambient line", {
+    speakerId: "npc-1",
+    sourceTag: "ambient_npc_chat",
+  });
+  // The previous focused predicate ended with !message.sourceTag and rejected this producer shape.
+  assert.equal(!ambient.sourceTag, false);
+
+  const rig = makeRig([makeMessage("old")]);
+  rig.UI.renderChatSmart();
+  const {host, editor} = attachEditor(rig);
+  editor.selectionStart = 4;
+  editor.selectionEnd = 9;
+  editor.selectionDirection = "backward";
+
+  rig.state.chat.push(ambient, makeMessage("normal-after-ambient"));
+  rig.UI.renderChatSmart();
+
+  assert.deepEqual(bubbleIds(rig.chatLog), ["old", "ambient-1", "normal-after-ambient"]);
+  assert.equal(rig.chatLog.children.indexOf(host) < rig.chatLog.children.findIndex(node => node.dataset.msgId === "ambient-1"), true);
+  assert.equal(rig.document.activeElement, editor);
+  assert.equal(editor.selectionStart, 4);
+  assert.equal(editor.selectionEnd, 9);
+  assert.equal(editor.selectionDirection, "backward");
+
+  const afterAppend = rig.chatLog.children.slice();
+  rig.UI.renderChatSmart();
+  assert.deepEqual(rig.chatLog.children, afterAppend);
+  assert.deepEqual(bubbleIds(rig.chatLog), ["old", "ambient-1", "normal-after-ambient"]);
+});
+
+test("unknown source tags and events stay deferred during focused append", () => {
+  const unknown = makeRig([makeMessage("old")]);
+  unknown.UI.renderChatSmart();
+  const {editor: unknownEditor} = attachEditor(unknown);
+  unknownEditor.selectionStart = 3;
+  unknownEditor.selectionEnd = 7;
+  unknown.state.chat.push(makeMessage("unknown", "unknown", {sourceTag: "future_event_tag"}));
+  unknown.UI.renderChatSmart();
+  assert.deepEqual(bubbleIds(unknown.chatLog), ["old"]);
+  assert.equal(unknown.document.activeElement, unknownEditor);
+  assert.equal(unknownEditor.selectionStart, 3);
+  assert.equal(unknownEditor.selectionEnd, 7);
+
+  const event = makeRig([makeMessage("old")]);
+  event.UI.renderChatSmart();
+  const {editor: eventEditor} = attachEditor(event);
+  event.state.chat.push(makeMessage("event", "event", {
+    eventId: "event-1",
+    sourceTag: "ambient_npc_chat",
+  }));
+  event.UI.renderChatSmart();
+  assert.deepEqual(bubbleIds(event.chatLog), ["old"]);
+  assert.equal(event.document.activeElement, eventEditor);
+});
+
 test("pointer hold without the active phrase editor does not incrementally append", () => {
   const rig = makeRig([makeMessage("old")]);
   rig.UI.renderChatSmart();
