@@ -8,6 +8,16 @@ const docsPath = "docs/ui/ui-boot.js";
 const source = readFileSync(sourcePath, "utf8");
 const docs = readFileSync(docsPath, "utf8");
 
+const nicknameKey = "AsyncScene_direct_default_nickname_v1";
+
+function nicknameHelper(text) {
+  const start = text.indexOf("  function getStartName(");
+  const end = text.indexOf("\n  // Boot must run only when:", start);
+  assert.ok(start >= 0 && end > start);
+  const keyDeclaration = text.lastIndexOf("  const DEFAULT_NICKNAME_KEY", start);
+  return text.slice(keyDeclaration >= 0 ? keyDeclaration : start, end);
+}
+
 function directHelper(text) {
   const start = text.indexOf("  function startDirectGameEntry(UI) {");
   const end = text.indexOf("\n  function startGame(UI) {", start);
@@ -24,7 +34,7 @@ function configuredStartupDispatcher(text) {
   return text.slice(start, end);
 }
 
-function bootHarness(state, {loopFailures = 0, renderFailures = 0, storage} = {}) {
+function bootHarness(state, {loopFailures = 0, renderFailures = 0, storage, generated, typed = ""} = {}) {
   const effects = {hidden: 0, loops: 0, renders: 0, builds: 0, mobile: 0, seeds: 0, nicknames: []};
   const Data = {
     UI_PROFILE_REGISTRY: {supported: ["default", "millennial", "zoomer"]},
@@ -37,6 +47,7 @@ function bootHarness(state, {loopFailures = 0, renderFailures = 0, storage} = {}
     setUiProfile(value) { this.UI_PROFILE = this.normalizeUiProfile(value); },
     resolveUiTextMode(value) { return value === "zoomer" ? "zoomer" : "millennial"; },
   };
+  if (generated) Data.RANDOM_NAMES = [generated];
   const Game = {
     __S: state,
     Data,
@@ -61,13 +72,13 @@ function bootHarness(state, {loopFailures = 0, renderFailures = 0, storage} = {}
   const context = {
     window,
     getAuthorizedStateTargets(UI) { return UI.S === Game.__S ? [UI.S] : [UI.S, Game.__S]; },
-    getStartName() { return "Игрок"; },
+    document: {getElementById() { return {value: typed}; }},
     syncUiTextModeFromUiProfile(profile) { Data.TEXT_MODE = Data.resolveUiTextMode(profile); },
     ensureStartScreenHidden() { effects.hidden += 1; },
     markBootDiag() {},
     effects,
   };
-  const runnable = `${directHelper(source)}\nthis.runDirectEntry = startDirectGameEntry;`;
+  const runnable = `${nicknameHelper(source)}\n${directHelper(source)}\nthis.runDirectEntry = startDirectGameEntry;`;
   vm.runInNewContext(`let directGameEntryStarted = false;\nlet directGameEntryLoopsStarted = false;\n${runnable}`, context);
   const UI = {
     S: state,
@@ -105,6 +116,7 @@ function freshState() {
 
 test("mirrored boot files share the authorized direct-entry implementation", () => {
   assert.equal(directHelper(source), directHelper(docs));
+  assert.equal(nicknameHelper(source), nicknameHelper(docs));
   for (const text of [source, docs]) {
     assert.match(text, /const DIRECT_GAME_ENTRY_ENABLED = true;/);
     assert.match(text, /if \(DIRECT_GAME_ENTRY_ENABLED\) return startDirectGameEntry\(UI\);/);
@@ -279,7 +291,7 @@ test("legacy Stage715 storage remains byte-identical while direct startup enters
   const storageCalls = [];
   const storage = {
     getItem(name) { storageCalls.push(["get", name]); return name === key ? storedBytes : null; },
-    setItem(name, value) { storageCalls.push(["set", name, value]); storedBytes = String(value); },
+    setItem(name, value) { storageCalls.push(["set", name, value]); if (name === key) storedBytes = String(value); },
     removeItem(name) { storageCalls.push(["remove", name]); storedBytes = null; },
   };
   const state = freshState();
@@ -293,7 +305,7 @@ test("legacy Stage715 storage remains byte-identical while direct startup enters
   vm.runInNewContext(`const DIRECT_GAME_ENTRY_ENABLED = true;\n${configuredStartupDispatcher(source)}\nthis.dispatch = startConfiguredGameAtBoot;`, context);
 
   assert.equal(context.dispatch({}), true);
-  assert.deepEqual(storageCalls, [], "direct startup does not read, rewrite, or remove the legacy key");
+  assert.deepEqual(storageCalls, [["get", nicknameKey], ["set", nicknameKey, "Игрок"]], "only the generated nickname key is touched");
   assert.equal(storedBytes, priorBytes, "legacy bytes remain exact");
   assert.equal(state.me.name, "Игрок", "legacy tutorial identity is not restored");
   assert.equal(state.me.points, ordinaryDefaults.me.points, "legacy tutorial balance is not transferred");
@@ -303,4 +315,41 @@ test("legacy Stage715 storage remains byte-identical while direct startup enters
   assert.equal(state.progress.onboardingSeen, false);
   assert.equal(harness.effects.loops, 1);
   assert.equal(harness.effects.renders, 1);
+});
+
+test("ordinary boot reuses the generated nickname after reload without overriding chosen names", () => {
+  const entries = new Map();
+  const storage = {
+    getItem(key) { return entries.get(key) ?? null; },
+    setItem(key, value) { entries.set(key, value); },
+  };
+  function boot(state, generated, typed) {
+    const harness = bootHarness(state, {storage, generated, typed});
+    assert.equal(harness.run(), true);
+    return state.me.name;
+  }
+  assert.equal(boot(freshState(), "Neko"), "Neko");
+  assert.equal(boot(freshState(), "Haru"), "Neko");
+  assert.equal(boot(freshState(), "Haru", "Другой ник"), "Другой ник");
+  const existing = freshState();
+  existing.me.name = "Сохранённый";
+  assert.equal(boot(existing, "Haru", "Другой ник"), "Сохранённый");
+  assert.deepEqual([...entries], [[nicknameKey, "Neko"]]);
+});
+
+test("invalid or unavailable nickname storage does not block ordinary entry", () => {
+  const written = [];
+  const invalid = bootHarness(freshState(), {generated: "Haru", storage: {
+    getItem() { return " "; },
+    setItem(key, value) { written.push([key, value]); },
+  }});
+  assert.equal(invalid.run(), true);
+  assert.equal(invalid.UI.S.me.name, "Haru");
+  assert.deepEqual(written, [[nicknameKey, "Haru"]]);
+  const denied = bootHarness(freshState(), {generated: "Kai", storage: {
+    getItem() { throw new Error("blocked"); },
+    setItem() { throw new Error("blocked"); },
+  }});
+  assert.equal(denied.run(), true);
+  assert.equal(denied.UI.S.me.name, "Kai");
 });
