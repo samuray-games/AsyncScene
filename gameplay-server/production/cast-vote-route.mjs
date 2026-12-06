@@ -90,13 +90,61 @@ async function readVerifiedChoice(request, expectedBodyHash, cryptoProvider) {
     return { ok: false, code: "INVALID_INPUT" };
   }
 
-  let bytes;
+  const contentLength = request.headers.get("content-length");
+  if (contentLength !== null) {
+    if (!/^(0|[1-9][0-9]*)$/u.test(contentLength)) {
+      return { ok: false, code: "INVALID_INPUT" };
+    }
+    const declaredLength = Number(contentLength);
+    if (!Number.isSafeInteger(declaredLength) || declaredLength > MAX_BODY_BYTES) {
+      return { ok: false, code: "INVALID_INPUT" };
+    }
+  }
+
+  let clone;
   try {
-    bytes = new Uint8Array(await request.arrayBuffer());
+    clone = request.clone();
   } catch {
     return { ok: false, code: "INVALID_JSON" };
   }
-  if (bytes.byteLength > MAX_BODY_BYTES) return { ok: false, code: "INVALID_INPUT" };
+
+  const chunks = [];
+  let totalBytes = 0;
+  if (clone.body) {
+    const reader = clone.body.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!(value instanceof Uint8Array)) {
+          void reader.cancel().catch(() => {});
+          return { ok: false, code: "INVALID_JSON" };
+        }
+        if (value.byteLength > MAX_BODY_BYTES - totalBytes) {
+          // The parsed clone is disposable; keep the original request branch unread.
+          void reader.cancel().catch(() => {});
+          return { ok: false, code: "INVALID_INPUT" };
+        }
+        chunks.push(value);
+        totalBytes += value.byteLength;
+      }
+    } catch {
+      return { ok: false, code: "INVALID_JSON" };
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // A failed or cancelled clone is not reused.
+      }
+    }
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
 
   let bodyHash;
   try {
@@ -198,7 +246,9 @@ export function createCastVoteRoute({
 
     let proofResult;
     try {
-      proofResult = await verifyProof(request, proofContext);
+      // R719 verifies this exact clone; the original remains available to the
+      // authoritative transaction for its own atomic request/session checks.
+      proofResult = await verifyProof(request.clone(), proofContext);
     } catch {
       return errorResponse("COMMIT_REJECTED", 503);
     }
@@ -212,10 +262,12 @@ export function createCastVoteRoute({
       if (parsed.code === "unavailable") return errorResponse("COMMIT_REJECTED", 503);
       return errorResponse(parsed.code, 400);
     }
+    if (request.bodyUsed) return errorResponse("COMMIT_REJECTED", 503);
 
     let transactionResult;
     try {
       transactionResult = await voteTransaction.castVote({
+        request,
         battleId,
         choice: parsed.choice,
         verifiedRequest: proofResult.verifiedRequest,
