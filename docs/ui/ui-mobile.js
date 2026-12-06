@@ -474,6 +474,12 @@ window.Game = window.Game || {};
         event.stopPropagation();
         setChatFocus(!app.hasAttribute("data-chat-focus"));
       });
+      toggle.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || !isMobile() || !app.hasAttribute("data-chat-focus")) return;
+        event.preventDefault();
+        setChatFocus(false);
+        toggle.focus();
+      });
     }
 
     for (const key of ORDER) {
