@@ -319,17 +319,40 @@ test("zero-row batch results never report success when no commit receipt exists"
   assert.deepEqual(result, { outcome: "unavailable" });
 });
 
-test("ambiguous batch failure reports only after a separate exact receipt read", async () => {
-  const db = new FakeD1({
-    batches: [readBatch(), new Error("hidden transport error"), exactCommittedRead()],
+test("ambiguous batch failure returns no success; a later same-invite read confirms replay", async () => {
+  const consumed = invite({
+    consumed_at_ms: NOW,
+    consumed_issuer: ISSUER,
+    consumed_actor_id: ACTOR,
+    consumed_person_id: PERSON,
+    consumed_device_id: DEVICE,
+    consumed_public_key_sha256: KEY_DIGEST,
+    consumed_session_epoch: 0,
+    consumed_actor_epoch: 0,
+    consumed_device_key_epoch: 0,
   });
-  const result = await makeAuthority(db).register({
+  const db = new FakeD1({
+    batches: [readBatch(), new Error("hidden transport error"), readBatch({
+      currentInvite: consumed,
+      actor: [actorRow()],
+      device: [deviceRow()],
+      receipt: [{ person_id: PERSON }],
+    })],
+  });
+  const authority = makeAuthority(db);
+  const first = await authority.register({
     proofEnvelope: {},
     gameKey: "trusted-game-key",
   });
+  assert.deepEqual(first, { outcome: "unavailable" });
 
-  assert.deepEqual(result, { outcome: "already_registered" });
-  assert.deepEqual(Object.keys(result), ["outcome"]);
+  db.hint = consumed;
+  const retry = await authority.register({
+    proofEnvelope: {},
+    gameKey: "trusted-game-key",
+  });
+  assert.deepEqual(retry, { outcome: "already_registered" });
+  assert.deepEqual(Object.keys(retry), ["outcome"]);
 });
 
 test("malformed proof and mismatched context fail closed without database writes", async () => {

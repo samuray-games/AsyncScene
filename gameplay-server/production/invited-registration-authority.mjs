@@ -428,16 +428,10 @@ export function createInvitedRegistrationAuthority({
       results = await db.batch(statements.map(statement =>
         db.prepare(statement.sql).bind(...statement.values)));
     } catch {
-      const after = await confirmCommitted(db, verified, decisionProof, deviceId);
-      return after ? Object.freeze({ outcome: "already_registered" })
-        : Object.freeze({ outcome: "unavailable" });
+      return Object.freeze({ outcome: "unavailable" });
     }
 
-    if (!validBatchReceipt(results)) {
-      const after = await confirmCommitted(db, verified, decisionProof, deviceId);
-      return after ? Object.freeze({ outcome: "already_registered" })
-        : Object.freeze({ outcome: "unavailable" });
-    }
+    if (!validBatchReceipt(results)) return Object.freeze({ outcome: "unavailable" });
 
     const after = await confirmCommitted(db, verified, decisionProof, deviceId);
     if (!after || after.inviteRow.consumed_person_id !== personId) {
