@@ -10,15 +10,20 @@ LOCAL_WORKTREE_SAFETY: CONDITIONAL
 - Ordinary work starts from the current fetched `main` on an isolated remote GitHub branch.
 - A local/Codex worktree is optional execution infrastructure and is not required for ordinary work.
 - Changes enter `main` only through a reviewed pull request.
-- Required GitHub checks and independent review must pass for the exact PR head. Merge is owner-only.
+- Required GitHub checks and independent review must pass for the exact PR head. The Dot carries out code merges under the standing owner delegation below.
 - Preserve unrelated or concurrent work; never reset, clean, stash, force-push or rewrite history without explicit authorization.
 - Runtime changes require source/deployed mirror checks and remain subject to user-owned Safari acceptance.
+
+### The Dot merges reviewed code from the agreed plan
+- For `samuray-games/AsyncScene` only, the Dot merges all code changes within the owner-agreed plan, including high-risk changes, one PR at a time without a separate per-PR merge confirmation. Independent review and all required GitHub checks must have passed on the same exact head; high-risk code needs independent critical review. Verify the expected head, current main, scope and compatibility. Stop if checks or review are missing or failed, the head changes, or the scope is uncertain.
+- This is merge delegation only. It never supplies, replaces, or bypasses separate approvals that apply to modifying policy or access, manual publication, server operations, actions on real player data, private-data disclosure, deleting data, expenses, or anything a workspace or platform requires. Retain the applicable ownership, handoff, privacy and recovery gates, GitHub protections and platform confirmations. A change to this rule never authorizes its own merge.
+- Existing automatic publication triggered by an agreed code merge is included. Check the ordinary game URL after publication and report the verified player-visible change or say that nothing changed for players. Do not claim device acceptance without evidence. This current policy governs over historical notes about earlier merges.
 
 ## Project identity and roles
 
 - Project: Asynchronia; legacy repository paths may use `AsyncScene`.
 - Architecture: static HTML and JavaScript.
-- The owner decides product policy, grants approval for sensitive operations, owns merge and decides user acceptance.
+- The owner decides product policy and user acceptance and gives approvals for sensitive operations. The Dot carries out agreed merges only under the rule above.
 - ChatGPT provides technical leadership. It sets architecture and technical priorities, coordinates scope and integration order, and routes independent review.
 - Claude Code and Codex are peer implementers. Either can implement and validate an authorized atomic task under the same scope, safety and review rules.
 - GitHub is current authority for implementation, refs, tasks and ownership. The canonical Notion page ASYNCHRONIA - PROJECT MEMORY is product authority. Fetch it during the task, report the top-level MEMORY_REV and identify any conflict with current repository evidence.
@@ -67,6 +72,6 @@ Use the configured scope-planning mechanism when multiple tasks exist. Serialize
 
 Verify effective hooks and publishers before local execution or publication. Stop the affected lane if private evidence could be published by an active hook or publisher. Keep credentials, personal data, raw logs and protected checkpoints out of public artifacts. Use approved owner-private storage and verify raw bytes, identity and access for required recovery evidence.
 
-Production, infrastructure access, credentials, billing, paid automation, deployments and destructive or privileged changes require separate explicit owner authorization for the exact operation. Scope, ownership, review and recovery requirements continue to apply.
+Production, infrastructure access, credentials, billing, paid automation, deployments and destructive or privileged changes require separate explicit owner authorization for the exact operation. The only publication exception is the existing automatic publication triggered by an agreed merge under the rule above. Scope, ownership, review and recovery requirements continue to apply.
 
 Record the evidence separately for static checks, GitHub publication, deployment readiness and Safari acceptance. The owner provides required runtime evidence and decides final acceptance.

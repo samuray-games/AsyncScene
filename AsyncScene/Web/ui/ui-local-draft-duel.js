@@ -76,8 +76,15 @@
       for (const [step, [side, type, text]] of turn.sequence.entries()) {
         const mine = side === "me";
         const role = type === "Защита" ? "Защита" : "Атака";
+        const moveIndex = type === "Защита"
+          ? (mine ? turn.defense : turn.npcDefense)
+          : (mine ? turn.attack : turn.npcAttack);
+        const moveLabels = type === "Защита" ? defenseKinds : Draft.ATTACK;
+        const moveLabel = Number.isInteger(moveIndex) && moveIndex >= 0 && moveIndex < moveLabels.length
+          ? moveLabels[moveIndex]
+          : role;
         const name = mine ? "Я" : npcName;
-        const row = bubble(name, "", text, mine, false, turn.actorRanks?.[side]);
+        const row = bubble(name, moveLabel, text, mine, false, turn.actorRanks?.[side]);
         row.dataset.duelStep = String(step + 1);
         turns.append(row);
       }
@@ -153,8 +160,10 @@
     picks.set(battle, choice);
     const status = el("div");
     status.setAttribute("role", "status");
+    const commitOpenEditors = [];
     const reveal = control("Раскрыть бой", () => {
       if (!choice.attack || !choice.defense) return;
+      commitOpenEditors.forEach(commit => commit());
       const outcome = Game.Conflict?.commitLocalDraftExchange?.(
         battle.id, choice.attack.index, choice.defense.index,
         {attack: choice.attack.text, defense: choice.defense.text}
@@ -191,6 +200,7 @@
         mark();
         if (focus) phrase.focus({preventScroll: true});
       };
+      commitOpenEditors.push(() => finishEdit(true, false));
       const phrase = control("", () => {
         if (!choice[key] || editor || battle.resolved || battle.finished) return;
         editor = el("textarea", null, "localDraftPhraseEditor");

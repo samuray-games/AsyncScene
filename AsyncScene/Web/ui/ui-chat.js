@@ -303,7 +303,11 @@ window.Game = window.Game || {};
   };
 
   const renderMentionList = (items) => {
+    const query = mentionQuery;
+    const selectedIndex = mentionIndex;
     closeMention();
+    mentionQuery = query;
+    mentionIndex = selectedIndex;
     if (!items || !items.length) return;
     const list = document.createElement("div");
     list.id = "mentionList";
@@ -617,32 +621,64 @@ window.Game = window.Game || {};
     chatBox.__autoScrollBound = true;
   }
 
-  UI.renderChatSmart = () => {
-    if (UI.isLocalDuelPointerHeld?.()) return;
-    const box = $("chatLog");
-    if (!box) return;
-    const S = getS();
-    S.chat = S.chat || [];
+  const chatRowKey = (id, speakerId) => JSON.stringify([String(id ?? ""), String(speakerId ?? "")]);
 
-    const prevScrollTop = box.scrollTop;
-    const prevScrollHeight = box.scrollHeight;
+  const isAppendableOrdinaryChatMessage = message => !!message
+    && !isSystemMsg(message)
+    && message.id != null && String(message.id).trim() !== ""
+    && message.speakerId != null && String(message.speakerId).trim() !== ""
+    && message.action == null && message.battleId == null && message.eventId == null
+    && (message.sourceTag == null || message.sourceTag === "" || message.sourceTag === "ambient_npc_chat");
 
-    const nearBottom = (box.scrollHeight - (box.scrollTop + box.clientHeight)) < 40;
-    if (nearBottom) autoScroll = true;
+  const appendMissingFocusedOrdinaryChatRows = (box, state) => {
+    const active = document.activeElement;
+    if (String(active?.tagName || "").toUpperCase() !== "TEXTAREA"
+        || !active?.classList?.contains("localDraftPhraseEditor") || !box.contains(active)) return false;
 
-    box.innerHTML = "";
-    const presentBattleIds = new Set((S.battles || []).map(b => String(b.id)));
-    for (const [id, item] of chatDuels) {
-      if (!presentBattleIds.has(id)) {
-        chatDuels.delete(id);
-        continue;
-      }
-      // If the original bubble has aged out, keep the dispute above newer messages.
-      if (!S.chat.some(row => row && String(row.id) === item.messageId && String(row.speakerId) === item.targetId)) {
-        box.appendChild(item.host);
+    const messages = Array.isArray(state.chat) ? state.chat : [];
+    const children = Array.from(box.children || []);
+    const bubbles = children.filter(child => child.classList?.contains("bubble"));
+    if (bubbles.length > messages.length) return false;
+
+    const messageKeys = new Set();
+    for (let index = 0; index < messages.length; index += 1) {
+      const message = messages[index];
+      if (!message || message.id == null || String(message.id).trim() === "") return false;
+      const key = chatRowKey(message.id, message.speakerId);
+      if (messageKeys.has(key)) return false;
+      messageKeys.add(key);
+      if (index < bubbles.length) {
+        const bubble = bubbles[index];
+        const bubbleKey = chatRowKey(bubble.dataset?.msgId, bubble.dataset?.speakerId);
+        if (bubbleKey !== key) return false;
       }
     }
-    S.chat.forEach(m => {
+
+    const firstNoticeIndex = children.findIndex(child => child.classList?.contains("inlineDuelNotice"));
+    if (firstNoticeIndex >= 0
+        && children.slice(firstNoticeIndex).some(child => !child.classList?.contains("inlineDuelNotice"))) {
+      return false;
+    }
+
+    const missing = messages.slice(bubbles.length);
+    if (missing.some(message => !isAppendableOrdinaryChatMessage(message))) return false;
+    if (missing.length === 0) return true;
+
+    const previousScrollTop = box.scrollTop;
+    const wasAtBottom = (box.scrollHeight - (box.scrollTop + box.clientHeight)) < 40;
+    if (wasAtBottom) autoScroll = true;
+    const noticeBefore = firstNoticeIndex >= 0 ? children[firstNoticeIndex] : null;
+
+    for (const message of missing) {
+      const bubble = createChatBubbleElement(message, box);
+      box.insertBefore(bubble, noticeBefore);
+    }
+
+    box.scrollTop = wasAtBottom ? box.scrollHeight : previousScrollTop;
+    return true;
+  };
+
+  const createChatBubbleElement = (m, box) => {
       const el = document.createElement("div");
       const sys = isSystemMsg(m);
       el.className = "bubble" + (sys ? " sys" : "");
@@ -759,12 +795,48 @@ window.Game = window.Game || {};
         }
       };
 
+    return el;
+  };
+
+  UI.renderChatSmart = () => {
+    const box = $("chatLog");
+    if (!box) return;
+    const S = getS();
+    S.chat = S.chat || [];
+
+    if (UI.isLocalDuelPointerHeld?.()) {
+      if (document.activeElement?.classList?.contains("localDraftPhraseEditor")) {
+        appendMissingFocusedOrdinaryChatRows(box, S);
+      }
+      return;
+    }
+
+    const prevScrollTop = box.scrollTop;
+    const prevScrollHeight = box.scrollHeight;
+
+    const nearBottom = (box.scrollHeight - (box.scrollTop + box.clientHeight)) < 40;
+    if (nearBottom) autoScroll = true;
+
+    box.innerHTML = "";
+    const presentBattleIds = new Set((S.battles || []).map(b => String(b.id)));
+    for (const [id, item] of chatDuels) {
+      if (!presentBattleIds.has(id)) {
+        chatDuels.delete(id);
+        continue;
+      }
+      // If the original bubble has aged out, keep the dispute above newer messages.
+      if (!S.chat.some(row => row && String(row.id) === item.messageId && String(row.speakerId) === item.targetId)) {
+        box.appendChild(item.host);
+      }
+    }
+    S.chat.forEach(m => {
+      const el = createChatBubbleElement(m, box);
       box.appendChild(el);
       for (const item of chatDuels.values()) {
         if (String(m.id) === item.messageId && String(m.speakerId) === item.targetId) box.appendChild(item.host);
       }
-
     });
+
 
     for (const [id, item] of chatDuels) {
       const duel = (S.battles || []).find(b => b && String(b.id) === id && b.localDraftExchange);
@@ -825,11 +897,19 @@ window.Game = window.Game || {};
         renderMentionList(items);
         return;
       }
+      if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) {
+        // Let the IME commit its text, but keep the chat sender from consuming Enter.
+        e.stopImmediatePropagation();
+        return;
+      }
       if (mentionOpen && e.key === "Enter") {
         e.preventDefault();
         const items = filterMentionNames(mentionQuery);
-        if (items[mentionIndex]) applyMention(items[mentionIndex]);
-        return;
+        if (items[mentionIndex]) {
+          e.stopImmediatePropagation();
+          applyMention(items[mentionIndex]);
+          return;
+        }
       }
       if (e.key === "Escape") {
         closeMention();
