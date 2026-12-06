@@ -199,6 +199,32 @@ BEGIN
 END;
 
 -- Preserve the issued digest/window; revocation and consumption are one-way.
+-- Pin the immutable enrollment baseline to canonical R724 state at the
+-- consumption transition. This is source only; no D1 transaction is run here.
+CREATE TRIGGER gameplay_identity_registration_invite_consumption_epoch_guard
+BEFORE UPDATE ON gameplay_identity_registration_invites
+WHEN OLD.consumed_at_ms IS NULL
+  AND NEW.consumed_at_ms IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1
+    FROM gameplay_identity_auth_actor_bindings b
+    JOIN gameplay_identity_actor_security a ON a.person_id = b.person_id
+    JOIN gameplay_identity_devices d
+      ON d.person_id = b.person_id
+     AND d.device_id = NEW.consumed_device_id
+    WHERE b.issuer = NEW.consumed_issuer
+      AND b.actor_id = NEW.consumed_actor_id
+      AND b.person_id = NEW.consumed_person_id
+      AND a.revoked_at_ms IS NULL
+      AND d.revoked_at_ms IS NULL
+      AND NEW.consumed_session_epoch = a.session_epoch
+      AND NEW.consumed_actor_epoch = a.actor_epoch
+      AND NEW.consumed_device_key_epoch = d.device_key_epoch
+  )
+BEGIN
+  SELECT RAISE(ABORT, 'IDENTITY_INVITE_EPOCH_SNAPSHOT_NOT_CURRENT');
+END;
+
 CREATE TRIGGER gameplay_identity_registration_invite_guard_update
 BEFORE UPDATE ON gameplay_identity_registration_invites
 WHEN NEW.invite_digest_sha256 IS NOT OLD.invite_digest_sha256

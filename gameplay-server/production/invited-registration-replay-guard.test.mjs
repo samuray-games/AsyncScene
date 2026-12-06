@@ -233,4 +233,6 @@ test("unnumbered schema persists one-way identity, device, digest, and epoch evi
   assert.match(schema, /consumed_session_epoch IS NULL[\s\S]*consumed_actor_epoch IS NULL[\s\S]*consumed_device_key_epoch IS NULL/);
   assert.match(schema, /consumed_session_epoch IS NOT NULL[\s\S]*consumed_actor_epoch IS NOT NULL[\s\S]*consumed_device_key_epoch IS NOT NULL/);
   assert.doesNotMatch(schema, /consumed_(?:device_id|public_key_sha256|session_epoch|actor_epoch|device_key_epoch)\s+[^,]*DEFAULT/i);
+  assert.match(schema, /consumption_epoch_guard[\s\S]*NEW\.consumed_session_epoch = a\.session_epoch[\s\S]*NEW\.consumed_actor_epoch = a\.actor_epoch[\s\S]*NEW\.consumed_device_key_epoch = d\.device_key_epoch/);
+  assert.match(schema, /AND a\.revoked_at_ms IS NULL[\s\S]*AND d\.revoked_at_ms IS NULL/);
 });
