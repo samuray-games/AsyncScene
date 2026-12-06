@@ -148,7 +148,7 @@ window.Game = window.Game || {};
     const low = raw.toLowerCase();
     const mode = low === "genx" ? "genX" : (low === "boomer" || low === "millennial" || low === "zoomer" || low === "alpha" ? low : "millennial");
     const boomer = {
-      start_title: "Асинхрония",
+      start_title: "полЕмия",
       birth_digits_label: "Последние две цифры года рождения",
       digit_up_first: "Увеличить первую цифру",
       digit_down_first: "Уменьшить первую цифру",
@@ -165,7 +165,7 @@ window.Game = window.Game || {};
       start_action: "Начать"
     };
     const genX = {
-      start_title: "Асинхрония",
+      start_title: "полЕмия",
       birth_digits_label: "Две последние цифры года рождения",
       digit_up_first: "Увеличить первую цифру",
       digit_down_first: "Уменьшить первую цифру",
@@ -182,7 +182,7 @@ window.Game = window.Game || {};
       start_action: "Начать"
     };
     const millennial = {
-      start_title: "Асинхрония",
+      start_title: "полЕмия",
       birth_digits_label: "Последние 2 цифры года рождения",
       digit_up_first: "Увеличить первую цифру",
       digit_down_first: "Уменьшить первую цифру",
@@ -199,7 +199,7 @@ window.Game = window.Game || {};
       start_action: "Начать"
     };
     const zoomer = {
-      start_title: "Асинхрония",
+      start_title: "полЕмия",
       birth_digits_label: "Последние 2 цифры года",
       digit_up_first: "Увеличить первую цифру",
       digit_down_first: "Уменьшить первую цифру",
@@ -216,7 +216,7 @@ window.Game = window.Game || {};
       start_action: "Начать"
     };
     const alpha = {
-      start_title: "Асинхрония",
+      start_title: "полЕмия",
       birth_digits_label: "2 цифры года рождения",
       digit_up_first: "Увеличить первую цифру",
       digit_down_first: "Уменьшить первую цифру",
