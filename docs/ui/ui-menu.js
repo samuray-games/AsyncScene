@@ -74,10 +74,24 @@ window.Game = window.Game || {};
 
   setLocalDevModeUnlocked(isLocalDevModeUnlocked());
 
+  function syncMenuButtonAriaState() {
+    const menuBtn = document.getElementById("btnMenu");
+    if (!menuBtn) return;
+
+    const expanded = S && S.flags && S.flags.menuOpen ? "true" : "false";
+    if (menuBtn.getAttribute("aria-controls") !== "menuBlock") {
+      menuBtn.setAttribute("aria-controls", "menuBlock");
+    }
+    if (menuBtn.getAttribute("aria-expanded") !== expanded) {
+      menuBtn.setAttribute("aria-expanded", expanded);
+    }
+  }
+
   function applyMenuLabels() {
     const unavailableText = getMenuUnavailableText();
     const menuBtn = document.getElementById("btnMenu");
     if (menuBtn) menuBtn.textContent = t("menu_title");
+    syncMenuButtonAriaState();
     const lotTop = document.getElementById("btnLotteryTop");
     if (lotTop) {
       lotTop.removeAttribute("title");
@@ -610,6 +624,7 @@ window.Game = window.Game || {};
 
     el.classList.add("hidden");
     el.classList.remove("menu-open");
+    syncMenuButtonAriaState();
 
     const right = document.getElementById("right");
     if (right) {
