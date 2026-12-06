@@ -303,7 +303,11 @@ window.Game = window.Game || {};
   };
 
   const renderMentionList = (items) => {
+    const query = mentionQuery;
+    const selectedIndex = mentionIndex;
     closeMention();
+    mentionQuery = query;
+    mentionIndex = selectedIndex;
     if (!items || !items.length) return;
     const list = document.createElement("div");
     list.id = "mentionList";
@@ -893,11 +897,19 @@ window.Game = window.Game || {};
         renderMentionList(items);
         return;
       }
+      if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) {
+        // Let the IME commit its text, but keep the chat sender from consuming Enter.
+        e.stopImmediatePropagation();
+        return;
+      }
       if (mentionOpen && e.key === "Enter") {
         e.preventDefault();
         const items = filterMentionNames(mentionQuery);
-        if (items[mentionIndex]) applyMention(items[mentionIndex]);
-        return;
+        if (items[mentionIndex]) {
+          e.stopImmediatePropagation();
+          applyMention(items[mentionIndex]);
+          return;
+        }
       }
       if (e.key === "Escape") {
         closeMention();
