@@ -1,0 +1,219 @@
+#!/usr/bin/env node
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const root = path.resolve(__dirname, "..");
+const docsPath = path.join(root, "docs/ui/ui-local-draft-duel.js");
+const runtimePath = path.join(root, "AsyncScene/Web/ui/ui-local-draft-duel.js");
+const docsSource = fs.readFileSync(docsPath, "utf8");
+const runtimeSource = fs.readFileSync(runtimePath, "utf8");
+assert.equal(docsSource, runtimeSource, "duel runtime mirrors differ");
+
+function removeOnce(source, before, after, label) {
+  const first = source.indexOf(before);
+  assert.notEqual(first, -1, label + " anchor is missing");
+  assert.equal(source.indexOf(before, first + before.length), -1, label + " anchor is duplicated");
+  return source.slice(0, first) + after + source.slice(first + before.length);
+}
+
+let beforeFix = docsSource;
+beforeFix = removeOnce(beforeFix, "    const commitOpenEditors = [];\n", "", "editor registry");
+beforeFix = removeOnce(beforeFix, "      commitOpenEditors.forEach(commit => commit());\n", "", "reveal commit");
+beforeFix = removeOnce(beforeFix, "      commitOpenEditors.push(() => finishEdit(true, false));\n", "", "editor registration");
+assert.equal(beforeFix.includes("commitOpenEditors"), false, "pre-fix control still contains the fix");
+
+class FakeNode {
+  constructor(tag, document) {
+    this.tagName = String(tag).toUpperCase();
+    this.document = document;
+    this.className = "";
+    this.textContent = "";
+    this.value = "";
+    this.hidden = false;
+    this.disabled = false;
+    this.dataset = {};
+    this.attributes = {};
+    this.children = [];
+    this.listeners = {};
+    this.parentNode = null;
+    this.classList = {
+      add: (...names) => {
+        const current = new Set(this.className.split(/\\s+/).filter(Boolean));
+        names.forEach(name => current.add(name));
+        this.className = Array.from(current).join(" ");
+      },
+      contains: name => this.className.split(/\\s+/).includes(name),
+      remove: name => {
+        this.className = this.className.split(/\\s+/).filter(item => item !== name).join(" ");
+      }
+    };
+  }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  addEventListener(name, listener) { (this.listeners[name] ||= []).push(listener); }
+  append(...items) {
+    for (const item of items) {
+      item.parentNode = this;
+      this.children.push(item);
+    }
+  }
+  after(item) {
+    const siblings = this.parentNode.children;
+    const index = siblings.indexOf(this);
+    item.parentNode = this.parentNode;
+    siblings.splice(index + 1, 0, item);
+  }
+  remove() {
+    if (!this.parentNode) return;
+    const siblings = this.parentNode.children;
+    const index = siblings.indexOf(this);
+    if (index >= 0) siblings.splice(index, 1);
+    this.parentNode = null;
+  }
+  focus() { this.document.activeElement = this; }
+  dispatch(name, extra = {}) {
+    const event = {
+      target: this,
+      stopPropagation() {},
+      preventDefault() {},
+      isComposing: false,
+      shiftKey: false,
+      ...extra
+    };
+    for (const listener of this.listeners[name] || []) listener(event);
+  }
+  click() { this.dispatch("click"); }
+  querySelector() { return null; }
+}
+
+function descendants(node) {
+  return [node, ...node.children.flatMap(descendants)];
+}
+
+function runReveal(source, editSide, expectCurrent) {
+  const commits = [];
+  let renders = 0;
+  const document = {
+    activeElement: null,
+    addEventListener() {},
+    createElement(tag) { return new FakeNode(tag, document); },
+    getElementById() { return null; }
+  };
+  const UI = { requestRenderAll() { renders += 1; } };
+  const Draft = {
+    ATTACK: ["attack zero", "attack one", "attack two"],
+    MAX_LINE_LENGTH: 180,
+    LINE_VARIANTS: 2,
+    cleanLine(value) { return String(value || "").trim(); },
+    playerLine(key, index) { return key + " type " + index; }
+  };
+  const battle = {id: "duel-test", fromThem: false};
+  const Game = {
+    UI,
+    LocalDraftDuel: Draft,
+    Conflict: {
+      commitLocalDraftExchange(id, attackIndex, defenseIndex, text) {
+        commits.push({id, attackIndex, defenseIndex, text: {...text}});
+        return {ok: true};
+      }
+    }
+  };
+  vm.runInNewContext(source, {
+    window: {Game},
+    document,
+    clearTimeout() {},
+    setTimeout() { return 1; },
+    requestAnimationFrame(callback) { callback(); }
+  });
+
+  const card = document.createElement("div");
+  assert.equal(UI.renderLocalDraftDuel(card, battle, "NPC"), true);
+  const boxes = descendants(card).filter(node => node.className.includes("isPick"));
+  const group = label => boxes.find(box =>
+    descendants(box).some(node => node.attributes["aria-label"] === label)
+  );
+  const attackBox = group("Я");
+  const defenseBox = group("Я защищаюсь");
+  assert.ok(attackBox && defenseBox, "attack/defense choices were not rendered");
+  const attackIndex = 2;
+  const defenseIndex = 1;
+  attackBox.children[2].children[attackIndex].click();
+  defenseBox.children[2].children[defenseIndex].click();
+
+  const selected = editSide === "attack" ? attackBox : defenseBox;
+  const initial = editSide === "attack" ? "attack type " + attackIndex : "defense type " + defenseIndex;
+  const current = editSide === "attack" ? "my current attack line" : "my current defense line";
+  selected.children[1].click();
+  const editor = descendants(selected).find(node => node.tagName === "TEXTAREA");
+  assert.ok(editor, "textarea editor did not open");
+  editor.value = current;
+  const reveal = descendants(card).find(node => node.classList.contains("localDraftReveal"));
+  assert.ok(reveal, "reveal button was not rendered");
+
+  // Deliberately dispatch Reveal without a blur event to reproduce the original stale value.
+  reveal.click();
+  assert.equal(commits.length, 1, "one Reveal click must call commitLocalDraftExchange once");
+  assert.equal(commits[0].attackIndex, attackIndex, "attack type changed while editing text");
+  assert.equal(commits[0].defenseIndex, defenseIndex, "defense type changed while editing text");
+  const captured = commits[0].text[editSide];
+  assert.equal(captured, expectCurrent ? current : initial,
+    expectCurrent ? "Reveal did not capture the current edited line" : "pre-fix control did not reproduce stale text");
+  assert.equal(renders, 1, "editor commit caused an intermediate or duplicate render");
+  return {commits, editor};
+}
+
+for (const side of ["attack", "defense"]) {
+  runReveal(beforeFix, side, false);
+  runReveal(docsSource, side, true);
+}
+
+// Escape remains a cancel: the uncommitted text is discarded before Reveal.
+const escapeResult = (() => {
+  const commits = [];
+  const document = {
+    activeElement: null,
+    addEventListener() {},
+    createElement(tag) { return new FakeNode(tag, document); },
+    getElementById() { return null; }
+  };
+  const Game = {
+    UI: {requestRenderAll() {}},
+    LocalDraftDuel: {
+      ATTACK: ["a"], MAX_LINE_LENGTH: 180, LINE_VARIANTS: 2,
+      cleanLine(value) { return String(value || "").trim(); },
+      playerLine(key, index) { return key + " type " + index; }
+    },
+    Conflict: {
+      commitLocalDraftExchange(id, attackIndex, defenseIndex, text) {
+        commits.push({attackIndex, defenseIndex, text: {...text}});
+        return {ok: false};
+      }
+    }
+  };
+  vm.runInNewContext(docsSource, {
+    window: {Game}, document, clearTimeout() {}, setTimeout() { return 1; },
+    requestAnimationFrame(callback) { callback(); }
+  });
+  const card = document.createElement("div");
+  const battle = {id: "duel-escape", fromThem: false};
+  Game.UI.renderLocalDraftDuel(card, battle, "NPC");
+  const nodes = descendants(card);
+  const boxes = nodes.filter(node => node.className.includes("isPick"));
+  const attackBox = boxes.find(box => descendants(box).some(node => node.attributes["aria-label"] === "Я"));
+  const defenseBox = boxes.find(box => descendants(box).some(node => node.attributes["aria-label"] === "Я защищаюсь"));
+  attackBox.children[2].children[0].click();
+  defenseBox.children[2].children[0].click();
+  attackBox.children[1].click();
+  const editor = descendants(attackBox).find(node => node.tagName === "TEXTAREA");
+  editor.value = "cancel this line";
+  editor.dispatch("keydown", {key: "Escape"});
+  nodes.find(node => node.classList.contains("localDraftReveal")).click();
+  assert.equal(commits.length, 1);
+  assert.equal(commits[0].text.attack, "attack type 0", "Escape unexpectedly saved the draft");
+  assert.equal(commits[0].text.defense, "defense type 0");
+})();
+
+console.log("R669 reveal-current-edit synthetic regression: PASS (2 pre-fix reproductions, 2 fixed cases, Escape cancel, one commit per reveal, mirrors equal)");
