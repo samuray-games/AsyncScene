@@ -11,11 +11,14 @@
 --
 -- Registration must be one trusted D1 transaction: validate the admin-issued
 -- invite against its SHA-256 digest, expiry, revocation and unused state; verify
--- the fixed issuer and actor; create a new canonical person and its device/key
--- plus the actor binding; then atomically record invite consumption evidence.
--- This source implements no writer, route, admin issuance, identity decision,
--- session, device assignment, restore or migration. No raw invite token, names,
--- email addresses, or real enrollment rows belong in these tables.
+-- the fixed issuer and actor; create a canonical person, its device/key, actor
+-- binding and actor-security state; then read the initial applicable
+-- session_epoch, actor_epoch and device_key_epoch from those canonical rows.
+-- Persist those exact values and the independently verified public-key digest
+-- with invite consumption in the same transaction. Replay compares against
+-- that baseline. This source implements no writer, route, admin issuance,
+-- identity decision, session, device assignment, restore or migration. No raw
+-- invite token, names, email addresses or real enrollment rows belong here.
 
 PRAGMA foreign_keys = ON;
 
@@ -107,20 +110,63 @@ CREATE TABLE gameplay_identity_registration_invites (
   consumed_actor_id TEXT,
   consumed_person_id TEXT
     REFERENCES gameplay_persons(person_id) ON DELETE RESTRICT,
+  consumed_device_id TEXT CHECK (
+    consumed_device_id IS NULL OR (
+      length(consumed_device_id) BETWEEN 16 AND 128
+      AND consumed_device_id NOT GLOB '*[^A-Za-z0-9_-]*'
+    )
+  ),
+  consumed_public_key_sha256 TEXT CHECK (
+    consumed_public_key_sha256 IS NULL OR (
+      length(consumed_public_key_sha256) = 64
+      AND consumed_public_key_sha256 NOT GLOB '*[^0-9a-f]*'
+    )
+  ),
+  consumed_session_epoch INTEGER CHECK (
+    consumed_session_epoch IS NULL OR (
+      typeof(consumed_session_epoch) = 'integer'
+      AND consumed_session_epoch BETWEEN 0 AND 9007199254740991
+    )
+  ),
+  consumed_actor_epoch INTEGER CHECK (
+    consumed_actor_epoch IS NULL OR (
+      typeof(consumed_actor_epoch) = 'integer'
+      AND consumed_actor_epoch BETWEEN 0 AND 9007199254740991
+    )
+  ),
+  consumed_device_key_epoch INTEGER CHECK (
+    consumed_device_key_epoch IS NULL OR (
+      typeof(consumed_device_key_epoch) = 'integer'
+      AND consumed_device_key_epoch BETWEEN 0 AND 9007199254740991
+    )
+  ),
   CHECK (
     (consumed_at_ms IS NULL
       AND consumed_issuer IS NULL
       AND consumed_actor_id IS NULL
-      AND consumed_person_id IS NULL)
+      AND consumed_person_id IS NULL
+      AND consumed_device_id IS NULL
+      AND consumed_public_key_sha256 IS NULL
+      AND consumed_session_epoch IS NULL
+      AND consumed_actor_epoch IS NULL
+      AND consumed_device_key_epoch IS NULL)
     OR
     (consumed_at_ms IS NOT NULL
       AND consumed_issuer IS NOT NULL
       AND consumed_actor_id IS NOT NULL
-      AND consumed_person_id IS NOT NULL)
+      AND consumed_person_id IS NOT NULL
+      AND consumed_device_id IS NOT NULL
+      AND consumed_public_key_sha256 IS NOT NULL
+      AND consumed_session_epoch IS NOT NULL
+      AND consumed_actor_epoch IS NOT NULL
+      AND consumed_device_key_epoch IS NOT NULL)
   ),
   CHECK (revoked_at_ms IS NULL OR consumed_at_ms IS NULL),
   FOREIGN KEY (consumed_issuer, consumed_actor_id, consumed_person_id)
     REFERENCES gameplay_identity_auth_actor_bindings(issuer, actor_id, person_id)
+    ON DELETE RESTRICT,
+  FOREIGN KEY (consumed_device_id, consumed_person_id)
+    REFERENCES gameplay_identity_devices(device_id, person_id)
     ON DELETE RESTRICT
 );
 
@@ -143,6 +189,11 @@ WHEN NEW.revoked_at_ms IS NOT NULL
   OR NEW.consumed_issuer IS NOT NULL
   OR NEW.consumed_actor_id IS NOT NULL
   OR NEW.consumed_person_id IS NOT NULL
+  OR NEW.consumed_device_id IS NOT NULL
+  OR NEW.consumed_public_key_sha256 IS NOT NULL
+  OR NEW.consumed_session_epoch IS NOT NULL
+  OR NEW.consumed_actor_epoch IS NOT NULL
+  OR NEW.consumed_device_key_epoch IS NOT NULL
 BEGIN
   SELECT RAISE(ABORT, 'IDENTITY_INVITE_MUST_START_UNUSED');
 END;
@@ -164,6 +215,11 @@ WHEN NEW.invite_digest_sha256 IS NOT OLD.invite_digest_sha256
       OR NEW.consumed_issuer IS NOT OLD.consumed_issuer
       OR NEW.consumed_actor_id IS NOT OLD.consumed_actor_id
       OR NEW.consumed_person_id IS NOT OLD.consumed_person_id
+      OR NEW.consumed_device_id IS NOT OLD.consumed_device_id
+      OR NEW.consumed_public_key_sha256 IS NOT OLD.consumed_public_key_sha256
+      OR NEW.consumed_session_epoch IS NOT OLD.consumed_session_epoch
+      OR NEW.consumed_actor_epoch IS NOT OLD.consumed_actor_epoch
+      OR NEW.consumed_device_key_epoch IS NOT OLD.consumed_device_key_epoch
     )
   )
   OR (

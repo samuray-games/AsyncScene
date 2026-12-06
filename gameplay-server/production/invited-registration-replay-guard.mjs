@@ -1,4 +1,4 @@
-const FORMAT = "INVITED-REGISTRATION-SNAPSHOT-V1";
+const FORMAT = "INVITED-REGISTRATION-SNAPSHOT-V2";
 const AUTHORITY = "trusted-gameplay-d1";
 const CONSISTENCY = "single-transaction";
 const OPAQUE_ID = /^[A-Za-z0-9_-]{16,128}$/;
@@ -7,26 +7,25 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 const ROOT_FIELDS = Object.freeze([
   "format", "authority", "consistency", "snapshotId", "intent", "nowMs",
-  "proof", "invite", "actor", "device", "sessionEvidence",
+  "proof", "invite", "actor", "device",
 ]);
 const PROOF_FIELDS = Object.freeze([
   "snapshotId", "verified", "inviteDigestSha256", "issuer", "actorId",
-  "deviceId", "verifiedAtMs",
+  "deviceId", "publicKeySha256", "verifiedAtMs",
 ]);
 const INVITE_FIELDS = Object.freeze([
   "snapshotId", "digestSha256", "issuedAtMs", "expiresAtMs", "revokedAtMs",
   "consumedAtMs", "consumedIssuer", "consumedActorId", "consumedPersonId",
+  "consumedDeviceId", "consumedPublicKeySha256", "consumedSessionEpoch",
+  "consumedActorEpoch", "consumedDeviceKeyEpoch",
 ]);
 const ACTOR_FIELDS = Object.freeze([
   "snapshotId", "issuer", "actorId", "personId", "actorEpoch",
   "sessionEpoch", "revokedAtMs",
 ]);
 const DEVICE_FIELDS = Object.freeze([
-  "snapshotId", "deviceId", "personId", "deviceKeyEpoch", "revokedAtMs",
-]);
-const SESSION_FIELDS = Object.freeze([
-  "snapshotId", "personId", "deviceId", "sessionEpoch", "actorEpoch",
-  "deviceKeyEpoch", "issuedAtMs", "expiresAtMs", "revokedAtMs",
+  "snapshotId", "deviceId", "personId", "publicKeySha256",
+  "deviceKeyEpoch", "revokedAtMs",
 ]);
 
 const CANDIDATE = Object.freeze({ outcome: "candidate" });
@@ -85,33 +84,56 @@ function isPersonId(value) {
   return typeof value === "string"
     && value.length >= 1
     && value.length <= 64
-    && value.trim() === value;
+    && value.trim() === value
+    && !/[\u0000-\u001f\u007f]/u.test(value);
 }
 
-function hasNoConsumedInviteEvidence(invite) {
+function isUnusedInvite(invite) {
   return invite.consumedAtMs === null
     && invite.consumedIssuer === null
     && invite.consumedActorId === null
-    && invite.consumedPersonId === null;
+    && invite.consumedPersonId === null
+    && invite.consumedDeviceId === null
+    && invite.consumedPublicKeySha256 === null
+    && invite.consumedSessionEpoch === null
+    && invite.consumedActorEpoch === null
+    && invite.consumedDeviceKeyEpoch === null;
+}
+
+function hasCompleteConsumptionEvidence(invite) {
+  return isTimestamp(invite.consumedAtMs)
+    && invite.consumedIssuer !== null
+    && invite.consumedActorId !== null
+    && invite.consumedPersonId !== null
+    && invite.consumedDeviceId !== null
+    && invite.consumedPublicKeySha256 !== null
+    && invite.consumedSessionEpoch !== null
+    && invite.consumedActorEpoch !== null
+    && invite.consumedDeviceKeyEpoch !== null;
 }
 
 /**
- * Pure fail-closed decision guard. Only a trusted internal gameplay authority
- * may supply this exact snapshot, assembled from one consistent transaction.
- * The authority/consistency markers are evidence labels, not authentication:
- * never accept this object from a browser or other untrusted caller.
+ * Pure fail-closed decision guard. Only a trusted internal gameplay registrar
+ * may supply an exact snapshot from one consistent transaction. The authority
+ * and consistency markers are labels, not authentication; never accept this
+ * object from a browser or other untrusted caller.
  *
- * Required inputs are verified invite proof, current invite/actor/device state,
- * and a persisted gameplay_identity_sessions row plus its actor/device bindings
- * from the same snapshot. The session row supplies the enrollment epoch baseline;
- * no derived device-key digest or additional store is assumed. For first_use,
- * the invite must be unconsumed and unexpired; the result is only a candidate
- * for a separate atomic registration writer. For replay, consumption evidence
- * must match the exact issuer, actor, and person, while the current actor/device epochs must still match that persisted session.
+ * First use needs only a verified invite proof and current unused invite. Actor
+ * and device rows may both be absent, and no login session is required. The
+ * candidate does not create a person, device, session, consume the invite, or
+ * grant access. A later authoritative registration transaction creates the
+ * records and persists the initial epochs from its canonical actor/device
+ * state in the invite consumption evidence.
  *
- * The authority must recheck the candidate in its own atomic write transaction.
- * This function does not encode/hash, read/write, create identities or grant
- * access. Its result contains only an outcome, never an identity or credential.
+ * Replay requires the consumed invite's exact issuer, actor, person, device,
+ * independently verified public-key digest, and persisted actor/session/device
+ * epochs to match the current verified proof and active actor/device state.
+ * Device-key digest verification is supplied by the trusted authority; this
+ * function does not hash or canonicalize a JWK. Replay inputs map the pinned
+ * R724 actor-security columns actor_epoch/session_epoch and device column
+ * device_key_epoch to the matching persisted consumed_* baseline. No login
+ * session row is needed.
+ * The result exposes only an outcome.
  */
 export function decideInvitedRegistration(snapshot) {
   try {
@@ -128,17 +150,20 @@ export function decideInvitedRegistration(snapshot) {
 
     const proof = snapshotExactDataFields(input.proof, PROOF_FIELDS);
     const invite = snapshotExactDataFields(input.invite, INVITE_FIELDS);
-    const actor = snapshotExactDataFields(input.actor, ACTOR_FIELDS);
-    const device = snapshotExactDataFields(input.device, DEVICE_FIELDS);
-    const sessionEvidence = snapshotExactDataFields(input.sessionEvidence, SESSION_FIELDS);
-    if (proof === null || invite === null || actor === null
-        || device === null || sessionEvidence === null) {
+    const actor = input.actor === null
+      ? null
+      : snapshotExactDataFields(input.actor, ACTOR_FIELDS);
+    const device = input.device === null
+      ? null
+      : snapshotExactDataFields(input.device, DEVICE_FIELDS);
+    if (proof === null || invite === null
+        || (input.actor !== null && actor === null)
+        || (input.device !== null && device === null)) {
       return REJECTED;
     }
 
-    const snapshotId = input.snapshotId;
-    if ([proof, invite, actor, device, sessionEvidence]
-      .some(item => item.snapshotId !== snapshotId)) {
+    const records = [proof, invite, actor, device].filter(value => value !== null);
+    if (records.some(item => item.snapshotId !== input.snapshotId)) {
       return REJECTED;
     }
 
@@ -147,53 +172,24 @@ export function decideInvitedRegistration(snapshot) {
         || !isDigest(invite.digestSha256)
         || proof.inviteDigestSha256 !== invite.digestSha256
         || !isConfigToken(proof.issuer)
-        || proof.issuer !== actor.issuer
         || !isOpaqueId(proof.actorId)
-        || proof.actorId !== actor.actorId
         || !isOpaqueId(proof.deviceId)
-        || proof.deviceId !== device.deviceId
-        || proof.deviceId !== sessionEvidence.deviceId
-        || !isPersonId(actor.personId)
-        || actor.personId !== device.personId
-        || actor.personId !== sessionEvidence.personId) {
-      return REJECTED;
-    }
-
-    if (!isTimestamp(invite.issuedAtMs)
+        || !isDigest(proof.publicKeySha256)
+        || !isTimestamp(proof.verifiedAtMs)
+        || proof.verifiedAtMs > input.nowMs
+        || !isTimestamp(invite.issuedAtMs)
         || !isTimestamp(invite.expiresAtMs)
         || invite.expiresAtMs <= invite.issuedAtMs
         || !isNullableTimestamp(invite.revokedAtMs)
-        || !isNullableTimestamp(invite.consumedAtMs)
-        || !isTimestamp(proof.verifiedAtMs)
-        || proof.verifiedAtMs > input.nowMs
-        || proof.verifiedAtMs < sessionEvidence.issuedAtMs
-        || proof.verifiedAtMs >= sessionEvidence.expiresAtMs
-        || !isNullableTimestamp(actor.revokedAtMs)
-        || actor.revokedAtMs !== null
-        || !isTimestamp(sessionEvidence.issuedAtMs)
-        || !isTimestamp(sessionEvidence.expiresAtMs)
-        || sessionEvidence.expiresAtMs <= sessionEvidence.issuedAtMs
-        || !isNullableTimestamp(sessionEvidence.revokedAtMs)
-        || sessionEvidence.revokedAtMs !== null
-        || input.nowMs < sessionEvidence.issuedAtMs
-        || input.nowMs >= sessionEvidence.expiresAtMs
-        || !isNullableTimestamp(device.revokedAtMs)
-        || device.revokedAtMs !== null
         || invite.revokedAtMs !== null
-        || !isTimestamp(actor.actorEpoch)
-        || !isTimestamp(actor.sessionEpoch)
-        || !isTimestamp(device.deviceKeyEpoch)
-        || !isTimestamp(sessionEvidence.actorEpoch)
-        || !isTimestamp(sessionEvidence.sessionEpoch)
-        || !isTimestamp(sessionEvidence.deviceKeyEpoch)
-        || actor.actorEpoch !== sessionEvidence.actorEpoch
-        || actor.sessionEpoch !== sessionEvidence.sessionEpoch
-        || device.deviceKeyEpoch !== sessionEvidence.deviceKeyEpoch) {
+        || !isNullableTimestamp(invite.consumedAtMs)) {
       return REJECTED;
     }
 
     if (input.intent === "first_use") {
-      if (!hasNoConsumedInviteEvidence(invite)
+      if (actor !== null
+          || device !== null
+          || !isUnusedInvite(invite)
           || input.nowMs < invite.issuedAtMs
           || input.nowMs >= invite.expiresAtMs
           || proof.verifiedAtMs < invite.issuedAtMs
@@ -203,14 +199,39 @@ export function decideInvitedRegistration(snapshot) {
       return CANDIDATE;
     }
 
-    if (invite.consumedAtMs === null
+    if (actor === null || device === null
+        || !hasCompleteConsumptionEvidence(invite)
         || invite.consumedAtMs < invite.issuedAtMs
         || invite.consumedAtMs >= invite.expiresAtMs
         || invite.consumedIssuer !== proof.issuer
         || invite.consumedActorId !== proof.actorId
-        || invite.consumedPersonId !== actor.personId) {
+        || invite.consumedDeviceId !== proof.deviceId
+        || invite.consumedPublicKeySha256 !== proof.publicKeySha256
+        || !isPersonId(invite.consumedPersonId)
+        || actor.issuer !== proof.issuer
+        || actor.actorId !== proof.actorId
+        || actor.personId !== invite.consumedPersonId
+        || device.deviceId !== proof.deviceId
+        || device.personId !== invite.consumedPersonId) {
       return REJECTED;
     }
+
+    if (!isNullableTimestamp(actor.revokedAtMs)
+        || actor.revokedAtMs !== null
+        || !isNullableTimestamp(device.revokedAtMs)
+        || device.revokedAtMs !== null
+        || !isTimestamp(actor.actorEpoch)
+        || !isTimestamp(actor.sessionEpoch)
+        || !isTimestamp(device.deviceKeyEpoch)
+        || !isTimestamp(invite.consumedActorEpoch)
+        || !isTimestamp(invite.consumedSessionEpoch)
+        || !isTimestamp(invite.consumedDeviceKeyEpoch)
+        || actor.actorEpoch !== invite.consumedActorEpoch
+        || actor.sessionEpoch !== invite.consumedSessionEpoch
+        || device.deviceKeyEpoch !== invite.consumedDeviceKeyEpoch) {
+      return REJECTED;
+    }
+
     return ALREADY_REGISTERED;
   } catch {
     return REJECTED;
