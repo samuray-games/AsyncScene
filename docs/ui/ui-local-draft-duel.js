@@ -76,8 +76,15 @@
       for (const [step, [side, type, text]] of turn.sequence.entries()) {
         const mine = side === "me";
         const role = type === "Защита" ? "Защита" : "Атака";
+        const moveIndex = type === "Защита"
+          ? (mine ? turn.defense : turn.npcDefense)
+          : (mine ? turn.attack : turn.npcAttack);
+        const moveLabels = type === "Защита" ? defenseKinds : Draft.ATTACK;
+        const moveLabel = Number.isInteger(moveIndex) && moveIndex >= 0 && moveIndex < moveLabels.length
+          ? moveLabels[moveIndex]
+          : role;
         const name = mine ? "Я" : npcName;
-        const row = bubble(name, "", text, mine, false, turn.actorRanks?.[side]);
+        const row = bubble(name, moveLabel, text, mine, false, turn.actorRanks?.[side]);
         row.dataset.duelStep = String(step + 1);
         turns.append(row);
       }
