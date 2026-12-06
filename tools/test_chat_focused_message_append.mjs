@@ -157,6 +157,7 @@ test("one ordinary append is idempotent and preserves editor, host, scroll, root
   notice.className = "inlineDuelNotice";
   root.appendChild(notice);
   root.scrollTop = 200;
+  editor.value = "typed draft text";
   editor.selectionStart = 3;
   editor.selectionEnd = 8;
   editor.selectionDirection = "backward";
@@ -171,6 +172,7 @@ test("one ordinary append is idempotent and preserves editor, host, scroll, root
   assert.equal(root.children.at(-1), notice);
   assert.equal(rig.document.activeElement, editor);
   assert.equal(editor.parentNode, host);
+  assert.equal(editor.value, "typed draft text");
   assert.equal(editor.selectionStart, 3);
   assert.equal(editor.selectionEnd, 8);
   assert.equal(editor.selectionDirection, "backward");
