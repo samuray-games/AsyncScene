@@ -29,6 +29,10 @@ const UNAVAILABLE = Object.freeze({ outcome: "unavailable" });
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
 const TYPED_ARRAY_LENGTH_GETTER = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, "length").get;
 
+function isPurpose(value) {
+  return value === "registration" || value === "login";
+}
+
 function isPlainRecord(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
@@ -216,7 +220,7 @@ export async function issueInvitedGameKeyChallenge(input) {
     const request = snapshotDataFields(input, INPUT_FIELDS, INPUT_FIELDS);
     if (request === null
         || request.version !== CHALLENGE_VERSION
-        || !Object.hasOwn(PURPOSE_CODES, request.purpose)) {
+        || !isPurpose(request.purpose)) {
       return REJECTED;
     }
     const jwk = snapshotPublicJwk(request.publicJwk);
@@ -229,6 +233,7 @@ export async function issueInvitedGameKeyChallenge(input) {
 
     const randomBytes = new Uint8Array(RANDOM_LENGTH);
     crypto.provider.getRandomValues.call(crypto.provider, randomBytes);
+    if (randomBytes.every(byte => byte === 0)) return UNAVAILABLE;
     return Object.freeze({
       outcome: "issued",
       challengeBytes: frame(request.purpose, fingerprint.digestBytes, randomBytes),
