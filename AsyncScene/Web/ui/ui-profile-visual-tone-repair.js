@@ -1595,6 +1595,20 @@ window.Game = window.Game || {};
     return { bounds, width, height };
   }
 
+  function toastFitsSafeChatBounds(el) {
+    const bounds = toastSafeChatBounds();
+    if (!bounds) return false;
+    const rendered = renderedToastSize(el);
+    const rect = rendered && rendered.bounds;
+    if (!rect || ![rect.left, rect.top, rect.right, rect.bottom].map(Number).every(Number.isFinite)) return false;
+    return Number.isFinite(rendered.width) && Number.isFinite(rendered.height)
+      && rendered.width > 0 && rendered.height > 0
+      && rendered.width <= bounds.safeWidth
+      && rendered.height <= bounds.safeBottom - bounds.safeTop
+      && rect.left >= bounds.safeLeft && rect.right <= bounds.safeRight
+      && rect.top >= bounds.safeTop && rect.bottom <= bounds.safeBottom;
+  }
+
   function hasActiveToastLayout() {
     if (STAT_KINDS.some((kind) => {
       const entry = deltaToastStates[kind];
@@ -1636,8 +1650,14 @@ window.Game = window.Game || {};
       activeToastItems.push(unified);
       const normalAnchor = [document.getElementById("balance"), document.getElementById("topBar")]
         .find((node) => visibleLayoutRect(node));
-      if (normalAnchor) setToastAnchorPosition(unified, normalAnchor);
-      else fallbackItems.push(unified);
+      if (normalAnchor) {
+        const app = document.getElementById("app");
+        // This attribute is the explicit mobile expand-chat state; do not infer it from viewport size.
+        const mobileExpandedChat = !!(app && typeof app.hasAttribute === "function"
+          && app.hasAttribute("data-chat-focus"));
+        const anchored = setToastAnchorPosition(unified, normalAnchor);
+        if (mobileExpandedChat && (!anchored || !toastFitsSafeChatBounds(unified))) fallbackItems.push(unified);
+      } else fallbackItems.push(unified);
     }
 
     syncToastRemovalTracking(activeToastItems);

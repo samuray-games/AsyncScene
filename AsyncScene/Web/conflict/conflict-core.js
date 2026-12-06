@@ -1203,10 +1203,7 @@
           UI.pushWhisper({ fromId: opponentId, toId: "me", name, text: dmText });
         } else if (typeof UI.pushPrivate === "function") {
           UI.pushPrivate({ fromId: opponentId, toId: "me", name, text: dmText });
-        } else if (typeof UI.pushChat === "function") {
-          // Fallback: mark as DM-like in chat if no DM channel exists
-          UI.pushChat({ name, text: dmText, system: false, speakerId: opponentId, dm: true });
-        }
+        } // Fail closed when no private transport exists; never route dmText to public chat.
 
         // Public chat notice
         if (typeof UI.pushChat === "function") {
