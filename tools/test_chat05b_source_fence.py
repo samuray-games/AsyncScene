@@ -40,6 +40,8 @@ _PINNED_SOCIAL_BATTLES_CSS_ZLIB_B64 = (
 PINNED_SOCIAL_BATTLES_CSS_BLOB = "1075ce53b3829d3dd6ede833126edbb83912aeeb"
 
 GEN = 1
+SUCCESSOR_AUTHOR = {"id": 987654321, "login": "codex-implementer"}
+SUCCESSOR_IDENTITY = {"github_id": 987654321, "login": "codex-implementer"}
 
 
 def run(repo, *args, check=True):
@@ -107,6 +109,7 @@ class GitLifecycleTests(unittest.TestCase):
     def make_claim(self, request_id="req-1", target=461):
         return {
             "request_id": request_id, "owner": OWNER_LOGIN, "target_pr": target,
+            "successor_identity": dict(SUCCESSOR_IDENTITY),
             "generation": 1, "base_sha": self.base, "source_sha": self.source_sha,
             "expires_at": int(time.time()) + 3600,
             "paths": sorted(WRITE_PATHS),
@@ -150,7 +153,7 @@ class GitLifecycleTests(unittest.TestCase):
                 "release": {**pending["release"], "generation": generation,
                             "approval_id": approval_id}}
 
-    def acquisition_branch(self, branch, req):
+    def acquisition_branch(self, branch, req, *, target_user=SUCCESSOR_AUTHOR):
         run(self.repo, "switch", "-c", branch, self.base)
         claim = self.make_claim(req)
         proposed = self.make_active_manifest(claim)
@@ -177,9 +180,42 @@ class GitLifecycleTests(unittest.TestCase):
         self.assertEqual(validate_pull(
             self.repo, event=event, reviews=[review], manifest_path=str(base_manifest),
             proposed_manifest_path=str(proposed_manifest), changed_path_file=str(path_file),
-            merged_target={"number": 461, "state": "open", "head": {"sha": self.source_sha}},
+            merged_target={"number": 461, "state": "open", "head": {"sha": self.source_sha},
+                           "user": target_user},
         ), "manifest")
         return proposed, head
+
+    def test_active_acquisition_requires_valid_successor_identity_binding(self):
+        malformed = [
+            None,
+            {"github_id": True, "login": "codex-implementer"},
+            {"github_id": 0, "login": "codex-implementer"},
+            {"github_id": 987654321, "login": "Codex-Implementer"},
+            {"github_id": 987654321, "login": "not a login"},
+            {"github_id": 987654321, "login": "codex-implementer", "extra": "ignored"},
+        ]
+        claim = self.make_claim()
+        claim.pop("successor_identity")
+        claims = [claim]
+        claims.extend({**self.make_claim(), "successor_identity": value} for value in malformed)
+        for candidate in claims:
+            with self.subTest(binding=candidate.get("successor_identity")):
+                proposed = self.make_active_manifest(candidate)
+                with self.assertRaisesRegex(FenceRejected, "successor identity"):
+                    validate_transition(self.main_manifest, proposed, changed={MANIFEST_PATH},
+                                        repo=self.repo, base_sha=self.base, head_sha=self.base)
+
+    def test_acquisition_requires_matching_fetched_github_target_author(self):
+        cases = [
+            ({"id": 987654322, "login": "other-user"}, "does not match successor identity"),
+            ({"login": "codex-implementer"}, "valid GitHub author identity"),
+            (None, "valid GitHub author identity"),
+        ]
+        for index, (target_user, expected) in enumerate(cases):
+            with self.subTest(target_user=target_user):
+                with self.assertRaisesRegex(FenceRejected, expected):
+                    self.acquisition_branch(f"acquisition-author-{index}",
+                                            f"req-author-{index}", target_user=target_user)
 
     def test_competing_acquisitions_serialize_to_one_current_main_winner(self):
         first, first_head = self.acquisition_branch("claim-one", "req-1")
@@ -213,7 +249,7 @@ class GitLifecycleTests(unittest.TestCase):
         })
         validate_source_publication(
             self.repo, base_sha=current_base, head_sha=head, generation=1,
-            target_pr=461, changed=changed, manifest=active,
+            target_pr=461, changed=changed, manifest=active, target_author=SUCCESSOR_AUTHOR,
         )
         manifest_file = Path(self.tmp.name) / "active-manifest.json"
         manifest_file.write_text(json.dumps(active))
@@ -229,8 +265,43 @@ class GitLifecycleTests(unittest.TestCase):
             self.repo, event=event, reviews=owner_review,
             manifest_path=str(manifest_file),
             proposed_manifest_path=str(manifest_file), changed_path_file=str(changed_file),
-            merged_target={"number": 461, "state": "open", "head": {"sha": head}},
+            merged_target={"number": 461, "state": "open", "head": {"sha": head}, "user": SUCCESSOR_AUTHOR},
         ), "source")
+        invalid_target_users = [
+            {"id": 987654322, "login": "another-user"},
+            {"login": "codex-implementer"},
+            {"id": True, "login": "codex-implementer"},
+            None,
+        ]
+        for target_user in invalid_target_users:
+            bad_target = {"number": 461, "state": "open", "head": {"sha": head},
+                          "user": target_user}
+            with self.subTest(target_user=target_user):
+                with self.assertRaisesRegex(FenceRejected, "GitHub author identity|successor identity"):
+                    validate_pull(
+                        self.repo, event=event, reviews=owner_review,
+                        manifest_path=str(manifest_file),
+                        proposed_manifest_path=str(manifest_file),
+                        changed_path_file=str(changed_file), merged_target=bad_target,
+                    )
+        stale_target = {"number": 461, "state": "open", "head": {"sha": "f" * 40},
+                        "user": SUCCESSOR_AUTHOR}
+        with self.assertRaisesRegex(FenceRejected, "exact captured source SHA"):
+            validate_pull(
+                self.repo, event=event, reviews=owner_review,
+                manifest_path=str(manifest_file), proposed_manifest_path=str(manifest_file),
+                changed_path_file=str(changed_file), merged_target=stale_target,
+            )
+        stale_event = json.loads(json.dumps(event))
+        stale_event["pull_request"]["body"] = "05B-SOURCE-GENERATION: 0"
+        with self.assertRaisesRegex(FenceRejected, "generation is missing or stale"):
+            validate_pull(
+                self.repo, event=stale_event, reviews=owner_review,
+                manifest_path=str(manifest_file), proposed_manifest_path=str(manifest_file),
+                changed_path_file=str(changed_file),
+                merged_target={"number": 461, "state": "open", "head": {"sha": head},
+                               "user": SUCCESSOR_AUTHOR},
+            )
         self.assertEqual(blob_at(self.repo, head, next(iter(IMMUTABLE_PATHS))),
                          active["reservation"]["immutable_blobs"][next(iter(IMMUTABLE_PATHS))])
 
@@ -266,7 +337,7 @@ class GitLifecycleTests(unittest.TestCase):
         changed = {"gameplay-server/src/worker.js"}
         validate_source_publication(
             self.repo, base_sha=current, head_sha=head, generation=1,
-            target_pr=461, changed=changed, manifest=active,
+            target_pr=461, changed=changed, manifest=active, target_author=SUCCESSOR_AUTHOR,
         )
 
     def test_pinned_real_css_mirror_accepts_exact_quoted_tab_context_selector(self):
@@ -292,7 +363,7 @@ class GitLifecycleTests(unittest.TestCase):
         head = run(self.repo, "rev-parse", "HEAD").stdout.strip()
         validate_source_publication(
             self.repo, base_sha=current, head_sha=head, generation=1,
-            target_pr=461, changed={"gameplay-server/src/worker.js"}, manifest=active,
+            target_pr=461, changed={"gameplay-server/src/worker.js"}, manifest=active, target_author=SUCCESSOR_AUTHOR,
         )
 
     def test_quotes_remain_rejected_in_declarations_and_other_selectors(self):
@@ -311,7 +382,7 @@ class GitLifecycleTests(unittest.TestCase):
                     validate_source_publication(
                         self.repo, base_sha=current, head_sha=current, generation=1,
                         target_pr=461, changed={"gameplay-server/src/worker.js"},
-                        manifest=active,
+                        manifest=active, target_author=SUCCESSOR_AUTHOR,
                     )
                 run(self.repo, "switch", "-C", "main", self.base)
 
@@ -328,7 +399,7 @@ class GitLifecycleTests(unittest.TestCase):
                     validate_source_publication(
                         self.repo, base_sha=current, head_sha=current, generation=1,
                         target_pr=461, changed={"gameplay-server/src/worker.js"},
-                        manifest=active,
+                        manifest=active, target_author=SUCCESSOR_AUTHOR,
                     )
                 run(self.repo, "switch", "-C", "main", self.base)
         active, claim_head = self.acquisition_branch("claim-mixed", "req-mixed")
@@ -340,7 +411,7 @@ class GitLifecycleTests(unittest.TestCase):
             validate_source_publication(
                 self.repo, base_sha=current, head_sha=current, generation=1,
                 target_pr=461, changed={"gameplay-server/src/worker.js"},
-                manifest=active,
+                manifest=active, target_author=SUCCESSOR_AUTHOR,
             )
 
     def test_css_dependency_or_unscoped_selector_still_stops(self):
@@ -355,7 +426,7 @@ class GitLifecycleTests(unittest.TestCase):
                     validate_source_publication(
                         self.repo, base_sha=current, head_sha=current, generation=1,
                         target_pr=461, changed={"gameplay-server/src/worker.js"},
-                        manifest=active,
+                        manifest=active, target_author=SUCCESSOR_AUTHOR,
                     )
                 run(self.repo, "switch", "-C", "main", self.base)
         active, claim_head = self.acquisition_branch("claim-diverged", "req-diverged")
@@ -368,7 +439,7 @@ class GitLifecycleTests(unittest.TestCase):
             validate_source_publication(
                 self.repo, base_sha=current, head_sha=current, generation=1,
                 target_pr=461, changed={"gameplay-server/src/worker.js"},
-                manifest=active,
+                manifest=active, target_author=SUCCESSOR_AUTHOR,
             )
 
     def test_stale_generation_rejected_against_authoritative_manifest(self):
@@ -377,7 +448,7 @@ class GitLifecycleTests(unittest.TestCase):
             validate_source_publication(
                 self.repo, base_sha=self.base, head_sha=self.source_sha,
                 generation=0, target_pr=461, changed={"gameplay-server/src/worker.js"},
-                manifest=active,
+                manifest=active, target_author=SUCCESSOR_AUTHOR,
             )
 
     def test_mixed_scope_rejects_full_changed_path_set(self):
@@ -397,7 +468,7 @@ class GitLifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(FenceRejected, "out-of-scope"):
             validate_source_publication(
                 self.repo, base_sha=current, head_sha=head, generation=1,
-                target_pr=461, changed=changed, manifest=active,
+                target_pr=461, changed=changed, manifest=active, target_author=SUCCESSOR_AUTHOR,
             )
 
     def test_designated_source_pr_rejects_path_only_piggyback(self):
@@ -414,7 +485,7 @@ class GitLifecycleTests(unittest.TestCase):
             validate_pull(self.repo, event=event, reviews=[],
                           manifest_path=str(manifest_file), proposed_manifest_path=str(manifest_file),
                           changed_path_file=str(changed_file),
-                          merged_target={"number": 461, "state": "open", "head": {"sha": self.source_sha}})
+                          merged_target={"number": 461, "state": "open", "head": {"sha": self.source_sha}, "user": SUCCESSOR_AUTHOR})
 
     def test_authorized_write_scope_is_exact_historical_461_set(self):
         self.assertEqual(WRITE_PATHS, frozenset({
@@ -614,7 +685,7 @@ class GitLifecycleTests(unittest.TestCase):
             validate_source_publication(
                 self.repo, base_sha=self.base, head_sha=self.source_sha,
                 generation=1, target_pr=461, changed={"gameplay-server/src/worker.js"},
-                manifest=active,
+                manifest=active, target_author=SUCCESSOR_AUTHOR,
             )
         self.assertEqual(active["status"], "active")
 
@@ -631,7 +702,7 @@ class GitLifecycleTests(unittest.TestCase):
                 generation=1, target_pr=461,
                 changed={"gameplay-server/CHAT05B_CONTRACT.md",
                          "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql"},
-                manifest=active,
+                manifest=active, target_author=SUCCESSOR_AUTHOR,
             )
 
     def test_completion_invalidates_generation_only_after_source_is_in_main(self):
@@ -736,7 +807,7 @@ class GitLifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(FenceRejected, "main changed beyond"):
             validate_source_publication(
                 self.repo, base_sha=current, head_sha=current, generation=1,
-                target_pr=461, changed=set(IMMUTABLE_PATHS), manifest=active,
+                target_pr=461, changed=set(IMMUTABLE_PATHS), manifest=active, target_author=SUCCESSOR_AUTHOR,
             )
 
     def test_reservation_rejects_arbitrary_0011_candidate_bytes(self):

@@ -61,10 +61,38 @@ CONTROL_UPGRADE_REVIEW_MARKER = "05B-CONTROL-UPGRADE: R372 F1"
 CONTROL_PATHS = FENCE_CONTROL_PATHS
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+GITHUB_LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
 
 
 class FenceRejected(ValueError):
     pass
+
+
+def _normalized_github_identity(user: dict | None) -> dict:
+    if not isinstance(user, dict):
+        raise FenceRejected("reserved target has no valid GitHub author identity")
+    github_id = user.get("id")
+    login = user.get("login")
+    if (not isinstance(github_id, int) or isinstance(github_id, bool) or github_id <= 0
+            or not isinstance(login, str) or not GITHUB_LOGIN.fullmatch(login)):
+        raise FenceRejected("reserved target has no valid GitHub author identity")
+    return {"github_id": github_id, "login": login.casefold()}
+
+
+def validate_successor_identity(reservation: dict) -> dict:
+    binding = reservation.get("successor_identity")
+    if not isinstance(binding, dict) or set(binding) != {"github_id", "login"}:
+        raise FenceRejected("active reservation requires an explicit valid successor identity binding")
+    normalized = _normalized_github_identity({"id": binding.get("github_id"), "login": binding.get("login")})
+    if normalized != binding:
+        raise FenceRejected("active reservation successor identity binding must be normalized")
+    return binding
+
+
+def require_successor_author(reservation: dict, github_user: dict | None) -> None:
+    binding = validate_successor_identity(reservation)
+    if _normalized_github_identity(github_user) != binding:
+        raise FenceRejected("reserved target GitHub author does not match successor identity binding")
 
 
 def git(repo: str | Path, *args: str, check: bool = True) -> str:
@@ -209,6 +237,10 @@ def validate_shape(manifest: dict) -> None:
         raise FenceRejected("invalid reservation status")
     if manifest.get("reservation") is not None and not isinstance(manifest["reservation"], dict):
         raise FenceRejected("reservation must be an object or null")
+    if status == "active":
+        if not isinstance(manifest.get("reservation"), dict):
+            raise FenceRejected("active reservation requires an explicit valid successor identity binding")
+        validate_successor_identity(manifest["reservation"])
     if status in {"release_pending", "released"}:
         reservation = manifest.get("reservation")
         release = manifest.get("release")
@@ -377,7 +409,8 @@ def validate_transition(previous: dict, proposed: dict, *, changed: set[str],
 
 def validate_source_publication(repo: str | Path, *, base_sha: str, head_sha: str,
                                 generation: int | None, target_pr: int,
-                                changed: set[str], manifest: dict) -> None:
+                                changed: set[str], manifest: dict,
+                                target_author: dict | None = None) -> None:
     validate_shape(manifest)
     if manifest["status"] == "released":
         claim = manifest["reservation"]
@@ -402,6 +435,7 @@ def validate_source_publication(repo: str | Path, *, base_sha: str, head_sha: st
         raise FenceRejected("reservation expired; invalidate its generation before reacquiring")
     if target_pr != claim.get("target_pr"):
         raise FenceRejected("PR does not match the reserved publication")
+    require_successor_author(claim, target_author)
     if frozenset(claim.get("paths", [])) != WRITE_PATHS:
         raise FenceRejected("reservation scope differs from exact authorized paths")
     reserved_base = claim.get("base_sha")
@@ -477,7 +511,8 @@ def validate_pull(repo: str | Path, *, event: dict, reviews: list[dict],
             raise FenceRejected("GitHub source PR state/head differs from checked event")
         validate_source_publication(repo, base_sha=base_sha, head_sha=head_sha,
                                     generation=gen, target_pr=int(pr_number),
-                                    changed=changed, manifest=manifest)
+                                    changed=changed, manifest=manifest,
+                                    target_author=target.get("user"))
         require_owner_review(
             reviews, author=author, head_sha=head_sha,
             markers=(f"05B-TASK-GO: {SCOPE_ID} generation {gen}",),
@@ -510,6 +545,7 @@ def validate_pull(repo: str | Path, *, event: dict, reviews: list[dict],
             if (target.get("number") != c.get("target_pr") or target.get("state") != "open"
                     or target_head != c.get("source_sha")):
                 raise FenceRejected("reserved source PR is not open at the exact captured source SHA")
+            require_successor_author(c, target.get("user"))
             request_id = c.get("request_id")
             markers = [f"05B-SUCCESSION-APPROVED: {request_id}",
                        f"05B-CHECKPOINT-READBACK: {request_id}"]
