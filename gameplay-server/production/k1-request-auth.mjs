@@ -138,11 +138,9 @@ async function readBoundedBodyBytes(request, maxBodyBytes) {
       if (!(value instanceof Uint8Array)) return null;
       totalBytes += value.byteLength;
       if (totalBytes > maxBodyBytes) {
-        try {
-          await reader.cancel();
-        } catch {
-          // The request is already rejected; there is no side effect to retry.
-        }
+        // Do not await a clone-tee cancellation; the untouched request branch
+        // may keep the stream's cancellation promise pending.
+        void reader.cancel().catch(() => {});
         return null;
       }
       chunks.push(value);
