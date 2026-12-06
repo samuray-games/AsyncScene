@@ -307,6 +307,35 @@ test("epoch mismatch is rejected without writing", async () => {
   assert.equal(db.calls.some(call => call.kind === "write"), false);
 });
 
+test("ineligible invite plus person-id collision gates every dependent insert", async () => {
+  const invalidInvite = invite({ expires_at_ms: NOW });
+  const db = new FakeD1({
+    batches: [
+      readBatch(),
+      statements => {
+        assert.equal(statements.length, 6);
+        for (const statement of statements.slice(1, 5)) {
+          assert.match(statement.sql, /gameplay_persons p WHERE p\.person_id = \?/);
+          assert.match(statement.sql, /gameplay_identity_registration_invites i/);
+          assert.match(statement.sql, /i\.revoked_at_ms IS NULL/);
+          assert.match(statement.sql, /i\.consumed_at_ms IS NULL/);
+          assert.ok(statement.values.includes(DIGEST));
+        }
+        // Fake D1 models first INSERT's zero rows and all dependent statements as no-ops.
+        return Array.from({ length: 6 }, () => d1Result([], 0));
+      },
+      readBatch({ currentInvite: invalidInvite }),
+    ],
+  });
+
+  const result = await makeAuthority(db).register({
+    proofEnvelope: {},
+    gameKey: "trusted-game-key",
+  });
+
+  assert.deepEqual(result, { outcome: "unavailable" });
+});
+
 test("zero-row batch results never report success when no commit receipt exists", async () => {
   const db = new FakeD1({
     batches: [readBatch(), d1Result([], 0), readBatch()],

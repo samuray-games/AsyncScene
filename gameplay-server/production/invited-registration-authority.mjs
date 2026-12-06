@@ -136,8 +136,9 @@ function makeStatements({ digest, issuer, actorId, personId, deviceId, jwkJson, 
         "  (person_id, session_epoch, actor_epoch, revoked_at_ms, updated_at_ms)",
         "SELECT ?, 0, 0, NULL, ?",
         "WHERE EXISTS (SELECT 1 FROM gameplay_persons p WHERE p.person_id = ?)",
+        "  AND " + eligible,
       ].join("\n"),
-      values: [personId, nowMs, personId],
+      values: [personId, nowMs, personId, digest, verifiedAtMs, nowMs],
     },
     {
       sql: [
@@ -145,16 +146,18 @@ function makeStatements({ digest, issuer, actorId, personId, deviceId, jwkJson, 
         "  (device_id, person_id, device_key_epoch, public_key_jwk_json, revoked_at_ms, created_at_ms)",
         "SELECT ?, ?, 0, ?, NULL, ?",
         "WHERE EXISTS (SELECT 1 FROM gameplay_persons p WHERE p.person_id = ?)",
+        "  AND " + eligible,
       ].join("\n"),
-      values: [deviceId, personId, jwkJson, nowMs, personId],
+      values: [deviceId, personId, jwkJson, nowMs, personId, digest, verifiedAtMs, nowMs],
     },
     {
       sql: [
         "INSERT INTO gameplay_identity_auth_actor_bindings (issuer, actor_id, person_id, linked_at_ms)",
         "SELECT ?, ?, ?, ?",
         "WHERE EXISTS (SELECT 1 FROM gameplay_persons p WHERE p.person_id = ?)",
+        "  AND " + eligible,
       ].join("\n"),
-      values: [issuer, actorId, personId, nowMs, personId],
+      values: [issuer, actorId, personId, nowMs, personId, digest, verifiedAtMs, nowMs],
     },
     {
       sql: [
@@ -162,8 +165,9 @@ function makeStatements({ digest, issuer, actorId, personId, deviceId, jwkJson, 
         "  (idempotency_key_sha256, person_id, created_at_ms)",
         "SELECT ?, ?, ?",
         "WHERE EXISTS (SELECT 1 FROM gameplay_persons p WHERE p.person_id = ?)",
+        "  AND " + eligible,
       ].join("\n"),
-      values: [digest, personId, nowMs, personId],
+      values: [digest, personId, nowMs, personId, digest, verifiedAtMs, nowMs],
     },
     {
       sql: [
