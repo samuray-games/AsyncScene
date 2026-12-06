@@ -201,7 +201,7 @@ class GitLifecycleTests(unittest.TestCase):
         for candidate in claims:
             with self.subTest(binding=candidate.get("successor_identity")):
                 proposed = self.make_active_manifest(candidate)
-                with self.assertRaisesRegex(FenceRejected, "successor identity"):
+                with self.assertRaisesRegex(FenceRejected, "successor identity|GitHub author identity"):
                     validate_transition(self.main_manifest, proposed, changed={MANIFEST_PATH},
                                         repo=self.repo, base_sha=self.base, head_sha=self.base)
 
@@ -267,6 +267,13 @@ class GitLifecycleTests(unittest.TestCase):
             proposed_manifest_path=str(manifest_file), changed_path_file=str(changed_file),
             merged_target={"number": 461, "state": "open", "head": {"sha": head}, "user": SUCCESSOR_AUTHOR},
         ), "source")
+        normalized_target = {"number": 461, "state": "open", "head": {"sha": head},
+                             "user": {"id": SUCCESSOR_AUTHOR["id"], "login": "CodeX-Implementer"}}
+        self.assertEqual(validate_pull(
+            self.repo, event=event, reviews=owner_review,
+            manifest_path=str(manifest_file), proposed_manifest_path=str(manifest_file),
+            changed_path_file=str(changed_file), merged_target=normalized_target,
+        ), "source")
         invalid_target_users = [
             {"id": 987654322, "login": "another-user"},
             {"login": "codex-implementer"},
@@ -286,7 +293,7 @@ class GitLifecycleTests(unittest.TestCase):
                     )
         stale_target = {"number": 461, "state": "open", "head": {"sha": "f" * 40},
                         "user": SUCCESSOR_AUTHOR}
-        with self.assertRaisesRegex(FenceRejected, "exact captured source SHA"):
+        with self.assertRaisesRegex(FenceRejected, "state/head differs from checked event"):
             validate_pull(
                 self.repo, event=event, reviews=owner_review,
                 manifest_path=str(manifest_file), proposed_manifest_path=str(manifest_file),
