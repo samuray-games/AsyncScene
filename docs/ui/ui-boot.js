@@ -82,17 +82,35 @@ window.Game = window.Game || {};
     });
   }
 
-  function getStartName(UI) {
+  // Persist only an automatically generated display nickname for ordinary entry.
+  const DEFAULT_NICKNAME_KEY = "AsyncScene_direct_default_nickname_v1";
+
+  function getStartName(UI, rememberGenerated = false) {
     const $ = UI && UI.$;
     const input = ($ && $("nameInput")) || document.getElementById("nameInput");
     const typed = input ? String(input.value || "").trim() : "";
     if (typed) return typed;
-    const D = (window.Game && window.Game.Data) ? window.Game.Data : null;
-    if (D && Array.isArray(D.RANDOM_NAMES) && D.RANDOM_NAMES.length) {
-      if (typeof D.pick === "function") return String(D.pick(D.RANDOM_NAMES) || "Игрок").trim() || "Игрок";
-      return String(D.RANDOM_NAMES[0] || "Игрок").trim() || "Игрок";
+
+    let storage;
+    if (rememberGenerated) {
+      try {
+        storage = window.localStorage;
+        const saved = storage.getItem(DEFAULT_NICKNAME_KEY);
+        if (typeof saved === "string" && /^[\p{L}\p{N}_-]{1,64}$/u.test(saved)) return saved;
+      } catch (_) { /* Storage may be unavailable; ordinary entry still works. */ }
     }
-    return "Игрок";
+
+    const D = (window.Game && window.Game.Data) ? window.Game.Data : null;
+    let name = "Игрок";
+    if (D && Array.isArray(D.RANDOM_NAMES) && D.RANDOM_NAMES.length) {
+      const randomName = typeof D.pick === "function" ? D.pick(D.RANDOM_NAMES) : D.RANDOM_NAMES[0];
+      name = String(randomName || name).trim() || name;
+    }
+    if (storage) {
+      try { storage.setItem(DEFAULT_NICKNAME_KEY, name); }
+      catch (_) { /* Keep the current name if writing is blocked. */ }
+    }
+    return name;
   }
 
   // Boot must run only when:
@@ -1386,7 +1404,7 @@ window.Game = window.Game || {};
       const storedPlayerName = (S.me && typeof S.me.name === "string" && S.me.name.trim())
         || (S.players && S.players.me && typeof S.players.me.name === "string" && S.players.me.name.trim())
         || "";
-      const playerName = storedPlayerName || getStartName(UI);
+      const playerName = storedPlayerName || getStartName(UI, true);
 
       // Select a usable runtime text profile without persisting or replacing user state.
       const Data = G.Data && typeof G.Data === "object" ? G.Data : null;
