@@ -410,7 +410,6 @@ export function createInvitedRegistrationAuthority({
     if (typeof personId !== "string" || !PERSON_ID.test(personId)) {
       return Object.freeze({ outcome: "unavailable" });
     }
-    const nowMs = current.snapshot.nowMs;
     const proof = current.snapshot.proof;
     const statements = makeStatements({
       digest: verified.inviteDigestSha256,
