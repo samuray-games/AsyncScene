@@ -29,11 +29,15 @@ const COMMIT_FIELDS = Object.freeze([
   "ceremonyDigest",
   "devicePublicKeySha256",
 ]);
+const FIRST_COMMIT_FIELDS = Object.freeze([...COMMIT_FIELDS, "sessionId"]);
 
 const REJECTED = Object.freeze({ outcome: "rejected" });
 const UNAVAILABLE = Object.freeze({ outcome: "unavailable" });
-const COMMITTED = Object.freeze({ outcome: "committed" });
 const ALREADY_COMMITTED = Object.freeze({ outcome: "already_committed" });
+
+function firstCommitSuccess(sessionId) {
+  return Object.freeze({ outcome: "committed", sessionId });
+}
 
 function isPlainRecord(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
@@ -129,14 +133,26 @@ function normalizedProof(proof) {
   });
 }
 
-function confirmsSameCommit(result, proof) {
-  return hasExactDataFields(result, COMMIT_FIELDS)
-    && (result.outcome === "committed" || result.outcome === "replayed")
-    && result.proofId === proof.proofId
+function matchesCommitContext(result, proof) {
+  return result.proofId === proof.proofId
     && result.actorId === proof.actorId
     && result.ceremonyId === proof.ceremonyId
     && result.ceremonyDigest === proof.ceremonyDigest
     && result.devicePublicKeySha256 === proof.devicePublicKeySha256;
+}
+
+function confirmsFirstCommit(result, proof) {
+  return hasExactDataFields(result, FIRST_COMMIT_FIELDS)
+    && result.outcome === "committed"
+    && typeof result.sessionId === "string"
+    && OPAQUE_ID.test(result.sessionId)
+    && matchesCommitContext(result, proof);
+}
+
+function confirmsReplay(result, proof) {
+  return hasExactDataFields(result, COMMIT_FIELDS)
+    && result.outcome === "replayed"
+    && matchesCommitContext(result, proof);
 }
 
 /**
@@ -153,8 +169,12 @@ function confirmsSameCommit(result, proof) {
  *
  * gameplayAuthority.commitVerifiedInviteLoginV1 must atomically recheck current
  * security/device state, consume proofId once, and create at most one durable
- * gameplay session. It returns only an exact commit receipt, never a session
- * identifier or credential. Retries must be idempotent for the same proofId.
+ * gameplay session. A first durable commit returns the exact existing proof,
+ * actor, ceremony and device matches plus one bounded opaque sessionId. A
+ * same-proof replay returns the exact replay receipt without sessionId. This
+ * adapter forwards only { outcome: "committed", sessionId } to its trusted
+ * in-process caller for a first commit, or { outcome: "already_committed" }
+ * for replay; it never returns proof, actor, device or ceremony evidence.
  */
 export function createInviteAuthBinding({
   authBinding,
@@ -233,7 +253,14 @@ export function createInviteAuthBinding({
     } catch {
       return UNAVAILABLE;
     }
-    if (!confirmsSameCommit(commitResult, proof)) return UNAVAILABLE;
-    return commitResult.outcome === "committed" ? COMMITTED : ALREADY_COMMITTED;
+    try {
+      if (confirmsFirstCommit(commitResult, proof)) {
+        return firstCommitSuccess(commitResult.sessionId);
+      }
+      if (confirmsReplay(commitResult, proof)) return ALREADY_COMMITTED;
+    } catch {
+      return UNAVAILABLE;
+    }
+    return UNAVAILABLE;
   };
 }

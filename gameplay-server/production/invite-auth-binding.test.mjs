@@ -8,6 +8,7 @@ const AUDIENCE = "gameplay-session-authority-v1";
 const CEREMONY_ID = "pending_ceremony_0001";
 const CEREMONY_DIGEST = "a".repeat(64);
 const DEVICE_KEY_HASH = "b".repeat(64);
+const SESSION_ID = "opaque_session_id_0001";
 const ASSERTION = new TextEncoder().encode("synthetic passkey assertion bytes");
 
 function pending(overrides = {}) {
@@ -44,6 +45,7 @@ function receipt(outcome, loginProof, overrides = {}) {
     ceremonyId: loginProof.ceremonyId,
     ceremonyDigest: loginProof.ceremonyDigest,
     devicePublicKeySha256: loginProof.devicePublicKeySha256,
+    ...(outcome === "committed" ? { sessionId: SESSION_ID } : {}),
     ...overrides,
   };
 }
@@ -99,7 +101,7 @@ test("hands only a bounded pending ceremony to one private method and commits no
   const source = pending();
   const result = await adapter.finish(source);
 
-  assert.deepEqual(result, { outcome: "committed" });
+  assert.deepEqual(result, { outcome: "committed", sessionId: SESSION_ID });
   assert.equal(adapter.authCalls, 1);
   assert.equal(adapter.commitCalls, 1);
   assert.deepEqual(Reflect.ownKeys(authInput), [
@@ -119,7 +121,8 @@ test("hands only a bounded pending ceremony to one private method and commits no
   assert.equal(Object.hasOwn(commitInput, "assertionBytes"), false);
   assert.equal(Object.hasOwn(result, "actorId"), false);
   assert.equal(Object.hasOwn(result, "proofId"), false);
-  assert.equal(Object.hasOwn(result, "sessionId"), false);
+  assert.deepEqual(Reflect.ownKeys(result), ["outcome", "sessionId"]);
+  assert.equal(result.sessionId, SESSION_ID);
 });
 
 test("rejects malformed, oversized and caller-extended pending context before service calls", async () => {
@@ -182,7 +185,9 @@ test("withholds success until exact trusted commit receipt and handles idempoten
   const adapter = makeAdapter({
     commitCall: async input => receipt("replayed", input),
   });
-  assert.deepEqual(await adapter.finish(pendingContext), { outcome: "already_committed" });
+  const replayResult = await adapter.finish(pendingContext);
+  assert.deepEqual(replayResult, { outcome: "already_committed" });
+  assert.equal(Object.hasOwn(replayResult, "sessionId"), false);
   assert.equal(adapter.commitCalls, 1);
 
   const ambiguous = makeAdapter({ commitCall: async input => ({ ...receipt("committed", input), sessionId: "private" }) });
@@ -191,8 +196,40 @@ test("withholds success until exact trusted commit receipt and handles idempoten
   const mismatch = makeAdapter({ commitCall: async input => receipt("committed", input, { proofId: "other_proof_id_0001" }) });
   assert.deepEqual(await mismatch.finish(pendingContext), { outcome: "unavailable" });
 
+  const missingSessionId = makeAdapter({
+    commitCall: async input => {
+      const { sessionId, ...withoutSessionId } = receipt("committed", input);
+      return withoutSessionId;
+    },
+  });
+  const missingResult = await missingSessionId.finish(pendingContext);
+  assert.deepEqual(missingResult, { outcome: "unavailable" });
+  assert.equal(Object.hasOwn(missingResult, "sessionId"), false);
+
+  const replayWithSessionId = makeAdapter({
+    commitCall: async input => ({ ...receipt("replayed", input), sessionId: SESSION_ID }),
+  });
+  assert.deepEqual(await replayWithSessionId.finish(pendingContext), { outcome: "unavailable" });
+
   const failure = makeAdapter({ commitCall: async () => { throw new Error("synthetic ambiguous commit"); } });
   assert.deepEqual(await failure.finish(pendingContext), { outcome: "unavailable" });
+});
+
+test("requires a bounded opaque session id for first-commit success", async () => {
+  const invalidIds = ["short", "contains spaces", "x".repeat(129), 42, null];
+  for (const sessionId of invalidIds) {
+    const adapter = makeAdapter({
+      commitCall: async input => receipt("committed", input, { sessionId }),
+    });
+    const result = await adapter.finish(pending());
+    assert.deepEqual(result, { outcome: "unavailable" });
+    assert.equal(Object.hasOwn(result, "sessionId"), false);
+  }
+
+  const extraFields = makeAdapter({
+    commitCall: async input => ({ ...receipt("committed", input), secondSessionId: SESSION_ID }),
+  });
+  assert.deepEqual(await extraFields.finish(pending()), { outcome: "unavailable" });
 });
 
 test("keeps same-ceremony proof identity stable across retry and never creates a second session", async () => {
@@ -205,7 +242,7 @@ test("keeps same-ceremony proof identity stable across retry and never creates a
       return receipt("committed", input);
     },
   });
-  assert.deepEqual(await adapter.finish(pending()), { outcome: "committed" });
+  assert.deepEqual(await adapter.finish(pending()), { outcome: "committed", sessionId: SESSION_ID });
   assert.deepEqual(await adapter.finish(pending()), { outcome: "already_committed" });
   assert.equal(adapter.authCalls, 2);
   assert.equal(adapter.commitCalls, 2);
