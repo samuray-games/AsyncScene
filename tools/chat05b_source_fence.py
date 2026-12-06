@@ -42,6 +42,13 @@ FENCE_CONTROL_PATHS = frozenset({
     MANIFEST_PATH, ".github/workflows/chat05b-source-fence.yml",
     "tools/chat05b_source_fence.py", "tools/test_chat05b_source_fence.py",
 })
+# R646 permits one positively bounded front-end-only progression, not a general
+# exemption for paths outside the protected sets. Both exact mirror files must
+# change together and remain byte-identical and locally scoped CSS.
+UNRELATED_FRONTEND_CSS_MIRROR = frozenset({
+    "AsyncScene/Web/social/social-battles.css",
+    "docs/social/social-battles.css",
+})
 # A future repair may change only the validator and its regression tests. The
 # workflow and manifest remain outside this route because they define the trust
 # boundary and reservation state themselves.
@@ -97,6 +104,52 @@ def stable_snapshot(repo: str | Path, commit: str) -> dict[str, str | None]:
 def changed_paths(repo: str | Path, base: str, head: str) -> frozenset[str]:
     names = git(repo, "diff", "--name-only", "--no-renames", base, head)
     return frozenset(line for line in names.splitlines() if line)
+
+
+def is_proven_unrelated_css_progression(repo: str | Path, base_sha: str,
+                                       intervening: frozenset[str]) -> bool:
+    """Accept only the one exact, mirrored, locally scoped CSS pair authorized by R646."""
+    if intervening != {MANIFEST_PATH} | UNRELATED_FRONTEND_CSS_MIRROR:
+        return False
+    source_path = "AsyncScene/Web/social/social-battles.css"
+    mirror_path = "docs/social/social-battles.css"
+    source_blob = blob_at(repo, base_sha, source_path)
+    mirror_blob = blob_at(repo, base_sha, mirror_path)
+    if not source_blob or source_blob != mirror_blob:
+        return False
+    try:
+        css = git(repo, "show", f"{base_sha}:{source_path}")
+    except FenceRejected:
+        return False
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    if "/*" in css or "*/" in css:
+        return False
+    if not css.strip() or "\\" in css or "\"" in css or "'" in css:
+        return False
+    if re.search(r"(?i)@|url\s*\(|expression\s*\(|-moz-binding|behavior\s*:", css):
+        return False
+    if css.count("{") != css.count("}"):
+        return False
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", css, flags=re.S)
+    residual = re.sub(r"([^{}]+)\{([^{}]*)\}", "", css, flags=re.S)
+    if not rules or residual.strip():
+        return False
+    scoped_descendant = re.compile(
+        r"#socialBattlesBlock(?:\s+(?:[A-Za-z][A-Za-z0-9_-]*|[.#][A-Za-z0-9_-]+)"
+        r"(?:(?:\.[A-Za-z0-9_-]+)|(?::[A-Za-z][A-Za-z0-9_-]*))*?)*"
+    )
+    allowed_context = {
+        "#blocks[data-active-tab] > #socialBattlesBlock",
+        '#blocks[data-active-tab="battles"] > #socialBattlesBlock',
+    }
+    for selectors, declarations in rules:
+        for selector in selectors.split(","):
+            selector = selector.strip()
+            if selector not in allowed_context and not scoped_descendant.fullmatch(selector):
+                return False
+        if not declarations.strip():
+            return False
+    return True
 
 
 def read_manifest(repo: str | Path, commit: str) -> dict:
@@ -319,8 +372,9 @@ def validate_source_publication(repo: str | Path, *, base_sha: str, head_sha: st
             and is_ancestor(repo, reserved_base, base_sha)):
         raise FenceRejected("current main is not descended from reservation base")
     intervening = changed_paths(repo, reserved_base, base_sha)
-    if intervening != {MANIFEST_PATH}:
-        raise FenceRejected("main changed beyond the reservation manifest")
+    if intervening != {MANIFEST_PATH} and not is_proven_unrelated_css_progression(
+            repo, base_sha, intervening):
+        raise FenceRejected("main changed beyond the reservation manifest and proven CSS mirror")
     if stable_snapshot(repo, reserved_base) != claim.get("stable_reads"):
         raise FenceRejected("reservation stable-read evidence is invalid")
     if path_state(repo, reserved_base) != claim.get("main_path_state"):

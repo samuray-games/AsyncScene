@@ -42,6 +42,15 @@ class GitLifecycleTests(unittest.TestCase):
             path = self.repo / p
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("stable " + p + "\n")
+        css_pair = (
+            "#socialBattlesBlock .sb-root { display: flex; }\n"
+            "#blocks[data-active-tab] > #socialBattlesBlock { display: none; }\n"
+        )
+        for p in ("AsyncScene/Web/social/social-battles.css",
+                  "docs/social/social-battles.css"):
+            path = self.repo / p
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(css_pair)
         # Main has authoritative absence for both historical candidate files.
         manifest = {
             "schema_version": 1, "scope_id": "chat05b", "historical_claim": "UNKNOWN",
@@ -203,6 +212,97 @@ class GitLifecycleTests(unittest.TestCase):
         ), "source")
         self.assertEqual(blob_at(self.repo, head, next(iter(IMMUTABLE_PATHS))),
                          active["reservation"]["immutable_blobs"][next(iter(IMMUTABLE_PATHS))])
+
+    def _commit_unrelated_css_pair(self, body, *, mirror_body=None, extra_path=None):
+        for p, content in (
+            ("AsyncScene/Web/social/social-battles.css", body),
+            ("docs/social/social-battles.css", body if mirror_body is None else mirror_body),
+        ):
+            path = self.repo / p
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        if extra_path:
+            path = self.repo / extra_path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("intervening extra change\n")
+        run(self.repo, "add", ".")
+        run(self.repo, "commit", "-m", "unrelated front-end styles")
+        return run(self.repo, "rev-parse", "HEAD").stdout.strip()
+
+    def test_exact_scoped_css_mirror_progression_advances_reservation(self):
+        safe_css = "#socialBattlesBlock .sb-root { display: grid; gap: 8px; }\n"
+        active, claim_head = self.acquisition_branch("claim-css", "req-css")
+        run(self.repo, "switch", "main")
+        run(self.repo, "merge", "--ff-only", claim_head)
+        current = self._commit_unrelated_css_pair(safe_css)
+        run(self.repo, "switch", "-c", "source-css-progress", self.source_sha)
+        run(self.repo, "merge", "--no-ff", current, "-m", "advance source to current main")
+        worker = self.repo / "gameplay-server/src/worker.js"
+        worker.write_text(worker.read_text() + "// authorized source update\n")
+        run(self.repo, "add", "gameplay-server/src/worker.js")
+        run(self.repo, "commit", "-m", "publish authorized generation")
+        head = run(self.repo, "rev-parse", "HEAD").stdout.strip()
+        changed = {"gameplay-server/src/worker.js"}
+        validate_source_publication(
+            self.repo, base_sha=current, head_sha=head, generation=1,
+            target_pr=461, changed=changed, manifest=active,
+        )
+
+    def test_protected_unknown_and_mixed_intervening_paths_still_stop(self):
+        for path, suffix in (("ORCHESTRATION.md", "protected"),
+                             ("README.md", "unknown")):
+            with self.subTest(path=path):
+                active, claim_head = self.acquisition_branch("claim-" + suffix, "req-" + suffix)
+                run(self.repo, "switch", "main")
+                run(self.repo, "merge", "--ff-only", claim_head)
+                css = "#socialBattlesBlock .sb-root { display: grid; }\n"
+                current = self._commit_unrelated_css_pair(css, extra_path=path)
+                with self.assertRaisesRegex(FenceRejected, "main changed beyond"):
+                    validate_source_publication(
+                        self.repo, base_sha=current, head_sha=current, generation=1,
+                        target_pr=461, changed={"gameplay-server/src/worker.js"},
+                        manifest=active,
+                    )
+                run(self.repo, "switch", "-C", "main", self.base)
+        active, claim_head = self.acquisition_branch("claim-mixed", "req-mixed")
+        run(self.repo, "switch", "main")
+        run(self.repo, "merge", "--ff-only", claim_head)
+        css = "#socialBattlesBlock .sb-root { display: grid; }\n"
+        current = self._commit_unrelated_css_pair(css, extra_path="README.md")
+        with self.assertRaisesRegex(FenceRejected, "main changed beyond"):
+            validate_source_publication(
+                self.repo, base_sha=current, head_sha=current, generation=1,
+                target_pr=461, changed={"gameplay-server/src/worker.js"},
+                manifest=active,
+            )
+
+    def test_css_dependency_or_unscoped_selector_still_stops(self):
+        for unsafe_css, label in (("@import url(https://example.invalid/x);\n#socialBattlesBlock { color: red; }\n", "dependency"),
+                                  ("#socialBattlesBlock, body { color: red; }\n", "unscoped")):
+            with self.subTest(label=label):
+                active, claim_head = self.acquisition_branch("claim-" + label, "req-" + label)
+                run(self.repo, "switch", "main")
+                run(self.repo, "merge", "--ff-only", claim_head)
+                current = self._commit_unrelated_css_pair(unsafe_css)
+                with self.assertRaisesRegex(FenceRejected, "main changed beyond"):
+                    validate_source_publication(
+                        self.repo, base_sha=current, head_sha=current, generation=1,
+                        target_pr=461, changed={"gameplay-server/src/worker.js"},
+                        manifest=active,
+                    )
+                run(self.repo, "switch", "-C", "main", self.base)
+        active, claim_head = self.acquisition_branch("claim-diverged", "req-diverged")
+        run(self.repo, "switch", "main")
+        run(self.repo, "merge", "--ff-only", claim_head)
+        good = "#socialBattlesBlock .sb-root { display: grid; }\n"
+        other = "#socialBattlesBlock .sb-root { display: flex; }\n"
+        current = self._commit_unrelated_css_pair(good, mirror_body=other)
+        with self.assertRaisesRegex(FenceRejected, "main changed beyond"):
+            validate_source_publication(
+                self.repo, base_sha=current, head_sha=current, generation=1,
+                target_pr=461, changed={"gameplay-server/src/worker.js"},
+                manifest=active,
+            )
 
     def test_stale_generation_rejected_against_authoritative_manifest(self):
         active = self.make_active_manifest()
