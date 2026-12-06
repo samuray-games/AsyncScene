@@ -303,7 +303,11 @@ window.Game = window.Game || {};
   };
 
   const renderMentionList = (items) => {
+    const query = mentionQuery;
+    const selectedIndex = mentionIndex;
     closeMention();
+    mentionQuery = query;
+    mentionIndex = selectedIndex;
     if (!items || !items.length) return;
     const list = document.createElement("div");
     list.id = "mentionList";
