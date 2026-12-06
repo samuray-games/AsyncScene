@@ -1566,7 +1566,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
         dmInput.value = "";
       };
       dmInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") dmSend.click();
+        if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) dmSend.click();
       });
     }
 
