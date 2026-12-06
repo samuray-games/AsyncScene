@@ -155,4 +155,26 @@ test("rejects malformed versions, extra fields and non-string purposes without c
   const purpose = { toString() { coerced = true; return "registration"; } };
   rejected(await issueInvitedGameKeyChallenge(issueRequest(publicJwk, purpose)));
   assert.equal(coerced, false);
+
+  const registration = await issueInvitedGameKeyChallenge(issueRequest(publicJwk, "registration"));
+  const login = await issueInvitedGameKeyChallenge(issueRequest(publicJwk, "login"));
+  const expectedDigest = await expectedFingerprint(publicJwk);
+  assert.deepEqual(
+    await verifyInvitedGameKeyChallenge(
+      verifyRequest(publicJwk, "registration", registration.challengeBytes, registration.challengeBytes),
+    ),
+    { outcome: "matched", devicePublicKeySha256: expectedDigest },
+  );
+  assert.deepEqual(
+    await verifyInvitedGameKeyChallenge(
+      verifyRequest(publicJwk, "login", login.challengeBytes, login.challengeBytes),
+    ),
+    { outcome: "matched", devicePublicKeySha256: expectedDigest },
+  );
+
+  coerced = false;
+  rejected(await verifyInvitedGameKeyChallenge(
+    verifyRequest(publicJwk, purpose, registration.challengeBytes, registration.challengeBytes),
+  ));
+  assert.equal(coerced, false);
 });
