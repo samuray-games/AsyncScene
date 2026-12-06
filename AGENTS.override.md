@@ -20,7 +20,7 @@ Read root `AGENTS.md` fully. Explicit user instructions have precedence over thi
 
 - Publish only the authorized task branch.
 - Verify parent, exact changed paths, checks and remote head after pushing.
-- Do not merge or claim runtime acceptance; return the exact next review action.
+- Do not merge unless acting as the Dot under the delegated small UI release rule in `AGENTS.md`. Otherwise return the exact next review action. Do not claim runtime acceptance without the corresponding evidence.
 
 ## Validation
 
