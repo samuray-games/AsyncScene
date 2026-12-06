@@ -44,13 +44,13 @@ class FakeNode {
     this.parentNode = null;
     this.classList = {
       add: (...names) => {
-        const current = new Set(this.className.split(/\\s+/).filter(Boolean));
+        const current = new Set(this.className.split(" ").filter(Boolean));
         names.forEach(name => current.add(name));
         this.className = Array.from(current).join(" ");
       },
-      contains: name => this.className.split(/\\s+/).includes(name),
+      contains: name => this.className.split(" ").includes(name),
       remove: name => {
-        this.className = this.className.split(/\\s+/).filter(item => item !== name).join(" ");
+        this.className = this.className.split(" ").filter(item => item !== name).join(" ");
       }
     };
   }
