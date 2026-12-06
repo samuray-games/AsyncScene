@@ -116,6 +116,15 @@ await check("handler errors are generic, private and never set cookies", async (
   assert.equal(error.headers.get("Set-Cookie"), null);
   assert.equal(error.headers.get("Access-Control-Allow-Credentials"), null);
 
+  const serverError = createHttpBoundary({
+    handler: () => new Response("secret internal detail", { status: 503 }),
+  });
+  const sanitized = await serverError(new Request("https://worker.example/v1/me", {
+    headers: { Origin: APPLICATION_ORIGIN },
+  }), {}, {});
+  assert.equal(sanitized.status, 500);
+  assert.equal(await sanitized.text(), JSON.stringify({ error: "INTERNAL_ERROR" }));
+
   const cookies = createHttpBoundary({
     handler: () => new Response("ok", { headers: { "Set-Cookie": "sid=secret; Secure" } }),
   });

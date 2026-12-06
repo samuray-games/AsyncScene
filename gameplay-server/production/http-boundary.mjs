@@ -103,7 +103,7 @@ export function createHttpBoundary({ origin = APPLICATION_ORIGIN, handler } = {}
 
     try {
       const response = await handler(request, env, ctx);
-      if (!(response instanceof Response)) {
+      if (!(response instanceof Response) || response.status >= 500) {
         return jsonError(500, "INTERNAL_ERROR", requestOrigin);
       }
       return withBoundaryHeaders(response, requestOrigin);
