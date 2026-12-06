@@ -215,6 +215,28 @@ test("withholds success until exact trusted commit receipt and handles idempoten
   assert.deepEqual(await failure.finish(pendingContext), { outcome: "unavailable" });
 });
 
+test("snapshots exact receipt data once before validating a changing Proxy", async () => {
+  const changingReceipt = makeAdapter({
+    commitCall: async input => {
+      const target = receipt("committed", input);
+      let sessionIdReads = 0;
+      return new Proxy(target, {
+        get(object, key, receiver) {
+          if (key === "sessionId") {
+            sessionIdReads++;
+            return sessionIdReads === 1 ? SESSION_ID : "invalid-on-reread";
+          }
+          return Reflect.get(object, key, receiver);
+        },
+      });
+    },
+  });
+  assert.deepEqual(await changingReceipt.finish(pending()), {
+    outcome: "committed",
+    sessionId: SESSION_ID,
+  });
+});
+
 test("requires a bounded opaque session id for first-commit success", async () => {
   const invalidIds = ["short", "contains spaces", "x".repeat(129), 42, null];
   for (const sessionId of invalidIds) {

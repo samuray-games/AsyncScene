@@ -45,20 +45,33 @@ function isPlainRecord(value) {
   return prototype === Object.prototype || prototype === null;
 }
 
-function hasExactDataFields(value, fields) {
-  if (!isPlainRecord(value)) return false;
+function snapshotExactDataFields(value, fields) {
+  if (!isPlainRecord(value)) return null;
   const keys = Reflect.ownKeys(value);
   if (keys.length !== fields.length
       || keys.some(key => typeof key !== "string" || !fields.includes(key))) {
-    return false;
+    return null;
   }
-  return fields.every(field => {
+
+  const snapshot = Object.create(null);
+  for (const field of fields) {
     const descriptor = Object.getOwnPropertyDescriptor(value, field);
-    return descriptor !== undefined
-      && Object.hasOwn(descriptor, "value")
-      && descriptor.get === undefined
-      && descriptor.set === undefined;
-  });
+    if (descriptor === undefined
+        || !Object.hasOwn(descriptor, "value")
+        || descriptor.get !== undefined
+        || descriptor.set !== undefined) {
+      return null;
+    }
+    Object.defineProperty(snapshot, field, {
+      value: descriptor.value,
+      enumerable: true,
+    });
+  }
+  return Object.freeze(snapshot);
+}
+
+function hasExactDataFields(value, fields) {
+  return snapshotExactDataFields(value, fields) !== null;
 }
 
 function isBoundedToken(value) {
@@ -142,17 +155,22 @@ function matchesCommitContext(result, proof) {
 }
 
 function confirmsFirstCommit(result, proof) {
-  return hasExactDataFields(result, FIRST_COMMIT_FIELDS)
-    && result.outcome === "committed"
-    && typeof result.sessionId === "string"
-    && OPAQUE_ID.test(result.sessionId)
-    && matchesCommitContext(result, proof);
+  const snapshot = snapshotExactDataFields(result, FIRST_COMMIT_FIELDS);
+  if (snapshot === null
+      || snapshot.outcome !== "committed"
+      || typeof snapshot.sessionId !== "string"
+      || !OPAQUE_ID.test(snapshot.sessionId)
+      || !matchesCommitContext(snapshot, proof)) {
+    return null;
+  }
+  return snapshot.sessionId;
 }
 
 function confirmsReplay(result, proof) {
-  return hasExactDataFields(result, COMMIT_FIELDS)
-    && result.outcome === "replayed"
-    && matchesCommitContext(result, proof);
+  const snapshot = snapshotExactDataFields(result, COMMIT_FIELDS);
+  return snapshot !== null
+    && snapshot.outcome === "replayed"
+    && matchesCommitContext(snapshot, proof);
 }
 
 /**
@@ -254,8 +272,9 @@ export function createInviteAuthBinding({
       return UNAVAILABLE;
     }
     try {
-      if (confirmsFirstCommit(commitResult, proof)) {
-        return firstCommitSuccess(commitResult.sessionId);
+      const committedSessionId = confirmsFirstCommit(commitResult, proof);
+      if (committedSessionId !== null) {
+        return firstCommitSuccess(committedSessionId);
       }
       if (confirmsReplay(commitResult, proof)) return ALREADY_COMMITTED;
     } catch {
