@@ -139,7 +139,8 @@ test("requires both trusted ports and explicit timing, size, issuer and audience
   const common = { authBinding, gameplayAuthority, issuer: ISSUER, audience: AUDIENCE, now: () => NOW };
   assert.throws(() => createInviteAuthBinding(common), /bounds are required/);
   assert.throws(() => createInviteAuthBinding({
-    ...common, maxAssertionBytes: 4096, maxProofLifetimeMs: 1500, maxClockSkewMs: 200,
+    ...common, issuer: undefined, audience: undefined,
+    maxAssertionBytes: 4096, maxProofLifetimeMs: 1500, maxClockSkewMs: 200,
   }), /issuer and audience are required/);
   assert.throws(() => createInviteAuthBinding({
     ...common, audience: "https://public.example", maxAssertionBytes: 4096,
