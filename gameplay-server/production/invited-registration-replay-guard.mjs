@@ -7,11 +7,11 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 const ROOT_FIELDS = Object.freeze([
   "format", "authority", "consistency", "snapshotId", "intent", "nowMs",
-  "proof", "invite", "actor", "device", "enrollment",
+  "proof", "invite", "actor", "device", "sessionEvidence",
 ]);
 const PROOF_FIELDS = Object.freeze([
   "snapshotId", "verified", "inviteDigestSha256", "issuer", "actorId",
-  "deviceId", "devicePublicKeySha256", "verifiedAtMs",
+  "deviceId", "verifiedAtMs",
 ]);
 const INVITE_FIELDS = Object.freeze([
   "snapshotId", "digestSha256", "issuedAtMs", "expiresAtMs", "revokedAtMs",
@@ -22,12 +22,11 @@ const ACTOR_FIELDS = Object.freeze([
   "sessionEpoch", "revokedAtMs",
 ]);
 const DEVICE_FIELDS = Object.freeze([
-  "snapshotId", "deviceId", "personId", "publicKeySha256",
-  "deviceKeyEpoch", "revokedAtMs",
+  "snapshotId", "deviceId", "personId", "deviceKeyEpoch", "revokedAtMs",
 ]);
-const ENROLLMENT_FIELDS = Object.freeze([
-  "snapshotId", "issuer", "actorId", "personId", "deviceId",
-  "devicePublicKeySha256", "actorEpoch", "sessionEpoch", "deviceKeyEpoch",
+const SESSION_FIELDS = Object.freeze([
+  "snapshotId", "personId", "deviceId", "sessionEpoch", "actorEpoch",
+  "deviceKeyEpoch", "issuedAtMs", "expiresAtMs", "revokedAtMs",
 ]);
 
 const CANDIDATE = Object.freeze({ outcome: "candidate" });
@@ -103,11 +102,12 @@ function hasNoConsumedInviteEvidence(invite) {
  * never accept this object from a browser or other untrusted caller.
  *
  * Required inputs are verified invite proof, current invite/actor/device state,
- * and persisted enrollment evidence sharing the same snapshotId. For first_use,
+ * and a persisted gameplay_identity_sessions row plus its actor/device bindings
+ * from the same snapshot. The session row supplies the enrollment epoch baseline;
+ * no derived device-key digest or additional store is assumed. For first_use,
  * the invite must be unconsumed and unexpired; the result is only a candidate
  * for a separate atomic registration writer. For replay, consumption evidence
- * must match the exact issuer, actor, and person, while current enrollment and
- * device epochs must still match persisted evidence.
+ * must match the exact issuer, actor, and person, while the current actor/device epochs must still match that persisted session.
  *
  * The authority must recheck the candidate in its own atomic write transaction.
  * This function does not encode/hash, read/write, create identities or grant
@@ -130,14 +130,14 @@ export function decideInvitedRegistration(snapshot) {
     const invite = snapshotExactDataFields(input.invite, INVITE_FIELDS);
     const actor = snapshotExactDataFields(input.actor, ACTOR_FIELDS);
     const device = snapshotExactDataFields(input.device, DEVICE_FIELDS);
-    const enrollment = snapshotExactDataFields(input.enrollment, ENROLLMENT_FIELDS);
+    const sessionEvidence = snapshotExactDataFields(input.sessionEvidence, SESSION_FIELDS);
     if (proof === null || invite === null || actor === null
-        || device === null || enrollment === null) {
+        || device === null || sessionEvidence === null) {
       return REJECTED;
     }
 
     const snapshotId = input.snapshotId;
-    if ([proof, invite, actor, device, enrollment]
+    if ([proof, invite, actor, device, sessionEvidence]
       .some(item => item.snapshotId !== snapshotId)) {
       return REJECTED;
     }
@@ -148,19 +148,14 @@ export function decideInvitedRegistration(snapshot) {
         || proof.inviteDigestSha256 !== invite.digestSha256
         || !isConfigToken(proof.issuer)
         || proof.issuer !== actor.issuer
-        || proof.issuer !== enrollment.issuer
         || !isOpaqueId(proof.actorId)
         || proof.actorId !== actor.actorId
-        || proof.actorId !== enrollment.actorId
         || !isOpaqueId(proof.deviceId)
         || proof.deviceId !== device.deviceId
-        || proof.deviceId !== enrollment.deviceId
-        || !isDigest(proof.devicePublicKeySha256)
-        || proof.devicePublicKeySha256 !== device.publicKeySha256
-        || proof.devicePublicKeySha256 !== enrollment.devicePublicKeySha256
+        || proof.deviceId !== sessionEvidence.deviceId
         || !isPersonId(actor.personId)
         || actor.personId !== device.personId
-        || actor.personId !== enrollment.personId) {
+        || actor.personId !== sessionEvidence.personId) {
       return REJECTED;
     }
 
@@ -171,20 +166,29 @@ export function decideInvitedRegistration(snapshot) {
         || !isNullableTimestamp(invite.consumedAtMs)
         || !isTimestamp(proof.verifiedAtMs)
         || proof.verifiedAtMs > input.nowMs
+        || proof.verifiedAtMs < sessionEvidence.issuedAtMs
+        || proof.verifiedAtMs >= sessionEvidence.expiresAtMs
         || !isNullableTimestamp(actor.revokedAtMs)
         || actor.revokedAtMs !== null
+        || !isTimestamp(sessionEvidence.issuedAtMs)
+        || !isTimestamp(sessionEvidence.expiresAtMs)
+        || sessionEvidence.expiresAtMs <= sessionEvidence.issuedAtMs
+        || !isNullableTimestamp(sessionEvidence.revokedAtMs)
+        || sessionEvidence.revokedAtMs !== null
+        || input.nowMs < sessionEvidence.issuedAtMs
+        || input.nowMs >= sessionEvidence.expiresAtMs
         || !isNullableTimestamp(device.revokedAtMs)
         || device.revokedAtMs !== null
         || invite.revokedAtMs !== null
         || !isTimestamp(actor.actorEpoch)
         || !isTimestamp(actor.sessionEpoch)
         || !isTimestamp(device.deviceKeyEpoch)
-        || !isTimestamp(enrollment.actorEpoch)
-        || !isTimestamp(enrollment.sessionEpoch)
-        || !isTimestamp(enrollment.deviceKeyEpoch)
-        || actor.actorEpoch !== enrollment.actorEpoch
-        || actor.sessionEpoch !== enrollment.sessionEpoch
-        || device.deviceKeyEpoch !== enrollment.deviceKeyEpoch) {
+        || !isTimestamp(sessionEvidence.actorEpoch)
+        || !isTimestamp(sessionEvidence.sessionEpoch)
+        || !isTimestamp(sessionEvidence.deviceKeyEpoch)
+        || actor.actorEpoch !== sessionEvidence.actorEpoch
+        || actor.sessionEpoch !== sessionEvidence.sessionEpoch
+        || device.deviceKeyEpoch !== sessionEvidence.deviceKeyEpoch) {
       return REJECTED;
     }
 

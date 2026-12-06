@@ -5,7 +5,6 @@ import { decideInvitedRegistration } from "./invited-registration-replay-guard.m
 const NOW = 1_900_000_000_000;
 const SNAPSHOT_ID = "trusted_snapshot_0001";
 const INVITE_DIGEST = "a".repeat(64);
-const DEVICE_DIGEST = "b".repeat(64);
 const ISSUER = "trusted-identity-provider-v1";
 const ACTOR_ID = "opaque_actor_00000001";
 const DEVICE_ID = "opaque_device_00000001";
@@ -26,7 +25,6 @@ function evidence(overrides = {}) {
       issuer: ISSUER,
       actorId: ACTOR_ID,
       deviceId: DEVICE_ID,
-      devicePublicKeySha256: DEVICE_DIGEST,
       verifiedAtMs: NOW - 100,
     },
     invite: {
@@ -53,20 +51,19 @@ function evidence(overrides = {}) {
       snapshotId: SNAPSHOT_ID,
       deviceId: DEVICE_ID,
       personId: PERSON_ID,
-      publicKeySha256: DEVICE_DIGEST,
       deviceKeyEpoch: 3,
       revokedAtMs: null,
     },
-    enrollment: {
+    sessionEvidence: {
       snapshotId: SNAPSHOT_ID,
-      issuer: ISSUER,
-      actorId: ACTOR_ID,
       personId: PERSON_ID,
       deviceId: DEVICE_ID,
-      devicePublicKeySha256: DEVICE_DIGEST,
-      actorEpoch: 4,
       sessionEpoch: 8,
+      actorEpoch: 4,
       deviceKeyEpoch: 3,
+      issuedAtMs: NOW - 2_000,
+      expiresAtMs: NOW + 20_000,
+      revokedAtMs: null,
     },
     ...overrides,
   };
@@ -116,7 +113,6 @@ test("rejects mismatched verified invite, issuer, actor, device, person, or key"
     evidence({ proof: { ...base.proof, actorId: "other_actor_00000001" } }),
     evidence({ proof: { ...base.proof, deviceId: "other_device_00000001" } }),
     evidence({ device: { ...base.device, personId: "other_person_01" } }),
-    evidence({ device: { ...base.device, publicKeySha256: "c".repeat(64) } }),
   ];
   for (const snapshot of cases) {
     assert.deepEqual(decideInvitedRegistration(snapshot), { outcome: "rejected" });
@@ -126,13 +122,16 @@ test("rejects mismatched verified invite, issuer, actor, device, person, or key"
 test("rejects missing, extra, unverified, or cross-transaction evidence", () => {
   const missing = evidence();
   delete missing.device;
+  const missingSession = evidence();
+  delete missingSession.sessionEvidence;
   const base = evidence();
   const extra = evidence({ proof: { ...base.proof, unexpected: true } });
   const unverified = evidence({ proof: { ...base.proof, verified: false } });
   const crossSnapshot = evidence({
-    enrollment: { ...base.enrollment, snapshotId: "other_snapshot_0001" },
+    sessionEvidence: { ...base.sessionEvidence, snapshotId: "other_snapshot_0001" },
   });
   assert.deepEqual(decideInvitedRegistration(missing), { outcome: "rejected" });
+  assert.deepEqual(decideInvitedRegistration(missingSession), { outcome: "rejected" });
   assert.deepEqual(decideInvitedRegistration(extra), { outcome: "rejected" });
   assert.deepEqual(decideInvitedRegistration(unverified), { outcome: "rejected" });
   assert.deepEqual(decideInvitedRegistration(crossSnapshot), { outcome: "rejected" });
@@ -151,6 +150,16 @@ test("rejects revoked invite, actor, or device", () => {
   })), { outcome: "rejected" });
 });
 
+test("rejects revoked or expired persisted session evidence", () => {
+  const base = evidence();
+  assert.deepEqual(decideInvitedRegistration(evidence({
+    sessionEvidence: { ...base.sessionEvidence, revokedAtMs: NOW - 10 },
+  })), { outcome: "rejected" });
+  assert.deepEqual(decideInvitedRegistration(evidence({
+    nowMs: NOW + 30_000,
+  })), { outcome: "rejected" });
+});
+
 test("rejects actor, session, or device epoch changes", () => {
   const base = evidence();
   assert.deepEqual(decideInvitedRegistration(evidence({
@@ -161,6 +170,9 @@ test("rejects actor, session, or device epoch changes", () => {
   })), { outcome: "rejected" });
   assert.deepEqual(decideInvitedRegistration(evidence({
     device: { ...base.device, deviceKeyEpoch: 4 },
+  })), { outcome: "rejected" });
+  assert.deepEqual(decideInvitedRegistration(evidence({
+    sessionEvidence: { ...base.sessionEvidence, sessionEpoch: 9 },
   })), { outcome: "rejected" });
 });
 
