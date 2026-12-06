@@ -10,20 +10,21 @@ LOCAL_WORKTREE_SAFETY: CONDITIONAL
 - Ordinary work starts from the current fetched `main` on an isolated remote GitHub branch.
 - A local/Codex worktree is optional execution infrastructure and is not required for ordinary work.
 - Changes enter `main` only through a reviewed pull request.
-- Required GitHub checks and independent review must pass for the exact PR head. The owner merges unless the narrowly delegated UI release rule below applies.
+- Required GitHub checks and independent review must pass for the exact PR head. The Dot carries out eligible or specifically owner-approved merges under the rule below.
 - Preserve unrelated or concurrent work; never reset, clean, stash, force-push or rewrite history without explicit authorization.
 - Runtime changes require source/deployed mirror checks and remain subject to user-owned Safari acceptance.
 
-### Delegated small UI releases
-- For `samuray-games/AsyncScene` only, the Dot may merge one small, already agreed player-interface change at a time into `main` without asking again. The PR must be limited to that interface change and its necessary mirrored assets and focused tests. Required GitHub checks and an independent review must have passed for that same exact head. Confirm the expected head and current main before merging; do not proceed if the scope, head, required evidence or compatibility is uncertain.
-- Only the repository's existing automatic publication triggered by that eligible merge is included. Check the ordinary game URL after each merge before moving to the next delegated release. Do not claim device acceptance without the corresponding runtime evidence.
-- Other merges, manual publication, changes to rules, access, servers or player data, disclosure of private data, deletions and new expenses still require separate owner approval. This delegation does not change GitHub protections, permissions or platform confirmation requirements. The owner retains merge authority for this policy change itself. This current policy governs over historical notes about earlier merges.
+### The Dot carries out agreed merges
+- This rule applies only to `samuray-games/AsyncScene`. The Dot may merge one routine change from the agreed plan at a time without another owner confirmation. The exact PR head must have a passing independent review and all required GitHub checks. Confirm the expected head, current main, scope and compatibility; stop when any requirement is uncertain.
+- For a high-risk change, including repository rules, access, servers or player data, obtain the owner's separate approval for the specific reviewed PR and exact head before the Dot performs the merge. An approval for one PR or head does not authorize another. Keep the applicable critical review, ownership, handoff, recovery and separate operational approvals. If GitHub or an applicable rule still reserves the operation for the owner, hand it back rather than bypassing that rule.
+- Only the repository's existing automatic publication triggered by an agreed merge is included. After each merge, check the ordinary game URL and report the verified effect for players or state that nothing changed in the game. Do not claim device acceptance without evidence. Manual publication, private-data disclosure, deletions and new expenses continue to require separate owner approval.
+- This delegation does not change GitHub protections, permissions or platform confirmation requirements. This current policy governs over historical notes about earlier merges. A proposal changing this rule never authorizes its own merge.
 
 ## Project identity and roles
 
 - Project: Asynchronia; legacy repository paths may use `AsyncScene`.
 - Architecture: static HTML and JavaScript.
-- The owner decides product policy and user acceptance, grants approval for sensitive operations and retains merge authority except for the narrowly delegated UI releases above.
+- The owner decides product policy and user acceptance and gives approvals for sensitive operations. The Dot carries out agreed merges only under the rule above.
 - ChatGPT provides technical leadership. It sets architecture and technical priorities, coordinates scope and integration order, and routes independent review.
 - Claude Code and Codex are peer implementers. Either can implement and validate an authorized atomic task under the same scope, safety and review rules.
 - GitHub is current authority for implementation, refs, tasks and ownership. The canonical Notion page ASYNCHRONIA - PROJECT MEMORY is product authority. Fetch it during the task, report the top-level MEMORY_REV and identify any conflict with current repository evidence.
@@ -72,6 +73,6 @@ Use the configured scope-planning mechanism when multiple tasks exist. Serialize
 
 Verify effective hooks and publishers before local execution or publication. Stop the affected lane if private evidence could be published by an active hook or publisher. Keep credentials, personal data, raw logs and protected checkpoints out of public artifacts. Use approved owner-private storage and verify raw bytes, identity and access for required recovery evidence.
 
-Production, infrastructure access, credentials, billing, paid automation, deployments and destructive or privileged changes require separate explicit owner authorization for the exact operation. The only publication exception is the existing automatic publication triggered by an eligible delegated small UI release above. Scope, ownership, review and recovery requirements continue to apply.
+Production, infrastructure access, credentials, billing, paid automation, deployments and destructive or privileged changes require separate explicit owner authorization for the exact operation. The only publication exception is the existing automatic publication triggered by an agreed merge under the rule above. Scope, ownership, review and recovery requirements continue to apply.
 
 Record the evidence separately for static checks, GitHub publication, deployment readiness and Safari acceptance. The owner provides required runtime evidence and decides final acceptance.
