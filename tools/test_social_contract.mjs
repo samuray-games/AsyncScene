@@ -264,6 +264,59 @@ test("dispose: withRetry does not retry after dispose", async (t) => {
   assert.equal(attempt, 1, "withRetry stops after dispose");
 });
 
+
+test("client: spectator vote sends only the exact signed route/body and trusts the server receipt", async () => {
+  const signer = await makeSigner();
+  const battleId = "11111111-1111-4111-8111-111111111111";
+  const requests = [];
+  let attempt = 0;
+  const api = SocialApi.create({
+    apiOrigin: "https://api.invalid",
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: async (url, init) => {
+      requests.push({ url, init });
+      if (++attempt === 1) throw new TypeError("lost acknowledgement");
+      return { ok: true, json: async () => ({ choice: "A", replayed: true }) };
+    }
+  });
+
+  assert.deepEqual(await api.castVote(battleId, "A"), { choice: "A", replayed: true });
+  assert.equal(requests.length, 2, "a lost acknowledgement retries through the existing request path");
+  assert.equal(signer.calls.length, 2);
+  for (let i = 0; i < requests.length; i++) {
+    const { url, init } = requests[i];
+    const path = "/v1/battles/" + battleId + "/votes";
+    assert.equal(url, "https://api.invalid" + path);
+    assert.equal(init.method, "POST");
+    assert.equal(init.body, '{"choice":"A"}');
+    assert.deepEqual(JSON.parse(init.body), { choice: "A" });
+    assert.equal(init.headers["Session-Id"], "synthetic-session");
+    assert.equal(signer.calls[i].method, init.method);
+    assert.equal(signer.calls[i].path, path);
+    assert.equal(signer.calls[i].bodyText, init.body, "the K1 signature covers the exact bytes sent");
+  }
+  assert.notEqual(requests[0].init.headers["Signature-Nonce"], requests[1].init.headers["Signature-Nonce"],
+    "retry receives a fresh K1 signature nonce");
+
+  const requestCount = requests.length;
+  await assert.rejects(api.castVote("not-a-canonical-id", "A"),
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "INVALID_BATTLE_ID");
+  await assert.rejects(api.castVote(battleId, "C"),
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "INVALID_VOTE_CHOICE");
+  assert.equal(requests.length, requestCount, "invalid input is rejected before network transport");
+
+  const mismatch = SocialApi.create({
+    apiOrigin: "https://api.invalid",
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: async () => ({ ok: true, json: async () => ({ choice: "B", replayed: false }) })
+  });
+  await assert.rejects(mismatch.castVote(battleId, "A"),
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "INVALID_VOTE_RESPONSE",
+    "a response that does not confirm the requested choice is not trusted");
+});
+
 test("privacy and schema: every mock response matches the wire schema", async (t) => {
   const env = await setup();
   t.after(() => env.mock.close());

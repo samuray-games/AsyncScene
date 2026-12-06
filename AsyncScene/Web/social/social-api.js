@@ -52,6 +52,22 @@
       throw last;
     }
 
+    async function castVote(battleId, choice) {
+      if (typeof battleId !== "string" ||
+          !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(battleId)) {
+        throw new SocialApiError("INVALID_BATTLE_ID", 0);
+      }
+      if (choice !== "A" && choice !== "B") {
+        throw new SocialApiError("INVALID_VOTE_CHOICE", 0);
+      }
+      const receipt = await withRetry(() =>
+        request("POST", "/v1/battles/" + encodeURIComponent(battleId) + "/votes", { choice }));
+      if (!receipt || receipt.choice !== choice || typeof receipt.replayed !== "boolean") {
+        throw new SocialApiError("INVALID_VOTE_RESPONSE", 0);
+      }
+      return Object.freeze({ choice: receipt.choice, replayed: receipt.replayed });
+    }
+
     const enc = encodeURIComponent;
     return Object.freeze({
       me: () => request("GET", "/v1/me"),
@@ -59,6 +75,7 @@
       listBattles: () => request("GET", "/v1/battles?scope=mine"),
       listPublicBattles: (cursor) => request("GET", "/v1/battles?scope=public" + (cursor ? "&cursor=" + enc(cursor) : "")),
       getBattle: (battleId) => request("GET", "/v1/battles/" + enc(battleId)),
+      castVote,
       createBattle: (opponentActorId, clientOperationId) =>
         withRetry(() => request("POST", "/v1/battles", { opponentActorId, clientOperationId })),
       commit: (battleId, commandId, selection, textIntent) =>
