@@ -95,7 +95,7 @@ function descendants(node) {
   return [node, ...node.children.flatMap(descendants)];
 }
 
-function runReveal(source, editSide, expectCurrent) {
+function runReveal(source, editSide, expectCurrent, outcomeOk = true) {
   const commits = [];
   let renders = 0;
   const document = {
@@ -112,14 +112,14 @@ function runReveal(source, editSide, expectCurrent) {
     cleanLine(value) { return String(value || "").trim(); },
     playerLine(key, index) { return key + " type " + index; }
   };
-  const battle = {id: "duel-test", fromThem: false};
+  const battle = {id: "duel-test", fromThem: false, resolved: false, finished: false, localDraftExchange: null, verdict: null, ours: null, theirs: null};
   const Game = {
     UI,
     LocalDraftDuel: Draft,
     Conflict: {
       commitLocalDraftExchange(id, attackIndex, defenseIndex, text) {
         commits.push({id, attackIndex, defenseIndex, text: {...text}});
-        return {ok: true};
+        return outcomeOk ? {ok: true} : {ok: false};
       }
     }
   };
@@ -163,14 +163,27 @@ function runReveal(source, editSide, expectCurrent) {
   const captured = commits[0].text[editSide];
   assert.equal(captured, expectCurrent ? current : initial,
     expectCurrent ? "Reveal did not capture the current edited line" : "pre-fix control did not reproduce stale text");
-  assert.equal(renders, 1, "editor commit caused an intermediate or duplicate render");
-  return {commits, editor};
+  assert.equal(renders, outcomeOk ? 1 : 0, "failed commit rendered a changed outcome or success rendered more than once");
+  return {commits, editor, battle};
 }
 
 for (const side of ["attack", "defense"]) {
   runReveal(beforeFix, side, false);
   runReveal(docsSource, side, true);
 }
+
+const failedCommit = runReveal(docsSource, "attack", true, false);
+assert.deepEqual({
+  resolved: failedCommit.battle.resolved,
+  finished: failedCommit.battle.finished,
+  localDraftExchange: failedCommit.battle.localDraftExchange,
+  verdict: failedCommit.battle.verdict,
+  ours: failedCommit.battle.ours,
+  theirs: failedCommit.battle.theirs
+}, {
+  resolved: false, finished: false, localDraftExchange: null,
+  verdict: null, ours: null, theirs: null
+}, "failed commit changed battle calculation or outcome");
 
 // Escape remains a cancel: the uncommitted text is discarded before Reveal.
 const escapeResult = (() => {
@@ -218,4 +231,4 @@ const escapeResult = (() => {
   assert.equal(commits[0].text.defense, "defense type 0");
 })();
 
-console.log("R669 reveal-current-edit synthetic regression: PASS (2 pre-fix reproductions, 2 fixed cases, Escape cancel, one commit per reveal, mirrors equal)");
+console.log("R669 reveal-current-edit synthetic regression: PASS (2 pre-fix reproductions, 2 fixed cases, failed-outcome preservation, Escape cancel, one commit per reveal, mirrors equal)");
