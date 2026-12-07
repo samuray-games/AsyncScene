@@ -678,10 +678,85 @@ window.Game = window.Game || {};
     return true;
   };
 
+  const battleParticipantKeys = [
+    "attackerId", "aId", "playerAId", "p1Id", "p1", "fromId", "from",
+    "defenderId", "dId", "playerBId", "p2Id", "p2", "toId", "to"
+  ];
+
+  // Keep chat mouse navigation and the system-bubble keyboard path on the same live guard.
+  const isOwnOrdinaryBattleTarget = (message) => {
+    if (!message || !message.battleId || message.action !== "battle"
+      || typeof UI.pinBattleToTop !== "function") return false;
+    const currentPlayerBattles = (Game.__S && Array.isArray(Game.__S.battles))
+      ? Game.__S.battles
+      : getS().battles;
+    const currentPlayerId = String((getS().me && getS().me.id) || "me");
+    return Array.isArray(currentPlayerBattles)
+      && currentPlayerBattles.some((battle) =>
+        battle &&
+        battle.id === message.battleId &&
+        (
+          (typeof battle.fromThem === "boolean" && !!battle.opponentId) ||
+          battleParticipantKeys.some((key) =>
+            battle[key] != null && String(battle[key]) === currentPlayerId
+          )
+        )
+      );
+  };
+
   const createChatBubbleElement = (m, box) => {
       const el = document.createElement("div");
       const sys = isSystemMsg(m);
       el.className = "bubble" + (sys ? " sys" : "");
+      if (sys && isOwnOrdinaryBattleTarget(m)) {
+        el.setAttribute("role", "button");
+        el.setAttribute("tabindex", "0");
+        let spacePressed = false;
+        const activateBattleFromKeyboard = () => {
+          if (!isOwnOrdinaryBattleTarget(m)) return false;
+          UI.pinBattleToTop(m.battleId);
+          if (typeof UI.openBattlesAndScroll === "function") {
+            UI.openBattlesAndScroll();
+          }
+          return true;
+        };
+        const isSpaceKey = (event) =>
+          event.key === " " || event.key === "Spacebar" || event.code === "Space";
+
+        el.addEventListener("focus", () => {
+          if (isOwnOrdinaryBattleTarget(m)) return;
+          spacePressed = false;
+          el.removeAttribute("tabindex");
+          el.removeAttribute("role");
+          el.blur();
+        });
+        el.addEventListener("blur", () => {
+          spacePressed = false;
+        });
+        el.addEventListener("keydown", (event) => {
+          if (event.target !== el) return;
+          const isEnter = event.key === "Enter";
+          const isSpace = isSpaceKey(event);
+          if ((!isEnter && !isSpace) || !isOwnOrdinaryBattleTarget(m)) return;
+          if (event.preventDefault) event.preventDefault();
+          if (event.stopPropagation) event.stopPropagation();
+          if (event.repeat) return;
+          if (isSpace) {
+            spacePressed = true;
+            return;
+          }
+          activateBattleFromKeyboard();
+        });
+        el.addEventListener("keyup", (event) => {
+          if (event.target !== el || !isSpaceKey(event) || !spacePressed) return;
+          spacePressed = false;
+          if (!isOwnOrdinaryBattleTarget(m)) return;
+          if (event.preventDefault) event.preventDefault();
+          if (event.stopPropagation) event.stopPropagation();
+          activateBattleFromKeyboard();
+        });
+      }
+
       el.dataset.msgId = m.id;
       if (m.speakerId) el.dataset.speakerId = m.speakerId;
 
@@ -751,32 +826,7 @@ window.Game = window.Game || {};
           }
         }
 
-        const currentPlayerBattles = (Game.__S && Array.isArray(Game.__S.battles))
-          ? Game.__S.battles
-          : getS().battles;
-        const currentPlayerId = String((getS().me && getS().me.id) || "me");
-        const battleParticipantKeys = [
-          "attackerId", "aId", "playerAId", "p1Id", "p1", "fromId", "from",
-          "defenderId", "dId", "playerBId", "p2Id", "p2", "toId", "to"
-        ];
-
-        // optional: jump only to a current player's ordinary battle
-        if (
-          m.battleId &&
-          m.action === "battle" &&
-          typeof UI.pinBattleToTop === "function" &&
-          Array.isArray(currentPlayerBattles) &&
-          currentPlayerBattles.some((battle) =>
-            battle &&
-            battle.id === m.battleId &&
-            (
-              (typeof battle.fromThem === "boolean" && !!battle.opponentId) ||
-              battleParticipantKeys.some((key) =>
-                battle[key] != null && String(battle[key]) === currentPlayerId
-              )
-            )
-          )
-        ) {
+        if (isOwnOrdinaryBattleTarget(m)) {
           UI.pinBattleToTop(m.battleId);
           if (typeof UI.openBattlesAndScroll === "function") {
             UI.openBattlesAndScroll();
