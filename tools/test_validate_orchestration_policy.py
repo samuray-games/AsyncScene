@@ -21,7 +21,7 @@ class OrchestrationPolicyRetirementTests(unittest.TestCase):
 
 
 class FiveBScopeRecoveryPolicyTests(unittest.TestCase):
-    """Text-presence checks for the R333 policy only; they verify no fence or reservation behavior."""
+    """Text-presence checks for R333/R657 policy wording; not a fence or reservation enforcement test."""
     @classmethod
     def setUpClass(cls):
         root = Path(__file__).resolve().parents[1]
@@ -94,8 +94,32 @@ class FiveBScopeRecoveryPolicyTests(unittest.TestCase):
                 self.assertIn(f"`{case}`", self.section)
         self.assertIn("preserve R56 `UNKNOWN` and its reservation", self.section)
         self.assertIn("cannot be shown not to overlap", self.section)
-        self.assertIn("recovery stays `BLOCKED` until R56 is resolved", self.section)
+        self.assertIn("R56's exact scope is recorded", self.section)
+        self.assertIn("dispatch/execution remains `UNKNOWN`", self.section)
+        self.assertIn("do not resend it", self.section)
+        self.assertIn("non-overlapping", self.section)
         self.assertIn("Only the atomic compare-and-swap winner", self.section)
+
+    def test_r657_pins_source_only_non_overlap_and_keeps_release_unknown(self):
+        required = (
+            "R56 scope and source-only comparison (pinned snapshot)",
+            "7178918023",
+            "c954283cc3512e13685793318c4ff4ef36587ed6",
+            "595532694fb2556637b55b27671237b41d52b7a6",
+            "territory-gate.mjs",
+            "territory_gate_isolated_test.mjs",
+            "CHAT09A.md",
+            "no path in common",
+            "not itself evidence of non-overlap",
+            "source-snapshot path/import/schema non-overlap",
+            "does not establish runtime or deployment state",
+            "Keep R56 `UNKNOWN`, preserve its original reservation",
+            "do not resend it, and do not infer release",
+            "does not clear that reservation or authorize a shared write",
+        )
+        for evidence in required:
+            with self.subTest(evidence=evidence):
+                self.assertIn(evidence, self.section)
 
     def test_separate_authorization_review_and_non_goals_remain_explicit(self):
         self.assertIn("owner records a new succession decision", self.section)
