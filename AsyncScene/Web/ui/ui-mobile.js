@@ -442,12 +442,51 @@ window.Game = window.Game || {};
     event.stopImmediatePropagation();
   }
 
+  function setChatFocus(enabled){
+    const app = document.getElementById("app");
+    const button = document.getElementById("chatFocusToggle");
+    const log = document.getElementById("chatLog");
+    if (!app || !button) return;
+    const next = !!enabled && isMobile();
+    const previous = app.hasAttribute("data-chat-focus");
+    if (previous === next) return;
+    const scrollTop = log ? log.scrollTop : 0;
+    const wasAtBottom = log && log.scrollHeight - log.clientHeight - log.scrollTop < 40;
+    app.toggleAttribute("data-chat-focus", next);
+    button.setAttribute("aria-pressed", String(next));
+    button.textContent = next ? "Свернуть чат" : "Развернуть чат";
+    const activeWasChatInput = document.activeElement?.id === "chatInput";
+    if (log) window.requestAnimationFrame(() => {
+      log.scrollTop = wasAtBottom ? log.scrollHeight : scrollTop;
+      if (!next && activeWasChatInput) {
+        const inp = document.getElementById("chatInput");
+        if (inp) inp.focus({ preventScroll: true });
+      }
+    });
+  }
+
   function install(){
     if (initialized) return;
     const tabs = document.getElementById("mobilePanelTabs");
     const blocks = document.getElementById("blocks");
     if (!tabs || !blocks || ORDER.some((key) => !buttonElement(key) || !panelElement(key))) return;
     initialized = true;
+    const app = document.getElementById("app");
+    const toggle = document.getElementById("chatFocusToggle");
+    if (app && toggle) {
+      toggle.disabled = false;
+      toggle.addEventListener("click", event => {
+        event.stopPropagation();
+        setChatFocus(!app.hasAttribute("data-chat-focus"));
+      });
+      toggle.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || !isMobile() || !app.hasAttribute("data-chat-focus")) return;
+        event.preventDefault();
+        setChatFocus(false);
+        toggle.focus();
+      });
+    }
+
     for (const key of ORDER) {
       const button = buttonElement(key);
       button.addEventListener("click", () => selectTab(key, false));
@@ -483,6 +522,7 @@ window.Game = window.Game || {};
     syncA11yAndVisibility();
     const mq = window.matchMedia ? window.matchMedia(QUERY) : null;
     const onViewportChange = () => {
+      if (!isMobile()) setChatFocus(false);
       syncA11yAndVisibility();
       if (Game.UI && typeof Game.UI.ensureMobilePinnedChatLayout === "function") Game.UI.ensureMobilePinnedChatLayout();
     };
@@ -490,6 +530,10 @@ window.Game = window.Game || {};
     else if (mq && mq.addListener) mq.addListener(onViewportChange);
     window.addEventListener("resize", onViewportChange);
     window.addEventListener("pageshow", onViewportChange);
+  }
+
+  if (Game.UI) {
+    Game.UI.selectMobilePanel = (key) => initialized && isMobile() && selectTab(key, false);
   }
 
   Game.__DEV = Game.__DEV || {};
