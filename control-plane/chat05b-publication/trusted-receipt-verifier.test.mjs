@@ -132,6 +132,35 @@ async function harness({ payloadChange, lookupKeyChange, lookupReceipt = null, l
   return { verifier, request, requestDigest, signature, payload, getKeyReads: () => keyReads };
 }
 
+function verifierFor(operation, request, requestDigest, record, {
+  lookupKey = async () => ({
+    keyId: "key-test", signerId: "signer-test", publicJwk,
+    allowedOperations: ["reserve", "begin-publish", "mark-ambiguous", "acknowledge-publish", "invalidate"],
+    status: "active", notBeforeMs: 0, notAfterMs: clock + 1_000_000
+  }),
+  lookupReceipt = async () => record
+} = {}) {
+  return createTrustedReceiptVerifier({
+    lookupReceipt, lookupKey, maxReceiptAgeMs: 60_000,
+    now: () => clock, cryptoProvider: webcrypto
+  });
+}
+
+async function verifyOperation(operation, request, proof) {
+  const requestDigest = await digestRequest(operation, request, webcrypto);
+  const payload = {
+    version: 1, scopeId: SCOPE_ID, repository: REPOSITORY,
+    pullRequestNumber: PULL_REQUEST_NUMBER, operation, requestDigest,
+    signerId: "signer-test", keyId: "key-test",
+    purpose: `chat05b:${operation}`, issuedAtMs: clock - 1_000,
+    expiresAtMs: clock + 30_000, proof
+  };
+  const signature = await sign(payload);
+  const verifier = verifierFor(operation, request, requestDigest, { payload, signature });
+  const result = await verifier.verify({ scopeId: SCOPE_ID, operation, requestDigest, request });
+  return { result, requestDigest };
+}
+
 test("valid canonical signed receipt maps only authenticated reserve proof claims", async () => {
   const h = await harness();
   const result = await h.verifier.verify({
@@ -145,6 +174,9 @@ test("valid canonical signed receipt maps only authenticated reserve proof claim
   assert.equal(result.ownerAuthorizationId, "owner-auth-r845");
   assert.equal(Object.hasOwn(result, "privateKey"), false);
   assert.equal(h.getKeyReads(), 2);
+  assert.equal(Object.isFrozen(result.target), true);
+  assert.equal(Object.isFrozen(result.changedPaths), true);
+  assert.throws(() => { result.target.workerId = "changed-after-verify"; }, TypeError);
 });
 
 test("wrong scope, purpose, operation, or digest is rejected even when signed", async () => {
@@ -218,6 +250,88 @@ test("existing begin-publish RPC request shape verifies without acquisition-only
   assert.equal(result.verified, true);
   assert.equal(result.operation, "begin-publish");
   assert.equal(result.operationId, "publish-r845-1");
+});
+
+test("valid ambiguity, acknowledgment, and invalidation proofs map with exact operation shapes", async () => {
+  const ambiguityRequest = {
+    commandId: "cmd-ambiguous-1", reservationId: "reservation-r845-1",
+    operationId: "publish-r845-1", expectedGeneration: 2
+  };
+  const ambiguity = await verifyOperation("mark-ambiguous", ambiguityRequest, {
+    evidenceId: "ambiguity-evidence", operationId: ambiguityRequest.operationId,
+    generation: 2, ambiguityReceiptId: "ambiguity-evidence"
+  });
+  assert.equal(ambiguity.result.verified, true);
+
+  const ackRequest = {
+    commandId: "cmd-ack-1", reservationId: "reservation-r845-1",
+    operationId: "publish-r845-1", expectedGeneration: 2
+  };
+  const ack = await verifyOperation("acknowledge-publish", ackRequest, {
+    evidenceId: "ack-evidence", operationId: ackRequest.operationId, generation: 2,
+    artifactDigest: digestText, targetWorkerId: "worker-r845", targetDatabaseId: "db-r845",
+    baseSha: sha, headSha: "2".repeat(40), outcome: "deployed",
+    deploymentVersionId: "version-r845"
+  });
+  assert.equal(ack.result.verified, true);
+
+  const invalidateRequest = {
+    commandId: "cmd-invalidate-1", reservationId: "reservation-r845-1",
+    expectedGeneration: 2, reason: "superseded"
+  };
+  const invalidation = await verifyOperation("invalidate", invalidateRequest, {
+    evidenceId: "invalidate-evidence", reservationId: invalidateRequest.reservationId,
+    generation: 2, invalidationDecisionId: "decision-r845"
+  });
+  assert.equal(invalidation.result.verified, true);
+});
+
+test("request digest mismatch and key operation/window mismatches fail closed", async () => {
+  const h = await harness();
+  assert.equal(await h.verifier.verify({
+    scopeId: SCOPE_ID, operation: "reserve", requestDigest: "b".repeat(64), request: h.request
+  }), null);
+  const record = { payload: h.payload, signature: h.signature };
+  const opDenied = verifierFor("reserve", h.request, h.requestDigest, record, {
+    lookupKey: async () => ({
+      keyId: "key-test", signerId: "signer-test", publicJwk,
+      allowedOperations: ["invalidate"], status: "active",
+      notBeforeMs: 0, notAfterMs: clock + 1_000_000
+    })
+  });
+  assert.equal(await opDenied.verify({
+    scopeId: SCOPE_ID, operation: "reserve", requestDigest: h.requestDigest, request: h.request
+  }), null);
+  const notYetValid = verifierFor("reserve", h.request, h.requestDigest, record, {
+    lookupKey: async () => ({
+      keyId: "key-test", signerId: "signer-test", publicJwk,
+      allowedOperations: ["reserve"], status: "active",
+      notBeforeMs: clock + 1, notAfterMs: clock + 1_000_000
+    })
+  });
+  assert.equal(await notYetValid.verify({
+    scopeId: SCOPE_ID, operation: "reserve", requestDigest: h.requestDigest, request: h.request
+  }), null);
+});
+
+test("noncanonical or cryptographically invalid signatures fail after valid record shape", async () => {
+  const h = await harness();
+  for (const signature of [h.signature + "=", h.signature.slice(0, -1) + (h.signature.endsWith("A") ? "B" : "A")]) {
+    const verifier = verifierFor("reserve", h.request, h.requestDigest, { payload: h.payload, signature });
+    assert.equal(await verifier.verify({
+      scopeId: SCOPE_ID, operation: "reserve", requestDigest: h.requestDigest, request: h.request
+    }), null);
+  }
+});
+
+test("receipt lookup failures fail closed", async () => {
+  const h = await harness();
+  const verifier = verifierFor("reserve", h.request, h.requestDigest, null, {
+    lookupReceipt: async () => { throw new Error("receipt store unavailable"); }
+  });
+  assert.equal(await verifier.verify({
+    scopeId: SCOPE_ID, operation: "reserve", requestDigest: h.requestDigest, request: h.request
+  }), null);
 });
 
 test("stale or expired receipt is rejected", async () => {
