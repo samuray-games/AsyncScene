@@ -11,13 +11,20 @@
 --
 -- Future server code must conditionally consume this row only after validating
 -- the stored frame and matching challenge id, invite digest, configured context,
--- issuer and verified actor. The conditional update must set consumed_at_ms,
--- consumed_receipt_digest and clear expected_challenge_bytes in the SAME D1
--- atomic batch as #540's person, device, actor binding, invite consumption and
--- registration receipt writes. Invite consumption is not challenge consumption;
--- neither row may be burned in a separate transaction. A successful batch must
--- require exactly one changed row for each conditional write, otherwise roll
--- back. This schema implements no issuer, verifier, matcher, writer, route or
+-- issuer and verified actor. The challenge frame and identity/context are read
+-- from this server-owned row; browser-supplied bytes are never authoritative.
+--
+-- Required integration contract with #540: invite consumption MUST precede
+-- challenge consumption in the SAME D1 atomic batch, because this challenge's
+-- consume guard reads the already-consumed invite. Compute one trusted
+-- consumed_at_ms value once and pass that exact value to both conditional
+-- consumes. Any conditional/zero-row failure must abort the transaction before
+-- commit. Checking returned row counts is post-commit verification only and
+-- cannot roll back a committed D1 batch. Invite and challenge consumption
+-- remain independent state transitions; neither may be burned in a separate
+-- transaction.
+--
+-- This schema implements no issuer, verifier, matcher, writer, route or
 -- transaction and does not execute or apply database changes.
 --
 -- Unconsumed rows are deletable only after expiry. The short lifetime bounds
