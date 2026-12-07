@@ -520,18 +520,21 @@ window.Game = window.Game || {};
     const route = getReturnableInlineNpcChatDuel(battleId);
     if (!route || typeof UI.openDMBySpeakerId !== "function") return false;
     UI.openDMBySpeakerId(route.targetId);
-    const focusResult = () => {
-      const current = getReturnableInlineNpcChatDuel(route.id);
-      const result = document.getElementById(route.resultId);
-      if (!current || !result || !current.host.contains(result)) return;
-      result.scrollIntoView?.({block: "start"});
-      result.querySelector("h3")?.focus({preventScroll: true});
+    const renderAndFocusResult = () => {
+      if (typeof UI.renderChatSmart === "function") UI.renderChatSmart();
+      if (typeof UI.renderBattles === "function") UI.renderBattles();
+      const focusResult = () => {
+        const current = getReturnableInlineNpcChatDuel(route.id);
+        const result = document.getElementById(route.resultId);
+        if (!current || !result || !current.host.contains(result)) return;
+        result.scrollIntoView?.({block: "start"});
+        result.querySelector("h3")?.focus({preventScroll: true});
+      };
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusResult);
+      else setTimeout(focusResult, 0);
     };
-    if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(() => requestAnimationFrame(focusResult));
-    } else {
-      setTimeout(focusResult, 0);
-    }
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(renderAndFocusResult);
+    else setTimeout(renderAndFocusResult, 0);
     return true;
   };
 
