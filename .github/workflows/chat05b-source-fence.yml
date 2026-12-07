@@ -1,8 +1,20 @@
 name: chat05b-source-fence
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number
+        required: true
+        type: number
+      expected_head_sha:
+        description: Exact 40-character pull request head SHA
+        required: true
+        type: string
+      expected_base_sha:
+        description: Exact 40-character main base SHA
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -13,63 +25,194 @@ jobs:
     name: chat05b-source-fence
     runs-on: ubuntu-latest
     steps:
-      - name: Check out trusted base implementation
+      - name: Validate trusted main dispatch and live PR identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          EXPECTED_BASE_SHA: ${{ inputs.expected_base_sha }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1" >&2; exit 1; }
+
+          [[ "$GITHUB_REPOSITORY" == "samuray-games/AsyncScene" ]] || fail "wrong repository"
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || fail "dispatch must target refs/heads/main"
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || fail "pr_number must be a positive decimal integer"
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "expected_head_sha must be 40 lowercase hex characters"
+          [[ "$EXPECTED_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "expected_base_sha must be 40 lowercase hex characters"
+          [[ "$GITHUB_SHA" == "$EXPECTED_BASE_SHA" ]] || fail "dispatched main SHA differs from expected_base_sha"
+
+          LIVE_MAIN_SHA=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq '.sha')
+          [[ "$LIVE_MAIN_SHA" == "$EXPECTED_BASE_SHA" ]] || fail "live main differs from expected_base_sha"
+
+          PR_FILE="$RUNNER_TEMP/05b-pr.json"
+          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$PR_FILE"; then
+            fail "cannot read pull request"
+          fi
+          if ! jq -e \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg head "$EXPECTED_HEAD_SHA" \
+            --arg base "$EXPECTED_BASE_SHA" \
+            '.state == "open" and .base.ref == "main" and .base.repo.full_name == $repo and .head.repo.full_name == $repo and .head.sha == $head and .base.sha == $base' \
+            "$PR_FILE" > /dev/null; then
+            fail "pull request is not open on the expected same-repository main base and exact head"
+          fi
+
+      - name: Check out trusted main implementation
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Fetch PR head as data
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: git fetch origin "refs/pull/${PR_NUMBER}/head:refs/remotes/pull/${PR_NUMBER}/head"
-      - name: Run fence lifecycle tests
-        run: cd tools && python3 -m unittest -v test_chat05b_source_fence
-      - name: Read exact-head owner reviews
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          GH_TOKEN: ${{ github.token }}
-        run: gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" > "$RUNNER_TEMP/05b-reviews.json"
-      - name: Read and fetch reserved source PR state
+
+      - name: Fetch PR head as inert data
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          EXPECTED_BASE_SHA: ${{ inputs.expected_base_sha }}
         run: |
-          if git cat-file -e "$HEAD_SHA:.github/05b-source-fence.json" 2>/dev/null; then
-            git show "$HEAD_SHA:.github/05b-source-fence.json" > "$RUNNER_TEMP/05b-head-manifest.json"
+          set -euo pipefail
+          fail() { echo "::error::$1" >&2; exit 1; }
+
+          [[ "$GITHUB_REPOSITORY" == "samuray-games/AsyncScene" ]] || fail "wrong repository"
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || fail "dispatch must target refs/heads/main"
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || fail "pr_number must be a positive decimal integer"
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "expected_head_sha must be 40 lowercase hex characters"
+          [[ "$EXPECTED_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "expected_base_sha must be 40 lowercase hex characters"
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_BASE_SHA" ]] || fail "checked-out trusted main differs from expected_base_sha"
+
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head:refs/remotes/pull/$PR_NUMBER/head"
+          FETCHED_HEAD=$(git rev-parse "refs/remotes/pull/$PR_NUMBER/head")
+          [[ "$FETCHED_HEAD" == "$EXPECTED_HEAD_SHA" ]] || fail "fetched pull request head differs from expected_head_sha"
+
+          LIVE_MAIN_SHA=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq '.sha')
+          [[ "$LIVE_MAIN_SHA" == "$EXPECTED_BASE_SHA" ]] || fail "live main drifted from expected_base_sha"
+          PR_FILE="$RUNNER_TEMP/05b-pr.json"
+          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$PR_FILE"; then
+            fail "cannot refresh pull request state"
+          fi
+          if ! jq -e \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg head "$EXPECTED_HEAD_SHA" \
+            --arg base "$EXPECTED_BASE_SHA" \
+            '.state == "open" and .base.ref == "main" and .base.repo.full_name == $repo and .head.repo.full_name == $repo and .head.sha == $head and .base.sha == $base' \
+            "$PR_FILE" > /dev/null; then
+            fail "pull request identity or refs drifted"
+          fi
+          jq -n --slurpfile pr "$PR_FILE" '{pull_request: $pr[0]}' > "$RUNNER_TEMP/05b-event.json"
+
+      - name: Run trusted fence lifecycle tests
+        run: cd tools && python3 -m unittest -v test_chat05b_source_fence
+
+      - name: Validate exact refs and complete diff using trusted main code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          EXPECTED_BASE_SHA: ${{ inputs.expected_base_sha }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1" >&2; exit 1; }
+
+          [[ "$GITHUB_REPOSITORY" == "samuray-games/AsyncScene" ]] || fail "wrong repository"
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || fail "dispatch must target refs/heads/main"
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || fail "pr_number must be a positive decimal integer"
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "expected_head_sha must be 40 lowercase hex characters"
+          [[ "$EXPECTED_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "expected_base_sha must be 40 lowercase hex characters"
+          [[ "$GITHUB_SHA" == "$EXPECTED_BASE_SHA" ]] || fail "dispatched main SHA differs from expected_base_sha"
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_BASE_SHA" ]] || fail "checked-out trusted main differs from expected_base_sha"
+
+          LIVE_MAIN_SHA=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq '.sha')
+          [[ "$LIVE_MAIN_SHA" == "$EXPECTED_BASE_SHA" ]] || fail "live main drifted from expected_base_sha"
+          PR_FILE="$RUNNER_TEMP/05b-pr.json"
+          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$PR_FILE"; then
+            fail "cannot refresh pull request state before validation"
+          fi
+          if ! jq -e \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg head "$EXPECTED_HEAD_SHA" \
+            --arg base "$EXPECTED_BASE_SHA" \
+            '.state == "open" and .base.ref == "main" and .base.repo.full_name == $repo and .head.repo.full_name == $repo and .head.sha == $head and .base.sha == $base' \
+            "$PR_FILE" > /dev/null; then
+            fail "pull request identity or refs drifted before validation"
+          fi
+
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head:refs/remotes/pull/$PR_NUMBER/head"
+          FETCHED_HEAD=$(git rev-parse "refs/remotes/pull/$PR_NUMBER/head")
+          [[ "$FETCHED_HEAD" == "$EXPECTED_HEAD_SHA" ]] || fail "fetched pull request head drifted before validation"
+          jq -n --slurpfile pr "$PR_FILE" '{pull_request: $pr[0]}' > "$RUNNER_TEMP/05b-event.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" > "$RUNNER_TEMP/05b-reviews.json"
+
+          if git cat-file -e "$EXPECTED_HEAD_SHA:.github/05b-source-fence.json" 2>/dev/null; then
+            git show "$EXPECTED_HEAD_SHA:.github/05b-source-fence.json" > "$RUNNER_TEMP/05b-head-manifest.json"
           else
             printf '%s\n' '{}' > "$RUNNER_TEMP/05b-head-manifest.json"
           fi
           TARGET_PR=$(jq -r '.reservation.target_pr // empty' "$RUNNER_TEMP/05b-head-manifest.json")
-          if [ -n "$TARGET_PR" ]; then
-            gh api "repos/$GITHUB_REPOSITORY/pulls/$TARGET_PR" > "$RUNNER_TEMP/05b-target-pr.json"
-            git fetch origin "refs/pull/$TARGET_PR/head:refs/remotes/pull/$TARGET_PR/head"
+          if [[ -n "$TARGET_PR" ]]; then
+            [[ "$TARGET_PR" =~ ^[1-9][0-9]*$ ]] || fail "reserved target PR must be a positive decimal integer"
+            if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$TARGET_PR" > "$RUNNER_TEMP/05b-target-pr.json"; then
+              fail "cannot read reserved target pull request"
+            fi
+            git fetch --no-tags origin "refs/pull/$TARGET_PR/head:refs/remotes/pull/$TARGET_PR/head"
           else
             printf '%s\n' '{}' > "$RUNNER_TEMP/05b-target-pr.json"
           fi
-      - name: Validate exact refs and complete diff using trusted base code
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          git diff --name-only --no-renames "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/05b-paths.txt"
-          if git cat-file -e "$BASE_SHA:.github/05b-source-fence.json" 2>/dev/null; then
-            git show "$BASE_SHA:.github/05b-source-fence.json" > "$RUNNER_TEMP/05b-manifest.json"
+
+          git diff --name-only --no-renames "$EXPECTED_BASE_SHA" "$EXPECTED_HEAD_SHA" > "$RUNNER_TEMP/05b-paths.txt"
+          if git cat-file -e "$EXPECTED_BASE_SHA:.github/05b-source-fence.json" 2>/dev/null; then
+            git show "$EXPECTED_BASE_SHA:.github/05b-source-fence.json" > "$RUNNER_TEMP/05b-manifest.json"
           else
-            git show "$HEAD_SHA:.github/05b-source-fence.json" > "$RUNNER_TEMP/05b-manifest.json"
+            git show "$EXPECTED_HEAD_SHA:.github/05b-source-fence.json" > "$RUNNER_TEMP/05b-manifest.json"
           fi
           python3 tools/chat05b_source_fence.py \
             --repo . \
-            --base-sha "$BASE_SHA" \
-            --head-sha "$HEAD_SHA" \
-            --event "$GITHUB_EVENT_PATH" \
+            --base-sha "$EXPECTED_BASE_SHA" \
+            --head-sha "$EXPECTED_HEAD_SHA" \
+            --event "$RUNNER_TEMP/05b-event.json" \
             --reviews "$RUNNER_TEMP/05b-reviews.json" \
             --manifest "$RUNNER_TEMP/05b-manifest.json" \
             --changed-paths "$RUNNER_TEMP/05b-paths.txt"
 
+      - name: Recheck trusted refs after validation
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          EXPECTED_BASE_SHA: ${{ inputs.expected_base_sha }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1" >&2; exit 1; }
+
+          [[ "$GITHUB_REPOSITORY" == "samuray-games/AsyncScene" ]] || fail "wrong repository"
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || fail "dispatch must target refs/heads/main"
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || fail "pr_number must be a positive decimal integer"
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "expected_head_sha must be 40 lowercase hex characters"
+          [[ "$EXPECTED_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "expected_base_sha must be 40 lowercase hex characters"
+          [[ "$GITHUB_SHA" == "$EXPECTED_BASE_SHA" ]] || fail "dispatched main SHA differs from expected_base_sha"
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_BASE_SHA" ]] || fail "checked-out trusted main differs from expected_base_sha"
+
+          LIVE_MAIN_SHA=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq '.sha')
+          [[ "$LIVE_MAIN_SHA" == "$EXPECTED_BASE_SHA" ]] || fail "live main drifted during validation"
+          PR_FILE="$RUNNER_TEMP/05b-pr.json"
+          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$PR_FILE"; then
+            fail "cannot read pull request at end of validation"
+          fi
+          if ! jq -e \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg head "$EXPECTED_HEAD_SHA" \
+            --arg base "$EXPECTED_BASE_SHA" \
+            '.state == "open" and .base.ref == "main" and .base.repo.full_name == $repo and .head.repo.full_name == $repo and .head.sha == $head and .base.sha == $base' \
+            "$PR_FILE" > /dev/null; then
+            fail "pull request identity or refs drifted during validation"
+          fi
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head:refs/remotes/pull/$PR_NUMBER/head"
+          FETCHED_HEAD=$(git rev-parse "refs/remotes/pull/$PR_NUMBER/head")
+          [[ "$FETCHED_HEAD" == "$EXPECTED_HEAD_SHA" ]] || fail "fetched pull request head drifted during validation"
