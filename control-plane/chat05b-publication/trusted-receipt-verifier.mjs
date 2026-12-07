@@ -107,6 +107,63 @@ function proofShapeIsValid(operation, proof) {
   }
   return exactKeys(proof, PROOF_KEYS[operation]);
 }
+function nonEmpty(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+function sameJson(left, right) {
+  try { return stableStringify(left) === stableStringify(right); }
+  catch { return false; }
+}
+function proofClaimsValid(operation, proof, request) {
+  if (!nonEmpty(proof.evidenceId)) return false;
+  if (operation === "reserve") {
+    return proof.scopeId === request.scopeId &&
+      proof.repository === request.repository &&
+      proof.pullRequestNumber === request.pullRequestNumber &&
+      proof.taskId === request.taskId &&
+      proof.baseSha === request.baseSha &&
+      proof.headSha === request.headSha &&
+      sameJson(proof.writePaths, request.writePaths) &&
+      sameJson(proof.changedPaths, request.changedPaths) &&
+      sameJson(proof.stableReadDigests, request.stableReadDigests) &&
+      proof.sourceCheckpointDigest === request.sourceCheckpointDigest &&
+      proof.checkpointReceiptId === request.checkpointReceiptId &&
+      sameJson(proof.target, request.target) &&
+      proof.permittedOperation === request.permittedOperation &&
+      proof.expiresAtMs === request.expiresAtMs &&
+      proof.historicalClaimPreserved === true &&
+      ["resolved", "scope-recorded-nonoverlap"].includes(proof.r56Disposition) &&
+      ["r56EvidenceId", "ownerAuthorizationId", "successionDecisionId",
+        "preservationReceiptId", "writerExclusionReceiptId", "sourceProofId"]
+        .every((key) => nonEmpty(proof[key]));
+  }
+  if (operation === "begin-publish") {
+    return Number.isSafeInteger(proof.generation) && proof.generation === request.expectedGeneration &&
+      proof.reservationId === request.reservationId &&
+      proof.operationId === request.operationId &&
+      proof.artifactDigest === request.artifactDigest &&
+      proof.targetWorkerId === request.targetWorkerId &&
+      proof.targetDatabaseId === request.targetDatabaseId &&
+      proof.baseSha === request.baseSha && proof.headSha === request.headSha &&
+      sameJson(proof.changedPaths, request.changedPaths) &&
+      nonEmpty(proof.publisherAdmissionId) && nonEmpty(proof.writerExclusionReceiptId);
+  }
+  if (operation === "mark-ambiguous") {
+    return Number.isSafeInteger(proof.generation) && proof.generation === request.expectedGeneration &&
+      proof.operationId === request.operationId && proof.ambiguityReceiptId === proof.evidenceId;
+  }
+  if (operation === "acknowledge-publish") {
+    return Number.isSafeInteger(proof.generation) && proof.generation === request.expectedGeneration &&
+      proof.operationId === request.operationId &&
+      ["deployed", "not-applied"].includes(proof.outcome) &&
+      (proof.outcome !== "deployed" || nonEmpty(proof.deploymentVersionId));
+  }
+  if (operation === "invalidate") {
+    return Number.isSafeInteger(proof.generation) && proof.generation === request.expectedGeneration &&
+      proof.reservationId === request.reservationId && nonEmpty(proof.invalidationDecisionId);
+  }
+  return false;
+}
 function decodeSignature(value) {
   if (typeof value !== "string" || !B64URL.test(value)) return null;
   try {
@@ -222,7 +279,8 @@ export function createTrustedReceiptVerifier({
       if (!exactKeys(record, ["payload", "signature"]) ||
           !exactKeys(record.payload, BASE_PAYLOAD_KEYS) ||
           !proofShapeIsValid(input.operation, record.payload.proof) ||
-          typeof record.signature !== "string") return null;
+          typeof record.signature !== "string" ||
+          !proofClaimsValid(input.operation, record.payload.proof, request)) return null;
 
       const payload = record.payload;
       if (payload.version !== 1 || payload.scopeId !== SCOPE_ID ||
