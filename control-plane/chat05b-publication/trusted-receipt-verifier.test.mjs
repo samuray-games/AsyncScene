@@ -162,6 +162,64 @@ test("wrong scope, purpose, operation, or digest is rejected even when signed", 
   }
 });
 
+test("existing begin-publish RPC request shape verifies without acquisition-only fields", async () => {
+  const request = {
+    commandId: "cmd-publish-1",
+    reservationId: "reservation-r845-1",
+    operationId: "publish-r845-1",
+    expectedGeneration: 1,
+    baseSha: sha,
+    headSha: "2".repeat(40),
+    targetWorkerId: "worker-r845",
+    targetDatabaseId: "db-r845",
+    artifactDigest: digestText,
+    changedPaths: [WRITE_PATHS[0]]
+  };
+  const requestDigest = await digestRequest("begin-publish", request, webcrypto);
+  const proof = {
+    evidenceId: "publish-evidence-r845",
+    publisherAdmissionId: "admission-r845",
+    writerExclusionReceiptId: "writers-r845",
+    reservationId: request.reservationId,
+    generation: request.expectedGeneration,
+    operationId: request.operationId,
+    artifactDigest: request.artifactDigest,
+    targetWorkerId: request.targetWorkerId,
+    targetDatabaseId: request.targetDatabaseId,
+    baseSha: request.baseSha,
+    headSha: request.headSha,
+    changedPaths: request.changedPaths
+  };
+  const payload = {
+    version: 1, scopeId: SCOPE_ID, repository: REPOSITORY,
+    pullRequestNumber: PULL_REQUEST_NUMBER, operation: "begin-publish",
+    requestDigest, signerId: "signer-test", keyId: "key-test",
+    purpose: "chat05b:begin-publish", issuedAtMs: clock - 1_000,
+    expiresAtMs: clock + 30_000, proof
+  };
+  const signature = await sign(payload);
+  const verifier = createTrustedReceiptVerifier({
+    lookupReceipt: async (query) => {
+      assert.deepEqual(query, { scopeId: SCOPE_ID, operation: "begin-publish", requestDigest });
+      return { payload, signature };
+    },
+    lookupKey: async () => ({
+      keyId: "key-test", signerId: "signer-test", publicJwk,
+      allowedOperations: ["reserve", "begin-publish", "mark-ambiguous", "acknowledge-publish", "invalidate"],
+      status: "active", notBeforeMs: 0, notAfterMs: clock + 1_000_000
+    }),
+    maxReceiptAgeMs: 60_000,
+    now: () => clock,
+    cryptoProvider: webcrypto
+  });
+  const result = await verifier.verify({
+    scopeId: SCOPE_ID, operation: "begin-publish", requestDigest, request
+  });
+  assert.equal(result.verified, true);
+  assert.equal(result.operation, "begin-publish");
+  assert.equal(result.operationId, "publish-r845-1");
+});
+
 test("stale or expired receipt is rejected", async () => {
   const h = await harness({
     payloadChange: (p) => ({
