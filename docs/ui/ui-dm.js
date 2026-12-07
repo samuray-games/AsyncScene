@@ -888,10 +888,14 @@ console.warn("UI_RESPECT_HOOKS_READY", {
             dmHeader.appendChild(tabs);
           }
         }
+        // Preserve a user's swipe on routine rebuilds, but reveal newly active chats.
+        const mobileTabs = window.matchMedia("(max-width: 860px)").matches;
+        const scrollBeforeRender = mobileTabs ? tabs.scrollLeft : 0;
         tabs.innerHTML = "";
 
         const openIds = Array.isArray(S.dm.openIds) ? S.dm.openIds.slice() : [];
         const activeId = String(S.dm.activeId || "");
+        let activeChip = null;
         openIds.forEach((id) => {
           const p = S.players && S.players[id] ? S.players[id] : null;
           const name = p ? (UI.displayName ? UI.displayName(p) : p.name) : String(id);
@@ -954,7 +958,22 @@ console.warn("UI_RESPECT_HOOKS_READY", {
           row.appendChild(x);
 
           tabs.appendChild(chip);
+          if (String(id) === activeId) activeChip = chip;
         });
+
+        if (mobileTabs && tabs.clientWidth > 0) {
+          if (tabs.scrollLeft !== scrollBeforeRender) tabs.scrollLeft = scrollBeforeRender;
+          if (activeChip && tabs.dataset.visibleActiveId !== activeId) {
+            const viewportLeft = tabs.getBoundingClientRect().left + tabs.clientLeft;
+            const viewportRight = viewportLeft + tabs.clientWidth;
+            const chip = activeChip.getBoundingClientRect();
+            // Scroll the horizontal strip only; do not move the surrounding chat.
+            const delta = chip.width > tabs.clientWidth || chip.left < viewportLeft
+              ? chip.left - viewportLeft : Math.max(0, chip.right - viewportRight);
+            if (delta) tabs.scrollLeft += delta;
+            tabs.dataset.visibleActiveId = activeId;
+          }
+        }
       }
     } catch (_) {}
 
