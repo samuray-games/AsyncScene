@@ -839,9 +839,15 @@ class GitLifecycleTests(unittest.TestCase):
 
     def test_workflow_does_not_execute_untrusted_pull_request_review_definition(self):
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/chat05b-source-fence.yml"
-        text = workflow.read_text()
-        self.assertIn("pull_request_target:", text)
+        text = workflow.read_text(encoding="utf-8")
+        trigger_block = text.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+        triggers = [line.strip() for line in trigger_block.splitlines()
+                    if line.startswith("  ") and not line.startswith("   ")]
+        self.assertEqual(triggers, ["workflow_dispatch:"])
+        self.assertNotIn("pull_request_target:", text)
         self.assertNotIn("pull_request_review:", text)
+        self.assertIn('[[ "$GITHUB_REF" == "refs/heads/main" ]] || fail', text)
+        self.assertIn("ref: ${{ github.sha }}", text)
 
     def test_general_policy_paths_do_not_depend_on_the_fence(self):
         self.assertNotIn("ORCHESTRATION.md", CONTROL_PATHS)
