@@ -139,7 +139,6 @@
       }
 
       const score = {lose: 0, draw: 1, win: 2};
-      const verdictText = {lose: "поражение", draw: "ничья", win: "победа"};
       let best = null;
       const compare = (change, attack, defense) => {
         const alternative = Draft.judge?.(attack, defense, turn.npcAttack, turn.npcDefense);
