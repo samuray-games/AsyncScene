@@ -79,7 +79,8 @@ class MemoryD1 {
         let rows = [];
         let changes = 0;
         if (sql.includes("FROM gameplay_identity_auth_actor_bindings b")
-            && sql.includes("JOIN gameplay_identity_devices d")) {
+            && sql.includes("JOIN gameplay_identity_devices d")
+            && sql.includes("SELECT b.issuer,b.actor_id,b.person_id")) {
           const [issuer, actorId] = values;
           if (issuer === this.binding.issuer && actorId === this.binding.actor_id) {
             rows = [{
