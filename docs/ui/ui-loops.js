@@ -730,7 +730,7 @@ window.Game = window.Game || {};
         tried.add(oppId);
         // Compatibility: some builds accept (id) only
         try {
-          incomingRes = Game.Conflict.incoming(oppId, { pinned: false, lowEconomyFree: lowState.enabled, lowEconomy: lowState.enabled });
+          incomingRes = Game.Conflict.incoming(oppId, { pinned: false, lowEconomyFree: lowState.enabled, lowEconomy: lowState.enabled, inlineDraftExchange: true });
         } catch (_) {
           incomingRes = Game.Conflict.incoming(oppId);
         }
@@ -778,7 +778,8 @@ window.Game = window.Game || {};
       // Optional: add a short NPC line when a battle is created.
       const st = (window.Game && Game.__S) ? Game.__S : null;
       const p = st && st.players ? st.players[oppId] : null;
-      if (p && p.name) {
+      const inlineDraftShown = !!(p && UI.showIncomingLocalDraftDuelInChat?.(battle, p));
+      if (p && p.name && !inlineDraftShown) {
         try {
           if (Game.NPC && typeof Game.NPC.generateChatLine === "function") {
             const line = Game.NPC.generateChatLine(p, { source: "battle_reply", block: "threats", channel: "battle" });

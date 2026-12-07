@@ -1,0 +1,7 @@
+# Only the five voting-server paths and this file have a code owner.
+/.github/CODEOWNERS @samuray-games
+/gameplay-server/CHAT05B_CONTRACT.md @samuray-games
+/gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql @samuray-games
+/gameplay-server/src/worker.js @samuray-games
+/gameplay-server/test/private_api_local_test.mjs @samuray-games
+/gameplay-server/test/test_chat05a_vote_registry_sql.py @samuray-games

@@ -11,6 +11,11 @@ window.Game = window.Game || {};
 (() => {
   const UIBOOT_VERSION = "UIBOOT_V11";
   const UIBOOT_MODE_FIX_MARKER = "STATE_MODE_FIX_V11";
+  // Owner-authorized reversible default: start the normal game directly.
+  // Set false to restore the preserved tutorial/start-screen entry path.
+  const DIRECT_GAME_ENTRY_ENABLED = true;
+  let directGameEntryStarted = false;
+  let directGameEntryLoopsStarted = false;
   const BOOT_DIAG_MAX = 16;
   const bootDiagLines = [];
   window.__uiBootDiagLines = bootDiagLines;
@@ -77,17 +82,35 @@ window.Game = window.Game || {};
     });
   }
 
-  function getStartName(UI) {
+  // Persist only an automatically generated display nickname for ordinary entry.
+  const DEFAULT_NICKNAME_KEY = "AsyncScene_direct_default_nickname_v1";
+
+  function getStartName(UI, rememberGenerated = false) {
     const $ = UI && UI.$;
     const input = ($ && $("nameInput")) || document.getElementById("nameInput");
     const typed = input ? String(input.value || "").trim() : "";
     if (typed) return typed;
-    const D = (window.Game && window.Game.Data) ? window.Game.Data : null;
-    if (D && Array.isArray(D.RANDOM_NAMES) && D.RANDOM_NAMES.length) {
-      if (typeof D.pick === "function") return String(D.pick(D.RANDOM_NAMES) || "Игрок").trim() || "Игрок";
-      return String(D.RANDOM_NAMES[0] || "Игрок").trim() || "Игрок";
+
+    let storage;
+    if (rememberGenerated) {
+      try {
+        storage = window.localStorage;
+        const saved = storage.getItem(DEFAULT_NICKNAME_KEY);
+        if (typeof saved === "string" && /^[\p{L}\p{N}_-]{1,64}$/u.test(saved)) return saved;
+      } catch (_) { /* Storage may be unavailable; ordinary entry still works. */ }
     }
-    return "Игрок";
+
+    const D = (window.Game && window.Game.Data) ? window.Game.Data : null;
+    let name = "Игрок";
+    if (D && Array.isArray(D.RANDOM_NAMES) && D.RANDOM_NAMES.length) {
+      const randomName = typeof D.pick === "function" ? D.pick(D.RANDOM_NAMES) : D.RANDOM_NAMES[0];
+      name = String(randomName || name).trim() || name;
+    }
+    if (storage) {
+      try { storage.setItem(DEFAULT_NICKNAME_KEY, name); }
+      catch (_) { /* Keep the current name if writing is blocked. */ }
+    }
+    return name;
   }
 
   // Boot must run only when:
@@ -125,7 +148,7 @@ window.Game = window.Game || {};
     const low = raw.toLowerCase();
     const mode = low === "genx" ? "genX" : (low === "boomer" || low === "millennial" || low === "zoomer" || low === "alpha" ? low : "millennial");
     const boomer = {
-      start_title: "Асинхрония",
+      start_title: "полЕмия",
       birth_digits_label: "Последние две цифры года рождения",
       digit_up_first: "Увеличить первую цифру",
       digit_down_first: "Уменьшить первую цифру",
@@ -142,7 +165,7 @@ window.Game = window.Game || {};
       start_action: "Начать"
     };
     const genX = {
-      start_title: "Асинхрония",
+      start_title: "полЕмия",
       birth_digits_label: "Две последние цифры года рождения",
       digit_up_first: "Увеличить первую цифру",
       digit_down_first: "Уменьшить первую цифру",
@@ -159,7 +182,7 @@ window.Game = window.Game || {};
       start_action: "Начать"
     };
     const millennial = {
-      start_title: "Асинхрония",
+      start_title: "полЕмия",
       birth_digits_label: "Последние 2 цифры года рождения",
       digit_up_first: "Увеличить первую цифру",
       digit_down_first: "Уменьшить первую цифру",
@@ -176,7 +199,7 @@ window.Game = window.Game || {};
       start_action: "Начать"
     };
     const zoomer = {
-      start_title: "Асинхрония",
+      start_title: "полЕмия",
       birth_digits_label: "Последние 2 цифры года",
       digit_up_first: "Увеличить первую цифру",
       digit_down_first: "Уменьшить первую цифру",
@@ -193,7 +216,7 @@ window.Game = window.Game || {};
       start_action: "Начать"
     };
     const alpha = {
-      start_title: "Асинхрония",
+      start_title: "полЕмия",
       birth_digits_label: "2 цифры года рождения",
       digit_up_first: "Увеличить первую цифру",
       digit_down_first: "Уменьшить первую цифру",
@@ -1364,7 +1387,84 @@ window.Game = window.Game || {};
     return false;
   }
 
+  function startDirectGameEntry(UI) {
+    if (directGameEntryStarted) return true;
+    if (!UI || !UI.S) return false;
+
+    const G = window.Game || {};
+    try {
+      const S = G.__S && typeof G.__S === "object" ? G.__S : UI.S;
+      if (UI.S !== S) UI.S = S;
+      const stateTargets = getAuthorizedStateTargets(UI);
+      if (stateTargets.indexOf(S) < 0) stateTargets.unshift(S);
+      const storedPlayerName = (S.me && typeof S.me.name === "string" && S.me.name.trim())
+        || (S.players && S.players.me && typeof S.players.me.name === "string" && S.players.me.name.trim())
+        || "";
+      const playerName = storedPlayerName || getStartName(UI, true);
+
+      // Select a usable runtime text profile without persisting or replacing user state.
+      const Data = G.Data && typeof G.Data === "object" ? G.Data : null;
+      if (Data) {
+        const supportedProfiles = Array.isArray(Data.UI_PROFILE_REGISTRY && Data.UI_PROFILE_REGISTRY.supported)
+          ? Data.UI_PROFILE_REGISTRY.supported
+          : ["default", "boomer", "genX", "millennial", "zoomer", "alpha"];
+        const normalize = (value) => typeof Data.normalizeUiProfile === "function"
+          ? Data.normalizeUiProfile(value)
+          : String(value || "").trim().toLowerCase();
+        const candidates = [];
+        stateTargets.forEach((state) => {
+          if (!state || typeof state !== "object") return;
+          candidates.push(state.save && state.save.uiProfile);
+          candidates.push(state.flags && state.flags.uiProfile);
+        });
+        candidates.push(Data.UI_PROFILE);
+        let uiProfile = "millennial";
+        for (const candidate of candidates) {
+          const normalized = normalize(candidate);
+          if (!supportedProfiles.includes(normalized)) continue;
+          uiProfile = normalized === "default" ? "millennial" : normalized;
+          break;
+        }
+        if (typeof Data.setUiProfile === "function") Data.setUiProfile(uiProfile);
+        else Data.UI_PROFILE = uiProfile;
+        syncUiTextModeFromUiProfile(uiProfile);
+      }
+
+      stateTargets.forEach((state) => {
+        if (!state || typeof state !== "object") return;
+        state.flags = state.flags || {};
+        state.flags.started = true;
+        state.isStarted = true;
+        if (!state.me || typeof state.me !== "object") state.me = { id: "me" };
+        if (!(typeof state.me.name === "string" && state.me.name.trim())) state.me.name = playerName;
+      });
+
+      if (!S.locationId) S.locationId = "square";
+      const hasExistingPlayerRoster = !!(S.players && Object.keys(S.players).length > 0);
+      if (!hasExistingPlayerRoster) {
+        if (G.__A && typeof G.__A.seedPlayers === "function") G.__A.seedPlayers();
+        else if (G.NPC && typeof G.NPC.seedPlayers === "function") G.NPC.seedPlayers(S);
+        if (UI.buildPlayers) UI.buildPlayers();
+      }
+      if (UI.applyMobilePanelDefaults) UI.applyMobilePanelDefaults();
+
+      ensureStartScreenHidden(UI);
+      markBootDiag("DIRECT_GAME_ENTRY_STARTED");
+      if (!directGameEntryLoopsStarted && UI.startLoops) {
+        UI.startLoops();
+        directGameEntryLoopsStarted = true;
+      }
+      if (UI.renderAll) UI.renderAll();
+      directGameEntryStarted = true;
+      return true;
+    } catch (err) {
+      markBootDiag(`DIRECT_GAME_ENTRY_EXCEPTION:${err && err.message ? err.message : String(err)}`);
+      return false;
+    }
+  }
+
   function startGame(UI) {
+    if (DIRECT_GAME_ENTRY_ENABLED) return startDirectGameEntry(UI);
     let startHidden = false;
     try {
       const G = window.Game || {};
@@ -8147,17 +8247,28 @@ window.Game = window.Game || {};
     }
   }
 
+  function startConfiguredGameAtBoot(UI) {
+    if (!DIRECT_GAME_ENTRY_ENABLED) return false;
+    if (startGame(UI)) return true;
+    // Keep a usable start screen if normal initialization fails; do not claim tutorial completion.
+    ensureStartScreenVisible(UI);
+    applyStartScreenContent(UI);
+    return true;
+  }
+
   function boot(UI) {
     const G = window.Game || {};
     bindLocations(UI);
 
-    ensureStartScreenVisible(UI);
-    if (!getOnboardingSeen(UI)) applyUiProfileBeforeEnter(UI, readUiProfileResolverValue());
-    applyStartScreenContent(UI);
+    if (!DIRECT_GAME_ENTRY_ENABLED) {
+      ensureStartScreenVisible(UI);
+      if (!getOnboardingSeen(UI)) applyUiProfileBeforeEnter(UI, readUiProfileResolverValue());
+      applyStartScreenContent(UI);
+    }
     installOnboardingDevHooks(UI);
 
     // Build players once so name lists exist (mentions, DM roster), but do NOT start loops yet
-    if (!UI.S.players || Object.keys(UI.S.players).length === 0) {
+    if (!DIRECT_GAME_ENTRY_ENABLED && (!UI.S.players || Object.keys(UI.S.players).length === 0)) {
       UI.buildPlayers && UI.buildPlayers();
     }
 
@@ -8165,10 +8276,10 @@ window.Game = window.Game || {};
     bindUI(UI);
     if (typeof bindChatHeaderLocations === "function") bindChatHeaderLocations(UI);
     bindBlockHeaderToggles(UI);
-    if (UI.applyMobilePanelDefaults) UI.applyMobilePanelDefaults();
+    if (!DIRECT_GAME_ENTRY_ENABLED && UI.applyMobilePanelDefaults) UI.applyMobilePanelDefaults();
 
     const stage715Demo = G.Stage715Demo;
-    const autoResumeStage715 = !!(stage715Demo
+    const autoResumeStage715 = !DIRECT_GAME_ENTRY_ENABLED && !!(stage715Demo
       && typeof stage715Demo.hasPersistedCheckpoint === "function"
       && stage715Demo.hasPersistedCheckpoint());
     if (autoResumeStage715) {
@@ -8194,14 +8305,15 @@ window.Game = window.Game || {};
     // checkpoint and would otherwise leave the visible surface at the empty
     // pre-start snapshot until the next interaction. Re-render the restored
     // production state immediately, while keeping the start overlay hidden.
-    if (autoResumeStage715) {
+    const directEntryHandled = startConfiguredGameAtBoot(UI);
+    if (!directEntryHandled && autoResumeStage715) {
       UI.renderAll && UI.renderAll();
       ensureStartScreenHidden(UI);
     }
 
     // Fresh/clean state must leave the existing start screen visible even if
     // earlier boot work or stale DOM attributes hid it before content binding.
-    if (!autoResumeStage715) keepFreshStartScreenVisible(UI);
+    if (!DIRECT_GAME_ENTRY_ENABLED && !autoResumeStage715) keepFreshStartScreenVisible(UI);
     captureInitialStartScreenRender(UI);
 
     try {

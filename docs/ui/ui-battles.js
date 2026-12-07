@@ -128,6 +128,94 @@
     } catch (_) {}
   };
 
+  function isEligibleInviteTarget(player) {
+    if (!player || player.isMe || player.role === "cop") return false;
+    if (player.npc && (player.role === "toxic" || player.role === "bandit")
+      && Game.__A && typeof Game.__A.isNpcJailed === "function") {
+      try { if (Game.__A.isNpcJailed(player.id)) return false; } catch (_) {}
+    }
+    return true;
+  }
+
+  function getOrdinaryNpcChatInviteTarget(targetId) {
+    try {
+      const stage7 = Game && Game.Stage7FirstExperience;
+      if (!stage7 || typeof stage7.isPending !== "function" || stage7.isPending() !== false) return null;
+      const stage715 = Game && Game.Stage715Demo;
+      if (!stage715 || typeof stage715.isActive !== "function"
+        || stage715.isActive({ state: S, UI }) !== false) return null;
+      const players = S.players || {};
+      const target = players[String(targetId)] || null;
+      return target && target.npc === true && isEligibleInviteTarget(target) ? target : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function startInviteTarget(target, inline = false) {
+    const cid = String(target && target.id || "");
+    if (!cid) return {blocked: true, result: {ok: false, reason: "target_missing"}};
+    const last = (S.battleCooldowns || {})[cid] || 0;
+    if (last && (Date.now() - last) < 3 * 60 * 1000) {
+      const msg = isBoomerUiMode() ? "Нужно подождать перед повторным действием." : systemSay("warnings", "cooldownShort");
+      if (UI && typeof UI.showStatToast === "function") UI.showStatToast("points", msg);
+      return {blocked: true, result: {ok: false, reason: "cooldown"}};
+    }
+
+    if (!inline) {
+      try { if (UI && typeof UI.ensurePanelExpanded === "function") UI.ensurePanelExpanded("battles"); } catch (_) {}
+    }
+    const stage715Demo = Game && Game.Stage715Demo;
+    let result = null;
+    try {
+      const startOptions = stage715Demo && typeof stage715Demo.firstIndependentBattleStartOptions === "function"
+        ? stage715Demo.firstIndependentBattleStartOptions({opponentId: cid, state: S, UI})
+        : null;
+      const options = inline ? {...(startOptions || {}), inlineDraftExchange:true} : startOptions;
+      if (Game.Conflict && typeof Game.Conflict.start === "function") {
+        result = Game.Conflict.start(cid, options || undefined);
+      } else if (Game.Conflict && typeof Game.Conflict.startWith === "function") {
+        result = Game.Conflict.startWith(cid, options || undefined);
+      }
+      if (result && result.ok === true && stage715Demo
+        && typeof stage715Demo.firstIndependentBattleStarted === "function") {
+        stage715Demo.firstIndependentBattleStarted({
+          opponentId: (result.battle && result.battle.opponentId) || cid,
+          battle: result.battle || null,
+          state: S,
+          UI,
+        });
+      }
+    } catch (_) {}
+
+    if (result && result.ok === false && result.reason === "security_blocked") {
+      const blockerText = result.blocker || "security_flag";
+      const msg = `Служба безопасности блокирует баттл.${blockerText ? ` Причина: ${blockerText}` : ""}`;
+      if (UI && typeof UI.showStatToast === "function") UI.showStatToast("points", msg);
+      try { console.log(`[UX_AUDIT] action-disabled-hint action=call reason=${blockerText}`); } catch (_) {}
+      return {blocked: true, result};
+    }
+    if (result && result.ok === false && (result.reason === "no_points" || result.reason === "insufficient")) {
+      const msg = isBoomerUiMode() ? "Недостаточно 💰." : systemSay("errors", "insufficientPoints");
+      if (UI && typeof UI.showStatToast === "function") UI.showStatToast("points", msg);
+      return {blocked: true, result};
+    }
+    return {blocked: false, result};
+  }
+
+  UI.canStartOrdinaryNpcChatChallenge = (targetId) => !!getOrdinaryNpcChatInviteTarget(targetId);
+  UI.startOrdinaryNpcChatChallenge = (targetId) => {
+    const target = getOrdinaryNpcChatInviteTarget(targetId);
+    if (!target) {
+      const player = (S.players || {})[String(targetId)];
+      if (player && player.npc === true) return {ok: false, reason: "not_eligible"};
+      if (UI && typeof UI.showStatToast === "function") UI.showStatToast("points", isBoomerUiMode() ? "Такой игрок не найден." : "Такого нет.");
+      return {ok: false, reason: "target_missing"};
+    }
+    const attempt = startInviteTarget(target, true);
+    return attempt.result || {ok: false, reason: "start_unavailable"};
+  };
+
   function isStage715DemoBattle(battle) {
     if (!battle || typeof battle !== "object") return false;
     const meta = battle.meta && typeof battle.meta === "object" ? battle.meta : {};
@@ -524,8 +612,7 @@
    }
  }
 
- function bindBattleArgClicks() {
-   const body = $("battlesBody");
+ function bindBattleArgClicks(body = $("battlesBody")) {
    if (!body || body.__argClicksBound) return;
    body.__argClicksBound = true;
    body.addEventListener("click", (e) => {
@@ -1571,6 +1658,7 @@
   }
 
 UI.renderBattles = () => {
+  if (UI.isLocalDuelPointerHeld?.()) return;
   UI._lastBattleCardBranchLog = null;
   const body = $("battlesBody");
   traceStage715RayhanDom("render-start", body, null, {
@@ -1607,6 +1695,17 @@ UI.renderBattles = () => {
   }
   body.classList.remove("hidden");
   bindBattleArgClicks();
+  if (typeof UI.prepareInlineNpcChatDuelHosts === "function") UI.prepareInlineNpcChatDuelHosts();
+  const appendBattleCard = (card) => {
+    const id = card.getAttribute("data-battle-id");
+    const host = typeof UI.getInlineNpcChatDuelHost === "function" && UI.getInlineNpcChatDuelHost(id);
+    if (host && host.isConnected) {
+      bindBattleArgClicks(host);
+      host.appendChild(card);
+    } else {
+      body.appendChild(card);
+    }
+  };
 
    const header = $("battlesHeader");
    let headerBtns = null;
@@ -1664,7 +1763,7 @@ UI.renderBattles = () => {
     headerBtns = { btnMed, btnMax };
     try {
       const collapsedCount = (UI && typeof UI.getCollapsedCounter === "function") ? UI.getCollapsedCounter("battles") : 0;
-      const battlesCount = Array.isArray(S.battles) ? S.battles.length : 0;
+      const battlesCount = Array.isArray(S.battles) ? S.battles.filter(b => b && !UI.hasInlineNpcChatDuel?.(b.id)).length : 0;
       const displayCount = Math.max(collapsedCount, battlesCount);
       const battleTitle = header.querySelector(".battleTitleText");
       if (battleTitle) battleTitle.textContent = stage715BattleBlockName();
@@ -1887,66 +1986,15 @@ UI.renderBattles = () => {
             return;
           }
 
-          const all = Object.values(S.players || {}).filter(p => {
-            if (!p) return false;
-            if (p.isMe) return false;
-            if (p.role === "cop") return false;
-            if (p.npc && (p.role === "toxic" || p.role === "bandit") && Game.__A && typeof Game.__A.isNpcJailed === "function") {
-              try { if (Game.__A.isNpcJailed(p.id)) return false; } catch (_) {}
-            }
-            return true;
-          });
-
+          const all = Object.values(S.players || {}).filter(isEligibleInviteTarget);
           const target = all.find(p => p && String(p.name || "").toLowerCase() === nameRaw.toLowerCase());
           if (!target) {
             UI.showStatToast("points", isBoomerUiMode() ? "Такой игрок не найден." : "Такого нет.");
             return;
           }
 
-          const cid = target.id;
-          const cdMap = S.battleCooldowns || {};
-          const last = cdMap[cid] || 0;
-          const cdMs = 3 * 60 * 1000;
-          if (last && (Date.now() - last) < cdMs) {
-            UI.showStatToast("points", isBoomerUiMode() ? "Нужно подождать перед повторным действием." : systemSay("warnings", "cooldownShort"));
-            return;
-          }
-
-          // Ensure battles panel is not collapsed
-          try { if (UI && typeof UI.ensurePanelExpanded === "function") UI.ensurePanelExpanded("battles"); } catch (_) {}
-
-          let res = null;
-          try {
-            const startOptions = stage715Demo && typeof stage715Demo.firstIndependentBattleStartOptions === "function"
-              ? stage715Demo.firstIndependentBattleStartOptions({ opponentId: cid, state: S, UI })
-              : null;
-            if (Game.Conflict && typeof Game.Conflict.start === "function") {
-              res = Game.Conflict.start(cid, startOptions || undefined);
-            } else if (Game.Conflict && typeof Game.Conflict.startWith === "function") {
-              res = Game.Conflict.startWith(cid, startOptions || undefined);
-            }
-            if (res && res.ok === true && stage715Demo && typeof stage715Demo.firstIndependentBattleStarted === "function") {
-              stage715Demo.firstIndependentBattleStarted({
-                opponentId: (res.battle && res.battle.opponentId) || cid,
-                battle: res.battle || null,
-                state: S,
-                UI,
-              });
-            }
-          } catch (_) {}
-          if (res && res.ok === false) {
-            if (res.reason === "security_blocked") {
-              const blockerText = res.blocker || "security_flag";
-              const msg = `Служба безопасности блокирует баттл.${blockerText ? ` Причина: ${blockerText}` : ""}`;
-              if (UI && typeof UI.showStatToast === "function") UI.showStatToast("points", msg);
-              try { console.log(`[UX_AUDIT] action-disabled-hint action=call reason=${blockerText}`); } catch (_) {}
-              return;
-            }
-            if (res.reason === "no_points" || res.reason === "insufficient") {
-              UI.showStatToast("points", isBoomerUiMode() ? "Недостаточно 💰." : systemSay("errors", "insufficientPoints"));
-              return;
-            }
-          }
+          const attempt = startInviteTarget(target);
+          if (attempt.blocked) return;
 
           // Close input and return to button
           UI._battleInvite.open = false;
@@ -2176,6 +2224,11 @@ UI.renderBattles = () => {
       card.setAttribute("data-battle-id", String(b.id));
       const battleId = b.id != null ? String(b.id) : null;
 
+      if (b.localDraftMode === "two-role-v1" && typeof UI.renderLocalDraftDuel === "function") {
+        const rendered = UI.renderLocalDraftDuel(card, b, oppName);
+        if (rendered) { appendBattleCard(card); return; }
+      }
+
       // Click card background to pin (chips/buttons stopPropagation)
       card.onclick = (e) => {
         stop(e);
@@ -2283,7 +2336,7 @@ UI.renderBattles = () => {
         finalLogMode = "rayhan_event_vote";
         finalLogNodes = createBattleRenderNodeState();
         logBattleCardRenderFinal(b.id, finalLogMode, finalLogNodes);
-        body.appendChild(card);
+        appendBattleCard(card);
         return;
       }
 
@@ -2325,7 +2378,7 @@ UI.renderBattles = () => {
         finalLogMode = "stage715_nastya_rematch_gate";
         finalLogNodes = createBattleRenderNodeState();
         logBattleCardRenderFinal(b.id, finalLogMode, finalLogNodes);
-        body.appendChild(card);
+        appendBattleCard(card);
         return;
       }
 
@@ -2335,7 +2388,7 @@ UI.renderBattles = () => {
         const nickname = String(player.name || "Игрок").trim() || "Игрок";
         line.textContent = `${nickname} пытается уйти от Олега! Толпа решает.`;
         if (UI._clearEscapeTicker) UI._clearEscapeTicker(b.id);
-        body.appendChild(card);
+        appendBattleCard(card);
         return;
       }
 
@@ -2507,7 +2560,7 @@ UI.renderBattles = () => {
           finalLogMode = "escape_vote";
           finalLogNodes = createBattleRenderNodeState();
           logBattleCardRenderFinal(b.id, finalLogMode, finalLogNodes);
-          body.appendChild(card);
+          appendBattleCard(card);
           return;
         }
 
@@ -2755,7 +2808,7 @@ UI.renderBattles = () => {
             finalLogMode = "stage715_nastya_final";
             finalLogNodes = createBattleRenderNodeState();
             logBattleCardRenderFinal(b.id, finalLogMode, finalLogNodes);
-            body.appendChild(card);
+            appendBattleCard(card);
             return;
           }
 
@@ -2790,7 +2843,7 @@ UI.renderBattles = () => {
           finalLogMode = "draw_vote";
           finalLogNodes = createBattleRenderNodeState();
           logBattleCardRenderFinal(b.id, finalLogMode, finalLogNodes);
-          body.appendChild(card);
+          appendBattleCard(card);
           return;
         }
 
@@ -3601,7 +3654,7 @@ UI.renderBattles = () => {
           if (battleId) {
             try { UI._battleCardCache[battleId] = { mode: "incoming_resolved", updatedAt: Date.now(), nodes: Object.assign({}, finalLogNodes) }; } catch (_) {}
           }
-          body.appendChild(card);
+          appendBattleCard(card);
           return;
         }
 
@@ -3643,7 +3696,7 @@ UI.renderBattles = () => {
           };
         } catch (_) {}
       }
-      body.appendChild(card);
+      appendBattleCard(card);
       traceStage715RayhanDom("card-appended", body, b, {
         createdCard: stage715RayhanDomElementInfo(card)
       });
