@@ -751,8 +751,20 @@ window.Game = window.Game || {};
           }
         }
 
-        // optional: jump to battle if explicitly marked
-        if (m.battleId && m.action === "battle" && typeof UI.pinBattleToTop === "function") {
+        const currentPlayerBattles = (Game.__S && Array.isArray(Game.__S.battles))
+          ? Game.__S.battles
+          : getS().battles;
+
+        // optional: jump only to a current player's ordinary battle
+        if (
+          m.battleId &&
+          m.action === "battle" &&
+          typeof UI.pinBattleToTop === "function" &&
+          Array.isArray(currentPlayerBattles) &&
+          currentPlayerBattles.some((battle) =>
+            battle && String(battle.id) === String(m.battleId) && !!battle.opponentId
+          )
+        ) {
           UI.pinBattleToTop(m.battleId);
           if (typeof UI.openBattlesAndScroll === "function") {
             UI.openBattlesAndScroll();
