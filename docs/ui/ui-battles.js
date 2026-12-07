@@ -2226,7 +2226,25 @@ UI.renderBattles = () => {
 
       if (b.localDraftMode === "two-role-v1" && typeof UI.renderLocalDraftDuel === "function") {
         const rendered = UI.renderLocalDraftDuel(card, b, oppName);
-        if (rendered) { appendBattleCard(card); return; }
+        if (rendered) {
+          if (typeof UI.canReturnToInlineNpcChatDuel === "function"
+            && UI.canReturnToInlineNpcChatDuel(b.id)) {
+            const actions = document.createElement("div");
+            actions.className = "actions";
+            const returnButton = document.createElement("button");
+            returnButton.type = "button";
+            returnButton.className = "btn small";
+            returnButton.textContent = "К спору в чате";
+            returnButton.onclick = (event) => {
+              stop(event);
+              UI.returnToInlineNpcChatDuel?.(b.id);
+            };
+            actions.appendChild(returnButton);
+            card.appendChild(actions);
+          }
+          appendBattleCard(card);
+          return;
+        }
       }
 
       // Click card background to pin (chips/buttons stopPropagation)
