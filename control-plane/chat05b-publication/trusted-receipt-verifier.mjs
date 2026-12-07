@@ -94,11 +94,13 @@ function safeTime(value) {
   return Number.isSafeInteger(value) && value >= 0;
 }
 function requestShapeIsValid(operation, request) {
-  return OPERATIONS.includes(operation) &&
-    exactKeys(request, REQUEST_KEYS[operation]) &&
-    request.scopeId === SCOPE_ID &&
-    request.repository === REPOSITORY &&
-    request.pullRequestNumber === PULL_REQUEST_NUMBER;
+  if (!OPERATIONS.includes(operation) || !exactKeys(request, REQUEST_KEYS[operation])) return false;
+  // The fixed scope/repository/PR are explicit request fields only for acquisition.
+  // Later transition requests are scoped by the reservation and the signed payload.
+  return operation !== "reserve" ||
+    (request.scopeId === SCOPE_ID &&
+     request.repository === REPOSITORY &&
+     request.pullRequestNumber === PULL_REQUEST_NUMBER);
 }
 function proofShapeIsValid(operation, proof) {
   if (operation === "acknowledge-publish" && plainObject(proof) &&
