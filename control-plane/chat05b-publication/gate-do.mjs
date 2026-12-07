@@ -26,6 +26,12 @@ export class Chat05bAuthorityGate extends DurableObject {
         SCOPE_ID
       ).toArray();
       if (rows.length === 0) {
+        // A missing snapshot beside an existing ledger is not a new authority.
+        const priorEvents = this.ctx.storage.sql.exec(
+          "SELECT 1 AS present FROM authority_events WHERE scope_id = ? LIMIT 1",
+          SCOPE_ID
+        ).toArray();
+        if (priorEvents.length !== 0) return;
         this.ctx.storage.sql.exec(
           "INSERT INTO authority_state (scope_id, body) VALUES (?, ?)",
           SCOPE_ID,

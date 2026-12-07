@@ -1,3 +1,4 @@
+import { registerHooks } from "node:module";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -188,4 +189,88 @@ test("ambiguous outcome holds the fence until exact acknowledgment", () => {
   }, outcome, DIGEST, 7_000);
   assert.equal(r.code, "PUBLISH_NOT_APPLIED");
   assert.equal(r.state.status, "failed");
+});
+
+// Exercise the real RPC wrapper without provisioning a database or Cloudflare service.
+const cfWorkerModule = "data:text/javascript," + encodeURIComponent(
+  "export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }"
+);
+const hooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "cloudflare:workers") return { url: cfWorkerModule, shortCircuit: true };
+    return nextResolve(specifier, context);
+  }
+});
+let Chat05bAuthorityGate;
+try {
+  ({ Chat05bAuthorityGate } = await import("./gate-do.mjs"));
+} finally {
+  hooks.deregister();
+}
+
+function createStorageFixture({ initialBody = null, priorEvents = 0 } = {}) {
+  let body = initialBody;
+  let eventCount = priorEvents;
+  return {
+    snapshot() { return { body, eventCount }; },
+    transactionSync(fn) {
+      const before = { body, eventCount };
+      try { return fn(); } catch (error) {
+        ({ body, eventCount } = before);
+        throw error;
+      }
+    },
+    sql: {
+      exec(query, ...args) {
+        if (query.startsWith("CREATE TABLE IF NOT EXISTS ")) return {};
+        if (query.startsWith("SELECT body FROM authority_state ")) {
+          return { toArray: () => body === null ? [] : [{ body }] };
+        }
+        if (query.startsWith("SELECT 1 AS present FROM authority_events ")) {
+          return { toArray: () => eventCount ? [{ present: 1 }] : [] };
+        }
+        if (query.startsWith("INSERT INTO authority_state ")) {
+          assert.equal(body, null);
+          body = args[1];
+          return {};
+        }
+        if (query.startsWith("UPDATE authority_state ")) {
+          assert.notEqual(body, null);
+          body = args[0];
+          return {};
+        }
+        if (query.startsWith("INSERT INTO authority_events ")) {
+          eventCount++;
+          return {};
+        }
+        throw new Error("Unexpected SQL in authority fixture");
+      }
+    }
+  };
+}
+
+test("RPC gate refuses missing and failed verifiers without changing state", async () => {
+  const storage = createStorageFixture();
+  const missing = new Chat05bAuthorityGate({ storage }, {});
+  const initial = storage.snapshot();
+  assert.equal(JSON.parse(initial.body).generation, 0);
+  assert.equal((await missing.transition("reserve", request())).accepted, false);
+  const unavailable = new Chat05bAuthorityGate({ storage }, {
+    R333_TRUSTED_AUTHORITY: { async verify() { throw new Error("unavailable"); } },
+  });
+  assert.deepEqual(await unavailable.transition("reserve", request()), {
+    accepted: false, code: "TRUSTED_AUTHORITY_UNAVAILABLE",
+  });
+  assert.deepEqual(storage.snapshot(), initial);
+});
+
+test("RPC gate never recreates generation zero beside surviving audit history", async () => {
+  const storage = createStorageFixture({ priorEvents: 1 });
+  const gate = new Chat05bAuthorityGate({ storage }, {
+    R333_TRUSTED_AUTHORITY: {
+      async verify({ requestDigest }) { return { verified: true, requestDigest }; },
+    },
+  });
+  assert.deepEqual(await gate.transition("reserve", request()), { accepted: false, code: "STATE_ROW_MISSING" });
+  assert.deepEqual(storage.snapshot(), { body: null, eventCount: 1 });
 });
