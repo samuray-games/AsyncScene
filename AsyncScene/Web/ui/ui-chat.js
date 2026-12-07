@@ -920,7 +920,7 @@ window.Game = window.Game || {};
       notice.className = "inlineDuelNotice";
       const anchor = UI.localDraftDuelResultId?.(id) || item.host.id;
       notice.href = "#" + anchor;
-      notice.textContent = "Спор завершён" + (npc?.name ? " (" + npc.name + ")" : "") + ". К разбору";
+      notice.textContent = "Спор завершён" + (npc?.name ? " (" + npc.name + ")" : "") + ". К итогу";
       notice.style.cssText = "display:block;padding:8px 4px";
       notice.onclick = event => {
         event.preventDefault();
