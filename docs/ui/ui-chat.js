@@ -666,7 +666,8 @@ window.Game = window.Game || {};
 
     const previousScrollTop = box.scrollTop;
     const wasAtBottom = (box.scrollHeight - (box.scrollTop + box.clientHeight)) < 40;
-    if (wasAtBottom) autoScroll = true;
+    const activeInlineDuel = children.some(child => child.classList?.contains("inlineNpcChatDuel"));
+    if (wasAtBottom) autoScroll = !activeInlineDuel;
     const noticeBefore = firstNoticeIndex >= 0 ? children[firstNoticeIndex] : null;
 
     for (const message of missing) {
@@ -674,7 +675,7 @@ window.Game = window.Game || {};
       box.insertBefore(bubble, noticeBefore);
     }
 
-    box.scrollTop = wasAtBottom ? box.scrollHeight : previousScrollTop;
+    box.scrollTop = wasAtBottom && !activeInlineDuel ? box.scrollHeight : previousScrollTop;
     return true;
   };
 
