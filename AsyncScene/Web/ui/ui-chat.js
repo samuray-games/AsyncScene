@@ -754,6 +754,11 @@ window.Game = window.Game || {};
         const currentPlayerBattles = (Game.__S && Array.isArray(Game.__S.battles))
           ? Game.__S.battles
           : getS().battles;
+        const currentPlayerId = String((getS().me && getS().me.id) || "me");
+        const battleParticipantKeys = [
+          "attackerId", "aId", "playerAId", "p1Id", "p1", "fromId", "from",
+          "defenderId", "dId", "playerBId", "p2Id", "p2", "toId", "to"
+        ];
 
         // optional: jump only to a current player's ordinary battle
         if (
@@ -762,7 +767,14 @@ window.Game = window.Game || {};
           typeof UI.pinBattleToTop === "function" &&
           Array.isArray(currentPlayerBattles) &&
           currentPlayerBattles.some((battle) =>
-            battle && String(battle.id) === String(m.battleId) && !!battle.opponentId
+            battle &&
+            battle.id === m.battleId &&
+            (
+              (typeof battle.fromThem === "boolean" && !!battle.opponentId) ||
+              battleParticipantKeys.some((key) =>
+                battle[key] != null && String(battle[key]) === currentPlayerId
+              )
+            )
           )
         ) {
           UI.pinBattleToTop(m.battleId);
