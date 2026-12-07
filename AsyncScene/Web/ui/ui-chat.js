@@ -705,6 +705,31 @@ window.Game = window.Game || {};
       );
   };
 
+  // Only add the continuation hint for known, non-terminal states of this player's exact battle.
+  const isOwnActiveOrdinaryBattleTarget = (message) => {
+    if (!isOwnOrdinaryBattleTarget(message)) return false;
+    const currentPlayerBattles = (Game.__S && Array.isArray(Game.__S.battles))
+      ? Game.__S.battles
+      : getS().battles;
+    const battle = Array.isArray(currentPlayerBattles)
+      ? currentPlayerBattles.find((item) => item && item.id === message.battleId)
+      : null;
+    if (!battle
+      || battle.resolved === true
+      || battle.finished === true
+      || battle.status === "finished"
+      || battle.status === "resolved"
+      || battle.result != null
+      || battle.outcome != null
+      || battle.endedBy != null
+      || battle.winnerId != null
+      || battle.winner != null
+      || battle.resultIfAny != null) return false;
+    return battle.status === "pickAttack"
+      || battle.status === "pickDefense"
+      || (battle.status === "waiting" && battle.opponentThinking === true);
+  };
+
   const createChatBubbleElement = (m, box) => {
       const el = document.createElement("div");
       const sys = isSystemMsg(m);
@@ -795,6 +820,15 @@ window.Game = window.Game || {};
         </div>
         <div class="txt">${rendered}</div>
       `;
+
+      if (sys && isOwnActiveOrdinaryBattleTarget(m)) {
+        const hint = document.createElement("span");
+        hint.className = "chatBattleContinueHint";
+        hint.textContent = "Продолжить";
+        hint.style.cssText = "display:inline-flex;align-items:center;margin-inline-start:8px;padding:2px 8px;border:1px solid currentColor;border-radius:999px;font-weight:600;white-space:nowrap";
+        const messageText = el.querySelector(".txt");
+        if (messageText) messageText.append(document.createTextNode(" "), hint);
+      }
 
       el.onclick = (event) => {
         if (isChallengeEligibleMessage(m)) {
