@@ -125,3 +125,10 @@ html[data-ui-color-mode="dark"] .inlineNpcChatDuel > .localDraftCard.battleCard 
   padding: 6px 8px;
   resize: vertical;
 }
+
+@media (max-width: 600px) {
+  #chatLog .inlineDuelNotice {
+    box-sizing: border-box;
+    min-height: 44px;
+  }
+}
