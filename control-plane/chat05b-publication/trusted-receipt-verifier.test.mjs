@@ -316,7 +316,7 @@ test("request digest mismatch and key operation/window mismatches fail closed", 
 
 test("noncanonical or cryptographically invalid signatures fail after valid record shape", async () => {
   const h = await harness();
-  for (const signature of [h.signature + "=", h.signature.slice(0, -1) + (h.signature.endsWith("A") ? "B" : "A")]) {
+  for (const signature of [h.signature + "=", (h.signature[0] === "A" ? "B" : "A") + h.signature.slice(1)]) {
     const verifier = verifierFor("reserve", h.request, h.requestDigest, { payload: h.payload, signature });
     assert.equal(await verifier.verify({
       scopeId: SCOPE_ID, operation: "reserve", requestDigest: h.requestDigest, request: h.request
