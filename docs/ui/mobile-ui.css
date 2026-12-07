@@ -81,6 +81,7 @@
     flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;
     overscroll-behavior:contain;touch-action:pan-y;
   }
+  #dmBlock #dmHeader{position:sticky;top:0;z-index:5;background:var(--panelSolid)}
   #blocks[data-active-tab="dm"] > #dmBlock:not(.hidden) .panelBody:not(.hidden),
   #blocks[data-active-tab="battles"] > #battlesBlock:not(.hidden) #battlesBody:not(.hidden),
   #blocks[data-active-tab="events"] > #eventsBlock:not(.hidden) #eventsBody:not(.hidden){display:flex}
