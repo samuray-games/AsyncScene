@@ -1355,6 +1355,31 @@ window.Game = window.Game || {};
     target?.focus?.({preventScroll: true});
   };
 
+  const captureInlineNpcDuelRevealFocus = () => {
+    const active = document.activeElement;
+    if (String(active?.tagName || "").toUpperCase() !== "BUTTON"
+        || active?.classList?.contains("localDraftReveal") !== true
+        || active?.dataset?.localDraftControl !== "true"
+        || active.disabled === true
+        || typeof active?.closest !== "function"
+        || UI.isLocalDuelPointerHeld?.()) return null;
+    const host = active.closest("[data-inline-npc-duel]");
+    const battleId = String(host?.dataset?.inlineNpcDuel || "").trim();
+    return battleId ? {battleId, original: active} : null;
+  };
+
+  const restoreInlineNpcDuelRevealFocus = (snapshot) => {
+    if (!snapshot || snapshot.original.isConnected || UI.isLocalDuelPointerHeld?.()) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active !== snapshot.original) return;
+    const host = Array.from(document.querySelectorAll("[data-inline-npc-duel]"))
+      .find(node => String(node.dataset?.inlineNpcDuel || "") === snapshot.battleId);
+    const target = host?.querySelector('button.localDraftReveal[data-local-draft-control="true"]');
+    const card = target?.closest(".localDraftCard");
+    if (!target || target.disabled || card?.dataset?.duelPhase !== "choosing") return;
+    target.focus?.({preventScroll: true});
+  };
+
   UI.batch = function(fn){
     UI.__renderLock++;
     try { fn && fn(); } finally {
@@ -2070,9 +2095,11 @@ window.Game = window.Game || {};
       // Render order matters. These calls are allowed to rebuild DOM,
       // but state must remain stable. Scroll anchoring for battles is handled inside ui-battles.js.
       const localDuelChoiceFocus = captureInlineNpcDuelChoiceFocus();
+      const localDuelRevealFocus = captureInlineNpcDuelRevealFocus();
       if (UI.renderChatSmart) UI.renderChatSmart();
       if (UI.renderBattles) UI.renderBattles();
       restoreInlineNpcDuelChoiceFocus(localDuelChoiceFocus);
+      restoreInlineNpcDuelRevealFocus(localDuelRevealFocus);
       if (UI.renderEvents) UI.renderEvents();
 
       // Restore events collapsed state after events render
