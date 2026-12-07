@@ -496,6 +496,48 @@ window.Game = window.Game || {};
     return showInlineNpcChatDuel(messageId, String(target.id), battle);
   };
 
+  const getReturnableInlineNpcChatDuel = (battleId) => {
+    const id = String(battleId || "");
+    if (!id) return null;
+    const battle = (getS().battles || []).find(row => row && String(row.id) === id);
+    const item = chatDuels.get(id);
+    if (!battle || battle.localDraftMode !== "two-role-v1" || !battle.localDraftExchange
+      || (battle.resolved !== true && battle.finished !== true) || !item) return null;
+    const targetId = String(battle.opponentId || "");
+    const target = getS().players && getS().players[targetId];
+    const host = item.host;
+    if (!targetId || String(item.targetId) !== targetId || !target || target.npc !== true || target.isMe
+      || !host || host.dataset.inlineNpcDuel !== id) return null;
+    const resultId = typeof UI.localDraftDuelResultId === "function" ? UI.localDraftDuelResultId(id) : "";
+    const result = resultId && document.getElementById(resultId);
+    const card = result && result.closest ? result.closest("[data-battle-id]") : null;
+    if (!result || (!host.contains(result) && String(card && card.getAttribute("data-battle-id") || "") !== id)) return null;
+    return {id, targetId, host, resultId};
+  };
+
+  UI.canReturnToInlineNpcChatDuel = (battleId) => !!getReturnableInlineNpcChatDuel(battleId);
+  UI.returnToInlineNpcChatDuel = (battleId) => {
+    const route = getReturnableInlineNpcChatDuel(battleId);
+    if (!route || typeof UI.openDMBySpeakerId !== "function") return false;
+    UI.openDMBySpeakerId(route.targetId);
+    const renderAndFocusResult = () => {
+      if (typeof UI.renderChatSmart === "function") UI.renderChatSmart();
+      if (typeof UI.renderBattles === "function") UI.renderBattles();
+      const focusResult = () => {
+        const current = getReturnableInlineNpcChatDuel(route.id);
+        const result = document.getElementById(route.resultId);
+        if (!current || !result || !current.host.contains(result)) return;
+        result.scrollIntoView?.({block: "start"});
+        result.querySelector("h3")?.focus({preventScroll: true});
+      };
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusResult);
+      else setTimeout(focusResult, 0);
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(renderAndFocusResult);
+    else setTimeout(renderAndFocusResult, 0);
+    return true;
+  };
+
   const isChallengeEligibleMessage = (message) => {
     if (!message || isSystemMsg(message) || !message.id || !message.speakerId) return false;
     if ((message.battleId && message.action === "battle") || message.eventId || message.sourceTag === "local_draft_invite") return false;
