@@ -90,6 +90,13 @@ function snapshot(value) {
   if (!validJson(value)) throw new TypeError("not plain JSON");
   return JSON.parse(JSON.stringify(value));
 }
+function deepFreeze(value) {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
 function safeTime(value) {
   return Number.isSafeInteger(value) && value >= 0;
 }
@@ -351,7 +358,7 @@ export function createTrustedReceiptVerifier({
           acceptedAt < latestKey.notBeforeMs || acceptedAt >= latestKey.notAfterMs) return null;
 
       const mappedProof = snapshot(payload.proof);
-      return Object.freeze({
+      return deepFreeze({
         ...mappedProof,
         verified: true,
         issuer: TRUSTED_AUTHORITY_ISSUER,
