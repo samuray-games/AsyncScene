@@ -80,6 +80,26 @@ test("same-generation racers have one winner", () => {
   assert.equal(first.state.generation, 1);
 });
 
+test("unknown R56 history remains fail-closed", () => {
+  const initial = createInitialState();
+  const req = request();
+  const p = proof("reserve", {
+    scopeId: req.scopeId, repository: req.repository, pullRequestNumber: req.pullRequestNumber,
+    taskId: req.taskId, baseSha: req.baseSha, headSha: req.headSha,
+    writePaths: req.writePaths, changedPaths: req.changedPaths,
+    stableReadDigests: req.stableReadDigests,
+    sourceCheckpointDigest: req.sourceCheckpointDigest, checkpointReceiptId: req.checkpointReceiptId,
+    target: req.target, permittedOperation: req.permittedOperation, expiresAtMs: req.expiresAtMs,
+    historicalClaimPreserved: true, r56Disposition: "unknown", r56EvidenceId: "unknown-r56",
+    ownerAuthorizationId: "owner-auth", successionDecisionId: "successor-decision",
+    preservationReceiptId: "preservation", writerExclusionReceiptId: "writers", sourceProofId: "source-proof"
+  });
+  const result = reserve(initial, req, p, 1_000);
+  assert.equal(result.accepted, false);
+  assert.equal(result.code, "AUTHORIZATION_EVIDENCE_MISMATCH");
+  assert.equal(result.state.generation, 0);
+});
+
 test("expiry denies a reservation", () => {
   const req = request({ expiresAtMs: 500 });
   const result = reserve(createInitialState(), req, null, 500);
