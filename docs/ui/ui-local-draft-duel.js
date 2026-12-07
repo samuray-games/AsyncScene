@@ -97,6 +97,7 @@
       const heading = el("h3", title);
       heading.tabIndex = -1;
       result.append(heading);
+      if (typeof turn.scene === "string" && turn.scene.trim()) result.append(el("p", turn.scene));
       const coach = el("details", null, "localDraftCoach");
       coach.open = openAnalysis.get(battle) === true;
       const summary = el("summary", "Разбор спора");
