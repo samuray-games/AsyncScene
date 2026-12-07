@@ -496,7 +496,7 @@ window.Game = window.Game || {};
     return showInlineNpcChatDuel(messageId, String(target.id), battle);
   };
 
-  const getReturnableInlineNpcChatDuel = (battleId) => {
+  const getReturnableInlineNpcChatDuel = (battleId, candidateCard = null, requireDisputesPanel = false) => {
     const id = String(battleId || "");
     if (!id) return null;
     const battle = (getS().battles || []).find(row => row && String(row.id) === id);
@@ -509,15 +509,34 @@ window.Game = window.Game || {};
     if (!targetId || String(item.targetId) !== targetId || !target || target.npc !== true || target.isMe
       || !host || host.dataset.inlineNpcDuel !== id) return null;
     const resultId = typeof UI.localDraftDuelResultId === "function" ? UI.localDraftDuelResultId(id) : "";
-    const result = resultId && document.getElementById(resultId);
-    const card = result && result.closest ? result.closest("[data-battle-id]") : null;
-    if (!result || (!host.contains(result) && String(card && card.getAttribute("data-battle-id") || "") !== id)) return null;
+    if (!resultId) return null;
+
+    const resultIn = (root) => root && root.querySelectorAll
+      ? Array.from(root.querySelectorAll("[id]")).find(node => node.id === resultId) || null
+      : null;
+    const result = candidateCard ? resultIn(candidateCard) : resultIn(host);
+    if (!result) return null;
+    if (candidateCard && String(candidateCard.getAttribute("data-battle-id") || "") !== id) return null;
+    if (!host.contains(result) && (!candidateCard || !candidateCard.contains(result))) return null;
+
+    if (requireDisputesPanel) {
+      const disputesPanel = document.getElementById("battlesBody");
+      if (!disputesPanel || !candidateCard || host.contains(candidateCard)) return null;
+      if (requireDisputesPanel === "render") {
+        if (candidateCard.isConnected) return null;
+      } else if (requireDisputesPanel === "mounted") {
+        if (!disputesPanel.contains(candidateCard)) return null;
+      } else {
+        return null;
+      }
+    }
     return {id, targetId, host, resultId};
   };
 
-  UI.canReturnToInlineNpcChatDuel = (battleId) => !!getReturnableInlineNpcChatDuel(battleId);
-  UI.returnToInlineNpcChatDuel = (battleId) => {
-    const route = getReturnableInlineNpcChatDuel(battleId);
+  UI.canReturnToInlineNpcChatDuel = (battleId, candidateCard = null, willMountInDisputes = false) =>
+    !!getReturnableInlineNpcChatDuel(battleId, candidateCard, willMountInDisputes);
+  UI.returnToInlineNpcChatDuel = (battleId, candidateCard = null, requireDisputesPanel = false) => {
+    const route = getReturnableInlineNpcChatDuel(battleId, candidateCard, requireDisputesPanel);
     if (!route || typeof UI.openDMBySpeakerId !== "function") return false;
     UI.openDMBySpeakerId(route.targetId);
     const renderAndFocusResult = () => {

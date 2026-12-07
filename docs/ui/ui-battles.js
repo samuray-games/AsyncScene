@@ -2227,8 +2227,14 @@ UI.renderBattles = () => {
       if (b.localDraftMode === "two-role-v1" && typeof UI.renderLocalDraftDuel === "function") {
         const rendered = UI.renderLocalDraftDuel(card, b, oppName);
         if (rendered) {
-          if (typeof UI.canReturnToInlineNpcChatDuel === "function"
-            && UI.canReturnToInlineNpcChatDuel(b.id)) {
+          // Match appendBattleCard's destination before offering the action:
+          // inline-chat cards must never contain a route back into that chat.
+          const inlineHost = typeof UI.getInlineNpcChatDuelHost === "function"
+            ? UI.getInlineNpcChatDuelHost(String(b.id))
+            : null;
+          const willMountInDisputes = !(inlineHost && inlineHost.isConnected);
+          if (willMountInDisputes && typeof UI.canReturnToInlineNpcChatDuel === "function"
+            && UI.canReturnToInlineNpcChatDuel(b.id, card, "render")) {
             const actions = document.createElement("div");
             actions.className = "actions";
             const returnButton = document.createElement("button");
@@ -2237,7 +2243,7 @@ UI.renderBattles = () => {
             returnButton.textContent = "К спору в чате";
             returnButton.onclick = (event) => {
               stop(event);
-              UI.returnToInlineNpcChatDuel?.(b.id);
+              UI.returnToInlineNpcChatDuel?.(b.id, card, "mounted");
             };
             actions.appendChild(returnButton);
             card.appendChild(actions);
