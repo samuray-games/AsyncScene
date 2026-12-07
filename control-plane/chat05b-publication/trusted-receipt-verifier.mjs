@@ -127,7 +127,15 @@ function exactRegistryKeyShape(key) {
   ]) &&
     typeof key.keyId === "string" && key.keyId.length > 0 &&
     typeof key.signerId === "string" && key.signerId.length > 0 &&
-    exactKeys(key.publicJwk, ["kty", "crv", "x", "y"]) &&
+    plainObject(key.publicJwk) &&
+    ["kty", "crv", "x", "y"].every((field) => Object.hasOwn(key.publicJwk, field)) &&
+    Object.keys(key.publicJwk).every((field) =>
+      ["kty", "crv", "x", "y", "ext", "key_ops", "alg"].includes(field)) &&
+    (key.publicJwk.ext === undefined || key.publicJwk.ext === true) &&
+    (key.publicJwk.key_ops === undefined ||
+      (Array.isArray(key.publicJwk.key_ops) && key.publicJwk.key_ops.length === 1 &&
+       key.publicJwk.key_ops[0] === "verify")) &&
+    (key.publicJwk.alg === undefined || key.publicJwk.alg === "ES256") &&
     key.publicJwk.kty === "EC" && key.publicJwk.crv === "P-256" &&
     typeof key.publicJwk.x === "string" && /^[A-Za-z0-9_-]{43}$/.test(key.publicJwk.x) &&
     typeof key.publicJwk.y === "string" && /^[A-Za-z0-9_-]{43}$/.test(key.publicJwk.y) &&
