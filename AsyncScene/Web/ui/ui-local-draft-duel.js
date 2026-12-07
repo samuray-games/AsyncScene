@@ -139,17 +139,21 @@
       }
 
       const score = {lose: 0, draw: 1, win: 2};
-      const verdictText = {lose: "поражение", draw: "ничья", win: "победа"};
       let best = null;
-      const compare = (label, attack, defense) => {
+      const compare = (change, attack, defense) => {
         const alternative = Draft.judge?.(attack, defense, turn.npcAttack, turn.npcDefense);
         if (alternative && score[alternative.verdict] > score[best?.verdict ?? turn.verdict]) {
-          best = {label, verdict: alternative.verdict};
+          best = {change, verdict: alternative.verdict};
         }
       };
-      Draft.ATTACK.forEach((type, i) => { if (i !== turn.attack) compare("«" + type + "»", i, turn.defense); });
-      defenseKinds.forEach((type, i) => { if (i !== turn.defense) compare("«" + type + "»", turn.attack, i); });
-      if (best) section.append(line("Что изменить.", `При тех же ходах соперника: ${best.label} → ${verdictText[best.verdict]}.`));
+      Draft.ATTACK.forEach((type, i) => {
+        if (i !== turn.attack) compare("смена атаки на «" + type.toLowerCase() + "»", i, turn.defense);
+      });
+      defenseKinds.forEach((type, i) => {
+        if (i !== turn.defense) compare("смена защиты на вариант «" + type + "»", turn.attack, i);
+      });
+      const improvedOutcome = {draw: "к ничьей", win: "к твоей победе"};
+      if (best) section.append(line("Что изменить.", `При тех же ходах соперника ${best.change} привела бы ${improvedOutcome[best.verdict]}.`));
       section.append(el("p", "Цвет показывает уровень бойца. В этом локальном споре попадания определяет пара приёмов, а не цвет."));
       coach.append(section);
       result.append(coach);
