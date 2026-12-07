@@ -365,7 +365,7 @@ test("unavailable dependencies and lookup failures fail closed", async () => {
   }), null);
 });
 
-test("noncanonical signature encodings and unknown proof properties are rejected", async () => {
+test("malformed receipt records and unknown proof properties are rejected", async () => {
   const h = await harness({ lookupReceipt: { payload: null, signature: "A".repeat(86) } });
   h.verifier.verify;
   assert.equal(await h.verifier.verify({
