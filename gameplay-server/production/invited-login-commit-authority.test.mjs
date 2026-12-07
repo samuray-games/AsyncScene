@@ -402,7 +402,20 @@ test("rejects the same session id for a different proof without storing a second
     ceremonyId: "ceremony_000000000000002",
     ceremonyDigest: "d".repeat(64),
   });
-  assert.equal((await commit(second)).outcome, "unavailable");
+  const secondAuthority = createInviteLoginCommitAuthority({
+    db,
+    verifyPrivateProof: async proofId => proofId === second.proofId ? second : null,
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    maxProofLifetimeMs: 60_000,
+    maxClockSkewMs: 1_000,
+    apiOrigin: API_ORIGIN,
+    sessionLifetimeMs: 30_000,
+    now: () => NOW,
+    allocateSessionId: async () => SESSION_ID,
+    cryptoProvider: webcrypto,
+  });
+  assert.equal((await secondAuthority.commitVerifiedInviteLoginV1(second)).outcome, "unavailable");
   assert.equal(db.sessions.size, 1);
   assert.equal(db.receipts.size, 1);
 });
