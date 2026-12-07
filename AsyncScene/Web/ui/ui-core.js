@@ -1325,6 +1325,36 @@ window.Game = window.Game || {};
     });
   };
 
+  const captureInlineNpcDuelChoiceFocus = () => {
+    const active = document.activeElement;
+    if (String(active?.tagName || "").toUpperCase() !== "BUTTON"
+        || active?.dataset?.localDraftControl !== "true"
+        || typeof active?.closest !== "function"
+        || UI.isLocalDuelPointerHeld?.()) return null;
+    const group = active.closest('[role="group"]');
+    const groupLabel = group?.getAttribute("aria-label");
+    if (!group || !["Я", "В ответ я", "Я защищаюсь"].includes(groupLabel)) return null;
+    const host = active.closest("[data-inline-npc-duel]");
+    const battleId = String(host?.dataset?.inlineNpcDuel || "").trim();
+    if (!battleId) return null;
+    const options = Array.from(group.querySelectorAll('button[data-local-draft-control="true"]'));
+    const optionIndex = options.indexOf(active);
+    return optionIndex < 0 ? null : {battleId, groupLabel, optionIndex, original: active};
+  };
+
+  const restoreInlineNpcDuelChoiceFocus = (snapshot) => {
+    if (!snapshot || snapshot.original.isConnected) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active !== snapshot.original) return;
+    const host = Array.from(document.querySelectorAll("[data-inline-npc-duel]"))
+      .find(node => String(node.dataset?.inlineNpcDuel || "") === snapshot.battleId);
+    if (!host) return;
+    const group = Array.from(host.querySelectorAll('[role="group"]'))
+      .find(node => node.getAttribute("aria-label") === snapshot.groupLabel);
+    const target = group?.querySelectorAll('button[data-local-draft-control="true"]')[snapshot.optionIndex];
+    target?.focus?.({preventScroll: true});
+  };
+
   UI.batch = function(fn){
     UI.__renderLock++;
     try { fn && fn(); } finally {
@@ -2039,8 +2069,10 @@ window.Game = window.Game || {};
 
       // Render order matters. These calls are allowed to rebuild DOM,
       // but state must remain stable. Scroll anchoring for battles is handled inside ui-battles.js.
+      const localDuelChoiceFocus = captureInlineNpcDuelChoiceFocus();
       if (UI.renderChatSmart) UI.renderChatSmart();
       if (UI.renderBattles) UI.renderBattles();
+      restoreInlineNpcDuelChoiceFocus(localDuelChoiceFocus);
       if (UI.renderEvents) UI.renderEvents();
 
       // Restore events collapsed state after events render
