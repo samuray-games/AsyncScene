@@ -24,6 +24,10 @@ def load_candidate(workflow: str) -> dict[str, object]:
     if run_start < 0:
         raise AssertionError("candidate run block is missing")
     body_start = run_start + len(run_marker)
+    heredoc_start = "          python3 - <<'PY'\\n"
+    if not workflow.startswith(heredoc_start, body_start):
+        raise AssertionError("candidate Python heredoc is missing")
+    body_start += len(heredoc_start)
     end_marker = "          PY\n"
     body_end = workflow.find(end_marker, body_start)
     if body_end < 0:
