@@ -1657,6 +1657,67 @@
     return activePinned.concat(activeUnpinned).concat(resolved);
   }
 
+
+  // Ordinary play uses the existing inline chat host as the single battle UI.
+  function getInlineChatHostForBattle(battleId) {
+    const id = String(battleId);
+    if (typeof UI.getInlineNpcChatDuelHost !== "function") return null;
+    const host = UI.getInlineNpcChatDuelHost(id);
+    if (!host || !host.isConnected
+      || String(host.dataset && host.dataset.inlineNpcDuel || "") !== id
+      || host.id !== "chat-duel-" + id) return null;
+    return host;
+  }
+
+  function getOrdinaryChatBattleTargets() {
+    const battles = (Game && Game.__S && Array.isArray(Game.__S.battles))
+      ? Game.__S.battles
+      : (S && Array.isArray(S.battles) ? S.battles : []);
+    const currentPlayerId = String((S && S.me && S.me.id) || "me");
+    const participantKeys = [
+      "attackerId", "aId", "playerAId", "p1Id", "p1", "fromId", "from",
+      "defenderId", "dId", "playerBId", "p2Id", "p2", "toId", "to"
+    ];
+
+    return battles.filter((battle) => {
+      if (!battle || battle.id == null) return false;
+      const id = String(battle.id);
+      const isOwnBattle = (typeof battle.fromThem === "boolean" && !!battle.opponentId)
+        || participantKeys.some((key) => battle[key] != null && String(battle[key]) === currentPlayerId);
+      if (!isOwnBattle) return false;
+      if (battle.resolved === true
+        || battle.finished === true
+        || battle.status === "finished"
+        || battle.status === "resolved"
+        || battle.result != null
+        || battle.outcome != null
+        || battle.endedBy != null
+        || battle.winnerId != null
+        || battle.winner != null
+        || battle.resultIfAny != null) return false;
+      const isLive = battle.status === "pickAttack"
+        || battle.status === "pickDefense"
+        || (battle.status === "waiting" && battle.opponentThinking === true);
+      return isLive && !!getInlineChatHostForBattle(id);
+    });
+  }
+
+  function focusOrdinaryChatBattle(battleId) {
+    const id = String(battleId);
+    if (!getOrdinaryChatBattleTargets().some((battle) => String(battle.id) === id)) return;
+    if (UI && typeof UI.isMobilePanelMode === "function" && UI.isMobilePanelMode()) {
+      const app = document.getElementById("app");
+      const chatToggle = document.getElementById("chatFocusToggle");
+      if (app && chatToggle && !app.hasAttribute("data-chat-focus")) chatToggle.click();
+    }
+    window.requestAnimationFrame(() => {
+      if (!getOrdinaryChatBattleTargets().some((battle) => String(battle.id) === id)) return;
+      const host = getInlineChatHostForBattle(id);
+      if (!host) return;
+      try { host.scrollIntoView({block:"center", behavior:"smooth"}); } catch (_) {}
+    });
+  }
+
 UI.renderBattles = () => {
   if (UI.isLocalDuelPointerHeld?.()) return;
   UI._lastBattleCardBranchLog = null;
@@ -1683,6 +1744,17 @@ UI.renderBattles = () => {
     return;
   }
   const battlesBlock = $("battlesBlock") || document.getElementById("battlesBlock");
+  const stage715Demo = Game && Game.Stage715Demo;
+  const stage715DemoActive = !!(stage715Demo
+    && typeof stage715Demo.isActive === "function"
+    && stage715Demo.isActive({ state: S, UI }));
+  const hasScriptedBattle = Array.isArray(S.battles) && S.battles.some((battle) =>
+    isStage715DemoBattle(battle)
+    || isStage715OlegEscapeBattle(battle)
+    || isStage715RayhanScriptedBattle(battle)
+    || isStage715NastyaScriptedBattle(battle)
+    || isStage715OlegScriptedBattle(battle));
+  const preserveScriptedBattleUi = stage715DemoActive || hasScriptedBattle;
   const hideStage715BattleBlock = shouldHideStage715BattleBlock();
   if (battlesBlock && battlesBlock.classList) {
     battlesBlock.classList.toggle("hidden", hideStage715BattleBlock);
@@ -1702,7 +1774,7 @@ UI.renderBattles = () => {
     if (host && host.isConnected) {
       bindBattleArgClicks(host);
       host.appendChild(card);
-    } else {
+    } else if (preserveScriptedBattleUi) {
       body.appendChild(card);
     }
   };
@@ -1876,13 +1948,12 @@ UI.renderBattles = () => {
     // Stage715Demo exposes this control only after the scripted Oleg flow.
     {
       const stage715Demo = Game && Game.Stage715Demo;
-      const stage715DemoActive = !!(stage715Demo
-        && typeof stage715Demo.isActive === "function"
-        && stage715Demo.isActive({ state: S, UI }));
-      const stage715InviteAvailable = !stage715DemoActive
+      const stage715InviteAvailable = preserveScriptedBattleUi && (
+        !stage715DemoActive
         || typeof stage715Demo.isChallengeButtonAvailable !== "function"
-        || stage715Demo.isChallengeButtonAvailable({ state: S, UI });
-      if (!stage715InviteAvailable) {
+        || stage715Demo.isChallengeButtonAvailable({ state: S, UI })
+      );
+      if (preserveScriptedBattleUi && !stage715InviteAvailable) {
         if (!Array.isArray(S.battles) || S.battles.length === 0) {
           const hint = document.createElement("div");
           hint.className = "hint";
@@ -2192,8 +2263,50 @@ UI.renderBattles = () => {
     }
 
 
+   if (!preserveScriptedBattleUi) {
+     const targets = getOrdinaryChatBattleTargets();
+     countEl.textContent = String(targets.length);
+     if (countWrapper) {
+       const mobile = UI && typeof UI.isMobilePanelMode === "function" && UI.isMobilePanelMode();
+       countWrapper.style.display = (targets.length || mobile) ? "" : "none";
+     }
+     if (targets.length === 0) {
+       const hint = document.createElement("div");
+       hint.className = "hint";
+       hint.textContent = t("battles_empty");
+       body.appendChild(hint);
+     } else {
+       const list = document.createElement("div");
+       list.className = "battleChatLinks";
+       const heading = document.createElement("div");
+       heading.className = "hint";
+       heading.textContent = "Текущие споры находятся в чате";
+       list.appendChild(heading);
+       targets.forEach((battle) => {
+         const opponent = S.players && S.players[battle.opponentId];
+         const opponentName = opponent
+           ? (UI.displayName ? UI.displayName(opponent) : opponent.name)
+           : "Собеседник";
+         const link = document.createElement("button");
+         link.type = "button";
+         link.className = "btn small";
+         link.style.display = "block";
+         link.style.marginBlock = "8px";
+         link.textContent = "Перейти к спору с " + String(opponentName || "Собеседником");
+         link.onclick = (event) => {
+           stop(event);
+           focusOrdinaryChatBattle(battle.id);
+         };
+         list.appendChild(link);
+       });
+       body.appendChild(list);
+     }
+     try { if (UI && typeof UI.updateRightScroll === "function") UI.updateRightScroll(); } catch (_) {}
+   }
+
    // Empty state (after invite controls)
    if (!Array.isArray(S.battles) || S.battles.length === 0) {
+     if (!preserveScriptedBattleUi) return;
      const hint = document.createElement("div");
      hint.className = "hint";
      hint.textContent = t("battles_empty");

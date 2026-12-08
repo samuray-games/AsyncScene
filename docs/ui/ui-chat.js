@@ -303,7 +303,11 @@ window.Game = window.Game || {};
   };
 
   const renderMentionList = (items) => {
+    const query = mentionQuery;
+    const selectedIndex = mentionIndex;
     closeMention();
+    mentionQuery = query;
+    mentionIndex = selectedIndex;
     if (!items || !items.length) return;
     const list = document.createElement("div");
     list.id = "mentionList";
@@ -662,6 +666,7 @@ window.Game = window.Game || {};
 
     const previousScrollTop = box.scrollTop;
     const wasAtBottom = (box.scrollHeight - (box.scrollTop + box.clientHeight)) < 40;
+    const activeInlineDuel = children.some(child => child.classList?.contains("inlineNpcChatDuel"));
     if (wasAtBottom) autoScroll = true;
     const noticeBefore = firstNoticeIndex >= 0 ? children[firstNoticeIndex] : null;
 
@@ -670,14 +675,122 @@ window.Game = window.Game || {};
       box.insertBefore(bubble, noticeBefore);
     }
 
-    box.scrollTop = wasAtBottom ? box.scrollHeight : previousScrollTop;
+    box.scrollTop = wasAtBottom && !activeInlineDuel ? box.scrollHeight : previousScrollTop;
     return true;
+  };
+
+  const battleParticipantKeys = [
+    "attackerId", "aId", "playerAId", "p1Id", "p1", "fromId", "from",
+    "defenderId", "dId", "playerBId", "p2Id", "p2", "toId", "to"
+  ];
+
+  // Preserve the legacy battle route only for explicitly tagged, active Stage 7.15 script messages.
+  const isOwnScriptedBattleTarget = (message) => {
+    if (!message || !message.battleId || message.action !== "battle"
+      || message.sourceTag !== "stage7_15_demo"
+      || typeof UI.pinBattleToTop !== "function") return false;
+    const stage715Demo = Game.Stage715Demo;
+    if (!stage715Demo || typeof stage715Demo.isActive !== "function"
+      || stage715Demo.isActive({state: getS(), UI}) !== true) return false;
+    const currentPlayerBattles = (Game.__S && Array.isArray(Game.__S.battles))
+      ? Game.__S.battles
+      : getS().battles;
+    const currentPlayerId = String((getS().me && getS().me.id) || "me");
+    return Array.isArray(currentPlayerBattles)
+      && currentPlayerBattles.some((battle) => {
+        if (!battle || battle.id !== message.battleId) return false;
+        const meta = battle.meta && typeof battle.meta === "object" ? battle.meta : {};
+        const isStage715ScriptBattle = meta.stage715DemoBattle === true
+          || meta.stage7_15_demo_battle === true
+          || meta.demoId === "stage7_15_first_battle"
+          || meta.sourceTag === "stage7_15_demo"
+          || battle.sourceTag === "stage7_15_demo";
+        const isOwnedBattle = (typeof battle.fromThem === "boolean" && !!battle.opponentId)
+          || battleParticipantKeys.some((key) =>
+            battle[key] != null && String(battle[key]) === currentPlayerId
+          );
+        return isStage715ScriptBattle && isOwnedBattle;
+      });
+  };
+
+  // Only add the continuation hint for known, non-terminal states of this player's exact battle.
+  const isOwnActiveScriptedBattleTarget = (message) => {
+    if (!isOwnScriptedBattleTarget(message)) return false;
+    const currentPlayerBattles = (Game.__S && Array.isArray(Game.__S.battles))
+      ? Game.__S.battles
+      : getS().battles;
+    const battle = Array.isArray(currentPlayerBattles)
+      ? currentPlayerBattles.find((item) => item && item.id === message.battleId)
+      : null;
+    if (!battle
+      || battle.resolved === true
+      || battle.finished === true
+      || battle.status === "finished"
+      || battle.status === "resolved"
+      || battle.result != null
+      || battle.outcome != null
+      || battle.endedBy != null
+      || battle.winnerId != null
+      || battle.winner != null
+      || battle.resultIfAny != null) return false;
+    return battle.status === "pickAttack"
+      || battle.status === "pickDefense"
+      || (battle.status === "waiting" && battle.opponentThinking === true);
   };
 
   const createChatBubbleElement = (m, box) => {
       const el = document.createElement("div");
       const sys = isSystemMsg(m);
       el.className = "bubble" + (sys ? " sys" : "");
+      if (sys && isOwnScriptedBattleTarget(m)) {
+        el.setAttribute("role", "button");
+        el.setAttribute("tabindex", "0");
+        let spacePressed = false;
+        const activateBattleFromKeyboard = () => {
+          if (!isOwnScriptedBattleTarget(m)) return false;
+          UI.pinBattleToTop(m.battleId);
+          if (typeof UI.openBattlesAndScroll === "function") {
+            UI.openBattlesAndScroll();
+          }
+          return true;
+        };
+        const isSpaceKey = (event) =>
+          event.key === " " || event.key === "Spacebar" || event.code === "Space";
+
+        el.addEventListener("focus", () => {
+          if (isOwnScriptedBattleTarget(m)) return;
+          spacePressed = false;
+          el.removeAttribute("tabindex");
+          el.removeAttribute("role");
+          el.blur();
+        });
+        el.addEventListener("blur", () => {
+          spacePressed = false;
+        });
+        el.addEventListener("keydown", (event) => {
+          if (event.target !== el) return;
+          const isEnter = event.key === "Enter";
+          const isSpace = isSpaceKey(event);
+          if ((!isEnter && !isSpace) || !isOwnScriptedBattleTarget(m)) return;
+          if (event.preventDefault) event.preventDefault();
+          if (event.stopPropagation) event.stopPropagation();
+          if (event.repeat) return;
+          if (isSpace) {
+            spacePressed = true;
+            return;
+          }
+          activateBattleFromKeyboard();
+        });
+        el.addEventListener("keyup", (event) => {
+          if (event.target !== el || !isSpaceKey(event) || !spacePressed) return;
+          spacePressed = false;
+          if (!isOwnScriptedBattleTarget(m)) return;
+          if (event.preventDefault) event.preventDefault();
+          if (event.stopPropagation) event.stopPropagation();
+          activateBattleFromKeyboard();
+        });
+      }
+
       el.dataset.msgId = m.id;
       if (m.speakerId) el.dataset.speakerId = m.speakerId;
 
@@ -716,6 +829,15 @@ window.Game = window.Game || {};
         <div class="txt">${rendered}</div>
       `;
 
+      if (sys && isOwnActiveScriptedBattleTarget(m)) {
+        const hint = document.createElement("span");
+        hint.className = "chatBattleContinueHint";
+        hint.textContent = "Продолжить";
+        hint.style.cssText = "display:inline-flex;align-items:center;margin-inline-start:8px;padding:2px 8px;border:1px solid currentColor;border-radius:999px;font-weight:600;white-space:nowrap";
+        const messageText = el.querySelector(".txt");
+        if (messageText) messageText.append(document.createTextNode(" "), hint);
+      }
+
       el.onclick = (event) => {
         if (isChallengeEligibleMessage(m)) {
           // The legacy chatLog click listener opens DM when this click bubbles.
@@ -747,8 +869,7 @@ window.Game = window.Game || {};
           }
         }
 
-        // optional: jump to battle if explicitly marked
-        if (m.battleId && m.action === "battle" && typeof UI.pinBattleToTop === "function") {
+        if (isOwnScriptedBattleTarget(m)) {
           UI.pinBattleToTop(m.battleId);
           if (typeof UI.openBattlesAndScroll === "function") {
             UI.openBattlesAndScroll();
@@ -842,7 +963,7 @@ window.Game = window.Game || {};
       notice.className = "inlineDuelNotice";
       const anchor = UI.localDraftDuelResultId?.(id) || item.host.id;
       notice.href = "#" + anchor;
-      notice.textContent = "Спор завершён" + (npc?.name ? " (" + npc.name + ")" : "") + ". К разбору";
+      notice.textContent = "Спор завершён" + (npc?.name ? " (" + npc.name + ")" : "") + ". К итогу";
       notice.style.cssText = "display:block;padding:8px 4px";
       notice.onclick = event => {
         event.preventDefault();
@@ -893,11 +1014,19 @@ window.Game = window.Game || {};
         renderMentionList(items);
         return;
       }
+      if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) {
+        // Let the IME commit its text, but keep the chat sender from consuming Enter.
+        e.stopImmediatePropagation();
+        return;
+      }
       if (mentionOpen && e.key === "Enter") {
         e.preventDefault();
         const items = filterMentionNames(mentionQuery);
-        if (items[mentionIndex]) applyMention(items[mentionIndex]);
-        return;
+        if (items[mentionIndex]) {
+          e.stopImmediatePropagation();
+          applyMention(items[mentionIndex]);
+          return;
+        }
       }
       if (e.key === "Escape") {
         closeMention();

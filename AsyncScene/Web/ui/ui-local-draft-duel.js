@@ -76,8 +76,15 @@
       for (const [step, [side, type, text]] of turn.sequence.entries()) {
         const mine = side === "me";
         const role = type === "Защита" ? "Защита" : "Атака";
+        const moveIndex = type === "Защита"
+          ? (mine ? turn.defense : turn.npcDefense)
+          : (mine ? turn.attack : turn.npcAttack);
+        const moveLabels = type === "Защита" ? defenseKinds : Draft.ATTACK;
+        const moveLabel = Number.isInteger(moveIndex) && moveIndex >= 0 && moveIndex < moveLabels.length
+          ? moveLabels[moveIndex]
+          : role;
         const name = mine ? "Я" : npcName;
-        const row = bubble(name, "", text, mine, false, turn.actorRanks?.[side]);
+        const row = bubble(name, moveLabel, text, mine, false, turn.actorRanks?.[side]);
         row.dataset.duelStep = String(step + 1);
         turns.append(row);
       }
@@ -90,6 +97,7 @@
       const heading = el("h3", title);
       heading.tabIndex = -1;
       result.append(heading);
+      if (typeof turn.scene === "string" && turn.scene.trim()) result.append(el("p", turn.scene));
       const coach = el("details", null, "localDraftCoach");
       coach.open = openAnalysis.get(battle) === true;
       const summary = el("summary", "Разбор спора");
@@ -132,17 +140,21 @@
       }
 
       const score = {lose: 0, draw: 1, win: 2};
-      const verdictText = {lose: "поражение", draw: "ничья", win: "победа"};
       let best = null;
-      const compare = (label, attack, defense) => {
+      const compare = (change, attack, defense) => {
         const alternative = Draft.judge?.(attack, defense, turn.npcAttack, turn.npcDefense);
         if (alternative && score[alternative.verdict] > score[best?.verdict ?? turn.verdict]) {
-          best = {label, verdict: alternative.verdict};
+          best = {change, verdict: alternative.verdict};
         }
       };
-      Draft.ATTACK.forEach((type, i) => { if (i !== turn.attack) compare("«" + type + "»", i, turn.defense); });
-      defenseKinds.forEach((type, i) => { if (i !== turn.defense) compare("«" + type + "»", turn.attack, i); });
-      if (best) section.append(line("Что изменить.", `При тех же ходах соперника: ${best.label} → ${verdictText[best.verdict]}.`));
+      Draft.ATTACK.forEach((type, i) => {
+        if (i !== turn.attack) compare("смена атаки на «" + type.toLowerCase() + "»", i, turn.defense);
+      });
+      defenseKinds.forEach((type, i) => {
+        if (i !== turn.defense) compare("смена защиты на вариант «" + type + "»", turn.attack, i);
+      });
+      const improvedOutcome = {draw: "к ничьей", win: "к твоей победе"};
+      if (best) section.append(line("Что изменить.", `При тех же ходах соперника ${best.change} привела бы ${improvedOutcome[best.verdict]}.`));
       section.append(el("p", "Цвет показывает уровень бойца. В этом локальном споре попадания определяет пара приёмов, а не цвет."));
       coach.append(section);
       result.append(coach);
