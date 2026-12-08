@@ -163,6 +163,7 @@
     const pendingVotes = new Set();
     const confirmedBallots = new Map();
     const voteErrors = new Map();
+    const renderedProjections = new Map();
 
     function dispose() {
       disposed = true;
@@ -188,7 +189,7 @@
 
     function withConfirmedBallot(proj) {
       const confirmed = confirmedBallots.get(proj.battleId);
-      if (confirmed && proj.vote && proj.vote.status === "open" && proj.vote.myBallot == null) {
+      if (confirmed && proj.vote && proj.vote.status === "open") {
         return { ...proj, vote: { ...proj.vote, myBallot: confirmed } };
       }
       return proj;
@@ -244,8 +245,15 @@
       };
     }
 
+    function currentSlotFor(battleId) {
+      return (mount.body.children || []).find((node) =>
+        node.getAttribute && node.getAttribute("data-for-battle-id") === battleId && node.isConnected
+      ) || null;
+    }
+
     function updateCard(proj, slot, gen) {
       if (!current() || !slot.isConnected || pollGen !== gen) return;
+      renderedProjections.set(proj.battleId, proj);
       const displayProj = withConfirmedBallot(proj);
       slot.replaceChildren(renderCard(displayProj, optionsFor(displayProj, slot, gen)));
     }
@@ -274,7 +282,15 @@
         }
         confirmedBallots.set(battleId, choice);
         voteErrors.delete(battleId);
-        updateCard(proj, slot, gen);
+        const currentSlot = currentSlotFor(battleId);
+        const latest = renderedProjections.get(battleId);
+        if (currentSlot && latest && latest.phase === "revealed" && latest.vote && latest.vote.status === "open") {
+          updateCard({ ...latest, vote: { ...latest.vote, myBallot: choice } }, currentSlot, pollGen);
+        } else if (currentSlot) {
+          loadCard(battleId, currentSlot, pollGen);
+        } else {
+          updateCard({ ...proj, vote: { ...proj.vote, myBallot: choice } }, slot, gen);
+        }
       } catch (_) {
         if (current()) voteErrors.set(battleId, "Не удалось отправить голос. Статус обновляется.");
       } finally {
