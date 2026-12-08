@@ -33,8 +33,19 @@ class ReservationError(Exception):
 
 
 class AuthorityVerifier(Protocol):
-    """Trusted adapter; implementations must verify server-side identity/proofs."""
+    """Trusted adapter; methods verify server-side identity and signed evidence.
+
+    ``initial_admission`` must authenticate an owner/task-specific proof and
+    verify the included prior-authority evidence. It must never infer that old
+    writers are absent merely because this SQLite scope starts at generation
+    zero or because an input field says ``KNOWN``. Implementations should
+    verify already-acquired evidence locally, not perform a network lookup
+    while the SQLite write transaction is held.
+    """
     def assigned_writer(self, authenticated_writer_id: str, assigned_writer_id: str) -> bool: ...
+    def initial_admission(self, proof: str, *, scope: str, current_generation: int,
+                          request: "Request", authorization: "InitialAdmission",
+                          trusted_now_ms: int) -> bool: ...
     def successor(self, proof: str, *, scope: str, old_generation: int,
                   new_writer_id: str, invalidates_generation: int,
                   authorization_id: str) -> bool: ...
@@ -57,8 +68,31 @@ class Successor:
 
 
 @dataclass(frozen=True)
+class InitialAdmission:
+    """Proof envelope; fields are claims until the trusted verifier accepts it."""
+    authorization_id: str
+    task_id: str
+    expected_generation: int
+    authenticated_writer_id: str
+    assigned_writer_id: str
+    previous_authority_status: str
+    previous_authority_evidence_id: str
+    main_sha: str
+    expected_head_sha: str
+    paths: tuple[str, ...]
+    operation: str
+    checkpoint_sha256: str
+    preservation_sha256: str
+    fencing_sha256: str
+    evidence_sha256: str
+    expires_at_ms: int
+    proof: str
+
+
+@dataclass(frozen=True)
 class Request:
     request_id: str
+    task_id: str
     authenticated_writer_id: str
     assigned_writer_id: str
     main_sha: str
@@ -67,10 +101,12 @@ class Request:
     operation: str
     authorization_id: str
     checkpoint_sha256: str
+    preservation_sha256: str
+    fencing_sha256: str
     evidence_sha256: str
     expires_at_ms: int
     expected_generation: int
-    application_state: str = "KNOWN"
+    initial_authorization: InitialAdmission | None = None
     successor: Successor | None = None
 
 
@@ -78,6 +114,7 @@ class Request:
 class Receipt:
     reservation_id: str
     generation: int
+    task_id: str
     writer_id: str
     main_sha: str
     expected_head_sha: str
@@ -85,7 +122,13 @@ class Receipt:
     operation: str
     authorization_id: str
     checkpoint_sha256: str
+    preservation_sha256: str
+    fencing_sha256: str
     evidence_sha256: str
+    admission_basis: str
+    initial_authorization_id: str | None
+    previous_authority_status: str | None
+    previous_authority_evidence_id: str | None
     issued_at_ms: int
     expires_at_ms: int
     publisher_precondition: str
@@ -120,11 +163,18 @@ class SQLiteWriteReservation:
                     writer_id TEXT,
                     main_sha TEXT,
                     expected_head_sha TEXT,
+                    task_id TEXT,
                     paths_json TEXT,
                     operation TEXT,
                     authorization_id TEXT,
                     checkpoint_sha256 TEXT,
+                    preservation_sha256 TEXT,
+                    fencing_sha256 TEXT,
                     evidence_sha256 TEXT,
+                    admission_basis TEXT,
+                    initial_authorization_id TEXT,
+                    previous_authority_status TEXT,
+                    previous_authority_evidence_id TEXT,
                     issued_at_ms INTEGER,
                     expires_at_ms INTEGER,
                     state TEXT NOT NULL CHECK(state IN ('EMPTY','HELD','RELEASED','INVALIDATED'))
@@ -134,6 +184,7 @@ class SQLiteWriteReservation:
                     scope TEXT NOT NULL,
                     generation INTEGER NOT NULL,
                     request_id TEXT NOT NULL UNIQUE,
+                    task_id TEXT NOT NULL,
                     writer_id TEXT NOT NULL,
                     main_sha TEXT NOT NULL,
                     expected_head_sha TEXT NOT NULL,
@@ -141,7 +192,13 @@ class SQLiteWriteReservation:
                     operation TEXT NOT NULL,
                     authorization_id TEXT NOT NULL,
                     checkpoint_sha256 TEXT NOT NULL,
+                    preservation_sha256 TEXT NOT NULL,
+                    fencing_sha256 TEXT NOT NULL,
                     evidence_sha256 TEXT NOT NULL,
+                    admission_basis TEXT NOT NULL,
+                    initial_authorization_id TEXT,
+                    previous_authority_status TEXT,
+                    previous_authority_evidence_id TEXT,
                     issued_at_ms INTEGER NOT NULL,
                     expires_at_ms INTEGER NOT NULL,
                     successor_authorization_id TEXT
@@ -177,19 +234,20 @@ class SQLiteWriteReservation:
             raise ReservationError(f"invalid {label}")
 
     def _validate(self, r: Request, now: int, refs: TrustedRefSnapshot) -> None:
-        for name, value in (("request_id", r.request_id), ("authenticated_writer_id", r.authenticated_writer_id),
+        for name, value in (("request_id", r.request_id), ("task_id", r.task_id),
+                            ("authenticated_writer_id", r.authenticated_writer_id),
                             ("assigned_writer_id", r.assigned_writer_id), ("authorization_id", r.authorization_id)):
             self._valid_id(value, name)
         self._valid_sha(r.main_sha, _SHA1, "main SHA")
         self._valid_sha(r.expected_head_sha, _SHA1, "expected head SHA")
         self._valid_sha(r.checkpoint_sha256, _SHA256, "checkpoint digest")
+        self._valid_sha(r.preservation_sha256, _SHA256, "preservation digest")
+        self._valid_sha(r.fencing_sha256, _SHA256, "fencing digest")
         self._valid_sha(r.evidence_sha256, _SHA256, "evidence digest")
         if r.paths != CANONICAL_PATHS:
             raise ReservationError("path set must equal the exact canonical ordered tuple")
         if r.operation != PERMITTED_OPERATION:
             raise ReservationError("operation is not permitted")
-        if r.application_state != "KNOWN":
-            raise ReservationError("unknown application state")
         if type(r.expected_generation) is not int or r.expected_generation < 0:
             raise ReservationError("invalid expected generation")
         if not isinstance(refs, TrustedRefSnapshot):
@@ -207,14 +265,68 @@ class SQLiteWriteReservation:
         if not self.verifier.assigned_writer(r.authenticated_writer_id, r.assigned_writer_id):
             raise ReservationError("writer identity is not authenticated and assigned")
 
+    def _verify_initial(self, r: Request, state: sqlite3.Row,
+                        refs: TrustedRefSnapshot, now: int) -> InitialAdmission:
+        # Called under BEGIN IMMEDIATE so the proof is bound to this exact
+        # generation-zero state and the same refs used by the CAS below.
+        proof = r.initial_authorization
+        if proof is None:
+            raise ReservationError("initial admission requires explicit trusted legacy-scope proof")
+        if state["state"] != "EMPTY" or state["generation"] != 0 or r.expected_generation != 0:
+            raise ReservationError("initial admission is valid only for generation-zero EMPTY state")
+        for name, value in (("initial authorization id", proof.authorization_id),
+                            ("initial task id", proof.task_id),
+                            ("previous authority evidence id", proof.previous_authority_evidence_id)):
+            self._valid_id(value, name)
+        for name, value in (("initial checkpoint digest", proof.checkpoint_sha256),
+                            ("initial preservation digest", proof.preservation_sha256),
+                            ("initial fencing digest", proof.fencing_sha256),
+                            ("initial evidence digest", proof.evidence_sha256)):
+            self._valid_sha(value, _SHA256, name)
+        self._valid_sha(proof.main_sha, _SHA1, "initial main SHA")
+        self._valid_sha(proof.expected_head_sha, _SHA1, "initial expected head SHA")
+        if proof.previous_authority_status not in {"VERIFIED_ABSENT", "VERIFIED_CLEARED"}:
+            raise ReservationError("previous authority is unknown or unverified")
+        bindings = (
+            proof.authorization_id == r.authorization_id,
+            proof.task_id == r.task_id,
+            proof.expected_generation == state["generation"] == r.expected_generation,
+            proof.authenticated_writer_id == r.authenticated_writer_id,
+            proof.assigned_writer_id == r.assigned_writer_id,
+            proof.main_sha == r.main_sha == refs.main_sha,
+            proof.expected_head_sha == r.expected_head_sha == refs.head_sha,
+            proof.paths == r.paths == CANONICAL_PATHS,
+            proof.operation == r.operation == PERMITTED_OPERATION,
+            proof.checkpoint_sha256 == r.checkpoint_sha256,
+            proof.preservation_sha256 == r.preservation_sha256,
+            proof.fencing_sha256 == r.fencing_sha256,
+            proof.evidence_sha256 == r.evidence_sha256,
+            proof.expires_at_ms == r.expires_at_ms,
+        )
+        if not all(bindings):
+            raise ReservationError("initial authorization does not bind this task, actor, base/head, scope, or evidence")
+        if not isinstance(proof.proof, str) or not proof.proof:
+            raise ReservationError("initial authorization proof is missing")
+        if not self.verifier.initial_admission(proof.proof, scope=SCOPE,
+                current_generation=state["generation"], request=r,
+                authorization=proof, trusted_now_ms=now):
+            raise ReservationError("initial authorization was declined or could not be verified")
+        return proof
+
     @staticmethod
     def _receipt(row: sqlite3.Row) -> Receipt:
         return Receipt(
-            reservation_id=row["reservation_id"], generation=row["generation"], writer_id=row["writer_id"],
+            reservation_id=row["reservation_id"], generation=row["generation"], task_id=row["task_id"],
+            writer_id=row["writer_id"],
             main_sha=row["main_sha"], expected_head_sha=row["expected_head_sha"],
             paths=tuple(json.loads(row["paths_json"])), operation=row["operation"],
             authorization_id=row["authorization_id"], checkpoint_sha256=row["checkpoint_sha256"],
-            evidence_sha256=row["evidence_sha256"], issued_at_ms=row["issued_at_ms"],
+            preservation_sha256=row["preservation_sha256"], fencing_sha256=row["fencing_sha256"],
+            evidence_sha256=row["evidence_sha256"], admission_basis=row["admission_basis"],
+            initial_authorization_id=row["initial_authorization_id"],
+            previous_authority_status=row["previous_authority_status"],
+            previous_authority_evidence_id=row["previous_authority_evidence_id"],
+            issued_at_ms=row["issued_at_ms"],
             expires_at_ms=row["expires_at_ms"], publisher_precondition="CAS live head == expected_head_sha",
         )
 
@@ -234,7 +346,10 @@ class SQLiteWriteReservation:
             if r.expected_generation != state["generation"]:
                 raise ReservationError("stale generation")
             cas_state = state["state"]
+            initial = None
             if state["state"] == "HELD":
+                if r.initial_authorization is not None:
+                    raise ReservationError("initial authorization cannot replace a held generation")
                 # Expiry by itself never grants a takeover. Only verified explicit invalidation does.
                 s = r.successor
                 if s is None or state["generation"] < 1:
@@ -260,6 +375,8 @@ class SQLiteWriteReservation:
                 cas_state = "INVALIDATED"
                 successor_auth = s.authorization_id
             elif state["state"] in ("RELEASED", "INVALIDATED"):
+                if r.initial_authorization is not None:
+                    raise ReservationError("initial authorization cannot replace a prior generation")
                 s = r.successor
                 if s is None or s.invalidates_generation != state["generation"] or s.writer_id != r.assigned_writer_id:
                     raise ReservationError("next generation requires exact successor authority")
@@ -271,25 +388,47 @@ class SQLiteWriteReservation:
             else:
                 if r.successor is not None:
                     raise ReservationError("successor proof is not applicable to initial generation")
+                initial = self._verify_initial(r, state, refs, now)
                 successor_auth = None
+            admission_basis = "verified-initial-authority" if initial else "verified-successor-authority"
+            initial_auth_id = initial.authorization_id if initial else None
+            previous_status = initial.previous_authority_status if initial else None
+            previous_evidence_id = initial.previous_authority_evidence_id if initial else None
             generation = state["generation"] + 1
             reservation_id = str(uuid.uuid4())
             changed = db.execute("""UPDATE scope_state SET generation=?,reservation_id=?,writer_id=?,main_sha=?,
-                expected_head_sha=?,paths_json=?,operation=?,authorization_id=?,checkpoint_sha256=?,evidence_sha256=?,
+                expected_head_sha=?,task_id=?,paths_json=?,operation=?,authorization_id=?,checkpoint_sha256=?,
+                preservation_sha256=?,fencing_sha256=?,evidence_sha256=?,admission_basis=?,initial_authorization_id=?,
+                previous_authority_status=?,previous_authority_evidence_id=?,
                 issued_at_ms=?,expires_at_ms=?,state='HELD' WHERE scope=? AND generation=? AND state=?""",
-                (generation, reservation_id, r.assigned_writer_id, r.main_sha, r.expected_head_sha,
-                 json.dumps(r.paths), r.operation, r.authorization_id, r.checkpoint_sha256, r.evidence_sha256,
+                (generation, reservation_id, r.assigned_writer_id, r.main_sha, r.expected_head_sha, r.task_id,
+                 json.dumps(r.paths), r.operation, r.authorization_id, r.checkpoint_sha256,
+                 r.preservation_sha256, r.fencing_sha256, r.evidence_sha256, admission_basis,
+                 initial_auth_id, previous_status, previous_evidence_id,
                  now, r.expires_at_ms, SCOPE, state["generation"], cas_state)).rowcount
             if changed != 1:
                 raise ReservationError("generation acquire CAS failed")
-            db.execute("""INSERT INTO reservation_history VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (reservation_id, SCOPE, generation, r.request_id, r.assigned_writer_id, r.main_sha,
-                 r.expected_head_sha, json.dumps(r.paths), r.operation, r.authorization_id,
-                 r.checkpoint_sha256, r.evidence_sha256, now, r.expires_at_ms, successor_auth))
+            db.execute("""INSERT INTO reservation_history(
+                reservation_id,scope,generation,request_id,task_id,writer_id,main_sha,expected_head_sha,
+                paths_json,operation,authorization_id,checkpoint_sha256,preservation_sha256,fencing_sha256,
+                evidence_sha256,admission_basis,initial_authorization_id,previous_authority_status,
+                previous_authority_evidence_id,issued_at_ms,expires_at_ms,successor_authorization_id
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (reservation_id, SCOPE, generation, r.request_id, r.task_id, r.assigned_writer_id, r.main_sha,
+                 r.expected_head_sha, json.dumps(r.paths), r.operation, r.authorization_id, r.checkpoint_sha256,
+                 r.preservation_sha256, r.fencing_sha256, r.evidence_sha256, admission_basis, initial_auth_id,
+                 previous_status, previous_evidence_id, now, r.expires_at_ms, successor_auth))
             db.execute("INSERT INTO events(scope,generation,event,reservation_id,at_ms,detail_json) VALUES(?,?,?,?,?,?)",
                 (SCOPE, generation, "ACQUIRED", reservation_id, now,
-                 json.dumps({"request_id": r.request_id, "main_sha": r.main_sha,
-                             "expected_head_sha": r.expected_head_sha}, sort_keys=True)))
+                 json.dumps({"request_id": r.request_id, "task_id": r.task_id, "main_sha": r.main_sha,
+                             "expected_head_sha": r.expected_head_sha, "admission_basis": admission_basis,
+                             "initial_authorization_id": initial_auth_id,
+                             "previous_authority_status": previous_status,
+                             "previous_authority_evidence_id": previous_evidence_id,
+                             "checkpoint_sha256": r.checkpoint_sha256,
+                             "preservation_sha256": r.preservation_sha256,
+                             "fencing_sha256": r.fencing_sha256,
+                             "evidence_sha256": r.evidence_sha256}, sort_keys=True)))
             row = db.execute("SELECT * FROM scope_state WHERE scope=?", (SCOPE,)).fetchone()
             db.commit()
             return self._receipt(row)
