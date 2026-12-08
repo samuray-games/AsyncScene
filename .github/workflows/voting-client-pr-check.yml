@@ -1,0 +1,130 @@
+name: Voting Client PR Check
+
+# Runs the exact wire-contract or participant-outcome test for the two
+# named voting-client PRs onto main from samuray-games/AsyncScene.
+# Any other PR matching the path filter is skipped by the job guard.
+# Pattern adapted from PR #470 (voting-client-exact-head.yml at cdb36bb8).
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'AsyncScene/Web/social/social-api.js'
+      - 'docs/social/social-api.js'
+      - 'tools/test_social_contract.mjs'
+      - 'AsyncScene/Web/social/social-battles-ui.js'
+      - 'docs/social/social-battles-ui.js'
+      - 'tools/test_social_participant_outcome.mjs'
+      - '.github/workflows/voting-client-pr-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap-561:
+    name: Verify exact voting-check source
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'synchronize' &&
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'claude/magical-euler-60q6ij' &&
+      github.event.pull_request.number == 561
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact commit and unchanged production job
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+
+          text = Path(".github/workflows/voting-client-pr-check.yml").read_bytes()
+          marker = b"\n  " + b"voting-client-check:\n"
+          if text.count(marker) != 1:
+              raise SystemExit("Expected exactly one production job boundary")
+          block = text.split(marker, 1)[1]
+          job = marker[1:] + block
+          if len(job) != 2593 or hashlib.sha256(job).hexdigest() != "7eecbd82ef61607e1f5d305c3f6759ce631c045e33368f9627f56545b972c375":
+              raise SystemExit("The voting client job is not byte-identical to the reviewed baseline")
+          PY
+
+  voting-client-check:
+    name: Focused voting client test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      ((github.event.pull_request.number == 559 &&
+        github.event.pull_request.head.ref == 'fix/polemia-main-client-cast-vote') ||
+       (github.event.pull_request.number == 560 &&
+        github.event.pull_request.head.ref == 'codex/common-recognized-result-card-20261208'))
+    permissions:
+      contents: read
+    steps:
+      - name: validate-scope
+        id: scope
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          case "$PR_NUMBER:$HEAD_REF" in
+            559:fix/polemia-main-client-cast-vote)
+              test_file=tools/test_social_contract.mjs ;;
+            560:codex/common-recognized-result-card-20261208)
+              test_file=tools/test_social_participant_outcome.mjs ;;
+            *) printf 'Pair not in target set: %s:%s\n' "$PR_NUMBER" "$HEAD_REF" >&2; exit 1 ;;
+          esac
+          printf 'test_file=%s\n' "$test_file" >> "$GITHUB_OUTPUT"
+
+      - name: checkout-pr-head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: setup-node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: run-test
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          TEST_FILE: ${{ steps.scope.outputs.test_file }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test -f "$TEST_FILE"
+          node_bin="$(command -v node)"
+          sudo unshare --net /bin/bash --noprofile --norc -c '
+            set -euo pipefail
+            ip link set dev lo up
+            uid="$1"; gid="$2"; shift 2
+            exec setpriv --reuid "$uid" --regid "$gid" --init-groups --no-new-privs -- "$@"
+          ' voting-client "$(id -u)" "$(id -g)" \
+            /usr/bin/env -i PATH=/usr/bin:/bin HOME="$HOME" \
+            "$node_bin" --test "$TEST_FILE"
