@@ -9,12 +9,23 @@ import base64
 import zlib
 
 from chat05b_source_fence import (
-    FenceRejected, MANIFEST_PATH, OWNER_LOGIN, WRITE_PATHS, IMMUTABLE_PATHS,
+    FenceRejected, MANIFEST_PATH, OWNER_LOGIN, OWNER_GITHUB_ID, WRITE_PATHS, IMMUTABLE_PATHS,
     CONTROL_PATHS,
     IMMUTABLE_BLOB_SHA,
     REQUIRED_STABLE_READS, stable_snapshot, path_state, blob_at,
-    validate_transition, validate_source_publication, require_owner_review,
+    validate_transition, validate_source_publication, require_owner_review, normalize_reviews,
 )
+
+
+def github_user(login):
+    return {"id": OWNER_GITHUB_ID if login.casefold() == OWNER_LOGIN.casefold() else 987654321,
+            "login": login}
+
+
+def make_owner_review(head_sha, *, state="APPROVED", body="", review_id=1,
+                 submitted_at="2026-12-08T04:00:00Z", **extra):
+    return {"id": review_id, "user": github_user(OWNER_LOGIN), "state": state,
+            "commit_id": head_sha, "body": body, "submitted_at": submitted_at, **extra}
 
 _ORIGINAL_0011_ZLIB_B64 = (
     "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"
@@ -172,11 +183,10 @@ class GitLifecycleTests(unittest.TestCase):
         path_file.write_text(MANIFEST_PATH + "\n")
         from chat05b_source_fence import validate_pull
         event = {"pull_request": {"base": {"sha": self.base}, "head": {"sha": head},
-                                  "user": {"login": "codex-integrator"}, "number": 800,
+                                  "user": github_user("codex-integrator"), "number": 800,
                                   "body": ""}}
-        review = {"user": {"login": OWNER_LOGIN}, "state": "APPROVED",
-                  "commit_id": head,
-                  "body": f"05B-SUCCESSION-APPROVED: {req}\n05B-CHECKPOINT-READBACK: {req}"}
+        review = make_owner_review(head,
+                              body=f"05B-SUCCESSION-APPROVED: {req}\n05B-CHECKPOINT-READBACK: {req}")
         self.assertEqual(validate_pull(
             self.repo, event=event, reviews=[review], manifest_path=str(base_manifest),
             proposed_manifest_path=str(proposed_manifest), changed_path_file=str(path_file),
@@ -256,10 +266,9 @@ class GitLifecycleTests(unittest.TestCase):
         changed_file = Path(self.tmp.name) / "source-paths.txt"
         changed_file.write_text("\n".join(sorted(changed)) + "\n")
         event = {"pull_request": {"base": {"sha": current_base},
-                                  "head": {"sha": head}, "user": {"login": "codex-implementer"},
+                                  "head": {"sha": head}, "user": github_user("codex-implementer"),
                                   "number": 461, "body": "05B-SOURCE-GENERATION: 1"}}
-        owner_review = [{"user": {"login": OWNER_LOGIN}, "state": "APPROVED",
-                         "commit_id": head, "body": "05B-TASK-GO: chat05b generation 1"}]
+        owner_review = [make_owner_review(head, body="05B-TASK-GO: chat05b generation 1")]
         from chat05b_source_fence import validate_pull
         self.assertEqual(validate_pull(
             self.repo, event=event, reviews=owner_review,
@@ -485,7 +494,7 @@ class GitLifecycleTests(unittest.TestCase):
         changed_file = Path(self.tmp.name) / "paths.txt"
         changed_file.write_text("README.md\n")
         event = {"pull_request": {"base": {"sha": self.base}, "head": {"sha": self.source_sha},
-                                  "user": {"login": "codex-implementer"}, "number": 461,
+                                  "user": github_user("codex-implementer"), "number": 461,
                                   "body": "05B-SOURCE-GENERATION: 1"}}
         from chat05b_source_fence import validate_pull
         with self.assertRaisesRegex(FenceRejected, "authorized write scope"):
@@ -522,18 +531,105 @@ class GitLifecycleTests(unittest.TestCase):
         self.assertIsNotNone(claim["immutable_blobs"]["gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql"])
 
     def test_owner_review_is_exact_head_authenticated_and_not_self_approval(self):
-        review = [{
-            "user": {"login": OWNER_LOGIN}, "state": "APPROVED",
-            "commit_id": "a" * 40, "body": "05B-TASK-GO: chat05b generation 1",
-        }]
-        require_owner_review(review, author="codex-implementer", head_sha="a" * 40,
+        review = [make_owner_review("a" * 40, body="05B-TASK-GO: chat05b generation 1")]
+        require_owner_review(review, author=github_user("codex-implementer"), head_sha="a" * 40,
                              markers=("05B-TASK-GO: chat05b generation 1",))
         with self.assertRaisesRegex(FenceRejected, "cannot approve"):
-            require_owner_review(review, author=OWNER_LOGIN, head_sha="a" * 40,
+            require_owner_review(review, author=github_user(OWNER_LOGIN), head_sha="a" * 40,
                                  markers=("05B-TASK-GO: chat05b generation 1",))
         with self.assertRaisesRegex(FenceRejected, "exact PR HEAD"):
-            require_owner_review(review, author="codex-implementer", head_sha="b" * 40,
+            require_owner_review(review, author=github_user("codex-implementer"), head_sha="b" * 40,
                                  markers=("05B-TASK-GO: chat05b generation 1",))
+
+    def test_owner_review_requires_matching_numeric_identity_and_rejects_owner_aliases(self):
+        review = [make_owner_review("a" * 40, body="05B-TASK-GO: chat05b generation 1")]
+        markers = ("05B-TASK-GO: chat05b generation 1",)
+        require_owner_review(review, author=github_user("codex-implementer"),
+                             head_sha="a" * 40, markers=markers)
+        with self.assertRaisesRegex(FenceRejected, "identity does not match"):
+            require_owner_review(
+                [{**review[0], "user": {"id": OWNER_GITHUB_ID + 1, "login": OWNER_LOGIN}}],
+                author=github_user("codex-implementer"), head_sha="a" * 40, markers=markers)
+        with self.assertRaisesRegex(FenceRejected, "identity does not match"):
+            require_owner_review(
+                [{**review[0], "user": {"id": OWNER_GITHUB_ID, "login": "different-login"}}],
+                author=github_user("codex-implementer"), head_sha="a" * 40, markers=markers)
+        with self.assertRaisesRegex(FenceRejected, "cannot approve"):
+            require_owner_review(review, author=github_user("raykhalit-sys"),
+                                 head_sha="a" * 40, markers=markers)
+        with self.assertRaisesRegex(FenceRejected, "cannot approve"):
+            require_owner_review(review, author={"id": OWNER_GITHUB_ID, "login": "other-login"},
+                                 head_sha="a" * 40, markers=markers)
+        with self.assertRaisesRegex(FenceRejected, "valid GitHub author identity"):
+            require_owner_review(review, author={"login": "codex-implementer"},
+                                 head_sha="a" * 40, markers=markers)
+
+    def test_owner_review_uses_newest_effective_decision_not_input_order(self):
+        head = "a" * 40
+        markers = ("05B-TASK-GO: chat05b generation 1",)
+        old_rejection = make_owner_review(
+            head, state="CHANGES_REQUESTED", review_id=10,
+            submitted_at="2026-12-08T03:00:00Z")
+        fresh_approval = make_owner_review(
+            head, body=markers[0], review_id=11,
+            submitted_at="2026-12-08T04:00:00Z")
+        require_owner_review([fresh_approval, old_rejection],
+                             author=github_user("codex-implementer"),
+                             head_sha=head, markers=markers)
+        for newer, expected in (
+            (make_owner_review(head, state="CHANGES_REQUESTED", review_id=12,
+                               submitted_at="2026-12-08T05:00:00Z"), "newest owner review"),
+            (make_owner_review("b" * 40, body=markers[0], review_id=12,
+                               submitted_at="2026-12-08T05:00:00Z"), "newest owner review"),
+            (make_owner_review(head, body=markers[0], review_id=12,
+                               submitted_at="2026-12-08T05:00:00Z",
+                               dismissed_at="2026-12-08T05:05:00Z"), "newest owner review"),
+            (make_owner_review(head, body=markers[0], review_id=12,
+                               submitted_at="not-a-timestamp"), "provenance/order"),
+            (make_owner_review(head, body=markers[0], review_id=11,
+                               submitted_at="2026-12-08T05:00:00Z"), "duplicate review ID"),
+        ):
+            with self.subTest(newer=newer):
+                with self.assertRaisesRegex(FenceRejected, expected):
+                    require_owner_review([fresh_approval, newer],
+                                         author=github_user("codex-implementer"),
+                                         head_sha=head, markers=markers)
+
+    def test_conflicting_owner_decisions_at_same_latest_timestamp_fail_closed(self):
+        head = "a" * 40
+        markers = ("05B-TASK-GO: chat05b generation 1",)
+        timestamp = "2026-12-08T05:00:00Z"
+        for approval_id, rejection_id, rows in (
+            (99, 2, "approval-first"),
+            (2, 99, "rejection-first"),
+        ):
+            approval = make_owner_review(head, body=markers[0], review_id=approval_id,
+                                         submitted_at=timestamp)
+            rejection = make_owner_review(head, state="CHANGES_REQUESTED",
+                                          review_id=rejection_id, submitted_at=timestamp)
+            ordered = [approval, rejection] if rows == "approval-first" else [rejection, approval]
+            with self.subTest(approval_id=approval_id, order=rows):
+                with self.assertRaisesRegex(FenceRejected, "same timestamp conflict"):
+                    require_owner_review(ordered, author=github_user("codex-implementer"),
+                                         head_sha=head, markers=markers)
+
+        same_decision = [
+            make_owner_review(head, body=markers[0], review_id=20,
+                              submitted_at=timestamp),
+            make_owner_review(head, body=markers[0], review_id=21,
+                              submitted_at=timestamp),
+        ]
+        for ordered in (same_decision, list(reversed(same_decision))):
+            require_owner_review(ordered, author=github_user("codex-implementer"),
+                                 head_sha=head, markers=markers)
+
+    def test_review_normalization_fails_closed_on_malformed_paginated_rows(self):
+        self.assertEqual(normalize_reviews([[{"id": 1}], [{"id": 2}]]),
+                         [{"id": 1}, {"id": 2}])
+        with self.assertRaisesRegex(FenceRejected, "ambiguous provenance"):
+            normalize_reviews([[{"id": 1}, None]])
+        with self.assertRaisesRegex(FenceRejected, "review response is malformed"):
+            normalize_reviews([[{"id": 1}], {"id": 2}])
 
     def test_initial_control_bootstrap_is_a_candidate_not_a_reservation(self):
         repo = Path(self.tmp.name) / "bootstrap-repo"
@@ -565,7 +661,7 @@ class GitLifecycleTests(unittest.TestCase):
         paths.write_text("\n".join(sorted(
             set(run(repo, "diff", "--name-only", base, head).stdout.splitlines()))) + "\n")
         event = {"pull_request": {"base": {"sha": base}, "head": {"sha": head},
-                                  "user": {"login": OWNER_LOGIN}, "number": 903}}
+                                  "user": github_user(OWNER_LOGIN), "number": 903}}
         from chat05b_source_fence import validate_pull
         self.assertEqual(validate_pull(
             repo, event=event, reviews=[], manifest_path=str(manifest_file),
@@ -613,11 +709,10 @@ class GitLifecycleTests(unittest.TestCase):
         manifest.write_text(run(self.repo, "show", f"{installed_base}:{MANIFEST_PATH}").stdout)
         event = {"pull_request": {"base": {"sha": installed_base},
                                   "head": {"sha": head},
-                                  "user": {"login": "distinct-implementer"},
+                                  "user": github_user("distinct-implementer"),
                                   "number": 907, "body": ""}}
-        review = {"user": {"login": "samuray-games"}, "state": "APPROVED",
-                  "commit_id": head, "dismissed_at": None,
-                  "body": CONTROL_UPGRADE_REVIEW_MARKER}
+        review = make_owner_review(head, body=CONTROL_UPGRADE_REVIEW_MARKER,
+                                   dismissed_at=None)
         return event, review, manifest, paths
 
     def test_control_upgrade_candidate_requires_fresh_distinct_owner_approval(self):
@@ -632,12 +727,12 @@ class GitLifecycleTests(unittest.TestCase):
             validate_pull(reviews=[], **args)
         with self.assertRaisesRegex(FenceRejected, "exact PR HEAD"):
             validate_pull(reviews=[{**review, "commit_id": "f" * 40}], **args)
-        with self.assertRaisesRegex(FenceRejected, "not active approval"):
+        with self.assertRaisesRegex(FenceRejected, "not an active approval"):
             validate_pull(reviews=[{**review, "dismissed_at": "2026-12-05T00:00:00Z"}], **args)
         with self.assertRaisesRegex(FenceRejected, "required task/checkpoint"):
             validate_pull(reviews=[{**review, "body": "05B-CONTROL-UPGRADE: stale"}], **args)
         owner_authored = {**event, "pull_request": {
-            **event["pull_request"], "user": {"login": "samuray-games"}}}
+            **event["pull_request"], "user": github_user("samuray-games")}}
         with self.assertRaisesRegex(FenceRejected, "cannot approve"):
             validate_pull(reviews=[review], **{**args, "event": owner_authored})
 
@@ -676,7 +771,7 @@ class GitLifecycleTests(unittest.TestCase):
         from chat05b_source_fence import validate_pull
         event_file = self.repo / "event.json"
         event_file.write_text(json.dumps({"pull_request": {
-            "base": {"sha": self.base}, "head": {"sha": head}, "user": {"login": "author"},
+            "base": {"sha": self.base}, "head": {"sha": head}, "user": github_user("author"),
             "number": 900, "body": "",
         }}))
         self.assertEqual(validate_pull(
@@ -744,9 +839,8 @@ class GitLifecycleTests(unittest.TestCase):
         path_file.write_text(MANIFEST_PATH + "\n")
         event = {"pull_request": {"base": {"sha": main_after_publish},
                                   "head": {"sha": completion_head},
-                                  "user": {"login": "codex-integrator"}, "number": 902}}
-        review = {"user": {"login": OWNER_LOGIN}, "state": "APPROVED",
-                  "commit_id": completion_head, "body": "05B-COMPLETE: req-1"}
+                                  "user": github_user("codex-integrator"), "number": 902}}
+        review = make_owner_review(completion_head, body="05B-COMPLETE: req-1")
         from chat05b_source_fence import validate_pull
         self.assertEqual(validate_pull(
             self.repo, event=event, reviews=[review], manifest_path=str(manifest_file),
@@ -775,7 +869,7 @@ class GitLifecycleTests(unittest.TestCase):
         paths.write_text(".github/workflows/chat05b-source-fence.yml\n")
         from chat05b_source_fence import validate_pull
         event = {"pull_request": {"base": {"sha": trusted_base}, "head": {"sha": head},
-                                  "user": {"login": "contributor"}, "number": 901, "body": ""}}
+                                  "user": github_user("contributor"), "number": 901, "body": ""}}
         with self.assertRaisesRegex(FenceRejected, "fail-closed"):
             validate_pull(self.repo, event=event, reviews=[], manifest_path=str(manifest),
                           proposed_manifest_path=str(manifest), changed_path_file=str(paths))
@@ -790,7 +884,7 @@ class GitLifecycleTests(unittest.TestCase):
         event = tmp / "event.json"
         event.write_text(json.dumps({"pull_request": {
             "base": {"sha": self.base}, "head": {"sha": head},
-            "user": {"login": "contributor"}, "number": 999, "body": "",
+            "user": github_user("contributor"), "number": 999, "body": "",
         }}))
         reviews = tmp / "reviews.json"
         reviews.write_text("[]")
@@ -879,7 +973,7 @@ class GitLifecycleTests(unittest.TestCase):
         self.assertEqual(validate_pull(
             self.repo,
             event={"pull_request": {"base": {"sha": trusted_base},
-                                    "head": {"sha": head}, "user": {"login": "contributor"},
+                                    "head": {"sha": head}, "user": github_user("contributor"),
                                     "number": 904, "body": ""}},
             reviews=[], manifest_path=str(manifest_file),
             proposed_manifest_path=str(manifest_file),
@@ -946,13 +1040,12 @@ class GitLifecycleTests(unittest.TestCase):
         paths_file.write_text(MANIFEST_PATH + "\n")
         from chat05b_source_fence import validate_pull
         event = {"pull_request": {"base": {"sha": base_sha}, "head": {"sha": pending_head},
-                                  "user": {"login": "codex-implementer"}, "number": 905,
+                                  "user": github_user("codex-implementer"), "number": 905,
                                   "body": ""}}
         release = pending["release"]
         markers = (f"05B-RELEASE-REQUEST: {release['decision_id']}\n"
                    f"05B-RELEASE-COMPLETION: {release['published_head_sha']}")
-        review = {"user": {"login": OWNER_LOGIN}, "state": "APPROVED",
-                  "commit_id": pending_head, "body": markers}
+        review = make_owner_review(pending_head, body=markers)
         self.assertEqual(validate_pull(
             self.repo, event=event, reviews=[review], manifest_path=str(base_file),
             proposed_manifest_path=str(proposed_file), changed_path_file=str(paths_file),
@@ -961,7 +1054,7 @@ class GitLifecycleTests(unittest.TestCase):
             validate_pull(
                 self.repo,
                 event={"pull_request": {**event["pull_request"],
-                                        "user": {"login": OWNER_LOGIN}}},
+                                        "user": github_user(OWNER_LOGIN)}},
                 reviews=[review], manifest_path=str(base_file),
                 proposed_manifest_path=str(proposed_file), changed_path_file=str(paths_file),
             )
@@ -983,13 +1076,12 @@ class GitLifecycleTests(unittest.TestCase):
         approval_markers = (f"05B-RELEASE-APPROVED: {released['release']['approval_id']}\n"
                             f"05B-RELEASE-REQUEST: {release['decision_id']}\n"
                             f"05B-RELEASE-COMPLETION: {release['published_head_sha']}")
-        approval = {"user": {"login": OWNER_LOGIN}, "state": "APPROVED",
-                    "commit_id": released_head, "body": approval_markers}
+        approval = make_owner_review(released_head, body=approval_markers, review_id=2)
         self.assertEqual(validate_pull(
             self.repo,
             event={"pull_request": {"base": {"sha": pending_base},
                                     "head": {"sha": released_head},
-                                    "user": {"login": "codex-implementer"},
+                                    "user": github_user("codex-implementer"),
                                     "number": 906, "body": ""}},
             reviews=[approval], manifest_path=str(pending_file),
             proposed_manifest_path=str(released_file), changed_path_file=str(paths_file),
