@@ -29,26 +29,29 @@ jobs:
       github.repository == 'samuray-games/AsyncScene' &&
       github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.pull_request.head.ref == 'fix/polemia-main-client-cast-vote' ||
-       github.event.pull_request.head.ref == 'codex/common-recognized-result-card-20261208')
+      ((github.event.pull_request.number == 559 &&
+        github.event.pull_request.head.ref == 'fix/polemia-main-client-cast-vote') ||
+       (github.event.pull_request.number == 560 &&
+        github.event.pull_request.head.ref == 'codex/common-recognized-result-card-20261208'))
     permissions:
       contents: read
     steps:
       - name: validate-scope
         id: scope
         env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
-          case "$HEAD_REF" in
-            fix/polemia-main-client-cast-vote)
+          case "$PR_NUMBER:$HEAD_REF" in
+            559:fix/polemia-main-client-cast-vote)
               test_file=tools/test_social_contract.mjs ;;
-            codex/common-recognized-result-card-20261208)
+            560:codex/common-recognized-result-card-20261208)
               test_file=tools/test_social_participant_outcome.mjs ;;
-            *) printf 'Branch not in target set: %s\n' "$HEAD_REF" >&2; exit 1 ;;
+            *) printf 'Pair not in target set: %s:%s\n' "$PR_NUMBER" "$HEAD_REF" >&2; exit 1 ;;
           esac
           printf 'test_file=%s\n' "$test_file" >> "$GITHUB_OUTPUT"
 
