@@ -269,21 +269,19 @@ test("client: spectator vote sends only the exact signed route/body and trusts t
   const signer = await makeSigner();
   const battleId = "11111111-1111-4111-8111-111111111111";
   const requests = [];
-  let attempt = 0;
   const api = SocialApi.create({
     apiOrigin: "https://api.invalid",
     sessionId: "synthetic-session",
     session: signer,
     fetchImpl: async (url, init) => {
       requests.push({ url, init });
-      if (++attempt === 1) throw new TypeError("lost acknowledgement");
       return { ok: true, json: async () => ({ choice: "A", replayed: true }) };
     }
   });
 
   assert.deepEqual(await api.castVote(battleId, "A"), { choice: "A", replayed: true });
-  assert.equal(requests.length, 2, "a lost acknowledgement retries through the existing request path");
-  assert.equal(signer.calls.length, 2);
+  assert.equal(requests.length, 1);
+  assert.equal(signer.calls.length, 1);
   for (let i = 0; i < requests.length; i++) {
     const { url, init } = requests[i];
     const path = "/v1/battles/" + battleId + "/votes";
@@ -296,8 +294,6 @@ test("client: spectator vote sends only the exact signed route/body and trusts t
     assert.equal(signer.calls[i].path, path);
     assert.equal(signer.calls[i].bodyText, init.body, "the K1 signature covers the exact bytes sent");
   }
-  assert.notEqual(requests[0].init.headers["Signature-Nonce"], requests[1].init.headers["Signature-Nonce"],
-    "retry receives a fresh K1 signature nonce");
 
   const requestCount = requests.length;
   await assert.rejects(api.castVote("not-a-canonical-id", "A"),
@@ -315,6 +311,27 @@ test("client: spectator vote sends only the exact signed route/body and trusts t
   await assert.rejects(mismatch.castVote(battleId, "A"),
     (e) => e instanceof SocialApi.SocialApiError && e.code === "INVALID_VOTE_RESPONSE",
     "a response that does not confirm the requested choice is not trusted");
+});
+
+test("client: spectator vote does not automatically resend after a lost response", async () => {
+  const signer = await makeSigner();
+  const requests = [];
+  const battleId = "11111111-1111-4111-8111-111111111111";
+  const api = SocialApi.create({
+    apiOrigin: "https://api.invalid",
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: async (url, init) => {
+      requests.push({ url, init });
+      throw new TypeError("lost acknowledgement");
+    }
+  });
+
+  await assert.rejects(api.castVote(battleId, "A"),
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "NETWORK_ERROR");
+  assert.equal(requests.length, 1, "an uncertain vote must not be posted again");
+  assert.equal(requests[0].init.method, "POST");
+  assert.equal(signer.calls.length, 1, "the vote is signed only once");
 });
 
 test("privacy and schema: every mock response matches the wire schema", async (t) => {

@@ -60,8 +60,8 @@
       if (choice !== "A" && choice !== "B") {
         throw new SocialApiError("INVALID_VOTE_CHOICE", 0);
       }
-      const receipt = await withRetry(() =>
-        request("POST", "/v1/battles/" + encodeURIComponent(battleId) + "/votes", { choice }));
+      // A lost response does not tell us whether the server stored the vote.
+      const receipt = await request("POST", "/v1/battles/" + encodeURIComponent(battleId) + "/votes", { choice });
       if (!receipt || receipt.choice !== choice || typeof receipt.replayed !== "boolean") {
         throw new SocialApiError("INVALID_VOTE_RESPONSE", 0);
       }
