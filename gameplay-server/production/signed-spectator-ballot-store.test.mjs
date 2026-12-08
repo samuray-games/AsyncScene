@@ -164,19 +164,14 @@ function openDatabase() {
   return database;
 }
 
-function digest(value) {
-  return Array.from(
-    new Uint8Array(requireDigest(value)),
-    byte => byte.toString(16).padStart(2, "0"),
-  ).join("");
-}
-
-function requireDigest(value) {
-  return webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-}
-
 function insertPerson(database, personId) {
   database.prepare("INSERT INTO gameplay_persons(person_id, created_at_ms) VALUES (?, ?)").run(personId, NOW_MS);
+}
+
+function insertPersonIfMissing(database, personId) {
+  if (!database.prepare("SELECT 1 FROM gameplay_persons WHERE person_id = ?").get(personId)) {
+    insertPerson(database, personId);
+  }
 }
 
 function insertBattle(database, battleId, deadlineAt) {
@@ -207,7 +202,7 @@ async function insertIdentity(database, personId, sessionId) {
     ["sign", "verify"],
   );
   const publicJwk = await webcrypto.subtle.exportKey("jwk", keyPair.publicKey);
-  insertPerson(database, personId);
+  insertPersonIfMissing(database, personId);
   database.prepare(
     "INSERT INTO gameplay_identity_sessions VALUES (?, ?, ?, ?, 1, 1, 1, ?, NULL)",
   ).run(sessionId, personId, DESTINATION, "synthetic-device", NOW_MS + 120_000);
