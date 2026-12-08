@@ -268,29 +268,31 @@ test("stale battle response cannot replace a complete newer final snapshot", asy
 
 test("UNAUTHORIZED clears cached projections", async () => {
   const initial = projection();
+  let revoked = false;
   const harness = await createControllerHarness({
     initialView: initial,
     createApi: () => ({
       me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
       players: async () => ({ players: [] }),
       listBattles: async () => ({ battles: [{ battleId: initial.battleId, phase: "final" }] }),
-      getBattle: async () => initial
+      getBattle: async () => {
+        if (revoked) throw { code: "UNAUTHORIZED" };
+        return initial;
+      }
     })
   });
-  // Replace the API function through a second boot with a deterministic unauthorized response.
-  harness.window.Game.SocialApi.create = () => ({
-    me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
-    players: async () => ({ players: [] }),
-    listBattles: async () => ({ battles: [{ battleId: initial.battleId, phase: "final" }] }),
-    getBattle: async () => { throw { code: "UNAUTHORIZED" }; }
-  });
-  await harness.window.Game.SocialBattles.boot();
-  const unauthorizedController = harness.window.Game.SocialBattles.controller;
-  await unauthorizedController.refresh();
-  assert.equal(unauthorizedController.state.views.size, 0);
-  assert.equal(unauthorizedController.state.me, null);
-  assert.match(unauthorizedController.state.error, /Сессия недействительна/);
-  unauthorizedController.dispose();
+  const { controller, document, window } = harness;
+  const block = document.getElementById("socialBattlesBlock");
+  assert.equal(controller.state.views.get(initial.battleId), initial);
+  assert.match(block.innerText, /Признанный победитель: Аня/);
+  revoked = true;
+  await controller.refresh();
+  assert.equal(window.Game.SocialBattles.controller, controller);
+  assert.equal(controller.state.views.size, 0);
+  assert.equal(controller.state.me, null);
+  assert.equal(block.querySelectorAll(".sb-result").length, 0);
+  assert.match(block.innerText, /Сессия недействительна/);
+  controller.dispose();
 });
 
 test("session change discards a delayed response from the prior controller", async () => {
