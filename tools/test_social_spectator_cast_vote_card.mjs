@@ -220,3 +220,140 @@ test("accepted vote receipt works with HTMLCollection-like parent children", asy
   assert.equal(findAll(slot, ".sp-vote-button").length, 0);
   assert.equal(battleReads, readsBeforeVote, "an accepted exact receipt must not trigger the error refresh");
 });
+
+test("eligible spectator submits one exact signed API call and confirms only its matching receipt", async () => {
+  const receipt = deferred();
+  const calls = [];
+  const api = {
+    listPublicBattles: async () => ({ battles: [{ battleId: ID_A, phase: "revealed", participantNames: { A: "Аня", B: "Боря" } }] }),
+    getBattle: async () => makeProjection(),
+    castVote: (battleId, choice) => { calls.push([battleId, choice]); return receipt.promise; },
+    dispose() {}
+  };
+  const app = harness({ api });
+  let slot = await openBattle(app);
+  let buttons = findAll(slot, ".sp-vote-button");
+  assert.deepEqual(buttons.map((b) => b.textContent), ["Поддержать Аня", "Поддержать Боря"]);
+
+  const first = buttons[0].click();
+  const second = buttons[0].click();
+  await tick();
+  assert.deepEqual(calls, [[ID_A, "A"]], "simultaneous clicks issue one API request");
+  assert.equal(findAll(slot, ".sp-vote-button").every((b) => b.disabled), true);
+  assert.doesNotMatch(slot.textContent, /Голос учтён/);
+
+  receipt.resolve({ choice: "A", replayed: false });
+  await Promise.all([first, second]);
+  assert.match(slot.textContent, /Твой голос учтён: за Аня/);
+  assert.equal(findAll(slot, ".sp-vote-button").length, 0);
+  assert.doesNotMatch(slot.textContent, /\b\d+:\d+\b/);
+
+  await app.active().start();
+  await tick();
+  slot = findAll(app.body, ".sp-card-slot")[0];
+  assert.match(slot.textContent, /Твой голос учтён: за Аня/, "a later older open projection cannot clear the receipt");
+  assert.equal(findAll(slot, ".sp-vote-button").length, 0);
+});
+
+test("closed/error response never claims success and refreshes neutral closed state", async () => {
+  let projection = makeProjection();
+  let callCount = 0;
+  const api = {
+    listPublicBattles: async () => ({ battles: [{ battleId: ID_A, phase: "revealed", participantNames: { A: "Аня", B: "Боря" } }] }),
+    getBattle: async () => projection,
+    castVote: async () => {
+      callCount++;
+      projection = makeProjection(ID_A, { vote: { status: "closed", eligible: false, myBallot: null } });
+      const error = new Error("VOTE_CLOSED");
+      error.code = "VOTE_CLOSED";
+      throw error;
+    },
+    dispose() {}
+  };
+  const app = harness({ api });
+  let slot = await openBattle(app);
+  let buttons = findAll(slot, ".sp-vote-button");
+  const first = buttons[0].click();
+  const second = buttons[1].click();
+  await Promise.all([first, second]);
+  await tick();
+  slot = findAll(app.body, ".sp-card-slot")[0];
+  assert.equal(callCount, 1, "a second side cannot race the pending submission");
+  assert.match(slot.textContent, /Голосование закрыто\. Итог подводится/);
+  assert.doesNotMatch(slot.textContent, /Голос учтён|Толпа поддержала|\b\d+:\d+\b/);
+  assert.equal(findAll(slot, ".sp-vote-button").length, 0);
+});
+
+test("API absence or an incomplete projection hides vote controls", async () => {
+  const api = {
+    listPublicBattles: async () => ({ battles: [{ battleId: ID_A, phase: "revealed", participantNames: { A: "Аня", B: "Боря" } }] }),
+    getBattle: async () => makeProjection(),
+    dispose() {}
+  };
+  const app = harness({ api });
+  const slot = await openBattle(app);
+  assert.equal(findAll(slot, ".sp-vote-button").length, 0);
+
+  const api2 = {
+    ...api,
+    castVote: async () => ({ choice: "A", replayed: false }),
+    getBattle: async () => makeProjection(ID_A, { participantNames: { A: "Аня", B: "?" } })
+  };
+  const app2 = harness({ api: api2 });
+  const slot2 = await openBattle(app2);
+  assert.equal(findAll(slot2, ".sp-vote-button").length, 0);
+});
+
+test("a receipt from a session that became stale is ignored", async () => {
+  const receipt = deferred();
+  const calls = [];
+  const api = {
+    listPublicBattles: async () => ({ battles: [{ battleId: ID_A, phase: "revealed", participantNames: { A: "Аня", B: "Боря" } }] }),
+    getBattle: async () => makeProjection(),
+    castVote: (battleId, choice) => { calls.push([battleId, choice]); return receipt.promise; },
+    dispose() {}
+  };
+  const app = harness({ api });
+  let slot = await openBattle(app);
+  const send = findAll(slot, ".sp-vote-button")[0].click();
+  await tick();
+  assert.deepEqual(calls, [[ID_A, "A"]]);
+
+  app.setSession({ sessionId: "session-b" });
+  await app.boot();
+  await findAll(app.body, ".sp-item")[0].click();
+  await tick();
+  receipt.resolve({ choice: "A", replayed: false });
+  await send;
+  await tick();
+
+  slot = findAll(app.body, ".sp-card-slot")[0];
+  assert.ok(slot);
+  assert.doesNotMatch(slot.textContent, /Твой голос учтён/);
+  assert.equal(findAll(slot, ".sp-vote-button").length, 2);
+});
+
+test("late projection for a collapsed battle cannot replace the selected battle card", async () => {
+  const oldCard = deferred();
+  const api = {
+    listPublicBattles: async () => ({ battles: [
+      { battleId: ID_A, phase: "revealed", participantNames: { A: "Старая Аня", B: "Старый Боря" } },
+      { battleId: ID_B, phase: "revealed", participantNames: { A: "Новая Аня", B: "Новый Боря" } }
+    ] }),
+    getBattle: (battleId) => battleId === ID_A ? oldCard.promise : Promise.resolve(makeProjection(ID_B, { participantNames: { A: "Новая Аня", B: "Новый Боря" } })),
+    dispose() {}
+  };
+  const app = harness({ api });
+  await app.boot();
+  await findAll(app.body, ".sp-item").find((item) => item.getAttribute("data-battle-id") === ID_A).click();
+  await tick();
+  await findAll(app.body, ".sp-item").find((item) => item.getAttribute("data-battle-id") === ID_B).click();
+  await tick();
+  oldCard.resolve(makeProjection(ID_A, { participantNames: { A: "Старая Аня", B: "Старый Боря" } }));
+  await tick();
+  const slots = findAll(app.body, ".sp-card-slot");
+  assert.equal(slots.length, 1);
+  assert.equal(slots[0].getAttribute("data-for-battle-id"), ID_B);
+  assert.match(app.body.textContent, /Новая Аня/);
+  assert.doesNotMatch(slots[0].textContent, /Старая Аня/);
+});
