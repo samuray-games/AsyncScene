@@ -32,7 +32,7 @@ function makeHarness(complete, setSession = async () => {}) {
     "},",
     "socialSession: { setSession: (id, origin) => setSessionImpl(id, origin) },",
     "})",
-  ].join("\\n");
+  ].join("\n");
   const client = vm.runInContext(setup, context);
   return { client, context };
 }
