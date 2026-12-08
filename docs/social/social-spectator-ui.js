@@ -38,7 +38,17 @@
     DRAW: "ничья"
   })[key] || key;
 
-  function renderCard(proj) {
+  function validBattleId(id) {
+    return typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
+  }
+
+  function validDisplayedSides(names) {
+    return !!names && ["A", "B"].every((side) =>
+      typeof names[side] === "string" && names[side].trim().length > 0 && names[side].trim() !== "?"
+    );
+  }
+
+  function renderCard(proj, voteUi = {}) {
     const names = proj.participantNames || { A: "?", B: "?" };
     const card = el("article", "sp-card");
     card.setAttribute("data-battle-id", proj.battleId);
@@ -94,22 +104,42 @@
       card.append(el("p", "sp-mechanical", "Механически: " + OUTCOME_LABEL(proj.mechanicalOutcome, names)));
     }
 
-    // Vote line.
-    const v = proj.vote;
-    if (v) {
-      if (v.status === "open" && v.myBallot) {
-        const voter = v.myBallot === "A" ? names.A : names.B;
+    const vote = proj.vote;
+    if (vote) {
+      const ballot = voteUi.confirmedBallot || vote.myBallot;
+      if (vote.status === "open" && (ballot === "A" || ballot === "B")) {
+        const voter = ballot === "A" ? names.A : names.B;
         card.append(el("p", "sp-vote", "Твой голос учтён: за " + voter));
-      } else if (v.status === "open") {
+      } else if (vote.status === "open") {
         card.append(el("p", "sp-vote", "Толпа решает"));
-      } else if (v.status === "closed" && !proj.socialOutcome) {
+        const canVote = proj.phase === "revealed" &&
+          vote.eligible === true &&
+          vote.myBallot == null &&
+          !voteUi.confirmedBallot &&
+          validBattleId(proj.battleId) &&
+          validDisplayedSides(names) &&
+          typeof voteUi.castVote === "function" &&
+          typeof voteUi.onVote === "function";
+        if (canVote) {
+          const actions = el("div", "sp-vote-actions");
+          for (const side of ["A", "B"]) {
+            const button = el("button", "sp-vote-button", "Поддержать " + names[side]);
+            button.type = "button";
+            button.disabled = voteUi.pending === true;
+            button.setAttribute("data-vote-choice", side);
+            button.addEventListener("click", () => voteUi.onVote(side, button));
+            actions.append(button);
+          }
+          card.append(actions);
+          if (voteUi.error) card.append(el("p", "sp-error", voteUi.error));
+        }
+      } else if (vote.status === "closed" && !proj.socialOutcome) {
         card.append(el("p", "sp-vote", "Голосование закрыто. Итог подводится."));
-      } else if (v.status === "none" && proj.phase === "revealed" && !proj.recognizedOutcome) {
+      } else if (vote.status === "none" && proj.phase === "revealed" && !proj.recognizedOutcome) {
         card.append(el("p", "sp-vote sp-vote-awaiting", "Результат ожидается."));
       }
     }
 
-    // Final outcomes.
     if (proj.phase === "final") {
       if ((proj.socialOutcome === "A_SUPPORT" || proj.socialOutcome === "B_SUPPORT") && proj.recognizedOutcome) {
         const supporter = proj.socialOutcome === "A_SUPPORT" ? names.A : names.B;
@@ -125,17 +155,43 @@
     return card;
   }
 
-  function createController({ api, mount }) {
+  function createController({ api, mount, sessionId, apiOrigin, isCurrent }) {
     let disposed = false;
     let timer = null;
     let expandedId = null;
-    let pollGen = 0; // incremented to invalidate in-flight polls on click or dispose
+    let pollGen = 0;
+    const pendingVotes = new Set();
+    const confirmedBallots = new Map();
+    const voteErrors = new Map();
 
     function dispose() {
       disposed = true;
       pollGen++;
+      pendingVotes.clear();
       if (timer) { clearTimeout(timer); timer = null; }
       api.dispose();
+    }
+
+    function current() {
+      return !disposed && (!isCurrent || isCurrent());
+    }
+
+    async function sessionIsCurrent() {
+      if (!current()) return false;
+      try {
+        const activeSession = await root.Game.SocialSession.getSession(apiOrigin);
+        return current() && !!activeSession && activeSession.sessionId === sessionId;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function withConfirmedBallot(proj) {
+      const confirmed = confirmedBallots.get(proj.battleId);
+      if (confirmed && proj.vote && proj.vote.status === "open" && proj.vote.myBallot == null) {
+        return { ...proj, vote: { ...proj.vote, myBallot: confirmed } };
+      }
+      return proj;
     }
 
     async function poll() {
@@ -143,13 +199,13 @@
       if (disposed) return;
       try {
         const result = await api.listPublicBattles();
-        if (disposed || pollGen !== gen) return; // stale: a newer poll was started
-        render(result.battles || []);
+        if (!current() || pollGen !== gen) return;
+        render(result.battles || [], gen);
       } catch (_) {}
-      if (!disposed && pollGen === gen) timer = setTimeout(poll, POLL_MS);
+      if (current() && pollGen === gen) timer = setTimeout(poll, POLL_MS);
     }
 
-    function render(list) {
+    function render(list, gen) {
       mount.body.replaceChildren();
       if (!list.length) {
         mount.body.append(el("p", "sp-empty", "Публичных боёв пока нет."));
@@ -161,23 +217,88 @@
         item.setAttribute("data-battle-id", summary.battleId);
         item.append(el("span", "sp-item-names", names.A + " vs " + names.B));
         item.append(el("span", "sp-item-phase", PHASE_LABEL[summary.phase] || summary.phase));
-        item.addEventListener("click", () => { expandedId = expandedId === summary.battleId ? null : summary.battleId; pollGen++; if (timer) { clearTimeout(timer); timer = null; } poll(); });
+        item.addEventListener("click", () => {
+          expandedId = expandedId === summary.battleId ? null : summary.battleId;
+          pollGen++;
+          if (timer) { clearTimeout(timer); timer = null; }
+          poll();
+        });
         mount.body.append(item);
         if (expandedId === summary.battleId) {
           const slot = el("div", "sp-card-slot");
           slot.setAttribute("data-for-battle-id", summary.battleId);
           mount.body.append(slot);
-          loadCard(summary.battleId, slot);
+          loadCard(summary.battleId, slot, gen);
         }
       }
     }
 
-    async function loadCard(battleId, slot) {
+    function optionsFor(proj, slot, gen) {
+      const ballot = confirmedBallots.get(proj.battleId);
+      return {
+        castVote: api.castVote,
+        confirmedBallot: ballot,
+        pending: pendingVotes.has(proj.battleId),
+        error: voteErrors.get(proj.battleId),
+        onVote: (choice, button) => submitVote(proj, slot, gen, choice, button)
+      };
+    }
+
+    function updateCard(proj, slot, gen) {
+      if (!current() || !slot.isConnected || pollGen !== gen) return;
+      const displayProj = withConfirmedBallot(proj);
+      slot.replaceChildren(renderCard(displayProj, optionsFor(displayProj, slot, gen)));
+    }
+
+    async function submitVote(proj, slot, gen, choice, button) {
+      const battleId = proj.battleId;
+      const vote = proj.vote;
+      const names = proj.participantNames;
+      if (pendingVotes.has(battleId) || !current() || !slot.isConnected || pollGen !== gen ||
+          !validBattleId(battleId) || proj.phase !== "revealed" || !vote ||
+          vote.status !== "open" || vote.eligible !== true || vote.myBallot != null ||
+          confirmedBallots.has(battleId) || !validDisplayedSides(names) ||
+          (choice !== "A" && choice !== "B") || typeof api.castVote !== "function") return;
+
+      pendingVotes.add(battleId);
+      voteErrors.delete(battleId);
+      if (button && button.parentNode) {
+        for (const sibling of button.parentNode.children || []) sibling.disabled = true;
+      }
+      try {
+        if (!await sessionIsCurrent()) return;
+        const receipt = await api.castVote(battleId, choice);
+        if (!await sessionIsCurrent()) return;
+        if (!receipt || receipt.choice !== choice || typeof receipt.replayed !== "boolean") {
+          throw new Error("INVALID_VOTE_RECEIPT");
+        }
+        confirmedBallots.set(battleId, choice);
+        voteErrors.delete(battleId);
+        updateCard(proj, slot, gen);
+      } catch (_) {
+        if (current()) voteErrors.set(battleId, "Не удалось отправить голос. Статус обновляется.");
+      } finally {
+        pendingVotes.delete(battleId);
+      }
+
+      if (current() && voteErrors.has(battleId)) {
+        pollGen++;
+        if (timer) { clearTimeout(timer); timer = null; }
+        await poll();
+      } else if (current() && slot.isConnected && pollGen === gen) {
+        updateCard(proj, slot, gen);
+      }
+    }
+
+    async function loadCard(battleId, slot, gen) {
       try {
         const proj = await api.getBattle(battleId);
-        if (!disposed && slot.isConnected) slot.replaceChildren(renderCard(proj));
+        if (!current() || pollGen !== gen || !slot.isConnected || proj.battleId !== battleId) return;
+        updateCard(proj, slot, gen);
       } catch (_) {
-        if (slot.isConnected) slot.replaceChildren(el("p", "sp-error", "Не удалось загрузить бой."));
+        if (current() && pollGen === gen && slot.isConnected) {
+          slot.replaceChildren(el("p", "sp-error", "Не удалось загрузить бой."));
+        }
       }
     }
 
@@ -229,7 +350,7 @@
       return;
     }
     const api = root.Game.SocialApi.create({ apiOrigin: config.apiOrigin, sessionId: session.sessionId });
-    const ctrl = createController({ api, mount });
+    const ctrl = createController({ api, mount, sessionId: session.sessionId, apiOrigin: config.apiOrigin, isCurrent: () => !disposed && active === ctrl && seq === bootSeq });
     active = ctrl;
     await ctrl.start();
   }
