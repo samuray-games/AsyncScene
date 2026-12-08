@@ -262,7 +262,7 @@ class SQLiteWriteReservation:
             raise ReservationError("stale or future-dated main/head observation")
         if type(r.expires_at_ms) is not int or r.expires_at_ms <= now:
             raise ReservationError("reservation must expire in the future")
-        if not self.verifier.assigned_writer(r.authenticated_writer_id, r.assigned_writer_id):
+        if self.verifier.assigned_writer(r.authenticated_writer_id, r.assigned_writer_id) is not True:
             raise ReservationError("writer identity is not authenticated and assigned")
 
     def _verify_initial(self, r: Request, state: sqlite3.Row,
@@ -274,6 +274,8 @@ class SQLiteWriteReservation:
             raise ReservationError("initial admission requires explicit trusted legacy-scope proof")
         if state["state"] != "EMPTY" or state["generation"] != 0 or r.expected_generation != 0:
             raise ReservationError("initial admission is valid only for generation-zero EMPTY state")
+        if type(proof.expected_generation) is not int or proof.expected_generation != 0:
+            raise ReservationError("initial authorization must name integer generation zero")
         for name, value in (("initial authorization id", proof.authorization_id),
                             ("initial task id", proof.task_id),
                             ("previous authority evidence id", proof.previous_authority_evidence_id)):
@@ -307,9 +309,9 @@ class SQLiteWriteReservation:
             raise ReservationError("initial authorization does not bind this task, actor, base/head, scope, or evidence")
         if not isinstance(proof.proof, str) or not proof.proof:
             raise ReservationError("initial authorization proof is missing")
-        if not self.verifier.initial_admission(proof.proof, scope=SCOPE,
+        if self.verifier.initial_admission(proof.proof, scope=SCOPE,
                 current_generation=state["generation"], request=r,
-                authorization=proof, trusted_now_ms=now):
+                authorization=proof, trusted_now_ms=now) is not True:
             raise ReservationError("initial authorization was declined or could not be verified")
         return proof
 
@@ -360,9 +362,9 @@ class SQLiteWriteReservation:
                     raise ReservationError("successor must name this exact generation and assigned writer")
                 if now < state["expires_at_ms"]:
                     raise ReservationError("active generation cannot be invalidated before expiry")
-                if not self.verifier.successor(s.proof, scope=SCOPE, old_generation=state["generation"],
+                if self.verifier.successor(s.proof, scope=SCOPE, old_generation=state["generation"],
                     new_writer_id=s.writer_id, invalidates_generation=s.invalidates_generation,
-                    authorization_id=s.authorization_id):
+                    authorization_id=s.authorization_id) is not True:
                     raise ReservationError("successor authority is not authenticated")
                 old_id = state["reservation_id"]
                 db.execute("INSERT INTO events(scope,generation,event,reservation_id,at_ms,detail_json) VALUES(?,?,?,?,?,?)",
@@ -380,9 +382,9 @@ class SQLiteWriteReservation:
                 s = r.successor
                 if s is None or s.invalidates_generation != state["generation"] or s.writer_id != r.assigned_writer_id:
                     raise ReservationError("next generation requires exact successor authority")
-                if not self.verifier.successor(s.proof, scope=SCOPE, old_generation=state["generation"],
+                if self.verifier.successor(s.proof, scope=SCOPE, old_generation=state["generation"],
                     new_writer_id=s.writer_id, invalidates_generation=s.invalidates_generation,
-                    authorization_id=s.authorization_id):
+                    authorization_id=s.authorization_id) is not True:
                     raise ReservationError("successor authority is not authenticated")
                 successor_auth = s.authorization_id
             else:

@@ -158,6 +158,13 @@ class ReservationTests(unittest.TestCase):
             self.ledger.acquire(request(initial=declined), refs=refs(), trusted_now_ms=T0)
         self.assertEqual(self.ledger.current()["generation"], 0)
 
+    def test_initial_proof_generation_must_be_an_integer_not_a_boolean(self):
+        proof = make_initial(task_id="task-1", writer="writer-a", generation=0,
+                             authorization_id="auth-1")
+        malformed = replace(proof, expected_generation=False)
+        with self.assertRaisesRegex(ReservationError, "integer generation zero"):
+            self.ledger.acquire(request(initial=malformed), refs=refs(), trusted_now_ms=T0)
+
     def test_initial_proof_rejects_unknown_previous_authority_and_missing_evidence_id(self):
         unknown = make_initial(task_id="task-1", writer="writer-a", generation=0,
                                authorization_id="auth-1", previous_status="UNKNOWN")
