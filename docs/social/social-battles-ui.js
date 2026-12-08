@@ -439,7 +439,7 @@
 
     function renderResult(view, names) {
       const box = el("section", "sb-result");
-      box.append(el("h3", "sb-outcome", outcomeForMe(view.mechanicalOutcome, view.selfSide)));
+      box.append(el("p", "sb-outcome", "Механический итог: " + outcomeForMe(view.mechanicalOutcome, view.selfSide)));
       const r = view.resolution || {};
       const self = view.selfSide;
       const rival = self === "A" ? "B" : "A";
@@ -461,10 +461,15 @@
       details.append(el("p", "", "Защита: ты " + r["defense" + self] + ", " + opp + " " + r["defense" + rival] + "."));
       const why = button("Почему?", () => { details.hidden = !details.hidden; }, "sb-why");
       box.append(why, details);
-      if (view.socialVoteTrigger && view.socialVoteTrigger !== "NONE") {
-        box.append(el("p", "sb-social", view.socialOutcome === "PENDING"
-          ? "Толпа решает. Признанный итог появится после голосования."
-          : "Поддержка толпы: " + view.socialOutcome));
+      const outcome = view.phase === "final" ? view.recognizedOutcome : null;
+      if (outcome === "DRAW") {
+        box.append(el("h3", "sb-recognized-outcome", "Признанный итог: ничья"));
+      } else if (outcome === "A_WIN" || outcome === "B_WIN") {
+        const winnerSide = outcome[0];
+        const winnerName = winnerSide === self ? (names.self || "Ты") : (names.opponent || "Соперник");
+        box.append(el("h3", "sb-recognized-outcome", "Признанный победитель: " + winnerName));
+      } else {
+        box.append(el("p", "sb-social", "Толпа решает. Признанный итог появится после голосования."));
       }
       return box;
     }
