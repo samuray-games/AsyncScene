@@ -205,6 +205,12 @@ test("eligible spectator submits one exact signed API call and confirms only its
   assert.match(slot.textContent, /Твой голос учтён: за Аня/);
   assert.equal(findAll(slot, ".sp-vote-button").length, 0);
   assert.doesNotMatch(slot.textContent, /\b\d+:\d+\b/);
+
+  await app.active().start();
+  await tick();
+  slot = findAll(app.body, ".sp-card-slot")[0];
+  assert.match(slot.textContent, /Твой голос учтён: за Аня/, "a later older open projection cannot clear the receipt");
+  assert.equal(findAll(slot, ".sp-vote-button").length, 0);
 });
 
 test("closed/error response never claims success and refreshes neutral closed state", async () => {
