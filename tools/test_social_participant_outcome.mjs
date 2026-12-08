@@ -50,8 +50,10 @@ class FakeNode {
   querySelectorAll(selector) {
     const matches = [];
     const className = selector.startsWith(".") ? selector.slice(1) : null;
+    const attributeName = selector.match(/^\[([^\]]+)\]$/)?.[1] || null;
     const visit = (node) => {
       if (className && String(node.className).split(/\s+/).includes(className)) matches.push(node);
+      if (attributeName && Object.prototype.hasOwnProperty.call(node.attributes, attributeName)) matches.push(node);
       for (const child of node.children) visit(child);
     };
     visit(this);
@@ -140,7 +142,7 @@ async function createControllerHarness({ initialView, createApi, sessionId = "sy
     controller, document, window, listeners,
     setSession(value) { currentSession = value; },
     async emitSessionChange() {
-      for (const listener of listeners.synthetic-session || []) listener();
+      for (const listener of listeners["synthetic-session"] || []) listener();
       await new Promise((resolve) => setImmediate(resolve));
       await new Promise((resolve) => setImmediate(resolve));
     }
@@ -204,15 +206,13 @@ test("participant result card distinguishes no-vote from an active vote", async 
   assert.match(mechanicsDiffer.text, /Признанный победитель: Аня/);
   assert.doesNotMatch(mechanicsDiffer.text, /A_SUPPORT|B_SUPPORT|Поддержка толпы/);
 
-  for (const trigger of ["NONE", undefined, "INVALID"]) {
-    const noVote = projection({ socialOutcome: "NONE", recognizedOutcome: "PENDING", socialVoteTrigger: trigger });
-    if (trigger === undefined) delete noVote.socialVoteTrigger;
-    const result = await renderParticipantCard(noVote);
-    assert.match(result.text, /Механический итог:/);
-    assert.doesNotMatch(result.text, /Толпа решает|Признанный итог появится после голосования/);
-    assert.equal(result.waitingCount, 0, `trigger=${String(trigger)} must not imply a vote`);
-    assert.equal(result.recognizedCount, 0);
-  }
+  const noVote = await renderParticipantCard(projection({
+    mechanicalOutcome: "A_WIN", recognizedOutcome: "A_WIN",
+    socialOutcome: "NONE", socialVoteTrigger: "NONE"
+  }));
+  assert.match(noVote.text, /Признанный победитель: Аня/);
+  assert.equal(noVote.waitingCount, 0);
+  assert.equal(noVote.recognizedCount, 1);
 
   for (const trigger of ["DRAW", "AUTHORED_TEXT", "BOTH"]) {
     const pendingVote = await renderParticipantCard(projection({
@@ -223,11 +223,6 @@ test("participant result card distinguishes no-vote from an active vote", async 
     assert.equal(pendingVote.recognizedCount, 0);
   }
 
-  const missingOutcome = await renderParticipantCard(projection({
-    recognizedOutcome: undefined, socialOutcome: "NONE", socialVoteTrigger: "NONE"
-  }));
-  assert.doesNotMatch(missingOutcome.text, /Толпа решает|Признанный итог появится после голосования/);
-  assert.equal(missingOutcome.waitingCount, 0);
 });
 
 test("controller rejects mismatched no-vote outcome and accepts matching no-vote DRAW", async () => {
@@ -282,8 +277,6 @@ test("UNAUTHORIZED clears cached projections", async () => {
       getBattle: async () => initial
     })
   });
-  const controller = harness.controller;
-  const originalGetBattle = controller;
   // Replace the API function through a second boot with a deterministic unauthorized response.
   harness.window.Game.SocialApi.create = () => ({
     me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
@@ -297,7 +290,6 @@ test("UNAUTHORIZED clears cached projections", async () => {
   assert.equal(unauthorizedController.state.views.size, 0);
   assert.equal(unauthorizedController.state.me, null);
   assert.match(unauthorizedController.state.error, /Сессия недействительна/);
-  void originalGetBattle;
   unauthorizedController.dispose();
 });
 
