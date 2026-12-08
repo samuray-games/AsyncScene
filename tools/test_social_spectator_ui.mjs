@@ -273,6 +273,7 @@ test("a receipt from a session that became stale is ignored", async () => {
 
   app.setSession({ sessionId: "session-b" });
   await app.boot();
+  await findAll(app.body, ".sp-item")[0].click();
   await tick();
   receipt.resolve({ choice: "A", replayed: false });
   await send;
