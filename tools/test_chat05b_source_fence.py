@@ -691,7 +691,7 @@ class GitLifecycleTests(unittest.TestCase):
             validate_pull(reviews=[], **args)
         with self.assertRaisesRegex(FenceRejected, "exact PR HEAD"):
             validate_pull(reviews=[{**review, "commit_id": "f" * 40}], **args)
-        with self.assertRaisesRegex(FenceRejected, "not active approval"):
+        with self.assertRaisesRegex(FenceRejected, "not an active approval"):
             validate_pull(reviews=[{**review, "dismissed_at": "2026-12-05T00:00:00Z"}], **args)
         with self.assertRaisesRegex(FenceRejected, "required task/checkpoint"):
             validate_pull(reviews=[{**review, "body": "05B-CONTROL-UPGRADE: stale"}], **args)
