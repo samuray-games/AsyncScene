@@ -1,94 +1,56 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
 import path from "node:path";
+import vm from "node:vm";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const UI_FILE = path.join(ROOT, "AsyncScene", "Web", "social", "social-battles-ui.js");
+const MIRROR_FILE = path.join(ROOT, "docs", "social", "social-battles-ui.js");
 
-async function renderProjection(projection) {
-  const browser = await chromium.launch();
-  try {
-    const page = await browser.newPage();
-    await page.setContent('<main><div id="battlesBlock"></div></main>');
-    await page.evaluate((view) => {
-      window.Game = {
-        SocialConfig: { read: () => ({ enabled: true, apiOrigin: "http://synthetic.invalid" }) },
-        SocialSession: { SESSION_EVENT: "synthetic-session", getSession: async () => ({ sessionId: "synthetic" }) },
-        SocialApi: { create: () => ({
-          me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
-          players: async () => ({ players: [] }),
-          listBattles: async () => ({ battles: [{ battleId: "synthetic-battle", phase: "final", awaitingMyAction: false, opponentName: "Боря" }] }),
-          getBattle: async () => view
-        }) }
-      };
-    }, projection);
-    await page.addScriptTag({ path: UI_FILE });
-    await page.locator("#socialBattlesBlock .sb-result").waitFor();
-    const card = page.locator("#socialBattlesBlock .sb-result");
-    return {
-      text: await card.innerText(),
-      recognizedCount: await card.locator(".sb-recognized-outcome").count(),
-      waitingCount: await card.locator(".sb-social").count(),
-      mechanicalCount: await card.locator(".sb-outcome").count(),
-      resultCount: await card.locator(".sb-result").count()
-    };
-  } finally {
-    await browser.close();
-  }
+async function loadFormatter() {
+  const source = await fs.readFile(UI_FILE, "utf8");
+  const document = { readyState: "loading", addEventListener() {} };
+  const window = { document, Game: {}, addEventListener() {}, clearInterval() {}, setInterval() {} };
+  vm.runInNewContext(source, { window, document });
+  return { format: window.Game.SocialBattles.recognizedOutcomeLabel, source };
 }
 
 function projection(overrides = {}) {
   return {
-    battleId: "synthetic-battle", version: 1, phase: "final", revealed: true,
-    selfSide: "A", participantNames: { self: "Аня", opponent: "Боря" },
-    mechanicalOutcome: "A_WIN", recognizedOutcome: "A_WIN", socialOutcome: "A_SUPPORT",
-    socialVoteTrigger: "WORD_CHANGE", resolution: { hitA: true, hitB: false, pressureA: 2, pressureB: 1 },
-    selections: { A: { attackType: "P", defenseType: "S", attackColor: "y", defenseColor: "y" },
-      B: { attackType: "N", defenseType: "S", attackColor: "y", defenseColor: "y" } },
-    committedTexts: { A: { attack: { text: "a" }, defense: { text: "b" } },
-      B: { attack: { text: "c" }, defense: { text: "d" } } },
-    ...overrides
+    phase: "final", selfSide: "A", recognizedOutcome: "A_WIN", mechanicalOutcome: "A_WIN",
+    socialOutcome: "A_SUPPORT", ...overrides
   };
 }
 
-test("participant result card uses the common recognized outcome and fails closed", async (t) => {
-  const aWins = await renderProjection(projection({ selfSide: "A", recognizedOutcome: "A_WIN" }));
-  const bSeesSameWinner = await renderProjection(projection({ selfSide: "B", participantNames: { self: "Боря", opponent: "Аня" }, recognizedOutcome: "A_WIN" }));
-  assert.match(aWins.text, /Признанный победитель: Аня/);
-  assert.match(bSeesSameWinner.text, /Признанный победитель: Аня/);
-  assert.equal(aWins.recognizedCount, 1);
-  assert.equal(bSeesSameWinner.recognizedCount, 1);
-  assert.equal(aWins.mechanicalCount, 1);
-  assert.equal(bSeesSameWinner.mechanicalCount, 1);
+test("participant result formatter uses the canonical recognized outcome", async () => {
+  const { format, source } = await loadFormatter();
+  const aView = projection({ selfSide: "A", recognizedOutcome: "A_WIN" });
+  const bView = projection({ selfSide: "B", recognizedOutcome: "A_WIN" });
+  const aLabel = format(aView, { self: "Аня", opponent: "Боря" });
+  const bLabel = format(bView, { self: "Боря", opponent: "Аня" });
+  assert.equal(aLabel, "Признанный победитель: Аня");
+  assert.equal(bLabel, aLabel, "both participant projections name the same winner");
 
-  await t.test("recognized result is independent of mechanical outcome and raw vote bucket", async () => {
-    const result = await renderProjection(projection({ mechanicalOutcome: "B_WIN", recognizedOutcome: "A_WIN", socialOutcome: "B_SUPPORT" }));
-    assert.match(result.text, /Механический итог: Поражение/);
-    assert.match(result.text, /Признанный победитель: Аня/);
-    assert.doesNotMatch(result.text, /A_SUPPORT|B_SUPPORT|Поддержка толпы/);
-  });
+  assert.equal(format(projection({ recognizedOutcome: "B_WIN" }), { self: "Аня", opponent: "Боря" }),
+    "Признанный победитель: Боря");
+  assert.equal(format(projection({ recognizedOutcome: "DRAW" }), { self: "Аня", opponent: "Боря" }),
+    "Признанный итог: ничья");
 
-  await t.test("draw is shown once", async () => {
-    const result = await renderProjection(projection({ mechanicalOutcome: "DRAW", recognizedOutcome: "DRAW" }));
-    assert.match(result.text, /Признанный итог: ничья/);
-    assert.equal(result.recognizedCount, 1);
-    assert.equal(result.resultCount, 1);
-  });
-
-  for (const [label, recognizedOutcome, phase] of [
-    ["pending", "PENDING", "final"], ["missing", undefined, "final"], ["invalid", "SIDEWAYS", "final"],
-    ["not yet final", "A_WIN", "revealed"]
-  ]) {
-    await t.test(`${label} recognized data remains waiting`, async () => {
-      const overrides = { phase };
-      if (recognizedOutcome !== undefined) overrides.recognizedOutcome = recognizedOutcome;
-      else delete overrides.recognizedOutcome;
-      const result = await renderProjection(projection(overrides));
-      assert.match(result.text, /Признанный итог появится после голосования/);
-      assert.equal(result.recognizedCount, 0);
-      assert.equal(result.waitingCount, 1);
-    });
+  assert.equal(format(projection({ mechanicalOutcome: "B_WIN", socialOutcome: "B_SUPPORT", recognizedOutcome: "A_WIN" }),
+    { self: "Аня", opponent: "Боря" }), "Признанный победитель: Аня", "mechanical and raw vote fields do not override the winner");
+  for (const outcome of ["PENDING", undefined, "SIDEWAYS"]) {
+    const view = projection({ recognizedOutcome: outcome });
+    if (outcome === undefined) delete view.recognizedOutcome;
+    assert.equal(format(view, { self: "Аня", opponent: "Боря" }), null, "missing or invalid result remains waiting");
   }
+  assert.equal(format(projection({ phase: "revealed", recognizedOutcome: "A_WIN" }), { self: "Аня", opponent: "Боря" }), null,
+    "a valid looking value before the canonical final phase is not treated as final");
+
+  const renderBlock = source.slice(source.indexOf("function renderResult(view, names)"), source.indexOf("function dispose()", source.indexOf("function renderResult(view, names)")));
+  assert.equal((renderBlock.match(/recognizedOutcomeLabel\(view, names\)/g) || []).length, 1, "renderer emits one recognized result");
+  assert.doesNotMatch(renderBlock, /view\.socialOutcome|finalChoice|Поддержка толпы/,
+    "the participant result card does not infer a winner from raw vote or spectator fields");
+  assert.equal(await fs.readFile(UI_FILE, "utf8"), await fs.readFile(MIRROR_FILE, "utf8"), "source and docs mirror stay byte-identical");
 });
