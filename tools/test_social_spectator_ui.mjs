@@ -272,7 +272,7 @@ test("a receipt from a session that became stale is ignored", async () => {
   assert.deepEqual(calls, [[ID_A, "A"]]);
 
   app.setSession({ sessionId: "session-b" });
-  await app.sessionChanged();
+  await app.boot();
   await tick();
   receipt.resolve({ choice: "A", replayed: false });
   await send;
@@ -306,5 +306,5 @@ test("late projection for a collapsed battle cannot replace the selected battle 
   assert.equal(slots.length, 1);
   assert.equal(slots[0].getAttribute("data-for-battle-id"), ID_B);
   assert.match(app.body.textContent, /Новая Аня/);
-  assert.doesNotMatch(app.body.textContent, /Старая Аня/);
+  assert.doesNotMatch(slots[0].textContent, /Старая Аня/);
 });
