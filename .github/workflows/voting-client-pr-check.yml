@@ -16,11 +16,55 @@ on:
       - 'AsyncScene/Web/social/social-battles-ui.js'
       - 'docs/social/social-battles-ui.js'
       - 'tools/test_social_participant_outcome.mjs'
+      - '.github/workflows/voting-client-pr-check.yml'
 
 permissions:
   contents: read
 
 jobs:
+  bootstrap-561:
+    name: Verify exact voting-check source
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'synchronize' &&
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'claude/magical-euler-60q6ij' &&
+      github.event.pull_request.number == 561
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact commit and unchanged production job
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+
+          text = Path(".github/workflows/voting-client-pr-check.yml").read_bytes()
+          marker = b"\n  " + b"voting-client-check:\n"
+          if text.count(marker) != 1:
+              raise SystemExit("Expected exactly one production job boundary")
+          block = text.split(marker, 1)[1]
+          job = marker[1:] + block
+          if len(job) != 2593 or hashlib.sha256(job).hexdigest() != "7eecbd82ef61607e1f5d305c3f6759ce631c045e33368f9627f56545b972c375":
+              raise SystemExit("The voting client job is not byte-identical to the reviewed baseline")
+          PY
+
   voting-client-check:
     name: Focused voting client test
     runs-on: ubuntu-24.04
