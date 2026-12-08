@@ -329,11 +329,11 @@ test("a stale OPEN projection cannot submit after a newer CLOSED response", asyn
   const openProjection = makeProjection();
   delete openProjection.vote.myBallot;
   const closedProjection = makeProjection(ID_A, { vote: { status: "closed", eligible: false } });
-  let battleReads = 0;
+  let projection = openProjection;
   let voteCalls = 0;
   const api = {
     listPublicBattles: async () => ({ battles: [{ battleId: ID_A, phase: "revealed", participantNames: { A: "Аня", B: "Боря" } }] }),
-    getBattle: async () => (++battleReads === 1 ? openProjection : closedProjection),
+    getBattle: async () => projection,
     castVote: async (_battleId, choice) => { voteCalls++; return { choice, replayed: false }; },
     dispose() {}
   };
@@ -342,6 +342,7 @@ test("a stale OPEN projection cannot submit after a newer CLOSED response", asyn
   const staleButton = findAll(slot, ".sp-vote-button")[0];
   assert.ok(staleButton);
 
+  projection = closedProjection;
   await app.active().start();
   await tick();
   assert.equal(findAll(slot, ".sp-vote-button").length, 0, "the newer server response closes voting");
