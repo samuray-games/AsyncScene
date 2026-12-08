@@ -317,10 +317,22 @@ def require_owner_review(reviews: list[dict], *, author: dict | None, head_sha: 
         if order[1] in seen_ids:
             raise FenceRejected("owner review order is ambiguous: duplicate review ID")
         seen_ids.add(order[1])
-        owner_decisions.append((order, review))
+        owner_decisions.append((order[0], review))
     if not owner_decisions:
         raise FenceRejected("missing authenticated owner approval on exact PR HEAD")
-    _, review = max(owner_decisions, key=lambda item: item[0])
+    latest_timestamp = max(timestamp for timestamp, _ in owner_decisions)
+    latest_reviews = [review for timestamp, review in owner_decisions
+                      if timestamp == latest_timestamp]
+
+    def decision_signature(review: dict) -> tuple:
+        dismissed = bool(review.get("dismissed_at") or review.get("dismissedAt"))
+        body = review.get("body") or ""
+        markers_present = all(marker in body for marker in markers)
+        return (review.get("state"), review.get("commit_id"), dismissed, markers_present)
+
+    if len({decision_signature(review) for review in latest_reviews}) != 1:
+        raise FenceRejected("owner review decisions at the same latest timestamp conflict")
+    review = latest_reviews[0]
     if (review.get("commit_id") != head_sha or review.get("state") != "APPROVED"
             or review.get("dismissed_at") or review.get("dismissedAt")):
         raise FenceRejected("newest owner review is not an active approval on exact PR HEAD")

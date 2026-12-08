@@ -595,6 +595,34 @@ class GitLifecycleTests(unittest.TestCase):
                                          author=github_user("codex-implementer"),
                                          head_sha=head, markers=markers)
 
+    def test_conflicting_owner_decisions_at_same_latest_timestamp_fail_closed(self):
+        head = "a" * 40
+        markers = ("05B-TASK-GO: chat05b generation 1",)
+        timestamp = "2026-12-08T05:00:00Z"
+        for approval_id, rejection_id, rows in (
+            (99, 2, "approval-first"),
+            (2, 99, "rejection-first"),
+        ):
+            approval = make_owner_review(head, body=markers[0], review_id=approval_id,
+                                         submitted_at=timestamp)
+            rejection = make_owner_review(head, state="CHANGES_REQUESTED",
+                                          review_id=rejection_id, submitted_at=timestamp)
+            ordered = [approval, rejection] if rows == "approval-first" else [rejection, approval]
+            with self.subTest(approval_id=approval_id, order=rows):
+                with self.assertRaisesRegex(FenceRejected, "same timestamp conflict"):
+                    require_owner_review(ordered, author=github_user("codex-implementer"),
+                                         head_sha=head, markers=markers)
+
+        same_decision = [
+            make_owner_review(head, body=markers[0], review_id=20,
+                              submitted_at=timestamp),
+            make_owner_review(head, body=markers[0], review_id=21,
+                              submitted_at=timestamp),
+        ]
+        for ordered in (same_decision, list(reversed(same_decision))):
+            require_owner_review(ordered, author=github_user("codex-implementer"),
+                                 head_sha=head, markers=markers)
+
     def test_review_normalization_fails_closed_on_malformed_paginated_rows(self):
         self.assertEqual(normalize_reviews([[{"id": 1}], [{"id": 2}]]),
                          [{"id": 1}, {"id": 2}])
