@@ -350,7 +350,7 @@
       return;
     }
     const api = root.Game.SocialApi.create({ apiOrigin: config.apiOrigin, sessionId: session.sessionId });
-    const ctrl = createController({ api, mount, sessionId: session.sessionId, apiOrigin: config.apiOrigin, isCurrent: () => !disposed && active === ctrl && seq === bootSeq });
+    const ctrl = createController({ api, mount, sessionId: session.sessionId, apiOrigin: config.apiOrigin, isCurrent: () => active === ctrl && seq === bootSeq });
     active = ctrl;
     await ctrl.start();
   }
