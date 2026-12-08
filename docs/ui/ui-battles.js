@@ -1658,7 +1658,17 @@
   }
 
 
-  // Ordinary play uses the live battle bubble in chat as the single battle UI.
+  // Ordinary play uses the existing inline chat host as the single battle UI.
+  function getInlineChatHostForBattle(battleId) {
+    const id = String(battleId);
+    if (typeof UI.getInlineNpcChatDuelHost !== "function") return null;
+    const host = UI.getInlineNpcChatDuelHost(id);
+    if (!host || !host.isConnected
+      || String(host.dataset && host.dataset.inlineNpcDuel || "") !== id
+      || host.id !== "chat-duel-" + id) return null;
+    return host;
+  }
+
   function getOrdinaryChatBattleTargets() {
     const battles = (Game && Game.__S && Array.isArray(Game.__S.battles))
       ? Game.__S.battles
@@ -1668,9 +1678,6 @@
       "attackerId", "aId", "playerAId", "p1Id", "p1", "fromId", "from",
       "defenderId", "dId", "playerBId", "p2Id", "p2", "toId", "to"
     ];
-    const chat = S && Array.isArray(S.chat) ? S.chat : [];
-    const chatLog = document.getElementById("chatLog");
-    const bubbles = chatLog ? Array.from(chatLog.querySelectorAll(".bubble[data-battle-id]")) : [];
 
     return battles.filter((battle) => {
       if (!battle || battle.id == null) return false;
@@ -1691,31 +1698,23 @@
       const isLive = battle.status === "pickAttack"
         || battle.status === "pickDefense"
         || (battle.status === "waiting" && battle.opponentThinking === true);
-      if (!isLive) return false;
-      const messageExists = chat.some((message) =>
-        message && message.action === "battle" && message.battleId != null
-        && String(message.battleId) === id);
-      if (!messageExists) return false;
-      return bubbles.some((bubble) => String(bubble.dataset.battleId || "") === id);
+      return isLive && !!getInlineChatHostForBattle(id);
     });
   }
 
   function focusOrdinaryChatBattle(battleId) {
     const id = String(battleId);
-    const stillActive = getOrdinaryChatBattleTargets().some((battle) => String(battle.id) === id);
-    if (!stillActive) return;
+    if (!getOrdinaryChatBattleTargets().some((battle) => String(battle.id) === id)) return;
     if (UI && typeof UI.isMobilePanelMode === "function" && UI.isMobilePanelMode()) {
       const app = document.getElementById("app");
       const chatToggle = document.getElementById("chatFocusToggle");
       if (app && chatToggle && !app.hasAttribute("data-chat-focus")) chatToggle.click();
     }
     window.requestAnimationFrame(() => {
-      const chatLog = document.getElementById("chatLog");
-      const target = chatLog && Array.from(chatLog.querySelectorAll(".bubble[data-battle-id]"))
-        .find((bubble) => String(bubble.dataset.battleId || "") === id);
-      if (!target) return;
-      try { target.focus({preventScroll:true}); } catch (_) {}
-      try { target.scrollIntoView({block:"center", behavior:"smooth"}); } catch (_) {}
+      if (!getOrdinaryChatBattleTargets().some((battle) => String(battle.id) === id)) return;
+      const host = getInlineChatHostForBattle(id);
+      if (!host) return;
+      try { host.scrollIntoView({block:"center", behavior:"smooth"}); } catch (_) {}
     });
   }
 
@@ -1775,7 +1774,7 @@ UI.renderBattles = () => {
     if (host && host.isConnected) {
       bindBattleArgClicks(host);
       host.appendChild(card);
-    } else {
+    } else if (preserveScriptedBattleUi) {
       body.appendChild(card);
     }
   };
@@ -2303,7 +2302,6 @@ UI.renderBattles = () => {
        body.appendChild(list);
      }
      try { if (UI && typeof UI.updateRightScroll === "function") UI.updateRightScroll(); } catch (_) {}
-     return;
    }
 
    // Empty state (after invite controls)
