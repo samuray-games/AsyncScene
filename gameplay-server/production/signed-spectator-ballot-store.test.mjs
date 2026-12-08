@@ -33,23 +33,25 @@ class SyntheticD1 {
 
   prepare(sql) {
     const database = this.database;
-    return {
-      bind(...values) {
-        const statement = database.prepare(sql);
-        return {
-          run() {
-            const result = statement.run(...values);
-            return { success: true, meta: { changes: Number(result.changes) } };
-          },
-          first() {
-            return statement.get(...values) ?? null;
-          },
-          all() {
-            return { success: true, results: statement.all(...values) };
-          },
-        };
-      },
+    const bound = values => {
+      const statement = database.prepare(sql);
+      return {
+        bind(...nextValues) {
+          return bound(nextValues);
+        },
+        run() {
+          const result = statement.run(...values);
+          return { success: true, meta: { changes: Number(result.changes) } };
+        },
+        first() {
+          return statement.get(...values) ?? null;
+        },
+        all() {
+          return { success: true, results: statement.all(...values) };
+        },
+      };
     };
+    return { bind: (...values) => bound(values) };
   }
 
   async batch(statements) {
@@ -295,7 +297,7 @@ async function signedRequest(identity, battleId, nonce, choice = "A") {
 }
 
 async function addSpectator(database, battleId, personId) {
-  insertPerson(database, personId);
+  insertPersonIfMissing(database, personId);
   const tokenHash = await webcrypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode("synthetic capability " + personId),
