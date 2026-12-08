@@ -331,7 +331,7 @@ def require_owner_review(reviews: list[dict], *, author: dict | None, head_sha: 
         return (review.get("state"), review.get("commit_id"), dismissed, markers_present)
 
     if len({decision_signature(review) for review in latest_reviews}) != 1:
-        raise FenceRejected("owner review decisions at the same latest timestamp conflict")
+        raise FenceRejected("owner review decisions at the same timestamp conflict")
     review = latest_reviews[0]
     if (review.get("commit_id") != head_sha or review.get("state") != "APPROVED"
             or review.get("dismissed_at") or review.get("dismissedAt")):
