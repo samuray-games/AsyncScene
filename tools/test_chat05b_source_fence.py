@@ -13,7 +13,7 @@ from chat05b_source_fence import (
     CONTROL_PATHS,
     IMMUTABLE_BLOB_SHA,
     REQUIRED_STABLE_READS, stable_snapshot, path_state, blob_at,
-    validate_transition, validate_source_publication, require_owner_review,
+    validate_transition, validate_source_publication, require_owner_review, normalize_reviews,
 )
 
 
@@ -594,6 +594,14 @@ class GitLifecycleTests(unittest.TestCase):
                     require_owner_review([fresh_approval, newer],
                                          author=github_user("codex-implementer"),
                                          head_sha=head, markers=markers)
+
+    def test_review_normalization_fails_closed_on_malformed_paginated_rows(self):
+        self.assertEqual(normalize_reviews([[{"id": 1}], [{"id": 2}]]),
+                         [{"id": 1}, {"id": 2}])
+        with self.assertRaisesRegex(FenceRejected, "ambiguous provenance"):
+            normalize_reviews([[{"id": 1}, None]])
+        with self.assertRaisesRegex(FenceRejected, "review response is malformed"):
+            normalize_reviews([[{"id": 1}], {"id": 2}])
 
     def test_initial_control_bootstrap_is_a_candidate_not_a_reservation(self):
         repo = Path(self.tmp.name) / "bootstrap-repo"

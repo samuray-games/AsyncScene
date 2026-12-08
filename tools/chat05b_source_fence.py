@@ -654,7 +654,9 @@ def normalize_reviews(payload) -> list[dict]:
     if not isinstance(payload, list):
         raise FenceRejected("review response is malformed")
     if payload and all(isinstance(x, list) for x in payload):
-        return [r for page in payload for r in page if isinstance(r, dict)]
+        if any(not isinstance(review, dict) for page in payload for review in page):
+            raise FenceRejected("review response contains ambiguous provenance")
+        return [review for page in payload for review in page]
     if all(isinstance(x, dict) for x in payload):
         return payload
     raise FenceRejected("review response is malformed")
