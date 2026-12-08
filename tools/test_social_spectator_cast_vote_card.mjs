@@ -345,7 +345,8 @@ test("a stale OPEN projection cannot submit after a newer CLOSED response", asyn
   projection = closedProjection;
   await app.active().start();
   await tick();
-  assert.equal(findAll(slot, ".sp-vote-button").length, 0, "the newer server response closes voting");
+  const refreshedSlot = findAll(app.body, ".sp-card-slot")[0];
+  assert.equal(findAll(refreshedSlot, ".sp-vote-button").length, 0, "the newer server response closes voting");
   await staleButton.click();
   assert.equal(voteCalls, 0, "a detached control cannot submit from its stale OPEN projection");
 });
