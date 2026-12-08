@@ -39,6 +39,15 @@
     b.addEventListener("click", onClick);
     return b;
   };
+  function recognizedOutcomeLabel(view, names) {
+    if (view.phase !== "final") return null;
+    const outcome = view.recognizedOutcome;
+    if (outcome === "DRAW") return "Признанный итог: ничья";
+    if (outcome !== "A_WIN" && outcome !== "B_WIN") return null;
+    const winnerSide = outcome[0];
+    const winnerName = winnerSide === view.selfSide ? (names.self || "Ты") : (names.opponent || "Соперник");
+    return "Признанный победитель: " + winnerName;
+  }
   const uuid = () => (root.crypto && root.crypto.randomUUID) ? root.crypto.randomUUID()
     : Array.from(root.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -321,16 +330,6 @@
       if (outcome === "DRAW") return "Ничья";
       if (outcome === "A_WIN" || outcome === "B_WIN") return outcome[0] === selfSide ? "Победа" : "Поражение";
       return "Ожидается";
-    }
-
-    function recognizedOutcomeLabel(view, names) {
-      if (view.phase !== "final") return null;
-      const outcome = view.recognizedOutcome;
-      if (outcome === "DRAW") return "Признанный итог: ничья";
-      if (outcome !== "A_WIN" && outcome !== "B_WIN") return null;
-      const winnerSide = outcome[0];
-      const winnerName = winnerSide === view.selfSide ? (names.self || "Ты") : (names.opponent || "Соперник");
-      return "Признанный победитель: " + winnerName;
     }
 
     function renderCard(summary) {
