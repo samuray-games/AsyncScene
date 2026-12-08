@@ -345,6 +345,14 @@ test("uncertain vote stays locked until a confirmed ballot or closure", async ()
   assert.match(slot.textContent, /Твой голос учтён: за Боря/);
   assert.match(slot.textContent, /Голосование закрыто\. Итог подводится/);
 
+  projection = makeProjection(ID_A, { vote: { status: "open", eligible: true } });
+  await app.active().start();
+  await tick();
+  slot = findAll(app.body, ".sp-card-slot")[0];
+  assert.match(slot.textContent, /Твой голос учтён: за Боря/);
+  assert.match(slot.textContent, /Голосование закрыто/);
+  assert.doesNotMatch(slot.textContent, /Толпа решает/);
+  assert.equal(findAll(slot, ".sp-vote-button").length, 0);
 });
 
 test("closure resolves the wait without allowing a stale OPEN to retry", async () => {
@@ -369,7 +377,10 @@ test("closure resolves the wait without allowing a stale OPEN to retry", async (
   projection = open;
   await app.active().start();
   await tick();
-  assert.equal(findAll(app.body, ".sp-vote-button").length, 0);
+  slot = findAll(app.body, ".sp-card-slot")[0];
+  assert.match(slot.textContent, /Голосование закрыто/);
+  assert.doesNotMatch(slot.textContent, /Толпа решает|Проверяем, был ли учтён голос|Твой голос учтён/);
+  assert.equal(findAll(slot, ".sp-vote-button").length, 0);
   assert.equal(calls, 1);
 });
 
