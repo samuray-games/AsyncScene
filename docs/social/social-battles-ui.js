@@ -323,6 +323,16 @@
       return "Ожидается";
     }
 
+    function recognizedOutcomeLabel(view, names) {
+      if (view.phase !== "final") return null;
+      const outcome = view.recognizedOutcome;
+      if (outcome === "DRAW") return "Признанный итог: ничья";
+      if (outcome !== "A_WIN" && outcome !== "B_WIN") return null;
+      const winnerSide = outcome[0];
+      const winnerName = winnerSide === view.selfSide ? (names.self || "Ты") : (names.opponent || "Соперник");
+      return "Признанный победитель: " + winnerName;
+    }
+
     function renderCard(summary) {
       const id = summary.battleId;
       const view = state.views.get(id);
@@ -461,13 +471,9 @@
       details.append(el("p", "", "Защита: ты " + r["defense" + self] + ", " + opp + " " + r["defense" + rival] + "."));
       const why = button("Почему?", () => { details.hidden = !details.hidden; }, "sb-why");
       box.append(why, details);
-      const outcome = view.phase === "final" ? view.recognizedOutcome : null;
-      if (outcome === "DRAW") {
-        box.append(el("h3", "sb-recognized-outcome", "Признанный итог: ничья"));
-      } else if (outcome === "A_WIN" || outcome === "B_WIN") {
-        const winnerSide = outcome[0];
-        const winnerName = winnerSide === self ? (names.self || "Ты") : (names.opponent || "Соперник");
-        box.append(el("h3", "sb-recognized-outcome", "Признанный победитель: " + winnerName));
+      const recognizedLabel = recognizedOutcomeLabel(view, names);
+      if (recognizedLabel) {
+        box.append(el("h3", "sb-recognized-outcome", recognizedLabel));
       } else {
         box.append(el("p", "sb-social", "Толпа решает. Признанный итог появится после голосования."));
       }
@@ -548,7 +554,7 @@
   }
 
   root.Game = root.Game || {};
-  root.Game.SocialBattles = { boot, controller: null, purgeForeignDrafts };
+  root.Game.SocialBattles = { boot, controller: null, purgeForeignDrafts, recognizedOutcomeLabel };
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", () => { boot(); });
   else boot();
 })(window);
