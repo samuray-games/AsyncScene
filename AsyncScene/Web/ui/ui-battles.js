@@ -2306,6 +2306,7 @@ UI.renderBattles = () => {
 
    // Empty state (after invite controls)
    if (!Array.isArray(S.battles) || S.battles.length === 0) {
+     if (!preserveScriptedBattleUi) return;
      const hint = document.createElement("div");
      hint.className = "hint";
      hint.textContent = t("battles_empty");
