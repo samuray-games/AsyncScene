@@ -2,9 +2,60 @@
   "schema_version": 1,
   "scope_id": "chat05b",
   "historical_claim": "UNKNOWN",
-  "status": "blocked",
-  "generation": 0,
+  "status": "active",
+  "generation": 1,
   "invalidated_generation": null,
-  "reservation": null,
-  "history_request_ids": []
+  "reservation": {
+    "request_id": "polemia-461-scope-20261208-g1",
+    "owner": "samuray-games",
+    "target_pr": 461,
+    "successor_identity": {
+      "github_id": 254195349,
+      "login": "samuray-games"
+    },
+    "generation": 1,
+    "base_sha": "a659a08d4aded5068b2d9fe9898dc15eb815c7cb",
+    "source_sha": "d3045c64e60659c0fb4503929120def6fa2a7007",
+    "expires_at": 1796781233,
+    "paths": [
+      "gameplay-server/CHAT05B_CONTRACT.md",
+      "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql",
+      "gameplay-server/src/worker.js",
+      "gameplay-server/test/private_api_local_test.mjs",
+      "gameplay-server/test/test_chat05a_vote_registry_sql.py"
+    ],
+    "stable_reads": {
+      ".github/workflows/orchestration-policy.yml": "d800f226c04c1d6f222cfef81fb763e92d4e6064",
+      "AGENTS.md": "4aebee470eb3ef7405d2f6f4de0ae8d9af1eed44",
+      "AGENTS.override.md": "70893896efe0e93931bfa9248cb4616c203e60a3",
+      "ORCHESTRATION.md": "84da36c197dc2f6ee4e28110704d7eb898a4a929",
+      "PROJECT_MEMORY.md": "be129293ed3b2672aae91e0a3bf47948cacc7de6",
+      "TASKS.md": "6fd686d1409874f5e98c71cce5b061606cfbe2fc",
+      "gameplay-server/src/worker.js": "33a95d383da23e66f0d5c26cba37167622053c33",
+      "gameplay-server/test/private_api_local_test.mjs": "1e809b5e5f34fb21dc7de2671d7c4350344fe12c",
+      "gameplay-server/test/test_chat05a_vote_registry_sql.py": "a1a9a07939259ed662c2895659390822ec031b77",
+      "tools/test_validate_orchestration_policy.py": "74a0785520421065ae636a60dd92a9b4998a0e0d"
+    },
+    "main_path_state": {
+      "gameplay-server/CHAT05B_CONTRACT.md": null,
+      "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql": null,
+      "gameplay-server/src/worker.js": "33a95d383da23e66f0d5c26cba37167622053c33",
+      "gameplay-server/test/private_api_local_test.mjs": "1e809b5e5f34fb21dc7de2671d7c4350344fe12c",
+      "gameplay-server/test/test_chat05a_vote_registry_sql.py": "a1a9a07939259ed662c2895659390822ec031b77"
+    },
+    "source_path_state": {
+      "gameplay-server/CHAT05B_CONTRACT.md": "5283749ec8892604761e233369a92c74ff86508d",
+      "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql": "2079bebb53132bdcacc7c0dee308147db8563c83",
+      "gameplay-server/src/worker.js": "638e4245c7d5d95c350cc58d41d4a40920d61ae4",
+      "gameplay-server/test/private_api_local_test.mjs": "fd958bb4caab6f42ffc51e4301fe1915091d5bec",
+      "gameplay-server/test/test_chat05a_vote_registry_sql.py": "81f93590709567e1272e3a20aef07535007895d8"
+    },
+    "immutable_blobs": {
+      "gameplay-server/migrations/0011_chat05b_vote_deadlines_and_fill.sql": "2079bebb53132bdcacc7c0dee308147db8563c83"
+    },
+    "succession_decision_id": "polemia-461-scope-20261208-g1-owner-review"
+  },
+  "history_request_ids": [
+    "polemia-461-scope-20261208-g1"
+  ]
 }
