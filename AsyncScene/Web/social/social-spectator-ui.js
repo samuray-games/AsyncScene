@@ -123,7 +123,7 @@
         const canVote = proj.phase === "revealed" &&
           vote.eligible === true &&
           ballotNotRecorded(vote) &&
-          !voteUi.confirmedBallot &&
+          !voteUi.recoveryState &&
           validBattleId(proj.battleId) &&
           validDisplayedSides(names) &&
           typeof voteUi.castVote === "function" &&
@@ -139,7 +139,9 @@
             actions.append(button);
           }
           card.append(actions);
-          if (voteUi.error) card.append(el("p", "sp-error", voteUi.error));
+        }
+        if (voteUi.recoveryState === "uncertain" && !voteUi.pending) {
+          card.append(el("p", "sp-error", "Проверяем, был ли учтён голос."));
         }
       }
       if (vote.status === "closed" && !proj.socialOutcome) {
@@ -164,14 +166,13 @@
     return card;
   }
 
-  function createController({ api, mount, sessionId, apiOrigin, isCurrent }) {
+  function createController({ api, mount, sessionId, apiOrigin, voteRecovery, isCurrent }) {
     let disposed = false;
     let timer = null;
     let expandedId = null;
     let pollGen = 0;
     const pendingVotes = new Set();
-    const confirmedBallots = new Map();
-    const voteErrors = new Map();
+
     const renderedProjections = new Map();
 
     function dispose() {
@@ -197,8 +198,8 @@
     }
 
     function withConfirmedBallot(proj) {
-      const confirmed = confirmedBallots.get(proj.battleId);
-      if (confirmed && proj.vote && (proj.vote.status === "open" || proj.vote.status === "closed")) {
+      const confirmed = voteRecovery.get(proj.battleId);
+      if (validBallot(confirmed) && proj.vote && (proj.vote.status === "open" || proj.vote.status === "closed")) {
         return { ...proj, vote: { ...proj.vote, myBallot: confirmed } };
       }
       return proj;
@@ -244,12 +245,12 @@
     }
 
     function optionsFor(proj, slot, gen) {
-      const ballot = confirmedBallots.get(proj.battleId);
+      const state = voteRecovery.get(proj.battleId);
       return {
         castVote: api.castVote,
-        confirmedBallot: ballot,
+        confirmedBallot: validBallot(state) ? state : undefined,
         pending: pendingVotes.has(proj.battleId),
-        error: voteErrors.get(proj.battleId),
+        recoveryState: state,
         onVote: (choice, button) => submitVote(proj, slot, gen, choice, button)
       };
     }
@@ -275,23 +276,25 @@
           renderedProjections.get(battleId) !== proj ||
           !validBattleId(battleId) || proj.phase !== "revealed" || !vote ||
           vote.status !== "open" || vote.eligible !== true || !ballotNotRecorded(vote) ||
-          confirmedBallots.has(battleId) || !validDisplayedSides(names) ||
+          voteRecovery.has(battleId) || !validDisplayedSides(names) ||
           (choice !== "A" && choice !== "B") || typeof api.castVote !== "function") return;
 
       pendingVotes.add(battleId);
-      voteErrors.delete(battleId);
       if (button && button.parentNode) {
         for (const sibling of button.parentNode.children || []) sibling.disabled = true;
       }
       try {
-        if (!await sessionIsCurrent()) return;
+        if (!await sessionIsCurrent() || voteRecovery.has(battleId) || pollGen !== gen ||
+            !slot.isConnected || renderedProjections.get(battleId) !== proj) return;
+        // Claim before invoking the transport: a replacement controller for this
+        // session cannot know whether an in-flight POST reached the server.
+        voteRecovery.set(battleId, "uncertain");
         const receipt = await api.castVote(battleId, choice);
         if (!await sessionIsCurrent()) return;
         if (!receipt || receipt.choice !== choice || typeof receipt.replayed !== "boolean") {
           throw new Error("INVALID_VOTE_RECEIPT");
         }
-        confirmedBallots.set(battleId, choice);
-        voteErrors.delete(battleId);
+        if (!validBallot(voteRecovery.get(battleId))) voteRecovery.set(battleId, choice);
         const currentSlot = currentSlotFor(battleId);
         const latest = renderedProjections.get(battleId);
         if (currentSlot && latest && latest.phase === "revealed" && latest.vote && latest.vote.status === "open") {
@@ -302,12 +305,12 @@
           updateCard({ ...proj, vote: { ...proj.vote, myBallot: choice } }, slot, gen);
         }
       } catch (_) {
-        if (current()) voteErrors.set(battleId, "Не удалось отправить голос. Статус обновляется.");
+        // Neither an error nor an absent ballot answers whether the POST committed.
       } finally {
         pendingVotes.delete(battleId);
       }
 
-      if (current() && voteErrors.has(battleId)) {
+      if (current() && voteRecovery.get(battleId) === "uncertain") {
         pollGen++;
         if (timer) { clearTimeout(timer); timer = null; }
         await poll();
@@ -319,7 +322,17 @@
     async function loadCard(battleId, slot, gen) {
       try {
         const proj = await api.getBattle(battleId);
-        if (!current() || pollGen !== gen || !slot.isConnected || proj.battleId !== battleId) return;
+        if (!proj || proj.battleId !== battleId || !await sessionIsCurrent() || pollGen !== gen || !slot.isConnected) return;
+        const vote = proj.vote;
+        const state = voteRecovery.get(battleId);
+        if (vote && !validBallot(state)) {
+          const closed = vote.status === "closed" && (proj.phase === "revealed" || proj.phase === "final");
+          if ((closed || (vote.status === "open" && proj.phase === "revealed")) && validBallot(vote.myBallot)) {
+            voteRecovery.set(battleId, vote.myBallot);
+          } else if (closed) {
+            voteRecovery.set(battleId, "closed");
+          }
+        }
         updateCard(proj, slot, gen);
       } catch (_) {
         if (current() && pollGen === gen && slot.isConnected) {
@@ -350,6 +363,8 @@
   let active = null;
   let bootSeq = 0;
   let listening = false;
+  // Keep unresolved votes through controller reboots and switching away and back.
+  const recoveryBySession = new Map();
 
   async function boot() {
     const config = readConfig();
@@ -376,7 +391,10 @@
       return;
     }
     const api = root.Game.SocialApi.create({ apiOrigin: config.apiOrigin, sessionId: session.sessionId });
-    const ctrl = createController({ api, mount, sessionId: session.sessionId, apiOrigin: config.apiOrigin, isCurrent: () => active === ctrl && seq === bootSeq });
+    const scope = JSON.stringify([config.apiOrigin, session.sessionId]);
+    if (!recoveryBySession.has(scope)) recoveryBySession.set(scope, new Map());
+    const ctrl = createController({ api, mount, sessionId: session.sessionId, apiOrigin: config.apiOrigin,
+      voteRecovery: recoveryBySession.get(scope), isCurrent: () => active === ctrl && seq === bootSeq });
     active = ctrl;
     await ctrl.start();
   }

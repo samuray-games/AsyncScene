@@ -288,7 +288,7 @@ test("closed/error response never claims success and refreshes neutral closed st
   assert.equal(findAll(slot, ".sp-vote-button").length, 0);
 });
 
-test("network interruption neither auto-retries nor invents success; refreshed projection controls the card", async () => {
+test("uncertain vote stays locked until a confirmed ballot or closure", async () => {
   let projection = makeProjection();
   delete projection.vote.myBallot;
   let voteCalls = 0;
@@ -312,17 +312,65 @@ test("network interruption neither auto-retries nor invents success; refreshed p
   assert.equal(voteCalls, 1, "a transport error must not automatically repeat the POST");
   assert.ok(battleReads >= 2, "the controller refreshes authoritative projection state");
   assert.doesNotMatch(slot.textContent, /Твой голос учтён/);
-  assert.match(slot.textContent, /Не удалось отправить голос/);
-  assert.equal(findAll(slot, ".sp-vote-button").length, 2, "only the new eligible OPEN projection restores controls");
+  assert.match(slot.textContent, /Проверяем, был ли учтён голос/);
+  assert.equal(findAll(slot, ".sp-vote-button").length, 0, "refreshed omission does not prove the vote was not recorded");
+
+  for (const vote of [
+    { status: "open", eligible: true, myBallot: null },
+    { status: "open", eligible: true, myBallot: "invalid" },
+    { status: "unknown", eligible: true },
+    { status: "open", eligible: true }
+  ]) {
+    projection = makeProjection(ID_A, { vote });
+    await app.active().start();
+    await tick();
+    slot = findAll(app.body, ".sp-card-slot")[0];
+    assert.equal(findAll(slot, ".sp-vote-button").length, 0);
+    assert.doesNotMatch(slot.textContent, /Твой голос учтён/);
+  }
+  assert.equal(voteCalls, 1);
+
+  projection = makeProjection(ID_A, { vote: { status: "open", eligible: true, myBallot: "B" } });
+  await app.active().start();
+  await tick();
+  slot = findAll(app.body, ".sp-card-slot")[0];
+  assert.match(slot.textContent, /Твой голос учтён: за Боря/);
+  assert.equal(findAll(slot, ".sp-vote-button").length, 0);
 
   projection = makeProjection(ID_A, { vote: { status: "closed", eligible: false } });
   await app.active().start();
   await tick();
   slot = findAll(app.body, ".sp-card-slot")[0];
   assert.equal(voteCalls, 1);
-  assert.equal(findAll(slot, ".sp-vote-button").length, 0, "a fresh CLOSED response removes controls");
-  assert.doesNotMatch(slot.textContent, /Твой голос учтён/);
+  assert.match(slot.textContent, /Твой голос учтён: за Боря/);
   assert.match(slot.textContent, /Голосование закрыто\. Итог подводится/);
+
+});
+
+test("closure resolves the wait without allowing a stale OPEN to retry", async () => {
+  const open = makeProjection(ID_A, { vote: { status: "open", eligible: true } });
+  let projection = open;
+  let calls = 0;
+  const app = harness({ api: {
+    listPublicBattles: async () => ({ battles: [{ battleId: ID_A, phase: "revealed" }] }),
+    getBattle: async () => projection,
+    castVote: async () => { calls++; throw new TypeError("Failed to fetch"); },
+    dispose() {}
+  }});
+  let slot = await openBattle(app);
+  await findAll(slot, ".sp-vote-button")[0].click();
+  await tick();
+  projection = makeProjection(ID_A, { vote: { status: "closed", eligible: false } });
+  await app.active().start();
+  await tick();
+  slot = findAll(app.body, ".sp-card-slot")[0];
+  assert.match(slot.textContent, /Голосование закрыто/);
+  assert.doesNotMatch(slot.textContent, /Проверяем, был ли учтён голос|Твой голос учтён/);
+  projection = open;
+  await app.active().start();
+  await tick();
+  assert.equal(findAll(app.body, ".sp-vote-button").length, 0);
+  assert.equal(calls, 1);
 });
 
 test("a stale OPEN projection cannot submit after a newer CLOSED response", async () => {
@@ -411,6 +459,15 @@ test("a receipt from a session that became stale is ignored", async () => {
   assert.ok(slot);
   assert.doesNotMatch(slot.textContent, /Твой голос учтён/);
   assert.equal(findAll(slot, ".sp-vote-button").length, 2);
+
+  await openBattle(app);
+  assert.equal(findAll(app.body, ".sp-vote-button").length, 2, "same B session stays independent");
+  app.setSession({ sessionId: "session-a" });
+  slot = await openBattle(app);
+  assert.equal(findAll(slot, ".sp-vote-button").length, 0, "returning to A retains its uncertain vote");
+  assert.match(slot.textContent, /Проверяем, был ли учтён голос/);
+  assert.doesNotMatch(slot.textContent, /Твой голос учтён/);
+  assert.deepEqual(calls, [[ID_A, "A"]]);
 });
 
 test("late projection for a collapsed battle cannot replace the selected battle card", async () => {
