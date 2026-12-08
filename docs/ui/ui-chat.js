@@ -684,30 +684,38 @@ window.Game = window.Game || {};
     "defenderId", "dId", "playerBId", "p2Id", "p2", "toId", "to"
   ];
 
-  // Keep chat mouse navigation and the system-bubble keyboard path on the same live guard.
-  const isOwnOrdinaryBattleTarget = (message) => {
+  // Preserve the legacy battle route only for explicitly tagged, active Stage 7.15 script messages.
+  const isOwnScriptedBattleTarget = (message) => {
     if (!message || !message.battleId || message.action !== "battle"
+      || message.sourceTag !== "stage7_15_demo"
       || typeof UI.pinBattleToTop !== "function") return false;
+    const stage715Demo = Game.Stage715Demo;
+    if (!stage715Demo || typeof stage715Demo.isActive !== "function"
+      || stage715Demo.isActive({state: getS(), UI}) !== true) return false;
     const currentPlayerBattles = (Game.__S && Array.isArray(Game.__S.battles))
       ? Game.__S.battles
       : getS().battles;
     const currentPlayerId = String((getS().me && getS().me.id) || "me");
     return Array.isArray(currentPlayerBattles)
-      && currentPlayerBattles.some((battle) =>
-        battle &&
-        battle.id === message.battleId &&
-        (
-          (typeof battle.fromThem === "boolean" && !!battle.opponentId) ||
-          battleParticipantKeys.some((key) =>
+      && currentPlayerBattles.some((battle) => {
+        if (!battle || battle.id !== message.battleId) return false;
+        const meta = battle.meta && typeof battle.meta === "object" ? battle.meta : {};
+        const isStage715ScriptBattle = meta.stage715DemoBattle === true
+          || meta.stage7_15_demo_battle === true
+          || meta.demoId === "stage7_15_first_battle"
+          || meta.sourceTag === "stage7_15_demo"
+          || battle.sourceTag === "stage7_15_demo";
+        const isOwnedBattle = (typeof battle.fromThem === "boolean" && !!battle.opponentId)
+          || battleParticipantKeys.some((key) =>
             battle[key] != null && String(battle[key]) === currentPlayerId
-          )
-        )
-      );
+          );
+        return isStage715ScriptBattle && isOwnedBattle;
+      });
   };
 
   // Only add the continuation hint for known, non-terminal states of this player's exact battle.
-  const isOwnActiveOrdinaryBattleTarget = (message) => {
-    if (!isOwnOrdinaryBattleTarget(message)) return false;
+  const isOwnActiveScriptedBattleTarget = (message) => {
+    if (!isOwnScriptedBattleTarget(message)) return false;
     const currentPlayerBattles = (Game.__S && Array.isArray(Game.__S.battles))
       ? Game.__S.battles
       : getS().battles;
@@ -734,12 +742,12 @@ window.Game = window.Game || {};
       const el = document.createElement("div");
       const sys = isSystemMsg(m);
       el.className = "bubble" + (sys ? " sys" : "");
-      if (sys && isOwnOrdinaryBattleTarget(m)) {
+      if (sys && isOwnScriptedBattleTarget(m)) {
         el.setAttribute("role", "button");
         el.setAttribute("tabindex", "0");
         let spacePressed = false;
         const activateBattleFromKeyboard = () => {
-          if (!isOwnOrdinaryBattleTarget(m)) return false;
+          if (!isOwnScriptedBattleTarget(m)) return false;
           UI.pinBattleToTop(m.battleId);
           if (typeof UI.openBattlesAndScroll === "function") {
             UI.openBattlesAndScroll();
@@ -750,7 +758,7 @@ window.Game = window.Game || {};
           event.key === " " || event.key === "Spacebar" || event.code === "Space";
 
         el.addEventListener("focus", () => {
-          if (isOwnOrdinaryBattleTarget(m)) return;
+          if (isOwnScriptedBattleTarget(m)) return;
           spacePressed = false;
           el.removeAttribute("tabindex");
           el.removeAttribute("role");
@@ -763,7 +771,7 @@ window.Game = window.Game || {};
           if (event.target !== el) return;
           const isEnter = event.key === "Enter";
           const isSpace = isSpaceKey(event);
-          if ((!isEnter && !isSpace) || !isOwnOrdinaryBattleTarget(m)) return;
+          if ((!isEnter && !isSpace) || !isOwnScriptedBattleTarget(m)) return;
           if (event.preventDefault) event.preventDefault();
           if (event.stopPropagation) event.stopPropagation();
           if (event.repeat) return;
@@ -776,7 +784,7 @@ window.Game = window.Game || {};
         el.addEventListener("keyup", (event) => {
           if (event.target !== el || !isSpaceKey(event) || !spacePressed) return;
           spacePressed = false;
-          if (!isOwnOrdinaryBattleTarget(m)) return;
+          if (!isOwnScriptedBattleTarget(m)) return;
           if (event.preventDefault) event.preventDefault();
           if (event.stopPropagation) event.stopPropagation();
           activateBattleFromKeyboard();
@@ -821,7 +829,7 @@ window.Game = window.Game || {};
         <div class="txt">${rendered}</div>
       `;
 
-      if (sys && isOwnActiveOrdinaryBattleTarget(m)) {
+      if (sys && isOwnActiveScriptedBattleTarget(m)) {
         const hint = document.createElement("span");
         hint.className = "chatBattleContinueHint";
         hint.textContent = "Продолжить";
@@ -861,7 +869,7 @@ window.Game = window.Game || {};
           }
         }
 
-        if (isOwnOrdinaryBattleTarget(m)) {
+        if (isOwnScriptedBattleTarget(m)) {
           UI.pinBattleToTop(m.battleId);
           if (typeof UI.openBattlesAndScroll === "function") {
             UI.openBattlesAndScroll();
