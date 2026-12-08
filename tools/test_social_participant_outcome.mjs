@@ -87,7 +87,10 @@ class FakeDocument {
 
 function projection(overrides = {}) {
   return {
-    battleId: "synthetic-battle", version: 1, phase: "final", revealed: true, selfSide: "A",
+    battleId: "synthetic-battle", version: 1, schemaVersion: 1, rulesVersion: "tactical_v1",
+    deadlineAt: 1, phase: "final", revealed: true, selfSide: "A",
+    selfCommitted: true, opponentCommitted: true,
+    participants: { self: "viewer", opponent: "other" },
     participantNames: { self: "Аня", opponent: "Боря" }, mechanicalOutcome: "A_WIN",
     recognizedOutcome: "A_WIN", socialOutcome: "A_SUPPORT", socialVoteTrigger: "AUTHORED_TEXT",
     resolution: { hitA: true, hitB: false, pressureA: 2, pressureB: 1 },
@@ -100,6 +103,47 @@ function projection(overrides = {}) {
       B: { attack: { text: "c" }, defense: { text: "d" } }
     },
     ...overrides
+  };
+}
+
+async function createControllerHarness({ initialView, createApi, sessionId = "synthetic" }) {
+  const document = new FakeDocument();
+  let currentSession = sessionId;
+  const listeners = {};
+  const window = {
+    document, setInterval: () => 1, clearInterval() {},
+    addEventListener(type, listener) { (listeners[type] ||= []).push(listener); },
+    sessionStorage: { length: 0, key: () => null, getItem: () => null, setItem() {}, removeItem() {} },
+    Game: {
+      SocialConfig: { read: () => ({ enabled: true, apiOrigin: "http://synthetic.invalid" }) },
+      SocialSession: {
+        SESSION_EVENT: "synthetic-session",
+        getSession: async () => ({ sessionId: currentSession })
+      },
+      SocialApi: {
+        create: (options) => createApi ? createApi(options) : ({
+          me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
+          players: async () => ({ players: [] }),
+          listBattles: async () => ({ battles: [{ battleId: initialView.battleId, phase: "final" }] }),
+          getBattle: async () => initialView
+        })
+      }
+    }
+  };
+  class Option extends FakeNode {
+    constructor(text, value) { super("option", text); this.value = value; }
+  }
+  const source = await fs.readFile(UI_FILE, "utf8");
+  vm.runInNewContext(source, { window, document, Option });
+  const controller = await window.Game.SocialBattles.boot();
+  return {
+    controller, document, window, listeners,
+    setSession(value) { currentSession = value; },
+    async emitSessionChange() {
+      for (const listener of listeners.synthetic-session || []) listener();
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
   };
 }
 
@@ -184,4 +228,116 @@ test("participant result card distinguishes no-vote from an active vote", async 
   }));
   assert.doesNotMatch(missingOutcome.text, /Толпа решает|Признанный итог появится после голосования/);
   assert.equal(missingOutcome.waitingCount, 0);
+});
+
+test("controller rejects mismatched no-vote outcome and accepts matching no-vote DRAW", async () => {
+  const mismatch = projection({
+    mechanicalOutcome: "A_WIN", recognizedOutcome: "B_WIN",
+    socialOutcome: "NONE", socialVoteTrigger: "NONE"
+  });
+  const rejected = await createControllerHarness({ initialView: mismatch });
+  assert.equal(rejected.controller.state.views.has(mismatch.battleId), false);
+  assert.match(rejected.controller.state.error, /Ответ боя неполный/);
+  assert.equal(rejected.document.getElementById("socialBattlesBlock").querySelectorAll(".sb-result").length, 0);
+
+  const draw = projection({
+    mechanicalOutcome: "DRAW", recognizedOutcome: "DRAW",
+    socialOutcome: "NONE", socialVoteTrigger: "NONE"
+  });
+  const accepted = await createControllerHarness({ initialView: draw });
+  assert.equal(accepted.controller.state.views.get(draw.battleId), draw);
+  assert.match(accepted.document.getElementById("socialBattlesBlock").innerText, /Признанный итог: ничья/);
+  assert.equal(accepted.document.getElementById("socialBattlesBlock").querySelectorAll(".sb-social").length, 0);
+  rejected.controller.dispose();
+  accepted.controller.dispose();
+});
+
+test("stale battle response cannot replace a complete newer final snapshot", async () => {
+  const current = projection({ version: 2, mechanicalOutcome: "DRAW", recognizedOutcome: "DRAW" });
+  const stale = projection({ version: 1, recognizedOutcome: "B_WIN" });
+  let calls = 0;
+  const harness = await createControllerHarness({
+    initialView: current,
+    createApi: () => ({
+      me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
+      players: async () => ({ players: [] }),
+      listBattles: async () => ({ battles: [{ battleId: current.battleId, phase: "final" }] }),
+      getBattle: async () => (++calls === 1 ? current : stale)
+    })
+  });
+  await harness.controller.refresh();
+  assert.equal(harness.controller.state.views.get(current.battleId), current);
+  assert.match(harness.document.getElementById("socialBattlesBlock").innerText, /Признанный итог: ничья/);
+  harness.controller.dispose();
+});
+
+test("UNAUTHORIZED clears cached projections", async () => {
+  const initial = projection();
+  const harness = await createControllerHarness({
+    initialView: initial,
+    createApi: () => ({
+      me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
+      players: async () => ({ players: [] }),
+      listBattles: async () => ({ battles: [{ battleId: initial.battleId, phase: "final" }] }),
+      getBattle: async () => initial
+    })
+  });
+  const controller = harness.controller;
+  const originalGetBattle = controller;
+  // Replace the API function through a second boot with a deterministic unauthorized response.
+  harness.window.Game.SocialApi.create = () => ({
+    me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
+    players: async () => ({ players: [] }),
+    listBattles: async () => ({ battles: [{ battleId: initial.battleId, phase: "final" }] }),
+    getBattle: async () => { throw { code: "UNAUTHORIZED" }; }
+  });
+  await harness.window.Game.SocialBattles.boot();
+  const unauthorizedController = harness.window.Game.SocialBattles.controller;
+  await unauthorizedController.refresh();
+  assert.equal(unauthorizedController.state.views.size, 0);
+  assert.equal(unauthorizedController.state.me, null);
+  assert.match(unauthorizedController.state.error, /Сессия недействительна/);
+  void originalGetBattle;
+  unauthorizedController.dispose();
+});
+
+test("session change discards a delayed response from the prior controller", async () => {
+  const firstView = projection({ participantNames: { self: "first", opponent: "Opponent" } });
+  const secondView = projection({
+    version: 2, participantNames: { self: "second", opponent: "Opponent" }
+  });
+  let oldGetCalls = 0;
+  let resolveOld;
+  const harness = await createControllerHarness({
+    initialView: firstView,
+    sessionId: "first",
+    createApi: ({ sessionId }) => ({
+      me: async () => ({ actorId: sessionId, allowedColors: ["y"] }),
+      players: async () => ({ players: [] }),
+      listBattles: async () => ({ battles: [{ battleId: firstView.battleId, phase: "final" }] }),
+      getBattle: async () => {
+        if (sessionId === "first" && ++oldGetCalls > 1) {
+          return new Promise((resolve) => { resolveOld = resolve; });
+        }
+        return sessionId === "first" ? firstView : secondView;
+      }
+    })
+  });
+  const firstController = harness.controller;
+  const pendingOldRefresh = firstController.refresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(typeof resolveOld, "function");
+  harness.setSession("second");
+  await harness.emitSessionChange();
+  const secondController = harness.window.Game.SocialBattles.controller;
+  assert.ok(secondController && secondController !== firstController);
+  assert.equal(firstController.disposed, true);
+  assert.equal(secondController.state.me.actorId, "second");
+  assert.match(harness.document.getElementById("socialBattlesBlock").innerText, /Признанный победитель: second/);
+  resolveOld(projection({ version: 99, recognizedOutcome: "B_WIN" }));
+  await pendingOldRefresh;
+  assert.equal(firstController.state.views.size, 0);
+  assert.equal(secondController.state.views.get(secondView.battleId), secondView);
+  secondController.dispose();
 });
