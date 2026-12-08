@@ -1,5 +1,5 @@
-// K2 read-only spectator client (contracts/social-battle-spectator-v1.md, §7, §10).
-// Renders public battles for observers. No ballot submission, no economy changes.
+// K2 spectator client (contracts/social-battle-spectator-v1.md, §7, §10).
+// Renders public battles and supports one receipt-confirmed ballot, with no economy changes.
 // Feature flag OFF by default: localStorage key "asynchronia.spectator.v1".
 (function (root) {
   "use strict";
@@ -46,6 +46,14 @@
     return !!names && ["A", "B"].every((side) =>
       typeof names[side] === "string" && names[side].trim().length > 0 && names[side].trim() !== "?"
     );
+  }
+
+  function validBallot(choice) {
+    return choice === "A" || choice === "B";
+  }
+
+  function ballotNotRecorded(vote) {
+    return vote.myBallot === null || vote.myBallot === undefined;
   }
 
   function renderCard(proj, voteUi = {}) {
@@ -107,14 +115,14 @@
     const vote = proj.vote;
     if (vote) {
       const ballot = voteUi.confirmedBallot || vote.myBallot;
-      if (vote.status === "open" && (ballot === "A" || ballot === "B")) {
+      if ((vote.status === "open" || vote.status === "closed") && validBallot(ballot)) {
         const voter = ballot === "A" ? names.A : names.B;
         card.append(el("p", "sp-vote", "Твой голос учтён: за " + voter));
       } else if (vote.status === "open") {
         card.append(el("p", "sp-vote", "Толпа решает"));
         const canVote = proj.phase === "revealed" &&
           vote.eligible === true &&
-          vote.myBallot == null &&
+          ballotNotRecorded(vote) &&
           !voteUi.confirmedBallot &&
           validBattleId(proj.battleId) &&
           validDisplayedSides(names) &&
@@ -133,7 +141,8 @@
           card.append(actions);
           if (voteUi.error) card.append(el("p", "sp-error", voteUi.error));
         }
-      } else if (vote.status === "closed" && !proj.socialOutcome) {
+      }
+      if (vote.status === "closed" && !proj.socialOutcome) {
         card.append(el("p", "sp-vote", "Голосование закрыто. Итог подводится."));
       } else if (vote.status === "none" && proj.phase === "revealed" && !proj.recognizedOutcome) {
         card.append(el("p", "sp-vote sp-vote-awaiting", "Результат ожидается."));
@@ -189,7 +198,7 @@
 
     function withConfirmedBallot(proj) {
       const confirmed = confirmedBallots.get(proj.battleId);
-      if (confirmed && proj.vote && proj.vote.status === "open") {
+      if (confirmed && proj.vote && (proj.vote.status === "open" || proj.vote.status === "closed")) {
         return { ...proj, vote: { ...proj.vote, myBallot: confirmed } };
       }
       return proj;
@@ -263,8 +272,9 @@
       const vote = proj.vote;
       const names = proj.participantNames;
       if (pendingVotes.has(battleId) || !current() || !slot.isConnected || pollGen !== gen ||
+          renderedProjections.get(battleId) !== proj ||
           !validBattleId(battleId) || proj.phase !== "revealed" || !vote ||
-          vote.status !== "open" || vote.eligible !== true || vote.myBallot != null ||
+          vote.status !== "open" || vote.eligible !== true || !ballotNotRecorded(vote) ||
           confirmedBallots.has(battleId) || !validDisplayedSides(names) ||
           (choice !== "A" && choice !== "B") || typeof api.castVote !== "function") return;
 

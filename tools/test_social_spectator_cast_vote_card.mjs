@@ -221,12 +221,14 @@ test("accepted vote receipt works with HTMLCollection-like parent children", asy
   assert.equal(battleReads, readsBeforeVote, "an accepted exact receipt must not trigger the error refresh");
 });
 
-test("eligible spectator submits one exact signed API call and confirms only its matching receipt", async () => {
+test("eligible open projection without optional myBallot confirms the receipt through vote closure", async () => {
   const receipt = deferred();
   const calls = [];
+  let projection = makeProjection();
+  delete projection.vote.myBallot;
   const api = {
     listPublicBattles: async () => ({ battles: [{ battleId: ID_A, phase: "revealed", participantNames: { A: "Аня", B: "Боря" } }] }),
-    getBattle: async () => makeProjection(),
+    getBattle: async () => projection,
     castVote: (battleId, choice) => { calls.push([battleId, choice]); return receipt.promise; },
     dispose() {}
   };
@@ -248,10 +250,12 @@ test("eligible spectator submits one exact signed API call and confirms only its
   assert.equal(findAll(slot, ".sp-vote-button").length, 0);
   assert.doesNotMatch(slot.textContent, /\b\d+:\d+\b/);
 
+  projection = makeProjection(ID_A, { vote: { status: "closed", eligible: false } });
   await app.active().start();
   await tick();
   slot = findAll(app.body, ".sp-card-slot")[0];
-  assert.match(slot.textContent, /Твой голос учтён: за Аня/, "a later older open projection cannot clear the receipt");
+  assert.match(slot.textContent, /Твой голос учтён: за Аня/, "a fresh closed projection cannot clear the confirmed receipt");
+  assert.match(slot.textContent, /Голосование закрыто\. Итог подводится/);
   assert.equal(findAll(slot, ".sp-vote-button").length, 0);
 });
 
@@ -284,6 +288,67 @@ test("closed/error response never claims success and refreshes neutral closed st
   assert.equal(findAll(slot, ".sp-vote-button").length, 0);
 });
 
+test("network interruption neither auto-retries nor invents success; refreshed projection controls the card", async () => {
+  let projection = makeProjection();
+  delete projection.vote.myBallot;
+  let voteCalls = 0;
+  let battleReads = 0;
+  const api = {
+    listPublicBattles: async () => ({ battles: [{ battleId: ID_A, phase: "revealed", participantNames: { A: "Аня", B: "Боря" } }] }),
+    getBattle: async () => { battleReads++; return projection; },
+    castVote: async () => {
+      voteCalls++;
+      throw new TypeError("Failed to fetch");
+    },
+    dispose() {}
+  };
+  const app = harness({ api });
+  let slot = await openBattle(app);
+  assert.equal(findAll(slot, ".sp-vote-button").length, 2, "eligible OPEN without myBallot permits the first vote");
+
+  await findAll(slot, ".sp-vote-button")[0].click();
+  await tick();
+  slot = findAll(app.body, ".sp-card-slot")[0];
+  assert.equal(voteCalls, 1, "a transport error must not automatically repeat the POST");
+  assert.ok(battleReads >= 2, "the controller refreshes authoritative projection state");
+  assert.doesNotMatch(slot.textContent, /Твой голос учтён/);
+  assert.match(slot.textContent, /Не удалось отправить голос/);
+  assert.equal(findAll(slot, ".sp-vote-button").length, 2, "only the new eligible OPEN projection restores controls");
+
+  projection = makeProjection(ID_A, { vote: { status: "closed", eligible: false } });
+  await app.active().start();
+  await tick();
+  slot = findAll(app.body, ".sp-card-slot")[0];
+  assert.equal(voteCalls, 1);
+  assert.equal(findAll(slot, ".sp-vote-button").length, 0, "a fresh CLOSED response removes controls");
+  assert.doesNotMatch(slot.textContent, /Твой голос учтён/);
+  assert.match(slot.textContent, /Голосование закрыто\. Итог подводится/);
+});
+
+test("a stale OPEN projection cannot submit after a newer CLOSED response", async () => {
+  const openProjection = makeProjection();
+  delete openProjection.vote.myBallot;
+  const closedProjection = makeProjection(ID_A, { vote: { status: "closed", eligible: false } });
+  let battleReads = 0;
+  let voteCalls = 0;
+  const api = {
+    listPublicBattles: async () => ({ battles: [{ battleId: ID_A, phase: "revealed", participantNames: { A: "Аня", B: "Боря" } }] }),
+    getBattle: async () => (++battleReads === 1 ? openProjection : closedProjection),
+    castVote: async (_battleId, choice) => { voteCalls++; return { choice, replayed: false }; },
+    dispose() {}
+  };
+  const app = harness({ api });
+  const slot = await openBattle(app);
+  const staleButton = findAll(slot, ".sp-vote-button")[0];
+  assert.ok(staleButton);
+
+  await app.active().start();
+  await tick();
+  assert.equal(findAll(slot, ".sp-vote-button").length, 0, "the newer server response closes voting");
+  await staleButton.click();
+  assert.equal(voteCalls, 0, "a detached control cannot submit from its stale OPEN projection");
+});
+
 test("API absence or an incomplete projection hides vote controls", async () => {
   const api = {
     listPublicBattles: async () => ({ battles: [{ battleId: ID_A, phase: "revealed", participantNames: { A: "Аня", B: "Боря" } }] }),
@@ -302,6 +367,19 @@ test("API absence or an incomplete projection hides vote controls", async () => 
   const app2 = harness({ api: api2 });
   const slot2 = await openBattle(app2);
   assert.equal(findAll(slot2, ".sp-vote-button").length, 0);
+
+  for (const vote of [
+    { status: "closed", eligible: true },
+    { status: "unknown", eligible: true }
+  ]) {
+    const closedOrUnknown = harness({ api: {
+      ...api,
+      castVote: async () => ({ choice: "A", replayed: false }),
+      getBattle: async () => makeProjection(ID_A, { vote })
+    } });
+    const closedOrUnknownSlot = await openBattle(closedOrUnknown);
+    assert.equal(findAll(closedOrUnknownSlot, ".sp-vote-button").length, 0, `${vote.status} never shows controls`);
+  }
 });
 
 test("a receipt from a session that became stale is ignored", async () => {
