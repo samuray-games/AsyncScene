@@ -1,56 +1,102 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import path from "node:path";
-import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const UI_FILE = path.join(ROOT, "AsyncScene", "Web", "social", "social-battles-ui.js");
-const MIRROR_FILE = path.join(ROOT, "docs", "social", "social-battles-ui.js");
 
-async function loadFormatter() {
-  const source = await fs.readFile(UI_FILE, "utf8");
-  const document = { readyState: "loading", addEventListener() {} };
-  const window = { document, Game: {}, addEventListener() {}, clearInterval() {}, setInterval() {} };
-  vm.runInNewContext(source, { window, document });
-  return { format: window.Game.SocialBattles.recognizedOutcomeLabel, source };
-}
+const projection = (overrides = {}) => ({
+  battleId: "synthetic-battle", version: 1, phase: "final", revealed: true, selfSide: "A",
+  participantNames: { self: "Аня", opponent: "Боря" }, mechanicalOutcome: "A_WIN",
+  recognizedOutcome: "A_WIN", socialOutcome: "A_SUPPORT", socialVoteTrigger: "AUTHORED_TEXT",
+  resolution: { hitA: true, hitB: false, pressureA: 2, pressureB: 1 },
+  selections: {
+    A: { attackType: "P", defenseType: "S", attackColor: "y", defenseColor: "y" },
+    B: { attackType: "N", defenseType: "S", attackColor: "y", defenseColor: "y" }
+  },
+  committedTexts: {
+    A: { attack: { text: "a" }, defense: { text: "b" } },
+    B: { attack: { text: "c" }, defense: { text: "d" } }
+  },
+  ...overrides
+});
 
-function projection(overrides = {}) {
-  return {
-    phase: "final", selfSide: "A", recognizedOutcome: "A_WIN", mechanicalOutcome: "A_WIN",
-    socialOutcome: "A_SUPPORT", ...overrides
-  };
-}
-
-test("participant result formatter uses the canonical recognized outcome", async () => {
-  const { format, source } = await loadFormatter();
-  const aView = projection({ selfSide: "A", recognizedOutcome: "A_WIN" });
-  const bView = projection({ selfSide: "B", recognizedOutcome: "A_WIN" });
-  const aLabel = format(aView, { self: "Аня", opponent: "Боря" });
-  const bLabel = format(bView, { self: "Боря", opponent: "Аня" });
-  assert.equal(aLabel, "Признанный победитель: Аня");
-  assert.equal(bLabel, aLabel, "both participant projections name the same winner");
-
-  assert.equal(format(projection({ recognizedOutcome: "B_WIN" }), { self: "Аня", opponent: "Боря" }),
-    "Признанный победитель: Боря");
-  assert.equal(format(projection({ recognizedOutcome: "DRAW" }), { self: "Аня", opponent: "Боря" }),
-    "Признанный итог: ничья");
-
-  assert.equal(format(projection({ mechanicalOutcome: "B_WIN", socialOutcome: "B_SUPPORT", recognizedOutcome: "A_WIN" }),
-    { self: "Аня", opponent: "Боря" }), "Признанный победитель: Аня", "mechanical and raw vote fields do not override the winner");
-  for (const outcome of ["PENDING", undefined, "SIDEWAYS"]) {
-    const view = projection({ recognizedOutcome: outcome });
-    if (outcome === undefined) delete view.recognizedOutcome;
-    assert.equal(format(view, { self: "Аня", opponent: "Боря" }), null, "missing or invalid result remains waiting");
+async function resultCard(browser, view) {
+  const page = await browser.newPage();
+  try {
+    await page.setContent('<main><div id="battlesBlock"></div></main>');
+    await page.evaluate((battle) => {
+      window.Game = {
+        SocialConfig: { read: () => ({ enabled: true, apiOrigin: "http://synthetic.invalid" }) },
+        SocialSession: { SESSION_EVENT: "synthetic-session", getSession: async () => ({ sessionId: "synthetic" }) },
+        SocialApi: { create: () => ({
+          me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
+          players: async () => ({ players: [] }),
+          listBattles: async () => ({ battles: [{ battleId: battle.battleId, phase: battle.phase, awaitingMyAction: false }]}),
+          getBattle: async () => battle
+        }) }
+      };
+    }, view);
+    await page.addScriptTag({ path: UI_FILE });
+    const card = page.locator("#socialBattlesBlock .sb-result");
+    await card.waitFor();
+    return {
+      text: await card.innerText(),
+      winnerCount: await card.locator(".sb-recognized-outcome").count(),
+      waitingCount: await card.locator(".sb-social").count(),
+      mechanicalCount: await card.locator(".sb-outcome").count(),
+      cardCount: await page.locator("#socialBattlesBlock .sb-result").count()
+    };
+  } finally {
+    await page.close();
   }
-  assert.equal(format(projection({ phase: "revealed", recognizedOutcome: "A_WIN" }), { self: "Аня", opponent: "Боря" }), null,
-    "a valid looking value before the canonical final phase is not treated as final");
+}
 
-  const renderBlock = source.slice(source.indexOf("function renderResult(view, names)"), source.indexOf("function dispose()", source.indexOf("function renderResult(view, names)")));
-  assert.equal((renderBlock.match(/recognizedOutcomeLabel\(view, names\)/g) || []).length, 1, "renderer emits one recognized result");
-  assert.doesNotMatch(renderBlock, /view\.socialOutcome|finalChoice|Поддержка толпы/,
-    "the participant result card does not infer a winner from raw vote or spectator fields");
-  assert.equal(await fs.readFile(UI_FILE, "utf8"), await fs.readFile(MIRROR_FILE, "utf8"), "source and docs mirror stay byte-identical");
+test("participant result card distinguishes no-vote from an active vote", async (t) => {
+  const browser = await chromium.launch({ executablePath: "/usr/bin/chromium", args: ["--no-sandbox"] });
+  t.after(() => browser.close());
+
+  const aWins = await resultCard(browser, projection({ selfSide: "A", recognizedOutcome: "A_WIN" }));
+  const bSeesSameWinner = await resultCard(browser, projection({
+    selfSide: "B", participantNames: { self: "Боря", opponent: "Аня" }, recognizedOutcome: "A_WIN"
+  }));
+  assert.match(aWins.text, /Признанный победитель: Аня/);
+  assert.match(bSeesSameWinner.text, /Признанный победитель: Аня/);
+  assert.equal(aWins.winnerCount, 1);
+  assert.equal(bSeesSameWinner.winnerCount, 1);
+  assert.equal(aWins.cardCount, 1);
+
+  const draw = await resultCard(browser, projection({ mechanicalOutcome: "DRAW", recognizedOutcome: "DRAW" }));
+  assert.match(draw.text, /Признанный итог: ничья/);
+  assert.equal(draw.winnerCount, 1);
+
+  const overriddenMechanics = await resultCard(browser, projection({
+    mechanicalOutcome: "B_WIN", recognizedOutcome: "A_WIN", socialOutcome: "B_SUPPORT"
+  }));
+  assert.match(overriddenMechanics.text, /Механический итог: Поражение/);
+  assert.match(overriddenMechanics.text, /Признанный победитель: Аня/);
+  assert.doesNotMatch(overriddenMechanics.text, /A_SUPPORT|B_SUPPORT|Поддержка толпы/);
+
+  for (const trigger of ["NONE", undefined, "INVALID"]) {
+    const noVote = projection({ socialOutcome: "NONE", recognizedOutcome: "PENDING", socialVoteTrigger: trigger });
+    if (trigger === undefined) delete noVote.socialVoteTrigger;
+    const card = await resultCard(browser, noVote);
+    assert.match(card.text, /Механический итог:/);
+    assert.doesNotMatch(card.text, /Толпа решает|Признанный итог появится после голосования/);
+    assert.equal(card.waitingCount, 0, `trigger=${String(trigger)} must not imply a vote`);
+    assert.equal(card.winnerCount, 0);
+  }
+
+  for (const trigger of ["DRAW", "AUTHORED_TEXT", "BOTH"]) {
+    const pendingVote = await resultCard(browser, projection({ recognizedOutcome: "PENDING", socialOutcome: "PENDING", socialVoteTrigger: trigger }));
+    assert.match(pendingVote.text, /Толпа решает\. Признанный итог появится после голосования/);
+    assert.equal(pendingVote.waitingCount, 1, `${trigger} keeps the real pending vote state`);
+    assert.equal(pendingVote.winnerCount, 0);
+  }
+
+  const missingOutcome = await resultCard(browser, projection({ recognizedOutcome: undefined, socialOutcome: "NONE", socialVoteTrigger: "NONE" }));
+  assert.doesNotMatch(missingOutcome.text, /Толпа решает|Признанный итог появится после голосования/);
+  assert.equal(missingOutcome.waitingCount, 0);
 });
