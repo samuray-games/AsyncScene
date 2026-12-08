@@ -1,0 +1,58 @@
+name: Voting Client PR Check
+
+# Runs the client-side wire-contract and participant-outcome tests for
+# PRs that change the social API module (#559) or the battles UI (#560).
+# Tests are self-contained: they use a local mock server and make no
+# external network calls.
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'AsyncScene/Web/social/social-api.js'
+      - 'docs/social/social-api.js'
+      - 'tools/test_social_contract.mjs'
+      - 'AsyncScene/Web/social/social-battles-ui.js'
+      - 'docs/social/social-battles-ui.js'
+      - 'tools/test_social_participant_outcome.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  voting-client-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: checkout-pr-head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: verify-sha
+        shell: bash
+        run: |
+          actual=$(git rev-parse HEAD)
+          expected="${{ github.event.pull_request.head.sha }}"
+          if [ "$actual" != "$expected" ]; then
+            printf 'SHA mismatch: checked out %s, expected %s\n' "$actual" "$expected" >&2
+            exit 1
+          fi
+
+      - name: setup-node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: contract-check
+        shell: bash
+        run: node --test tools/test_social_contract.mjs
+
+      - name: participant-check
+        if: hashFiles('tools/test_social_participant_outcome.mjs') != ''
+        shell: bash
+        run: node --test tools/test_social_participant_outcome.mjs
