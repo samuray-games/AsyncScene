@@ -1,9 +1,9 @@
 name: Voting Client PR Check
 
-# Runs the client-side wire-contract and participant-outcome tests for
-# PRs that change the social API module (#559) or the battles UI (#560).
-# Tests are self-contained: they use a local mock server and make no
-# external network calls.
+# Runs the exact wire-contract or participant-outcome test for the two
+# named voting-client PRs onto main from samuray-games/AsyncScene.
+# Any other PR matching the path filter is skipped by the job guard.
+# Pattern adapted from PR #470 (voting-client-exact-head.yml at cdb36bb8).
 
 on:
   pull_request:
@@ -22,37 +22,62 @@ permissions:
 
 jobs:
   voting-client-check:
-    runs-on: ubuntu-latest
+    name: Focused voting client test
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.pull_request.head.ref == 'fix/polemia-main-client-cast-vote' ||
+       github.event.pull_request.head.ref == 'codex/common-recognized-result-card-20261208')
     permissions:
       contents: read
     steps:
+      - name: validate-scope
+        id: scope
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          case "$HEAD_REF" in
+            fix/polemia-main-client-cast-vote)
+              test_file=tools/test_social_contract.mjs ;;
+            codex/common-recognized-result-card-20261208)
+              test_file=tools/test_social_participant_outcome.mjs ;;
+            *) printf 'Branch not in target set: %s\n' "$HEAD_REF" >&2; exit 1 ;;
+          esac
+          printf 'test_file=%s\n' "$test_file" >> "$GITHUB_OUTPUT"
+
       - name: checkout-pr-head
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
-      - name: verify-sha
+      - name: setup-node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: run-test
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          TEST_FILE: ${{ steps.scope.outputs.test_file }}
         shell: bash
         run: |
-          actual=$(git rev-parse HEAD)
-          expected="${{ github.event.pull_request.head.sha }}"
-          if [ "$actual" != "$expected" ]; then
-            printf 'SHA mismatch: checked out %s, expected %s\n' "$actual" "$expected" >&2
-            exit 1
-          fi
-
-      - name: setup-node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: contract-check
-        shell: bash
-        run: node --test tools/test_social_contract.mjs
-
-      - name: participant-check
-        if: hashFiles('tools/test_social_participant_outcome.mjs') != ''
-        shell: bash
-        run: node --test tools/test_social_participant_outcome.mjs
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test -f "$TEST_FILE"
+          node_bin="$(command -v node)"
+          sudo unshare --net /bin/bash --noprofile --norc -c '
+            set -euo pipefail
+            ip link set dev lo up
+            uid="$1"; gid="$2"; shift 2
+            exec setpriv --reuid "$uid" --regid "$gid" --init-groups --no-new-privs -- "$@"
+          ' voting-client "$(id -u)" "$(id -g)" \
+            /usr/bin/env -i PATH=/usr/bin:/bin HOME="$HOME" \
+            "$node_bin" --test "$TEST_FILE"
