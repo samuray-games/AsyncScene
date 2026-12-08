@@ -688,6 +688,12 @@ window.Game = window.Game || {};
   const isOwnOrdinaryBattleTarget = (message) => {
     if (!message || !message.battleId || message.action !== "battle"
       || typeof UI.pinBattleToTop !== "function") return false;
+    const firstExperience = Game.Stage7FirstExperience;
+    if (firstExperience && typeof firstExperience.isPending === "function"
+      && firstExperience.isPending()) return false;
+    const stage715Demo = Game.Stage715Demo;
+    if (stage715Demo && typeof stage715Demo.isActive === "function"
+      && stage715Demo.isActive({state: getS(), UI})) return false;
     const currentPlayerBattles = (Game.__S && Array.isArray(Game.__S.battles))
       ? Game.__S.battles
       : getS().battles;
