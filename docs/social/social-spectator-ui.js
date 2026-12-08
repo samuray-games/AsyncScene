@@ -246,7 +246,7 @@
     }
 
     function currentSlotFor(battleId) {
-      return (mount.body.children || []).find((node) =>
+      return Array.from(mount.body.children || []).find((node) =>
         node.getAttribute && node.getAttribute("data-for-battle-id") === battleId && node.isConnected
       ) || null;
     }
