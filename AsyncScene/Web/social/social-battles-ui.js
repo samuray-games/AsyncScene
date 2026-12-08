@@ -473,7 +473,7 @@
       const recognizedLabel = recognizedOutcomeLabel(view, names);
       if (recognizedLabel) {
         box.append(el("h3", "sb-recognized-outcome", recognizedLabel));
-      } else {
+      } else if (["DRAW", "AUTHORED_TEXT", "BOTH"].includes(view.socialVoteTrigger)) {
         box.append(el("p", "sb-social", "Толпа решает. Признанный итог появится после голосования."));
       }
       return box;
