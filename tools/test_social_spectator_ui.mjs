@@ -189,7 +189,7 @@ test("eligible spectator submits one exact signed API call and confirms only its
     dispose() {}
   };
   const app = harness({ api });
-  const slot = await openBattle(app);
+  let slot = await openBattle(app);
   let buttons = findAll(slot, ".sp-vote-button");
   assert.deepEqual(buttons.map((b) => b.textContent), ["Поддержать Аня", "Поддержать Боря"]);
 
