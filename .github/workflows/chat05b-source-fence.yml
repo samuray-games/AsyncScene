@@ -111,6 +111,7 @@ jobs:
         run: cd tools && python3 -m unittest -v test_chat05b_source_fence
 
       - name: Validate exact refs and complete diff using trusted main code
+        id: chat05b_validation
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ inputs.pr_number }}
@@ -181,6 +182,7 @@ jobs:
             --changed-paths "$RUNNER_TEMP/05b-paths.txt"
 
       - name: Recheck trusted refs after validation
+        id: final_ref_recheck
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -216,3 +218,113 @@ jobs:
           git fetch --no-tags origin "refs/pull/$PR_NUMBER/head:refs/remotes/pull/$PR_NUMBER/head"
           FETCHED_HEAD=$(git rev-parse "refs/remotes/pull/$PR_NUMBER/head")
           [[ "$FETCHED_HEAD" == "$EXPECTED_HEAD_SHA" ]] || fail "fetched pull request head drifted during validation"
+      - name: Publish inactive exact-head check candidate
+        # Deliberately disabled. Enabling publication requires separate approval and checks:write.
+        if: ${{ false && steps.chat05b_validation.outcome == 'success' && steps.final_ref_recheck.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_SHA: ${{ github.sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          EXPECTED_BASE_SHA: ${{ inputs.expected_base_sha }}
+          VALIDATOR_OUTCOME: ${{ steps.chat05b_validation.outcome }}
+          FINAL_RECHECK_OUTCOME: ${{ steps.final_ref_recheck.outcome }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+
+          CHECK_NAME = "chat05b-source-fence"
+
+          def build_check_request(repository, workflow_ref, workflow_sha, pr_number,
+                                  expected_head_sha, expected_base_sha,
+                                  validator_outcome, final_recheck_outcome,
+                                  live_main_sha, pull_request):
+              if repository != "samuray-games/AsyncScene":
+                  raise ValueError("wrong repository")
+              if workflow_ref != "refs/heads/main":
+                  raise ValueError("dispatch must target refs/heads/main")
+              if not re.fullmatch(r"[1-9][0-9]*", str(pr_number)):
+                  raise ValueError("pr_number must be a positive decimal integer")
+              if not re.fullmatch(r"[0-9a-f]{40}", expected_head_sha or ""):
+                  raise ValueError("expected_head_sha must be 40 lowercase hex characters")
+              if not re.fullmatch(r"[0-9a-f]{40}", expected_base_sha or ""):
+                  raise ValueError("expected_base_sha must be 40 lowercase hex characters")
+              if workflow_sha != expected_base_sha or live_main_sha != expected_base_sha:
+                  raise ValueError("trusted main drifted from expected_base_sha")
+              if validator_outcome != "success":
+                  raise ValueError("trusted validator did not succeed")
+              if final_recheck_outcome != "success":
+                  raise ValueError("final ref recheck did not succeed")
+              if not (
+                  pull_request.get("state") == "open"
+                  and pull_request.get("base", {}).get("ref") == "main"
+                  and pull_request.get("base", {}).get("repo", {}).get("full_name") == repository
+                  and pull_request.get("head", {}).get("repo", {}).get("full_name") == repository
+                  and pull_request.get("head", {}).get("sha") == expected_head_sha
+                  and pull_request.get("base", {}).get("sha") == expected_base_sha
+              ):
+                  raise ValueError("pull request identity or refs drifted")
+              return {
+                  "name": CHECK_NAME,
+                  "head_sha": expected_head_sha,
+                  "status": "completed",
+                  "conclusion": "success",
+              }
+
+          def publish_check(repository, request, runner=subprocess.run):
+              response = runner(
+                  [
+                      "gh", "api", "--method", "POST",
+                      f"repos/{repository}/check-runs",
+                      "-f", f"name={request['name']}",
+                      "-f", f"head_sha={request['head_sha']}",
+                      "-f", f"status={request['status']}",
+                      "-f", f"conclusion={request['conclusion']}",
+                  ],
+                  check=True, capture_output=True, text=True,
+              )
+              result = json.loads(response.stdout)
+              if not (
+                  result.get("name") == request["name"]
+                  and result.get("head_sha") == request["head_sha"]
+                  and result.get("status") == "completed"
+                  and result.get("conclusion") == "success"
+              ):
+                  raise ValueError("GitHub did not confirm the exact successful check")
+              return result
+
+          def main():
+              repository = os.environ["GITHUB_REPOSITORY"]
+              pr_number = os.environ["PR_NUMBER"]
+              main_ref = subprocess.run(
+                  ["gh", "api", f"repos/{repository}/commits/main"],
+                  check=True, capture_output=True, text=True,
+              )
+              live_main_sha = json.loads(main_ref.stdout)["sha"]
+              pr_response = subprocess.run(
+                  ["gh", "api", f"repos/{repository}/pulls/{pr_number}"],
+                  check=True, capture_output=True, text=True,
+              )
+              pull_request = json.loads(pr_response.stdout)
+              request = build_check_request(
+                  repository=repository,
+                  workflow_ref=os.environ["GITHUB_REF"],
+                  workflow_sha=os.environ["GITHUB_SHA"],
+                  pr_number=pr_number,
+                  expected_head_sha=os.environ["EXPECTED_HEAD_SHA"],
+                  expected_base_sha=os.environ["EXPECTED_BASE_SHA"],
+                  validator_outcome=os.environ["VALIDATOR_OUTCOME"],
+                  final_recheck_outcome=os.environ["FINAL_RECHECK_OUTCOME"],
+                  live_main_sha=live_main_sha,
+                  pull_request=pull_request,
+              )
+              publish_check(repository, request)
+
+          if __name__ == "__main__":
+              main()
+          PY
