@@ -178,10 +178,10 @@ async function fixture({ expired = false, revokedSession = false, failBallotRead
   for (const id of [ownerId, otherId, participantA, participantB]) addPerson(database, id);
 
   addBattle(database, BATTLE_A);
-  addOpenVote(database, BATTLE_A);
   database.prepare(
     "INSERT INTO gameplay_battle_persons (battle_id,side,person_id) VALUES (?,'A',?), (?,'B',?)",
   ).run(BATTLE_A, participantA, BATTLE_A, participantB);
+  addOpenVote(database, BATTLE_A);
 
   const ownerDigest = "1".repeat(64);
   const otherDigest = "2".repeat(64);
