@@ -18,10 +18,11 @@ function portsRecord(trustedTransport, getActiveContext) {
 function makeHarness() {
   const calls = { transport: 0, writes: [] };
   const current = { context: { invocation: 1 } };
+  const lifecycle = { beforeStorageGuard: null };
   let releaseTransport;
   let transportStarted;
   let waitForTransport = false;
-  const context = vm.createContext({ URL, writes: calls.writes, registeredHandoff: undefined });
+  const context = vm.createContext({ URL, writes: calls.writes, registeredHandoff: undefined, lifecycle });
   vm.runInContext(`
     Game = {
       SocialConfig: { read: () => ({ enabled: true, apiOrigin: "https://vote.example" }) },
@@ -29,7 +30,17 @@ function makeHarness() {
         getSessionContext: async () => ({
           generation: 4, hasSession: false, matchesApiOrigin: true, validSession: false
         }),
-        setSessionIfGeneration: async (...args) => { writes.push(args); return true; }
+        setSessionIfGenerationAndContext: async (sessionId, apiOrigin, expectedGeneration, contextGuard) => {
+          if (expectedGeneration !== 4 || typeof contextGuard !== "function") return false;
+          if (typeof lifecycle.beforeStorageGuard === "function") {
+            const before = lifecycle.beforeStorageGuard;
+            lifecycle.beforeStorageGuard = null;
+            before();
+          }
+          if (contextGuard() !== true) return false;
+          writes.push([sessionId, apiOrigin, expectedGeneration]);
+          return true;
+        }
       },
       SocialSpectator: {
         setInviteSessionHandoff(value) { registeredHandoff = value; }
@@ -57,7 +68,7 @@ function makeHarness() {
   };
   const finishWait = () => releaseTransport();
   return {
-    calls, current, context, bind, currentHandoff, setWait, finishWait,
+    calls, current, context, lifecycle, bind, currentHandoff, setWait, finishWait,
     ports: portsRecord(trustedTransport, getActiveContext)
   };
 }
@@ -137,6 +148,20 @@ test("context changes during transport reject stale results before session write
   h.finishWait();
   assert.equal(await pending, false);
   assert.equal(h.calls.writes.length, 0);
+});
+
+test("context changes at the storage boundary abort before a session write", async () => {
+  const h = makeHarness();
+  h.lifecycle.beforeStorageGuard = () => {
+    h.current.context = { invocation: 2 };
+  };
+  const cleanup = h.bind(h.ports);
+  const handoff = h.currentHandoff();
+
+  assert.equal(await handoff(), false);
+  assert.equal(h.calls.transport, 1);
+  assert.equal(h.calls.writes.length, 0);
+  cleanup();
 });
 
 test("cleanup disables the handoff and invalidates in-flight work", async () => {
