@@ -9,7 +9,8 @@ const CEREMONY_FIELDS = Object.freeze([
   "ceremonyId", "challenge", "ceremonyDigest", "expiresAtMs", "consumedAtMs",
 ]);
 const CREDENTIAL_FIELDS = Object.freeze([
-  "credentialId", "actorId", "devicePublicKeySha256", "publicKey", "counter", "newCounter",
+  "credentialId", "actorId", "devicePublicKeySha256", "devicePublicKeyJwkJson",
+  "publicKey", "counter", "newCounter",
 ]);
 const PROOF_FIELDS = Object.freeze([
   "version", "issuer", "audience", "proofId", "actorId", "devicePublicKeySha256",
@@ -86,6 +87,7 @@ const TRUSTED_CURRENT_STATE = [
   "  AND w.device_key_epoch=d.device_key_epoch AND w.device_public_key_sha256=?",
   "  AND w.counter=? AND w.public_key_cose=? AND w.active=1",
   "  AND a.revoked_at_ms IS NULL AND d.revoked_at_ms IS NULL",
+  "  AND d.public_key_jwk_json=?",
 ].join("\n");
 
 const CONSUME_CEREMONY = [
@@ -108,7 +110,8 @@ const ADVANCE_COUNTER = [
   "      AND c.device_key_epoch=d.device_key_epoch AND a.revoked_at_ms IS NULL AND d.revoked_at_ms IS NULL",
   "      AND gameplay_identity_login_credentials.session_epoch=a.session_epoch",
   "      AND gameplay_identity_login_credentials.actor_epoch=a.actor_epoch",
-  "      AND gameplay_identity_login_credentials.device_key_epoch=d.device_key_epoch)",
+  "      AND gameplay_identity_login_credentials.device_key_epoch=d.device_key_epoch",
+  "      AND d.public_key_jwk_json=?)",
 ].join("\n");
 
 const INSERT_PROOF = [
@@ -128,7 +131,8 @@ const INSERT_PROOF = [
   "    AND c.device_key_epoch=d.device_key_epoch AND a.revoked_at_ms IS NULL AND d.revoked_at_ms IS NULL",
   "    AND w.active=1 AND w.counter=? AND w.public_key_cose=?",
   "    AND w.session_epoch=a.session_epoch AND w.actor_epoch=a.actor_epoch",
-  "    AND w.device_key_epoch=d.device_key_epoch AND w.device_public_key_sha256=?)",
+  "    AND w.device_key_epoch=d.device_key_epoch AND w.device_public_key_sha256=?",
+  "    AND d.public_key_jwk_json=?)",
   "  AND NOT EXISTS (SELECT 1 FROM gameplay_identity_login_proof_issuances WHERE ceremony_id=?)",
   "  AND NOT EXISTS (SELECT 1 FROM gameplay_identity_login_proof_issuances WHERE proof_id=?)",
 ].join("\n");
@@ -348,6 +352,8 @@ export function createInvitedLoginD1Store({ db, issuer } = {}) {
         ? Object.freeze({
           credentialId: row.credential_id,
           actorId: row.actor_id,
+          devicePublicKeySha256: trusted ? currentDeviceDigest : null,
+          devicePublicKeyJwkJson: trusted ? row.public_key_jwk_json : null,
           publicKey,
           counter: row.counter,
           transports: Object.freeze(transports),
@@ -355,11 +361,28 @@ export function createInvitedLoginD1Store({ db, issuer } = {}) {
         })
         : null;
     }
-    const existingProof = row.proof_id === null || row.proof_id === undefined ? null : mapProof(row);
-    if (row.proof_id !== null && row.proof_id !== undefined && existingProof === null) {
-      throw new Error("Malformed stored proof");
+    let existingProof = row.proof_id === null || row.proof_id === undefined ? null : mapProof(row);
+    if (row.proof_id !== null && row.proof_id !== undefined) {
+      if (existingProof === null) throw new Error("Malformed stored proof");
+      if (!credential?.active
+          || existingProof.devicePublicKeySha256 !== credential.devicePublicKeySha256) {
+        throw new Error("Stored proof no longer matches the trusted current device key");
+      }
     }
     return Object.freeze({ ceremony, credential, existingProof });
+  }
+
+  async function readTrustedReplay(ceremonyId, credentialId, assertionSha256, expectedCredential) {
+    const state = await readLoginState({ ceremonyId, credentialId, assertionSha256 });
+    if (!state?.existingProof) return null;
+    const current = state.credential;
+    if (!current?.active || state.ceremony.consumedAtMs === null
+        || current.devicePublicKeySha256 !== expectedCredential.devicePublicKeySha256
+        || current.devicePublicKeyJwkJson !== expectedCredential.devicePublicKeyJwkJson
+        || current.counter !== expectedCredential.newCounter) {
+      throw new Error("Persisted proof no longer matches the trusted current login binding");
+    }
+    return Object.freeze({ proof: state.existingProof, assertionSha256 });
   }
 
   async function commitVerifiedLoginV1(value) {
@@ -380,7 +403,10 @@ export function createInvitedLoginD1Store({ db, issuer } = {}) {
         || proof.ceremonyId !== ceremony.ceremonyId || proof.ceremonyDigest !== ceremony.ceremonyDigest
         || !validId(credential.credentialId) || !validId(credential.actorId)
         || proof.actorId !== credential.actorId || proof.devicePublicKeySha256 !== credential.devicePublicKeySha256
-        || !validHash(credential.devicePublicKeySha256) || !toBytes(credential.publicKey)
+        || !validHash(credential.devicePublicKeySha256)
+        || typeof credential.devicePublicKeyJwkJson !== "string"
+        || deviceKeyDigest(credential.devicePublicKeyJwkJson) !== credential.devicePublicKeySha256
+        || !toBytes(credential.publicKey)
         || !Number.isSafeInteger(credential.counter) || credential.counter < 0
         || !Number.isSafeInteger(credential.newCounter) || credential.newCounter < 0
         || input.nowMs > proof.issuedAtMs || proof.expiresAtMs <= input.nowMs) return REJECTED;
@@ -389,8 +415,14 @@ export function createInvitedLoginD1Store({ db, issuer } = {}) {
     try { current = await readProof(ceremony.ceremonyId); }
     catch { return UNAVAILABLE; }
     if (current) {
-      return current.assertionSha256 === input.assertionSha256
-        ? Object.freeze({ outcome: "replayed", proof: current.proof })
+      if (current.assertionSha256 !== input.assertionSha256) return REJECTED;
+      let replay;
+      try {
+        replay = await readTrustedReplay(ceremony.ceremonyId, credential.credentialId,
+          input.assertionSha256, credential);
+      } catch { return UNAVAILABLE; }
+      return replay
+        ? Object.freeze({ outcome: "replayed", proof: replay.proof })
         : REJECTED;
     }
 
@@ -398,7 +430,7 @@ export function createInvitedLoginD1Store({ db, issuer } = {}) {
     const trustValues = [credential.credentialId, ceremony.ceremonyId, issuer,
       credential.actorId, ceremony.challenge, ceremony.ceremonyDigest,
       ceremony.expiresAtMs, input.nowMs, credential.devicePublicKeySha256,
-      credential.counter, publicKey];
+      credential.counter, publicKey, credential.devicePublicKeyJwkJson];
     const updates = [
       bind(db, CONSUME_CEREMONY, [input.nowMs, ceremony.ceremonyId, issuer, credential.actorId,
         ceremony.challenge, ceremony.ceremonyDigest, ceremony.expiresAtMs, ...trustValues]),
@@ -406,13 +438,15 @@ export function createInvitedLoginD1Store({ db, issuer } = {}) {
       bind(db, ADVANCE_COUNTER, [credential.newCounter, credential.credentialId, issuer,
         credential.actorId, credential.devicePublicKeySha256, credential.counter, publicKey,
         ceremony.ceremonyId, issuer, credential.actorId, ceremony.challenge,
-        ceremony.ceremonyDigest, ceremony.expiresAtMs, input.nowMs]),
+        ceremony.ceremonyDigest, ceremony.expiresAtMs, input.nowMs,
+        credential.devicePublicKeyJwkJson]),
       bind(db, ASSERT_PREVIOUS_ONE_CHANGE, [credential.credentialId]),
       bind(db, INSERT_PROOF, [...proofParams(proof), input.assertionSha256,
         credential.credentialId, ceremony.ceremonyId, issuer, credential.actorId,
         ceremony.challenge, ceremony.ceremonyDigest, ceremony.expiresAtMs,
         input.nowMs, credential.newCounter, publicKey,
-        credential.devicePublicKeySha256, ceremony.ceremonyId, proof.proofId]),
+        credential.devicePublicKeySha256, credential.devicePublicKeyJwkJson,
+        ceremony.ceremonyId, proof.proofId]),
       bind(db, ASSERT_PREVIOUS_ONE_CHANGE, [credential.credentialId]),
     ];
     try {
@@ -430,16 +464,24 @@ export function createInvitedLoginD1Store({ db, issuer } = {}) {
       catch { return UNAVAILABLE; }
       if (afterFailure) {
         if (afterFailure.assertionSha256 !== input.assertionSha256) return REJECTED;
-        return Object.freeze({ outcome: "replayed", proof: afterFailure.proof });
+        let replay;
+        try {
+          replay = await readTrustedReplay(ceremony.ceremonyId, credential.credentialId,
+            input.assertionSha256, credential);
+        } catch { return UNAVAILABLE; }
+        return replay
+          ? Object.freeze({ outcome: "replayed", proof: replay.proof })
+          : REJECTED;
       }
       return error instanceof Error && /constraint/i.test(error.message) ? REJECTED : UNAVAILABLE;
     }
 
     let persisted;
-    try { persisted = await readProof(ceremony.ceremonyId); }
-    catch { return UNAVAILABLE; }
+    try {
+      persisted = await readTrustedReplay(ceremony.ceremonyId, credential.credentialId,
+        input.assertionSha256, credential);
+    } catch { return UNAVAILABLE; }
     if (!persisted) return UNAVAILABLE;
-    if (persisted.assertionSha256 !== input.assertionSha256) return REJECTED;
     return Object.freeze({ outcome: sameProof(persisted.proof, proof) ? "issued" : "replayed", proof: persisted.proof });
   }
 
