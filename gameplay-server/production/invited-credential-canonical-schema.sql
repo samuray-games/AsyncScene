@@ -245,3 +245,81 @@ BEGIN SELECT RAISE(ABORT, 'ENROLLMENT_RECEIPT_IMMUTABLE'); END;
 -- (source proof/session result) and gameplay_identity_login_proof_issuances
 -- (the separate login ceremony authorization record). The login candidate also
 -- expects gameplay_identity_login_ceremonies; none are issued by this enrollment writer.
+
+-- The final statement in the same D1 batch inserts this transient assertion row.
+-- Its composite foreign key makes a missing/no-op receipt a SQL error inside the
+-- batch, so D1 rolls back the earlier registration and credential writes before
+-- application-side meta.changes validation can run.
+CREATE TABLE gameplay_identity_credential_enrollment_write_guards (
+  ceremony_id TEXT NOT NULL,
+  invite_digest_sha256 TEXT NOT NULL,
+  issuer TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  person_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  credential_id TEXT NOT NULL,
+  device_public_key_sha256 TEXT NOT NULL,
+  session_epoch INTEGER NOT NULL,
+  actor_epoch INTEGER NOT NULL,
+  device_key_epoch INTEGER NOT NULL,
+  webauthn_challenge_sha256 TEXT NOT NULL,
+  device_key_challenge_sha256 TEXT NOT NULL,
+  receipt_version TEXT NOT NULL,
+  committed_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (ceremony_id),
+  FOREIGN KEY (ceremony_id, invite_digest_sha256, issuer, actor_id, person_id, device_id,
+    credential_id, device_public_key_sha256, session_epoch, actor_epoch, device_key_epoch,
+    webauthn_challenge_sha256, device_key_challenge_sha256)
+    REFERENCES gameplay_identity_credential_enrollment_receipts(ceremony_id, invite_digest_sha256,
+      issuer, actor_id, person_id, device_id, credential_id, device_public_key_sha256,
+      session_epoch, actor_epoch, device_key_epoch, webauthn_challenge_sha256,
+      device_key_challenge_sha256) ON DELETE RESTRICT
+);
+
+CREATE TRIGGER gameplay_identity_credential_enrollment_write_guard_exact
+BEFORE INSERT ON gameplay_identity_credential_enrollment_write_guards
+WHEN NOT EXISTS (
+  SELECT 1 FROM gameplay_identity_credential_enrollment_receipts r
+  JOIN gameplay_identity_login_credentials c ON c.credential_id = r.credential_id
+    AND c.issuer = r.issuer AND c.actor_id = r.actor_id AND c.person_id = r.person_id
+    AND c.device_id = r.device_id
+  JOIN gameplay_identity_registration_ceremonies g ON g.ceremony_id = r.ceremony_id
+    AND g.invite_digest_sha256 = r.invite_digest_sha256 AND g.issuer = r.issuer
+    AND g.actor_id = r.actor_id AND g.device_public_key_sha256 = r.device_public_key_sha256
+  JOIN gameplay_identity_registration_invites i ON i.invite_digest_sha256 = r.invite_digest_sha256
+  JOIN gameplay_persons p ON p.person_id = r.person_id
+  JOIN gameplay_person_registration_requests q ON q.idempotency_key_sha256 = r.invite_digest_sha256
+    AND q.person_id = r.person_id AND q.created_at_ms = r.committed_at_ms
+  JOIN gameplay_identity_actor_security a ON a.person_id = r.person_id
+  JOIN gameplay_identity_devices d ON d.device_id = r.device_id AND d.person_id = r.person_id
+  JOIN gameplay_identity_auth_actor_bindings b ON b.issuer = r.issuer AND b.actor_id = r.actor_id
+    AND b.person_id = r.person_id
+  WHERE r.ceremony_id = NEW.ceremony_id AND r.invite_digest_sha256 = NEW.invite_digest_sha256
+    AND r.issuer = NEW.issuer AND r.actor_id = NEW.actor_id AND r.person_id = NEW.person_id
+    AND r.device_id = NEW.device_id AND r.credential_id = NEW.credential_id
+    AND r.device_public_key_sha256 = NEW.device_public_key_sha256
+    AND r.session_epoch = NEW.session_epoch AND r.actor_epoch = NEW.actor_epoch
+    AND r.device_key_epoch = NEW.device_key_epoch
+    AND r.webauthn_challenge_sha256 = NEW.webauthn_challenge_sha256
+    AND r.device_key_challenge_sha256 = NEW.device_key_challenge_sha256
+    AND r.receipt_version = NEW.receipt_version AND r.committed_at_ms = NEW.committed_at_ms
+    AND c.active = 1 AND c.created_at_ms = NEW.committed_at_ms
+    AND g.consumed_at_ms = NEW.committed_at_ms AND g.consumed_person_id = NEW.person_id
+    AND g.consumed_device_id = NEW.device_id AND g.credential_id = NEW.credential_id
+    AND i.consumed_at_ms = NEW.committed_at_ms AND i.consumed_issuer = NEW.issuer
+    AND i.consumed_actor_id = NEW.actor_id AND i.consumed_person_id = NEW.person_id
+    AND i.consumed_device_id = NEW.device_id
+    AND i.consumed_public_key_sha256 = NEW.device_public_key_sha256
+    AND p.created_at_ms = NEW.committed_at_ms
+    AND a.session_epoch = NEW.session_epoch AND a.actor_epoch = NEW.actor_epoch
+    AND a.revoked_at_ms IS NULL AND d.device_key_epoch = NEW.device_key_epoch
+    AND d.revoked_at_ms IS NULL
+)
+BEGIN SELECT RAISE(ABORT, 'ENROLLMENT_BATCH_INCOMPLETE'); END;
+
+CREATE TRIGGER gameplay_identity_credential_enrollment_write_guard_delete
+AFTER INSERT ON gameplay_identity_credential_enrollment_write_guards
+BEGIN
+  DELETE FROM gameplay_identity_credential_enrollment_write_guards
+  WHERE ceremony_id = NEW.ceremony_id;
+END;
