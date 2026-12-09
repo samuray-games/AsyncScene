@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash, generateKeyPairSync, createPublicKey } from "node:crypto";
 import { createInvitedRegistrationAuthority } from "./invited-registration-authority.mjs";
 import { createInvitedCredentialCanonicalStore } from "./invited-credential-canonical-store.mjs";
+import { createInvitedLoginD1Store } from "./invited-login-d1-store.mjs";
 
 const NOW = 1_900_000_000_000;
 const INVITE = "a".repeat(64);
@@ -14,6 +15,7 @@ const PERSON = "person_000000000001";
 const DEVICE = "device_000000000001";
 const CEREMONY = "ceremony_000000000001";
 const CREDENTIAL = "credential_000000000001";
+const LOGIN_CEREMONY = "login_ceremony_0000001";
 const SNAPSHOT = "snapshot_000000000001";
 const WEB_CHALLENGE = Buffer.from("synthetic-webauthn-registration-challenge");
 const KEY_CHALLENGE = Buffer.from("synthetic-device-key-possession-challenge");
@@ -77,6 +79,18 @@ function database({ inviteExpiry = NOW + 20_000, ceremonyExpiry = NOW + 10_000 }
   for (const name of ["identity-session-schema.sql", "invited-identity-enrollment-schema.sql", "invited-credential-canonical-schema.sql"]) {
     raw.exec(readFileSync(new URL(`./${name}`, import.meta.url), "utf8"));
   }
+  raw.exec(`CREATE TABLE gameplay_identity_login_ceremonies (
+    ceremony_id TEXT NOT NULL PRIMARY KEY, issuer TEXT NOT NULL, actor_id TEXT NOT NULL,
+    device_id TEXT NOT NULL, challenge TEXT NOT NULL, ceremony_digest TEXT NOT NULL,
+    expires_at_ms INTEGER NOT NULL, consumed_at_ms INTEGER, session_epoch INTEGER NOT NULL,
+    actor_epoch INTEGER NOT NULL, device_key_epoch INTEGER NOT NULL
+  );
+  CREATE TABLE gameplay_identity_login_proof_issuances (
+    proof_id TEXT NOT NULL PRIMARY KEY, proof_version TEXT NOT NULL, issuer TEXT NOT NULL,
+    audience TEXT NOT NULL, actor_id TEXT NOT NULL, device_public_key_sha256 TEXT NOT NULL,
+    issued_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, ceremony_id TEXT NOT NULL UNIQUE,
+    ceremony_digest TEXT NOT NULL, assertion_sha256 TEXT NOT NULL
+  );`);
   raw.prepare(`INSERT INTO gameplay_identity_registration_invites
     (invite_digest_sha256, issued_at_ms, expires_at_ms, revoked_at_ms, consumed_at_ms,
      consumed_issuer, consumed_actor_id, consumed_person_id, consumed_device_id,
@@ -165,6 +179,29 @@ test("opt-in writer appends credential, challenge consumption and exact receipt 
     gameplay_identity_devices: 1, gameplay_identity_auth_actor_bindings: 1,
     gameplay_person_registration_requests: 1, gameplay_identity_login_credentials: 1,
     gameplay_identity_registration_ceremonies: 1, gameplay_identity_credential_enrollment_receipts: 1 });
+  raw.close();
+});
+
+test("existing login reader reads the writer-created canonical credential row without pre-seeding it", async () => {
+  const { raw, binding, store } = await setup();
+  await issuePending(store);
+  assert.deepEqual(await register(registrationAuthority(binding, store)), { outcome: "registered" });
+  raw.prepare(`INSERT INTO gameplay_identity_login_ceremonies
+    (ceremony_id,issuer,actor_id,device_id,challenge,ceremony_digest,expires_at_ms,consumed_at_ms,
+     session_epoch,actor_epoch,device_key_epoch) VALUES (?,?,?,?,?,?,?,NULL,?,?,?)`)
+    .run(LOGIN_CEREMONY, ISSUER, ACTOR, DEVICE, "separate-login-challenge", "e".repeat(64),
+      NOW + 10_000, 0, 0, 0);
+  const reader = createInvitedLoginD1Store({ db: binding, issuer: ISSUER });
+  const state = await reader.readLoginState({ ceremonyId: LOGIN_CEREMONY,
+    credentialId: CREDENTIAL, assertionSha256: "d".repeat(64) });
+  assert.equal(state.credential.credentialId, CREDENTIAL);
+  assert.equal(state.credential.actorId, ACTOR);
+  assert.equal(state.credential.active, true);
+  assert.equal(state.credential.counter, 0);
+  assert.deepEqual(Buffer.from(state.credential.publicKey), Buffer.from([0xa1, 0x01]));
+  assert.equal(state.credential.devicePublicKeySha256, KEY_HASH);
+  assert.equal(state.credential.transports.length, 0);
+  assert.equal(state.existingProof, null);
   raw.close();
 });
 
