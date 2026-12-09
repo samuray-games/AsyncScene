@@ -171,3 +171,18 @@ test("malformed or client-only authorization data never reaches the transaction 
     { outcome: "rejected" });
   assert.equal(h.commits, 0);
 });
+
+test("device-key proof cannot bind a different canonical device JWK", async () => {
+  const other = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const otherJwk = other.publicKey.export({ format: "jwk" });
+  const h = await harness({
+    resolveAuthorizedRegistration: async expected => ({
+      status: "authorized", inviteDigestSha256: expected.inviteDigestSha256,
+      issuer: expected.issuer, actorId: expected.actorId, personId: PERSON, deviceId: DEVICE,
+      devicePublicKeyJwk: otherJwk, sessionEpoch: 2, actorEpoch: 3, deviceKeyEpoch: 4,
+      actorRevokedAtMs: null, deviceRevokedAtMs: null,
+    }),
+  });
+  assert.deepEqual(await h.candidate.enroll(h.input), { outcome: "rejected" });
+  assert.equal(h.commits, 0);
+});
