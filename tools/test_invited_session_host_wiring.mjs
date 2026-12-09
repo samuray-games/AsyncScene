@@ -95,6 +95,24 @@ test("missing, malformed, or unavailable context ports fail closed", async () =>
   assert.equal(h.calls.transport, 0);
 });
 
+test("the exact task baseline's missing session API keeps the invitation disabled", () => {
+  const context = vm.createContext({ URL, registeredHandoff: "stale" });
+  vm.runInContext(`
+    Game = {
+      SocialConfig: { read: () => ({ enabled: true, apiOrigin: "https://vote.example" }) },
+      SocialSession: { getSession: async () => null },
+      SocialSpectator: { setInviteSessionHandoff(value) { registeredHandoff = value; } }
+    };
+  `, context);
+  vm.runInContext(DOCS_HANDOFF, context);
+  vm.runInContext(DOCS_WIRING, context);
+  const ports = portsRecord(() => {
+    throw new Error("must not reach transport when required SocialSession methods are absent");
+  }, () => ({ invocation: 1 }));
+  assert.equal(context.Game.InvitedSessionHostWiring.bindTrustedHost(ports), null);
+  assert.equal(context.registeredHandoff, null);
+});
+
 test("trusted ports run only through the registered handoff", async () => {
   const h = makeHarness();
   const cleanup = h.bind(h.ports);
