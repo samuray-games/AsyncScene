@@ -61,7 +61,16 @@
         throw new SocialApiError("INVALID_VOTE_CHOICE", 0);
       }
       // A lost response does not tell us whether the server stored the vote.
-      const receipt = await request("POST", "/v1/battles/" + encodeURIComponent(battleId) + "/votes", { choice });
+      // Do not retry or report success: surface the outcome as explicitly unknown.
+      let receipt;
+      try {
+        receipt = await request("POST", "/v1/battles/" + encodeURIComponent(battleId) + "/votes", { choice });
+      } catch (error) {
+        if (error instanceof SocialApiError && error.code === "NETWORK_ERROR") {
+          throw new SocialApiError("VOTE_OUTCOME_UNKNOWN", 0);
+        }
+        throw error;
+      }
       if (!receipt || receipt.choice !== choice || typeof receipt.replayed !== "boolean") {
         throw new SocialApiError("INVALID_VOTE_RESPONSE", 0);
       }

@@ -8,6 +8,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { startMockServer, canonicalJson } from "./mock_social_battle_server.mjs";
 import { validate, assertValid } from "./social_wire_schema.mjs";
@@ -313,25 +314,60 @@ test("client: spectator vote sends only the exact signed route/body and trusts t
     "a response that does not confirm the requested choice is not trusted");
 });
 
-test("client: spectator vote does not automatically resend after a lost response", async () => {
+test("client: spectator vote remains unconfirmed if the server records it but the response is lost", async (t) => {
   const signer = await makeSigner();
   const requests = [];
+  const receivedVotes = [];
+  const recordedVotes = new Map();
   const battleId = "11111111-1111-4111-8111-111111111111";
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    receivedVotes.push({ method: req.method, path: req.url, body });
+    recordedVotes.set(req.url, body.choice);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ choice: body.choice, replayed: false }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const apiOrigin = `http://127.0.0.1:${server.address().port}`;
   const api = SocialApi.create({
-    apiOrigin: "https://api.invalid",
+    apiOrigin,
     sessionId: "synthetic-session",
     session: signer,
     fetchImpl: async (url, init) => {
       requests.push({ url, init });
-      throw new TypeError("lost acknowledgement");
+      const response = await fetch(url, init);
+      // The synthetic server has already recorded the vote and sent its receipt.
+      await response.arrayBuffer();
+      throw new TypeError("lost acknowledgement after server commit");
     }
   });
 
   await assert.rejects(api.castVote(battleId, "A"),
-    (e) => e instanceof SocialApi.SocialApiError && e.code === "NETWORK_ERROR");
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "VOTE_OUTCOME_UNKNOWN" && e.status === 0);
+  assert.equal(receivedVotes.length, 1, "the synthetic server records exactly one vote before losing the receipt");
+  assert.equal(recordedVotes.get(`/v1/battles/${battleId}/votes`), "A");
   assert.equal(requests.length, 1, "an uncertain vote must not be posted again");
   assert.equal(requests[0].init.method, "POST");
+  assert.equal(requests[0].url, `${apiOrigin}/v1/battles/${battleId}/votes`);
   assert.equal(signer.calls.length, 1, "the vote is signed only once");
+});
+
+test("dispose: spectator vote sends no request after the API is disposed", async () => {
+  const signer = await makeSigner();
+  let requests = 0;
+  const api = SocialApi.create({
+    apiOrigin: "https://api.invalid",
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: async () => { requests++; throw new TypeError("must not be called"); }
+  });
+  api.dispose();
+  await assert.rejects(api.castVote("11111111-1111-4111-8111-111111111111", "A"),
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "DISPOSED");
+  assert.equal(requests, 0);
 });
 
 test("privacy and schema: every mock response matches the wire schema", async (t) => {
