@@ -40,7 +40,7 @@ function makeD1(database, options = {}) {
       return writeCalls;
     },
     prepare(sql) {
-      if (options.failBallotRead && sql.includes("FROM gameplay_social_ballots")) {
+      if (options.failBallotRead && sql.includes("gameplay_social_ballots AS ballot")) {
         throw new Error("synthetic ballot read failure");
       }
       const statement = database.prepare(sql);
@@ -170,7 +170,7 @@ async function signedGet(session, path) {
   });
 }
 
-async function fixture({ expired = false, revokedSession = false, failBallotRead = false } = {}) {
+async function fixture({ expired = false, revokedSession = false, failBallotRead = false, ballotChoice = "A", includeBallot = true } = {}) {
   const database = openFixtureDatabase();
   const ownerId = "spectator_person_owner_01";
   const otherId = "spectator_person_other_01";
@@ -188,7 +188,7 @@ async function fixture({ expired = false, revokedSession = false, failBallotRead
   const otherDigest = "2".repeat(64);
   addSpectatorAccess(database, BATTLE_A, ownerId, ownerDigest);
   addSpectatorAccess(database, BATTLE_A, otherId, otherDigest);
-  addBallot(database, BATTLE_A, ownerId, "A", ownerDigest);
+  if (includeBallot) addBallot(database, BATTLE_A, ownerId, ballotChoice, ownerDigest);
 
   const owner = await addTrustedSession(database, ownerId, {
     expiresAtMs: expired ? NOW_MS - 1 : NOW_MS + 60_000,
@@ -209,13 +209,8 @@ async function fixture({ expired = false, revokedSession = false, failBallotRead
 
 for (const choice of ["A", "B"]) {
   test("confirms only the signed-in person's own canonical " + choice + " ballot", async () => {
-    const f = await fixture();
+    const f = await fixture({ ballotChoice: choice });
     try {
-      if (choice === "B") {
-        f.database.prepare(
-          "UPDATE gameplay_social_ballots SET choice='B' WHERE vote_id=? AND person_id=?",
-        ).run("vote-" + BATTLE_A, "spectator_person_owner_01");
-      }
       const result = await f.readOwnBallot(await signedGet(f.owner, "/v1/battles/" + BATTLE_A));
       assert.deepEqual(result, { status: "confirmed", choice });
       assert.equal(Object.hasOwn(result, "personId"), false);
@@ -245,11 +240,8 @@ test("does not return a ballot for another person or another battle", async () =
 });
 
 test("returns unconfirmed when no canonical ballot exists", async () => {
-  const f = await fixture();
+  const f = await fixture({ includeBallot: false });
   try {
-    f.database.prepare(
-      "DELETE FROM gameplay_social_ballots WHERE vote_id=? AND person_id=?",
-    ).run("vote-" + BATTLE_A, "spectator_person_owner_01");
     const result = await f.readOwnBallot(await signedGet(f.owner, "/v1/battles/" + BATTLE_A));
     assert.deepEqual(result, { status: "unconfirmed" });
     assert.equal(f.d1.writeCalls, 0);
