@@ -33,22 +33,22 @@ class SyntheticD1 {
 
   prepare(sql) {
     const database = this.database;
-    return {
-      bind(...values) {
-        return {
-          run() {
-            const result = database.prepare(sql).run(...values);
-            return { success: true, meta: { changes: Number(result.changes) } };
-          },
-          first() {
-            return database.prepare(sql).get(...values) ?? null;
-          },
-          all() {
-            return { success: true, results: database.prepare(sql).all(...values) };
-          },
-        };
+    const bound = values => ({
+      bind(...nextValues) {
+        return bound(nextValues);
       },
-    };
+      run() {
+        const result = database.prepare(sql).run(...values);
+        return { success: true, meta: { changes: Number(result.changes) } };
+      },
+      first() {
+        return database.prepare(sql).get(...values) ?? null;
+      },
+      all() {
+        return { success: true, results: database.prepare(sql).all(...values) };
+      },
+    });
+    return { bind: (...values) => bound(values) };
   }
 
   async batch(statements) {
@@ -314,7 +314,7 @@ test("signed K1 route atomically commits one eligible ballot and consumes its no
   const ballot = database.prepare(
     "SELECT person_id, choice FROM gameplay_social_ballots WHERE vote_id=?",
   ).get("vote-" + BATTLE_ID);
-  assert.deepEqual(ballot, { person_id: "spectator-a", choice: "A" });
+  assert.deepEqual({ ...ballot }, { person_id: "spectator-a", choice: "A" });
 });
 
 test("retries cannot create a second ballot: nonce replay and fresh-nonce duplicate both roll back", async () => {
