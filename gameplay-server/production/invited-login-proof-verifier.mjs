@@ -203,14 +203,29 @@ function proofId() {
 /**
  * Create the private LOGIN-PROOF-V1 issuer used behind invite-auth-binding.mjs.
  *
- * store.readLoginState({ ceremonyId, credentialId }) must return server-owned
- * ceremony/challenge and active credential rows only. store.commitVerifiedLoginV1
- * must re-read and atomically compare both rows, consume the ceremony, advance
- * the credential counter, and persist one proof. On an exact same-ceremony,
- * same-assertion retry it returns that persisted proof; conflicting retries,
- * stale state, disabled credentials, or partial writes fail closed. Those two
- * operations are a private storage port; this module never treats request fields
- * as identity, challenge, origin, RP ID, credential key/counter, issuer or audience.
+ * store.readLoginState({ ceremonyId, credentialId, assertionSha256 }) must return
+ * exactly { ceremony, credential, existingProof }. Ceremony has exactly
+ * { ceremonyId, challenge, ceremonyDigest, expiresAtMs, consumedAtMs }; credential
+ * has exactly { credentialId, actorId, publicKey, counter, transports, active }.
+ * Both records come from server-owned state. existingProof is null or the exact
+ * LOGIN-PROOF-V1 record persisted for this ceremony only when its stored
+ * assertion hash exactly equals the supplied hash. The verifier validates that
+ * proof against the current trusted credential before returning the same ID.
+ *
+ * store.commitVerifiedLoginV1({ proof, assertionSha256, expectedCeremony,
+ * expectedCredential, nowMs }) receives expectedCeremony with the exact shape
+ * above and expectedCredential with exactly { credentialId, actorId,
+ * devicePublicKeySha256, publicKey, counter, newCounter }. It must re-read and atomically compare the current
+ * server-owned ceremony/challenge and active credential/key/counter, consume the
+ * ceremony, advance the counter, and persist one proof. It returns exactly
+ * { outcome: "issued" | "replayed" | "rejected", proof }; "issued" uses the
+ * proposed proof, "replayed" returns the one persisted same-assertion proof,
+ * and "rejected" has proof: null. The ceremony ID is unique in the proof store.
+ * A conflicting retry, stale state, disabled credential, or partial write must
+ * fail closed and roll back. These are trusted private store-port requirements,
+ * not implemented production persistence. This module never treats request
+ * fields as identity, challenge, origin, RP ID, credential key/counter, issuer
+ * or audience.
  */
 export function createInvitedLoginProofVerifier({
   store,
