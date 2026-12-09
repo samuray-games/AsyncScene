@@ -98,7 +98,7 @@ class MemoryGameplayD1 {
   }
   prepare(sql) {
     const db = this;
-    return { bind(...values) { return { async first() {
+    return { bind(...values) { return { sql, values, async first() {
       if (!sql.includes("FROM gameplay_identity_login_proof_receipts")) throw new Error("unexpected first query");
       const row = db.receipts.get(values[0]);
       return row ? structuredClone(row) : null;
@@ -319,7 +319,7 @@ test("composed private flow commits one session and identical retry reuses its r
   assert.equal(state.gameplay.sessions.size, 1);
   const retry = await state.composition.finishInvitedLoginV1(input(state.assertionBytes));
   assert.equal(retry.outcome, "already_committed");
-  assert.equal(state.gameplayRaw.prepare("SELECT count(*) AS n FROM gameplay_identity_sessions").get().n, 1);
+  assert.equal(state.gameplay.sessions.size, 1);
   assert.equal(state.gameplay.receipts.size, 1);
 });
 
