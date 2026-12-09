@@ -225,6 +225,24 @@ test("participant result card distinguishes no-vote from an active vote", async 
 
 });
 
+test("final PENDING vote suppresses a conflicting recognized result for both participants", async () => {
+  const conflict = {
+    mechanicalOutcome: "A_WIN", recognizedOutcome: "B_WIN",
+    socialOutcome: "PENDING", socialVoteTrigger: "AUTHORED_TEXT"
+  };
+  const a = await renderParticipantCard(projection({ selfSide: "A", ...conflict }));
+  const b = await renderParticipantCard(projection({
+    selfSide: "B", participantNames: { self: "Боря", opponent: "Аня" }, ...conflict
+  }));
+  for (const card of [a, b]) {
+    assert.match(card.text, /Толпа решает\. Признанный итог появится после голосования/);
+    assert.match(card.text, /Механический итог:/);
+    assert.doesNotMatch(card.text, /Признанный победитель|Признанный итог: ничья/);
+    assert.equal(card.waitingCount, 1);
+    assert.equal(card.recognizedCount, 0);
+  }
+});
+
 test("controller rejects mismatched no-vote outcome and accepts matching no-vote DRAW", async () => {
   const mismatch = projection({
     mechanicalOutcome: "A_WIN", recognizedOutcome: "B_WIN",

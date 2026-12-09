@@ -41,7 +41,7 @@
     return b;
   };
   function recognizedOutcomeLabel(view, names) {
-    if (view.phase !== "final") return null;
+    if (view.phase !== "final" || view.socialOutcome === "PENDING") return null;
     const outcome = view.recognizedOutcome;
     if (outcome === "DRAW") return "Признанный итог: ничья";
     if (outcome !== "A_WIN" && outcome !== "B_WIN") return null;
@@ -575,7 +575,7 @@
       const recognizedLabel = recognizedOutcomeLabel(view, names);
       if (recognizedLabel) {
         box.append(el("h3", "sb-recognized-outcome", recognizedLabel));
-      } else if (["DRAW", "AUTHORED_TEXT", "BOTH"].includes(view.socialVoteTrigger)) {
+      } else if (view.socialOutcome === "PENDING" || ["DRAW", "AUTHORED_TEXT", "BOTH"].includes(view.socialVoteTrigger)) {
         box.append(el("p", "sb-social", "Толпа решает. Признанный итог появится после голосования."));
       }
       return box;
