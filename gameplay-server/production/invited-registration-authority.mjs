@@ -465,7 +465,7 @@ export function createInvitedRegistrationAuthority({
         }, enrollment, nowMs: writeNowMs,
       });
       if (!enrollmentPlan || !Array.isArray(enrollmentPlan.statements)
-          || enrollmentPlan.statements.length !== 3) return Object.freeze({ outcome: "rejected" });
+          || enrollmentPlan.statements.length !== 4) return Object.freeze({ outcome: "rejected" });
     }
     const proof = current.snapshot.proof;
     const statements = makeStatements({
