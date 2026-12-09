@@ -116,6 +116,7 @@ function assertionBytes({ privateKey, counter = 1, challenge = CHALLENGE, origin
 
 function fixture({ barrierReads = {}, sessionEpoch = 3, actorEpoch = 5, deviceKeyEpoch = 7 } = {}) {
   const key = credentialFixture();
+  const deviceKey = credentialFixture();
   const db = new DatabaseSync(":memory:");
   db.exec(SCHEMA);
   db.prepare("INSERT INTO gameplay_persons(person_id) VALUES (?)").run(PERSON_ID);
@@ -126,12 +127,12 @@ function fixture({ barrierReads = {}, sessionEpoch = 3, actorEpoch = 5, deviceKe
     .run(PERSON_ID, sessionEpoch, actorEpoch);
   db.prepare(`INSERT INTO gameplay_identity_devices
     (device_id,person_id,device_key_epoch,public_key_jwk_json,revoked_at_ms) VALUES (?,?,?,?,NULL)`)
-    .run(DEVICE_ID, PERSON_ID, deviceKeyEpoch, key.jwkJson);
+    .run(DEVICE_ID, PERSON_ID, deviceKeyEpoch, deviceKey.jwkJson);
   db.prepare(`INSERT INTO gameplay_identity_login_credentials
     (credential_id,issuer,actor_id,device_id,public_key_cose,device_public_key_sha256,counter,
      transports_json,active,session_epoch,actor_epoch,device_key_epoch)
     VALUES (?,?,?,?,?,?,0,'["internal"]',1,?,?,?)`)
-    .run(CREDENTIAL_ID, ISSUER, ACTOR_ID, DEVICE_ID, key.publicKey, key.digest,
+    .run(CREDENTIAL_ID, ISSUER, ACTOR_ID, DEVICE_ID, key.publicKey, deviceKey.digest,
       sessionEpoch, actorEpoch, deviceKeyEpoch);
   db.prepare(`INSERT INTO gameplay_identity_login_ceremonies
     (ceremony_id,issuer,actor_id,device_id,challenge,ceremony_digest,expires_at_ms,consumed_at_ms,
@@ -152,7 +153,7 @@ function fixture({ barrierReads = {}, sessionEpoch = 3, actorEpoch = 5, deviceKe
     maxAssertionBytes: 16_384,
     now: () => NOW,
   });
-  return { db, d1, store, verifier, key };
+  return { db, d1, store, verifier, key, deviceKey };
 }
 
 function input(bytes) { return { version: "LOGIN-PROOF-V1", ceremonyId: CEREMONY_ID, assertionBytes: bytes }; }
@@ -166,12 +167,13 @@ function state(db) {
 }
 
 test("issues one proof bound to the current server-owned actor, device, epochs and assertion", async () => {
-  const { db, verifier, key } = fixture();
+  const { db, verifier, key, deviceKey } = fixture();
   const assertion = assertionBytes(key);
   const proof = await verifier.finishInvitedLoginV1(input(assertion));
   assert.equal(proof.version, "LOGIN-PROOF-V1");
   assert.equal(proof.actorId, ACTOR_ID);
-  assert.equal(proof.devicePublicKeySha256, key.digest);
+  assert.equal(proof.devicePublicKeySha256, deviceKey.digest);
+  assert.notEqual(proof.devicePublicKeySha256, key.digest);
   assert.equal(proof.ceremonyId, CEREMONY_ID);
   assert.equal(proof.ceremonyDigest, CEREMONY_DIGEST);
   const persisted = state(db);
@@ -235,4 +237,63 @@ test("fails closed when the current identity or device epoch no longer matches t
   assert.deepEqual(result, { outcome: "rejected" });
   assert.equal(state(db).ceremony.consumed_at_ms, null);
   assert.equal(state(db).proofs.length, 0);
+});
+
+
+test("rejects missing, wrong and stale browser-device key mappings", async () => {
+  for (const mode of ["missing", "wrong-digest", "stale-jwk"]) {
+    const { db, verifier, key, deviceKey } = fixture();
+    const otherKey = credentialFixture();
+    if (mode === "missing") {
+      db.prepare("UPDATE gameplay_identity_devices SET public_key_jwk_json='' WHERE device_id=?").run(DEVICE_ID);
+    } else if (mode === "wrong-digest") {
+      db.prepare("UPDATE gameplay_identity_login_credentials SET device_public_key_sha256=? WHERE credential_id=?")
+        .run(otherKey.digest, CREDENTIAL_ID);
+    } else {
+      // Simulate a key mapping changed without the corresponding epoch/digest update.
+      db.prepare("UPDATE gameplay_identity_devices SET public_key_jwk_json=? WHERE device_id=?")
+        .run(otherKey.jwkJson, DEVICE_ID);
+    }
+    assert.notEqual(deviceKey.digest, key.digest);
+    assert.deepEqual(await verifier.finishInvitedLoginV1(input(assertionBytes(key))), { outcome: "rejected" }, mode);
+    assert.equal(state(db).ceremony.consumed_at_ms, null, mode);
+    assert.equal(state(db).credential.counter, 0, mode);
+    assert.equal(state(db).proofs.length, 0, mode);
+  }
+});
+
+test("compare-and-swap rejects a device mapping changed after the trusted read", async () => {
+  const { db, verifier, key, deviceKey } = fixture();
+  const otherKey = credentialFixture();
+  const quotedJwk = "'" + otherKey.jwkJson.replaceAll("'", "''") + "'";
+  db.exec(`CREATE TRIGGER test_device_mapping_changes_after_read
+    AFTER UPDATE OF consumed_at_ms ON gameplay_identity_login_ceremonies
+    WHEN NEW.consumed_at_ms IS NOT NULL
+    BEGIN
+      UPDATE gameplay_identity_devices SET public_key_jwk_json=${quotedJwk}
+      WHERE device_id='${DEVICE_ID}';
+    END`);
+  const result = await verifier.finishInvitedLoginV1(input(assertionBytes(key)));
+  assert.deepEqual(result, { outcome: "rejected" });
+  assert.notEqual(deviceKey.digest, otherKey.digest);
+  const persisted = state(db);
+  assert.equal(persisted.ceremony.consumed_at_ms, null);
+  assert.equal(persisted.credential.counter, 0);
+  assert.equal(persisted.proofs.length, 0);
+  assert.equal(db.prepare("SELECT public_key_jwk_json FROM gameplay_identity_devices WHERE device_id=?")
+    .get(DEVICE_ID).public_key_jwk_json, deviceKey.jwkJson);
+});
+
+test("does not replay a proof after its authoritative current device key mapping becomes stale", async () => {
+  const { db, verifier, key } = fixture();
+  const assertion = assertionBytes(key);
+  const first = await verifier.finishInvitedLoginV1(input(assertion));
+  assert.equal(first.devicePublicKeySha256, state(db).proofs[0].device_public_key_sha256);
+  const otherKey = credentialFixture();
+  db.prepare("UPDATE gameplay_identity_devices SET public_key_jwk_json=? WHERE device_id=?")
+    .run(otherKey.jwkJson, DEVICE_ID);
+  const retry = await verifier.finishInvitedLoginV1(input(assertion));
+  assert.deepEqual(retry, { outcome: "unavailable" });
+  assert.equal(state(db).proofs.length, 1);
+  assert.equal(state(db).credential.counter, 1);
 });
