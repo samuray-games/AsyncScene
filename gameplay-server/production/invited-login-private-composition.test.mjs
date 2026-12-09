@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync, webcrypto } from "node:crypto";
+import { createHash, createPublicKey, generateKeyPairSync, webcrypto } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import test, { mock } from "node:test";
@@ -78,9 +78,7 @@ class SqliteD1 {
 }
 
 function digestJwk(jwk) {
-  const spki = webcrypto.createPublicKey
-    ? webcrypto.createPublicKey({ key: jwk, format: "jwk" }).export({ type: "spki", format: "der" })
-    : null;
+  const spki = createPublicKey({ key: jwk, format: "jwk" }).export({ type: "spki", format: "der" });
   return createHash("sha256").update(spki).digest("hex");
 }
 
