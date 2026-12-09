@@ -558,6 +558,46 @@ test("K2 spectator: visibility and pre-reveal privacy", async (t) => {
     await spec.context.close();
   });
 
+  await t.test("ordinary invitation CTA stays disabled until an explicit trusted handoff is injected", async () => {
+    const spec = await newSpectator(browser, { pageOrigin: site.origin, apiOrigin: mock.origin, k1Flag: true, k2Flag: true });
+    const button = spec.page.locator("#socialSpectatorRoot .sp-invite-button");
+    await button.waitFor({ timeout: 5000 });
+    assert.equal(await button.isDisabled(), true, "no host integration means no client login action");
+    assert.match(await spec.page.locator(".sp-invite-status").innerText(), /пока недоступен/);
+
+    await spec.page.evaluate(() => {
+      window.__inviteHandoffCalls = 0;
+      window.Game.SocialSpectator.setInviteSessionHandoff(async (...args) => {
+        if (args.length !== 0) throw Error("INVITE_INPUT_MUST_NOT_BE_FORWARDED");
+        window.__inviteHandoffCalls++;
+        return false;
+      });
+    });
+    await button.waitFor({ state: "visible" });
+    assert.equal(await button.isDisabled(), false, "trusted handoff enables the CTA");
+    await button.click();
+    await spec.page.waitForFunction(() => window.__inviteHandoffCalls === 1);
+    await spec.page.waitForFunction(() => document.querySelector(".sp-invite-status")?.textContent.includes("Не удалось принять"));
+    assert.equal(await button.isDisabled(), false, "a rejected handoff can be retried");
+    assert.equal(await spec.page.evaluate((api) => window.Game.SocialSession.getSession(api), mock.origin).then(session => session), null,
+      "failed handoff does not install a session");
+
+    await spec.page.evaluate(() => window.Game.SocialSpectator.setInviteSessionHandoff(async (...args) => {
+      if (args.length !== 0) throw Error("INVITE_INPUT_MUST_NOT_BE_FORWARDED");
+      window.__inviteHandoffCalls++;
+      return true; // synthetic host result; no real invitation or session is used
+    }));
+    await button.waitFor({ state: "visible" });
+    await button.click();
+    await spec.page.waitForFunction(() => window.__inviteHandoffCalls === 2);
+    await spec.page.waitForFunction(() => document.querySelector(".sp-invite-status")?.textContent.includes("Приглашение принято"));
+    assert.equal(await button.isDisabled(), true, "accepted invitation cannot be submitted again from this prompt");
+    await button.click({ timeout: 500 }).catch(() => {});
+    assert.equal(await spec.page.evaluate(() => window.__inviteHandoffCalls), 2, "button does not replay accepted handoff");
+    assert.deepEqual(spec.errors, [], "the invitation UI produces no page errors");
+    await spec.context.close();
+  });
+
   await t.test("R364 failed-poll: poll HTTP failure is swallowed; page survives and shows no stale data", async () => {
     const spec = await newSpectator(browser, { pageOrigin: site.origin, apiOrigin: mock.origin, k1Flag: true, k2Flag: true });
     await login(spec.page, mock, "actor-c");
