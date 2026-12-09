@@ -1,9 +1,5 @@
-import { createHash, createPublicKey, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { verifyAuthenticationResponse } from "@simplewebauthn/server";
-import {
-  COSEALG,
-  decodeCredentialPublicKey,
-} from "@simplewebauthn/server/helpers";
 
 const VERSION = "LOGIN-PROOF-V1";
 const OPAQUE_ID = /^[A-Za-z0-9_-]{16,128}$/u;
@@ -19,7 +15,8 @@ const CEREMONY_FIELDS = Object.freeze([
   "ceremonyId", "challenge", "ceremonyDigest", "expiresAtMs", "consumedAtMs",
 ]);
 const CREDENTIAL_FIELDS = Object.freeze([
-  "credentialId", "actorId", "publicKey", "counter", "transports", "active",
+  "credentialId", "actorId", "devicePublicKeySha256", "devicePublicKeyJwkJson",
+  "publicKey", "counter", "transports", "active",
 ]);
 const TRANSPORTS = new Set(["ble", "cable", "hybrid", "internal", "nfc", "smart-card", "usb"]);
 const REJECTED = Object.freeze({ outcome: "rejected" });
@@ -152,6 +149,10 @@ function validCredential(value, credentialId) {
   if (!credential || credential.credentialId !== credentialId
       || !validCredentialIdentifier(credential.credentialId)
       || !OPAQUE_ID.test(credential.actorId)
+      || !SHA256_HEX.test(credential.devicePublicKeySha256)
+      || typeof credential.devicePublicKeyJwkJson !== "string"
+      || credential.devicePublicKeyJwkJson.length < 1
+      || credential.devicePublicKeyJwkJson.length > 4096
       || !bytes(credential.publicKey) || credential.publicKey.byteLength > 8192
       || !Number.isSafeInteger(credential.counter) || credential.counter < 0
       || credential.active !== true
@@ -160,25 +161,6 @@ function validCredential(value, credentialId) {
   const publicKey = new Uint8Array(credential.publicKey.byteLength);
   publicKey.set(credential.publicKey);
   return Object.freeze({ ...credential, publicKey });
-}
-
-function publicKeyDigest(publicKey) {
-  const cose = decodeCredentialPublicKey(publicKey);
-  if (cose.get(1) !== 2
-      || cose.get(3) !== COSEALG.ES256
-      || cose.get(-1) !== 1) throw new TypeError("unsupported credential key");
-  const x = cose.get(-2);
-  const y = cose.get(-3);
-  if (!(x instanceof Uint8Array) || x.byteLength !== 32
-      || !(y instanceof Uint8Array) || y.byteLength !== 32) throw new TypeError("invalid credential key");
-  const jwk = {
-    kty: "EC",
-    crv: "P-256",
-    x: Buffer.from(x).toString("base64url"),
-    y: Buffer.from(y).toString("base64url"),
-  };
-  const spki = createPublicKey({ key: jwk, format: "jwk" }).export({ type: "spki", format: "der" });
-  return createHash("sha256").update(spki).digest("hex");
 }
 
 function validProof(value, expected, context, nowMs) {
@@ -206,7 +188,10 @@ function proofId() {
  * store.readLoginState({ ceremonyId, credentialId, assertionSha256 }) must return
  * exactly { ceremony, credential, existingProof }. Ceremony has exactly
  * { ceremonyId, challenge, ceremonyDigest, expiresAtMs, consumedAtMs }; credential
- * has exactly { credentialId, actorId, publicKey, counter, transports, active }.
+ * has exactly { credentialId, actorId, devicePublicKeySha256, devicePublicKeyJwkJson,
+ * publicKey, counter, transports, active }. The browser-device binding is
+ * server-resolved from the current trusted identity-device row; publicKey remains
+ * only the separate WebAuthn credential key.
  * Both records come from server-owned state. existingProof is null or the exact
  * LOGIN-PROOF-V1 record persisted for this ceremony only when its stored
  * assertion hash exactly equals the supplied hash. The verifier validates that
@@ -215,7 +200,8 @@ function proofId() {
  * store.commitVerifiedLoginV1({ proof, assertionSha256, expectedCeremony,
  * expectedCredential, nowMs }) receives expectedCeremony with the exact shape
  * above and expectedCredential with exactly { credentialId, actorId,
- * devicePublicKeySha256, publicKey, counter, newCounter }. It must re-read and atomically compare the current
+ * devicePublicKeySha256, devicePublicKeyJwkJson, publicKey, counter, newCounter }.
+ * It must re-read and atomically compare the current
  * server-owned ceremony/challenge and active credential/key/counter, consume the
  * ceremony, advance the counter, and persist one proof. It returns exactly
  * { outcome: "issued" | "replayed" | "rejected", proof }; "issued" uses the
@@ -290,14 +276,10 @@ export function createInvitedLoginProofVerifier({
     const credential = validCredential(pair.credential, assertion.id);
     if (!ceremony || !credential) return REJECTED;
 
-    let keyDigest;
-    try { keyDigest = publicKeyDigest(credential.publicKey); }
-    catch { return REJECTED; }
-
     if (pair.existingProof !== null) {
       const replay = validProof(pair.existingProof, expected, {
         actorId: credential.actorId,
-        devicePublicKeySha256: keyDigest,
+        devicePublicKeySha256: credential.devicePublicKeySha256,
         ceremonyId: ceremony.ceremonyId,
         ceremonyDigest: ceremony.ceremonyDigest,
       }, nowMs);
@@ -349,7 +331,7 @@ export function createInvitedLoginProofVerifier({
       audience: expected.audience,
       proofId: proofId(),
       actorId: credential.actorId,
-      devicePublicKeySha256: keyDigest,
+      devicePublicKeySha256: credential.devicePublicKeySha256,
       issuedAtMs,
       expiresAtMs,
       ceremonyId: ceremony.ceremonyId,
@@ -364,7 +346,8 @@ export function createInvitedLoginProofVerifier({
         expectedCredential: Object.freeze({
           credentialId: credential.credentialId,
           actorId: credential.actorId,
-          devicePublicKeySha256: keyDigest,
+          devicePublicKeySha256: credential.devicePublicKeySha256,
+          devicePublicKeyJwkJson: credential.devicePublicKeyJwkJson,
           publicKey: new Uint8Array(credential.publicKey),
           counter: credential.counter,
           newCounter: info.newCounter,
@@ -380,7 +363,7 @@ export function createInvitedLoginProofVerifier({
     if (outcome.outcome === "rejected") return REJECTED;
     const persistedProof = validProof(outcome.proof, expected, {
       actorId: credential.actorId,
-      devicePublicKeySha256: keyDigest,
+      devicePublicKeySha256: credential.devicePublicKeySha256,
       ceremonyId: ceremony.ceremonyId,
       ceremonyDigest: ceremony.ceremonyDigest,
     }, issuedAtMs);
