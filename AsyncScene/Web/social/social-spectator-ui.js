@@ -203,6 +203,46 @@
   let active = null;
   let bootSeq = 0;
   let listening = false;
+  let invitedSessionHandoff = null;
+  let inviteAccepted = false;
+
+  function renderInvitePrompt(mount) {
+    mount.body.replaceChildren();
+    const prompt = el("div", "sp-invite");
+    prompt.append(el("p", "sp-invite-copy", "Войдите по приглашению, чтобы открыть бои в городе."));
+    const button = el("button", "btn sp-invite-button", "Принять приглашение");
+    button.type = "button";
+    button.disabled = !invitedSessionHandoff || inviteAccepted;
+    const status = el("p", "sp-invite-status", invitedSessionHandoff
+      ? ""
+      : "Вход по приглашению пока недоступен.");
+    status.setAttribute("aria-live", "polite");
+    button.addEventListener("click", async () => {
+      const handoff = invitedSessionHandoff;
+      if (!handoff || inviteAccepted || button.disabled) return;
+      button.disabled = true;
+      status.textContent = "Проверяем приглашение…";
+      let accepted = false;
+      try { accepted = await handoff() === true; } catch (_) {}
+      if (accepted) {
+        inviteAccepted = true;
+        status.textContent = "Приглашение принято. Открываем бои.";
+      } else {
+        status.textContent = "Не удалось принять приглашение. Проверьте, что оно ещё действует, и попробуйте снова.";
+      }
+      if (button.isConnected) button.disabled = !invitedSessionHandoff || inviteAccepted;
+    });
+    prompt.append(button, status);
+    mount.body.append(prompt);
+  }
+
+  // The trusted host injects only the closure created with
+  // Game.InvitedSessionHandoff.createInvitedSessionHandoff. Never derive its
+  // transport, active-user context, or session ID from page content or the URL.
+  function setInviteSessionHandoff(handoff) {
+    invitedSessionHandoff = typeof handoff === "function" ? handoff : null;
+    boot();
+  }
 
   async function boot() {
     const config = readConfig();
@@ -225,7 +265,8 @@
     const session = await root.Game.SocialSession.getSession(config.apiOrigin).catch(() => null);
     if (seq !== bootSeq) return;
     if (!session) {
-      mount.body.replaceChildren(el("p", "sp-empty", "Бои в городе доступны после входа по приглашению."));
+      inviteAccepted = false;
+      renderInvitePrompt(mount);
       return;
     }
     const api = root.Game.SocialApi.create({ apiOrigin: config.apiOrigin, sessionId: session.sessionId });
@@ -235,7 +276,7 @@
   }
 
   root.Game = root.Game || {};
-  root.Game.SocialSpectator = { boot, getActive: () => active };
+  root.Game.SocialSpectator = { boot, getActive: () => active, setInviteSessionHandoff };
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", () => { boot(); });
   else boot();
 })(window);
