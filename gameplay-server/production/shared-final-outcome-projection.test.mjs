@@ -61,9 +61,10 @@ test("does not project unless both inputs use the existing final-phase contract"
     projectSharedFinalOutcome(view, persistedFinal("DRAW", { phase: "revealed" })),
     view,
   );
+  const unrevealedView = fighterView("fighter-A", "PENDING", "revealed");
   assert.strictEqual(
-    projectSharedFinalOutcome(fighterView("fighter-A", "PENDING", "revealed"), persistedFinal("DRAW")),
-    fighterView("fighter-A", "PENDING", "revealed"),
+    projectSharedFinalOutcome(unrevealedView, persistedFinal("DRAW")),
+    unrevealedView,
   );
   assert.strictEqual(
     projectSharedFinalOutcome(view, { battleId: "battle-42", version: 8, phase: "final", finalChoice: "A" }),
