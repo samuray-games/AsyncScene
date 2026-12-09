@@ -419,6 +419,109 @@ test("client: vote with delivered 2xx headers but unreadable body is explicitly 
   assert.equal(signer.calls.length, 1);
 });
 
+test("dispose after vote dispatch but before response headers is explicitly unknown", async (t) => {
+  const signer = await makeSigner();
+  const battleId = "33333333-3333-4333-8333-333333333333";
+  const recordedVotes = [];
+  let storedResolve;
+  const voteStored = new Promise(resolve => { storedResolve = resolve; });
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    recordedVotes.push({ path: req.url, choice: body.choice });
+    storedResolve();
+    // Hold the response open without sending headers; disposing the client aborts it.
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => {
+    server.close(() => resolve());
+    server.closeAllConnections();
+  }));
+  const api = SocialApi.create({
+    apiOrigin: `http://127.0.0.1:${server.address().port}`,
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: fetch
+  });
+
+  const pending = api.castVote(battleId, "A");
+  await voteStored;
+  api.dispose();
+  await assert.rejects(pending,
+    e => e instanceof SocialApi.SocialApiError && e.code === "VOTE_OUTCOME_UNKNOWN" && e.status === 0);
+  assert.deepEqual(recordedVotes, [{ path: `/v1/battles/${battleId}/votes`, choice: "A" }]);
+  assert.equal(signer.calls.length, 1);
+});
+
+test("dispose after vote headers while JSON is pending cannot return an old-session receipt", async () => {
+  const signer = await makeSigner();
+  const battleId = "44444444-4444-4444-8444-444444444444";
+  const recordedVotes = [];
+  let bodyStartedResolve;
+  let bodyResolve;
+  const bodyStarted = new Promise(resolve => { bodyStartedResolve = resolve; });
+  const body = new Promise(resolve => { bodyResolve = resolve; });
+  let headersDelivered = false;
+  const api = SocialApi.create({
+    apiOrigin: "https://api.invalid",
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: async (_url, init) => {
+      recordedVotes.push(JSON.parse(init.body));
+      headersDelivered = true;
+      return { ok: true, status: 200, json: async () => { bodyStartedResolve(); return body; } };
+    }
+  });
+
+  const pending = api.castVote(battleId, "A");
+  await bodyStarted;
+  api.dispose();
+  bodyResolve({ choice: "A", replayed: false });
+  await assert.rejects(pending,
+    e => e instanceof SocialApi.SocialApiError && e.code === "VOTE_OUTCOME_UNKNOWN" && e.status === 0);
+  assert.equal(headersDelivered, true);
+  assert.deepEqual(recordedVotes, [{ choice: "A" }]);
+  assert.equal(signer.calls.length, 1);
+});
+
+test("dispose after vote dispatch remains unknown when AbortController is unavailable", async () => {
+  const signer = await makeSigner();
+  const originalAbortController = globalThis.AbortController;
+  const battleId = "55555555-5555-4555-8555-555555555555";
+  const recordedVotes = [];
+  let dispatchResolve;
+  let responseResolve;
+  const dispatched = new Promise(resolve => { dispatchResolve = resolve; });
+  const response = new Promise(resolve => { responseResolve = resolve; });
+  let requests = 0;
+  try {
+    globalThis.AbortController = undefined;
+    const api = SocialApi.create({
+      apiOrigin: "https://api.invalid",
+      sessionId: "synthetic-session",
+      session: signer,
+      fetchImpl: async (_url, init) => {
+        requests++;
+        recordedVotes.push(JSON.parse(init.body));
+        dispatchResolve();
+        return response;
+      }
+    });
+    const pending = api.castVote(battleId, "A");
+    await dispatched;
+    api.dispose();
+    responseResolve({ ok: true, status: 200, json: async () => ({ choice: "A", replayed: false }) });
+    await assert.rejects(pending,
+      e => e instanceof SocialApi.SocialApiError && e.code === "VOTE_OUTCOME_UNKNOWN" && e.status === 0);
+  } finally {
+    globalThis.AbortController = originalAbortController;
+  }
+  assert.equal(requests, 1);
+  assert.deepEqual(recordedVotes, [{ choice: "A" }]);
+  assert.equal(signer.calls.length, 1);
+});
+
 test("privacy and schema: every mock response matches the wire schema", async (t) => {
   const env = await setup();
   t.after(() => env.mock.close());

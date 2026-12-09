@@ -14,7 +14,10 @@
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
     let disposed = false;
 
-    async function request(method, path, body, { successBodyReadErrorCode = null } = {}) {
+    async function request(method, path, body, {
+      successBodyReadErrorCode = null,
+      postDispatchDisposeErrorCode = null,
+    } = {}) {
       if (disposed) throw new SocialApiError("DISPOSED", 0);
       const bodyText = body === undefined ? "" : JSON.stringify(body);
       const headers = await session.signRequest({ method, path, bodyText, sessionId });
@@ -27,15 +30,23 @@
         if (ctrl) opts.signal = ctrl.signal;
         response = await fetchImpl(apiOrigin + path, opts);
       } catch (_) {
-        throw new SocialApiError(ctrl && ctrl.signal.aborted ? "DISPOSED" : "NETWORK_ERROR", 0);
+        const code = disposed && postDispatchDisposeErrorCode
+          ? postDispatchDisposeErrorCode
+          : ctrl && ctrl.signal.aborted ? "DISPOSED" : "NETWORK_ERROR";
+        throw new SocialApiError(code, 0);
       }
-      if (disposed) throw new SocialApiError("DISPOSED", 0);
+      if (disposed) {
+        throw new SocialApiError(postDispatchDisposeErrorCode || "DISPOSED", 0);
+      }
       let payload = null;
       try { payload = await response.json(); } catch (_) {
         if (response.ok && successBodyReadErrorCode) {
           throw new SocialApiError(successBodyReadErrorCode, 0);
         }
         payload = null;
+      }
+      if (disposed && postDispatchDisposeErrorCode) {
+        throw new SocialApiError(postDispatchDisposeErrorCode, 0);
       }
       if (!response.ok) {
         const code = payload && typeof payload.error === "string" ? payload.error : "HTTP_" + response.status;
@@ -73,7 +84,10 @@
           "POST",
           "/v1/battles/" + encodeURIComponent(battleId) + "/votes",
           { choice },
-          { successBodyReadErrorCode: "VOTE_OUTCOME_UNKNOWN" },
+          {
+            successBodyReadErrorCode: "VOTE_OUTCOME_UNKNOWN",
+            postDispatchDisposeErrorCode: "VOTE_OUTCOME_UNKNOWN",
+          },
         );
       } catch (error) {
         if (error instanceof SocialApiError && error.code === "NETWORK_ERROR") {
@@ -84,6 +98,7 @@
       if (!receipt || receipt.choice !== choice || typeof receipt.replayed !== "boolean") {
         throw new SocialApiError("INVALID_VOTE_RESPONSE", 0);
       }
+      if (disposed) throw new SocialApiError("VOTE_OUTCOME_UNKNOWN", 0);
       return Object.freeze({ choice: receipt.choice, replayed: receipt.replayed });
     }
 
