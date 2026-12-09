@@ -108,8 +108,9 @@ function addBallot(database, battleId, personId, choice, tokenDigest) {
 async function addTrustedSession(database, personId, {
   expiresAtMs = NOW_MS + 60_000,
   revokedAtMs = null,
+  sessionIdOverride,
 } = {}) {
-  const sessionId = "synthetic_session_" + personId.slice(-6);
+  const sessionId = sessionIdOverride || ("synthetic_session_" + personId.slice(-6));
   const deviceId = "synthetic_device_" + personId.slice(-6);
   const keyPair = await webcrypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" },
@@ -170,7 +171,7 @@ async function signedGet(session, path) {
   });
 }
 
-async function fixture({ expired = false, revokedSession = false, failBallotRead = false, ballotChoice = "A", includeBallot = true } = {}) {
+async function fixture({ expired = false, revokedSession = false, failBallotRead = false, ballotChoice = "A", includeBallot = true, longSession = false } = {}) {
   const database = openFixtureDatabase();
   const ownerId = "spectator_person_owner_01";
   const otherId = "spectator_person_other_01";
@@ -189,10 +190,12 @@ async function fixture({ expired = false, revokedSession = false, failBallotRead
   addSpectatorAccess(database, BATTLE_A, ownerId, ownerDigest);
   addSpectatorAccess(database, BATTLE_A, otherId, otherDigest);
   if (includeBallot) addBallot(database, BATTLE_A, ownerId, ballotChoice, ownerDigest);
+  addBallot(database, BATTLE_A, otherId, "B", otherDigest);
 
   const owner = await addTrustedSession(database, ownerId, {
     expiresAtMs: expired ? NOW_MS - 1 : NOW_MS + 60_000,
     revokedAtMs: revokedSession ? NOW_MS - 1 : null,
+    sessionIdOverride: longSession ? "s".repeat(80) : undefined,
   });
   const other = await addTrustedSession(database, otherId);
   const d1 = makeD1Adapter(database, { failBallotRead });
@@ -222,7 +225,7 @@ for (const choice of ["A", "B"]) {
   });
 }
 
-test("does not return a ballot for another person or another battle", async () => {
+test("binds the signed person and battle to that person's canonical ballot", async () => {
   const f = await fixture();
   try {
     const anotherPerson = await f.readOwnBallot(
@@ -231,7 +234,7 @@ test("does not return a ballot for another person or another battle", async () =
     const anotherBattle = await f.readOwnBallot(
       await signedGet(f.owner, "/v1/battles/" + BATTLE_B),
     );
-    assert.deepEqual(anotherPerson, { status: "unconfirmed" });
+    assert.deepEqual(anotherPerson, { status: "confirmed", choice: "B" });
     assert.deepEqual(anotherBattle, { status: "unconfirmed" });
     assert.equal(f.d1.writeCalls, 0);
   } finally {
@@ -239,7 +242,7 @@ test("does not return a ballot for another person or another battle", async () =
   }
 });
 
-test("returns unconfirmed when no canonical ballot exists", async () => {
+test("returns unconfirmed when no canonical ballot exists for this person", async () => {
   const f = await fixture({ includeBallot: false });
   try {
     const result = await f.readOwnBallot(await signedGet(f.owner, "/v1/battles/" + BATTLE_A));
@@ -282,6 +285,17 @@ test("fails closed when the read store is unavailable", async () => {
   try {
     const result = await f.readOwnBallot(await signedGet(f.owner, "/v1/battles/" + BATTLE_A));
     assert.deepEqual(result, { status: "unconfirmed" });
+    assert.equal(f.d1.writeCalls, 0);
+  } finally {
+    f.database.close();
+  }
+});
+
+test("accepts the existing K1 session id length up to 128 characters", async () => {
+  const f = await fixture({ longSession: true });
+  try {
+    const result = await f.readOwnBallot(await signedGet(f.owner, "/v1/battles/" + BATTLE_A));
+    assert.deepEqual(result, { status: "confirmed", choice: "A" });
     assert.equal(f.d1.writeCalls, 0);
   } finally {
     f.database.close();
