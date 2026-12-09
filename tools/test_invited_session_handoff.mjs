@@ -11,6 +11,14 @@ const OTHER_ORIGIN = "https://other.example";
 const COMMITTED_SESSION = "session_invited_0123456789";
 const SWITCHED_SESSION = "session_active_9876543210";
 
+function dataRecord(value) {
+  const copy = Object.create(null);
+  for (const key of Reflect.ownKeys(value)) {
+    Object.defineProperty(copy, key, Object.getOwnPropertyDescriptor(value, key));
+  }
+  return copy;
+}
+
 function deferred() {
   let resolve;
   let reject;
@@ -37,14 +45,14 @@ function createHarness({
   };
   const socialConfig = {
     read() {
-      return state.configRead();
+      return dataRecord(state.configRead());
     },
   };
   const socialSession = {
     async getSession(apiOrigin) {
       if (state.failSessionRead) throw new Error("synthetic storage read failure");
       if (apiOrigin !== state.configRead().apiOrigin || state.sessionId === null) return null;
-      return { sessionId: state.sessionId };
+      return dataRecord({ sessionId: state.sessionId });
     },
     async setSession(sessionId, apiOrigin) {
       state.writes.push({ sessionId, apiOrigin });
@@ -59,7 +67,7 @@ function createHarness({
   };
   vm.runInNewContext(SOURCE, { window: browser, URL });
   const handoff = browser.Game.InvitedSessionHandoff.createInvitedSessionHandoff({
-    transport,
+    transport: async context => dataRecord(await transport(context)),
     getCurrentContext: () => state.currentContext,
   });
   return { handoff, state };
