@@ -76,7 +76,7 @@
     });
   }
 
-  function mutateSession(sessionId, apiOrigin, expectedGeneration, clear = false) {
+  function mutateSession(sessionId, apiOrigin, expectedGeneration, clear = false, contextGuard = null) {
     if (!clear && (typeof sessionId !== "string" || !SESSION_ID_PATTERN.test(sessionId))) {
       return Promise.reject(Error("INVALID_SESSION_ID"));
     }
@@ -86,6 +86,9 @@
     if (expectedGeneration !== undefined
         && (!Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0)) {
       return Promise.reject(Error("INVALID_SESSION_GENERATION"));
+    }
+    if (contextGuard !== null && typeof contextGuard !== "function") {
+      return Promise.reject(Error("INVALID_SESSION_CONTEXT_GUARD"));
     }
 
     return openDb().then((db) => new Promise((resolve, reject) => {
@@ -125,6 +128,14 @@
         if (expectedGeneration !== undefined && currentGeneration !== expectedGeneration) {
           abort(null, true);
           return;
+        }
+        if (contextGuard !== null) {
+          let contextIsCurrent = false;
+          try { contextIsCurrent = contextGuard() === true; } catch (_) {}
+          if (!contextIsCurrent) {
+            abort(null, true);
+            return;
+          }
         }
         if (currentGeneration >= Number.MAX_SAFE_INTEGER - 1) {
           abort(Error("SESSION_GENERATION_EXHAUSTED"));
@@ -224,6 +235,13 @@
     return mutateSession(sessionId, apiOrigin, expectedGeneration);
   }
 
+  function setSessionIfGenerationAndContext(sessionId, apiOrigin, expectedGeneration, contextGuard) {
+    if (typeof contextGuard !== "function") {
+      return Promise.reject(Error("INVALID_SESSION_CONTEXT_GUARD"));
+    }
+    return mutateSession(sessionId, apiOrigin, expectedGeneration, false, contextGuard);
+  }
+
   async function getSession(apiOrigin) {
     const session = await getValue("session");
     if (!session || session.apiOrigin !== apiOrigin) return null;
@@ -272,6 +290,7 @@
   root.Game = root.Game || {};
   root.Game.SocialSession = Object.freeze({
     SIGNATURE_SCHEME, SESSION_EVENT, canonicalString, ensureDeviceKey,
-    setSession, setSessionIfGeneration, getSession, getSessionContext, clearSession, signRequest
+    setSession, setSessionIfGeneration, setSessionIfGenerationAndContext,
+    getSession, getSessionContext, clearSession, signRequest
   });
 })(typeof window === "object" ? window : globalThis);
