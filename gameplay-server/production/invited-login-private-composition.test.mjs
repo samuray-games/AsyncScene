@@ -260,6 +260,11 @@ function input(assertionBytes = Buffer.from("{}")) {
   return { version: "LOGIN-PROOF-V1", ceremonyId: CEREMONY_ID, assertionBytes: new Uint8Array(assertionBytes) };
 }
 
+function pendingInput(state, assertionBytes = state.assertionBytes) {
+  return { ceremonyId: CEREMONY_ID, ceremonyDigest: CEREMONY_DIGEST,
+    devicePublicKeySha256: state.deviceDigest, assertionBytes: new Uint8Array(assertionBytes) };
+}
+
 test("seeded stored proof is returned by the existing verifier with exact assertion binding", async () => {
   const state = fixture();
   const store = createInvitedLoginD1Store({ db: state.proofDb, issuer: ISSUER });
@@ -289,7 +294,7 @@ test("seeded stored proof is returned by the existing verifier with exact assert
   });
   assert.ok(loginState?.credential);
   assert.equal(loginState.existingProof?.proofId, PROOF_ID);
-  const proof = await verifier.finishInvitedLoginV1(input(state.assertionBytes));
+  const proof = await verifier.finishInvitedLoginV1(pendingInput(state));
   assert.equal(proof.proofId, PROOF_ID);
   assert.equal(proof.actorId, ACTOR_ID);
   assert.equal(proof.devicePublicKeySha256, state.deviceDigest);
@@ -314,10 +319,10 @@ test("synthetic gameplay database accepts the exact stored proof at authority bo
 test("composed private flow commits one session and identical retry reuses its receipt", async () => {
   const state = fixture();
   assert.deepEqual(Object.keys(state.composition), ["finishInvitedLoginV1"]);
-  const first = await state.composition.finishInvitedLoginV1(input(state.assertionBytes));
+  const first = await state.composition.finishInvitedLoginV1(pendingInput(state));
   assert.equal(first.outcome, "committed");
   assert.equal(state.gameplay.sessions.size, 1);
-  const retry = await state.composition.finishInvitedLoginV1(input(state.assertionBytes));
+  const retry = await state.composition.finishInvitedLoginV1(pendingInput(state));
   assert.equal(retry.outcome, "already_committed");
   assert.equal(state.gameplay.sessions.size, 1);
   assert.equal(state.gameplay.receipts.size, 1);
@@ -327,37 +332,37 @@ test("conflicting assertion bytes fail closed without a session", async () => {
   const state = fixture();
   const changed = Buffer.from(state.assertionBytes);
   changed[changed.length - 2] ^= 1;
-  const result = await state.composition.finishInvitedLoginV1(input(changed));
+  const result = await state.composition.finishInvitedLoginV1(pendingInput(state, changed));
   assert.equal(result.outcome, "rejected");
-  assert.equal(state.gameplayRaw.prepare("SELECT count(*) AS n FROM gameplay_identity_sessions").get().n, 0);
+  assert.equal(state.gameplay.sessions.size, 0);
 });
 
 test("expired proof fails closed", async () => {
   const state = fixture({ proofMode: "expired" });
-  const result = await state.composition.finishInvitedLoginV1(input(state.assertionBytes));
+  const result = await state.composition.finishInvitedLoginV1(pendingInput(state));
   assert.equal(result.outcome, "unavailable");
-  assert.equal(state.gameplayRaw.prepare("SELECT count(*) AS n FROM gameplay_identity_sessions").get().n, 0);
+  assert.equal(state.gameplay.sessions.size, 0);
 });
 
 test("revoked gameplay actor fails closed after proof resolution", async () => {
   const state = fixture();
   state.gameplay.actor.revoked_at_ms = NOW - 1;
-  const result = await state.composition.finishInvitedLoginV1(input(state.assertionBytes));
+  const result = await state.composition.finishInvitedLoginV1(pendingInput(state));
   assert.equal(result.outcome, "rejected");
-  assert.equal(state.gameplayRaw.prepare("SELECT count(*) AS n FROM gameplay_identity_sessions").get().n, 0);
+  assert.equal(state.gameplay.sessions.size, 0);
 });
 
 test("missing proof fails closed", async () => {
   const state = fixture({ proofMode: "missing" });
-  const result = await state.composition.finishInvitedLoginV1(input(state.assertionBytes));
+  const result = await state.composition.finishInvitedLoginV1(pendingInput(state));
   assert.equal(result.outcome, "rejected");
-  assert.equal(state.gameplayRaw.prepare("SELECT count(*) AS n FROM gameplay_identity_sessions").get().n, 0);
+  assert.equal(state.gameplay.sessions.size, 0);
 });
 
 test("unavailable proof issuer fails closed", async () => {
   const state = fixture();
   state.proofDb.available = false;
-  const result = await state.composition.finishInvitedLoginV1(input(state.assertionBytes));
+  const result = await state.composition.finishInvitedLoginV1(pendingInput(state));
   assert.equal(result.outcome, "unavailable");
-  assert.equal(state.gameplayRaw.prepare("SELECT count(*) AS n FROM gameplay_identity_sessions").get().n, 0);
+  assert.equal(state.gameplay.sessions.size, 0);
 });
