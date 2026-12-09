@@ -87,43 +87,115 @@ function digestJwk(jwk) {
   return createHash("sha256").update(spki).digest("hex");
 }
 
-function gameplayDb(jwk) {
-  const db = new DatabaseSync(":memory:");
-  db.exec(`
-    CREATE TABLE gameplay_identity_auth_actor_bindings (
-      issuer TEXT NOT NULL, actor_id TEXT NOT NULL, person_id TEXT NOT NULL,
-      PRIMARY KEY (issuer, actor_id)
-    );
-    CREATE TABLE gameplay_identity_actor_security (
-      person_id TEXT PRIMARY KEY, session_epoch INTEGER NOT NULL,
-      actor_epoch INTEGER NOT NULL, revoked_at_ms INTEGER
-    );
-    CREATE TABLE gameplay_identity_devices (
-      device_id TEXT PRIMARY KEY, person_id TEXT NOT NULL, device_key_epoch INTEGER NOT NULL,
-      revoked_at_ms INTEGER, public_key_jwk_json TEXT NOT NULL
-    );
-    CREATE TABLE gameplay_identity_sessions (
-      session_id TEXT PRIMARY KEY, person_id TEXT NOT NULL, device_id TEXT NOT NULL,
-      api_origin TEXT NOT NULL, session_epoch INTEGER NOT NULL, actor_epoch INTEGER NOT NULL,
-      device_key_epoch INTEGER NOT NULL, issued_at_ms INTEGER NOT NULL,
-      expires_at_ms INTEGER NOT NULL, revoked_at_ms INTEGER
-    );
-    CREATE TABLE gameplay_identity_login_proof_receipts (
-      proof_id TEXT PRIMARY KEY, proof_version TEXT NOT NULL, issuer TEXT NOT NULL,
-      audience TEXT NOT NULL, actor_id TEXT NOT NULL, person_id TEXT NOT NULL,
-      device_id TEXT NOT NULL, device_public_key_sha256 TEXT NOT NULL,
-      issued_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL,
-      ceremony_id TEXT NOT NULL, ceremony_digest TEXT NOT NULL,
-      session_id TEXT NOT NULL UNIQUE, created_at_ms INTEGER NOT NULL
-    );
-  `);
-  db.prepare("INSERT INTO gameplay_identity_auth_actor_bindings VALUES (?,?,?)").run(ISSUER, ACTOR_ID, PERSON_ID);
-  db.prepare("INSERT INTO gameplay_identity_actor_security VALUES (?,?,?,NULL)").run(PERSON_ID, 3, 5);
-  db.prepare("INSERT INTO gameplay_identity_devices VALUES (?,?,?,NULL,?)")
-    .run(DEVICE_ID, PERSON_ID, 7, JSON.stringify(jwk));
-  return db;
+class MemoryGameplayD1 {
+  constructor(jwk) {
+    this.actor = { person_id: PERSON_ID, session_epoch: 3, actor_epoch: 5, revoked_at_ms: null };
+    this.binding = { issuer: ISSUER, actor_id: ACTOR_ID, person_id: PERSON_ID };
+    this.device = { device_id: DEVICE_ID, person_id: PERSON_ID, device_key_epoch: 7,
+      revoked_at_ms: null, public_key_jwk_json: JSON.stringify(jwk) };
+    this.sessions = new Map();
+    this.receipts = new Map();
+  }
+  prepare(sql) {
+    const db = this;
+    return { bind(...values) { return { async first() {
+      if (!sql.includes("FROM gameplay_identity_login_proof_receipts")) throw new Error("unexpected first query");
+      const row = db.receipts.get(values[0]);
+      return row ? structuredClone(row) : null;
+    } }; } };
+  }
+  async batch(queries) {
+    const priorSessions = new Map(this.sessions);
+    const priorReceipts = new Map(this.receipts);
+    let priorChanges = 0;
+    const results = [];
+    try {
+      for (const query of queries) {
+        const { sql, values } = query;
+        let rows = [];
+        let changes = 0;
+        if (sql.includes("FROM gameplay_identity_auth_actor_bindings b")
+            && sql.includes("JOIN gameplay_identity_devices d")
+            && sql.includes("SELECT b.issuer,b.actor_id,b.person_id")) {
+          const [issuer, actorId] = values;
+          if (issuer === this.binding.issuer && actorId === this.binding.actor_id) rows = [{
+            issuer: this.binding.issuer, actor_id: this.binding.actor_id, person_id: this.binding.person_id,
+            session_epoch: this.actor.session_epoch, actor_epoch: this.actor.actor_epoch,
+            actor_revoked_at_ms: this.actor.revoked_at_ms, device_id: this.device.device_id,
+            device_person_id: this.device.person_id, device_key_epoch: this.device.device_key_epoch,
+            device_revoked_at_ms: this.device.revoked_at_ms, public_key_jwk_json: this.device.public_key_jwk_json,
+          }];
+        } else if (sql.startsWith("INSERT INTO gameplay_identity_sessions")) {
+          const [sessionId, personId, deviceId, apiOrigin, sessionEpoch, actorEpoch,
+            deviceKeyEpoch, issuedAtMs, expiresAtMs, issuer, actorId, bindingPersonId,
+            expectedSessionEpoch, expectedActorEpoch, expectedDeviceId, expectedDevicePersonId,
+            expectedDeviceEpoch, expectedJwkJson, proofId] = values;
+          const valid = issuer === this.binding.issuer && actorId === this.binding.actor_id
+            && bindingPersonId === this.binding.person_id
+            && expectedSessionEpoch === this.actor.session_epoch && expectedActorEpoch === this.actor.actor_epoch
+            && this.actor.revoked_at_ms === null && expectedDeviceId === this.device.device_id
+            && expectedDevicePersonId === this.device.person_id
+            && expectedDeviceEpoch === this.device.device_key_epoch && this.device.revoked_at_ms === null
+            && expectedJwkJson === this.device.public_key_jwk_json
+            && personId === this.actor.person_id && deviceId === this.device.device_id
+            && sessionEpoch === this.actor.session_epoch && actorEpoch === this.actor.actor_epoch
+            && deviceKeyEpoch === this.device.device_key_epoch && apiOrigin === ORIGIN
+            && expiresAtMs > issuedAtMs && !this.receipts.has(proofId) && !this.sessions.has(sessionId);
+          if (valid) {
+            this.sessions.set(sessionId, { session_id: sessionId, person_id: personId, device_id: deviceId,
+              api_origin: apiOrigin, session_epoch: sessionEpoch, actor_epoch: actorEpoch,
+              device_key_epoch: deviceKeyEpoch, issued_at_ms: issuedAtMs, expires_at_ms: expiresAtMs,
+              revoked_at_ms: null });
+            changes = 1;
+          }
+        } else if (sql.startsWith("INSERT INTO gameplay_identity_login_proof_receipts")) {
+          const [proofId, proofVersion, issuer, audience, actorId, personId, deviceId,
+            deviceDigest, issuedAtMs, expiresAtMs, ceremonyId, ceremonyDigest, sessionId, createdAtMs] = values;
+          const session = this.sessions.get(sessionId);
+          const valid = priorChanges === 1 && session && !this.receipts.has(proofId)
+            && ![...this.receipts.values()].some(row => row.session_id === sessionId)
+            && session.person_id === personId && session.device_id === deviceId
+            && session.revoked_at_ms === null && session.expires_at_ms > createdAtMs
+            && this.actor.revoked_at_ms === null && this.device.revoked_at_ms === null
+            && session.session_epoch === this.actor.session_epoch
+            && session.actor_epoch === this.actor.actor_epoch
+            && session.device_key_epoch === this.device.device_key_epoch
+            && issuer === this.binding.issuer && actorId === this.binding.actor_id
+            && personId === this.binding.person_id && proofVersion === "LOGIN-PROOF-V1"
+            && audience === AUDIENCE && /^[0-9a-f]{64}$/u.test(deviceDigest)
+            && issuedAtMs <= createdAtMs && expiresAtMs > issuedAtMs
+            && /^[0-9a-f]{64}$/u.test(ceremonyDigest) && ceremonyId.length >= 16;
+          if (!valid) throw new Error("LOGIN_PROOF_RECEIPT_WITHOUT_CURRENT_SESSION");
+          this.receipts.set(proofId, { proof_id: proofId, proof_version: proofVersion, issuer, audience,
+            actor_id: actorId, person_id: personId, device_id: deviceId,
+            device_public_key_sha256: deviceDigest, issued_at_ms: issuedAtMs,
+            expires_at_ms: expiresAtMs, ceremony_id: ceremonyId, ceremony_digest: ceremonyDigest,
+            session_id: sessionId, created_at_ms: createdAtMs });
+          changes = 1;
+        } else if (sql.includes("FROM gameplay_identity_login_proof_receipts")) {
+          rows = [...this.receipts.values()].filter(row => row.proof_id === values[0]).map(row => structuredClone(row));
+        } else if (sql.includes("FROM gameplay_identity_sessions s")) {
+          const [sessionId, personId, deviceId, issuer, actorId] = values;
+          const session = this.sessions.get(sessionId);
+          if (session && session.person_id === personId && session.device_id === deviceId
+              && issuer === this.binding.issuer && actorId === this.binding.actor_id) rows = [{
+            ...structuredClone(session), current_session_epoch: this.actor.session_epoch,
+            current_actor_epoch: this.actor.actor_epoch, actor_revoked_at_ms: this.actor.revoked_at_ms,
+            current_device_key_epoch: this.device.device_key_epoch, device_revoked_at_ms: this.device.revoked_at_ms,
+            bound_issuer: this.binding.issuer, bound_actor_id: this.binding.actor_id,
+          }];
+        } else throw new Error("unexpected SQL");
+        priorChanges = changes;
+        results.push({ success: true, results: rows, meta: { changes } });
+      }
+    } catch (error) {
+      this.sessions = priorSessions;
+      this.receipts = priorReceipts;
+      throw error;
+    }
+    return results;
+  }
 }
-
 function fixture({ proofMode = "valid", nowValue = NOW } = {}) {
   const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const jwk = pair.publicKey.export({ format: "jwk" });
@@ -170,8 +242,8 @@ function fixture({ proofMode = "valid", nowValue = NOW } = {}) {
         createHash("sha256").update(assertionBytes).digest("hex"));
   }
   const proofDb = new SqliteD1(proofDbRaw);
-  const gameplayRaw = gameplayDb(jwk);
-  const gameplay = new SqliteD1(gameplayRaw);
+  const gameplay = new MemoryGameplayD1(jwk);
+  const gameplayRaw = gameplay;
   let serial = 0;
   const composition = createInvitedLoginPrivateComposition({
     proofDb, gameplayDb: gameplay, issuer: ISSUER, audience: AUDIENCE,
@@ -244,11 +316,11 @@ test("composed private flow commits one session and identical retry reuses its r
   assert.deepEqual(Object.keys(state.composition), ["finishInvitedLoginV1"]);
   const first = await state.composition.finishInvitedLoginV1(input(state.assertionBytes));
   assert.equal(first.outcome, "committed");
-  assert.equal(state.gameplayRaw.prepare("SELECT count(*) AS n FROM gameplay_identity_sessions").get().n, 1);
+  assert.equal(state.gameplay.sessions.size, 1);
   const retry = await state.composition.finishInvitedLoginV1(input(state.assertionBytes));
   assert.equal(retry.outcome, "already_committed");
   assert.equal(state.gameplayRaw.prepare("SELECT count(*) AS n FROM gameplay_identity_sessions").get().n, 1);
-  assert.equal(state.gameplayRaw.prepare("SELECT count(*) AS n FROM gameplay_identity_login_proof_receipts").get().n, 1);
+  assert.equal(state.gameplay.receipts.size, 1);
 });
 
 test("conflicting assertion bytes fail closed without a session", async () => {
@@ -269,8 +341,7 @@ test("expired proof fails closed", async () => {
 
 test("revoked gameplay actor fails closed after proof resolution", async () => {
   const state = fixture();
-  state.gameplayRaw.prepare("UPDATE gameplay_identity_actor_security SET revoked_at_ms=? WHERE person_id=?")
-    .run(NOW - 1, PERSON_ID);
+  state.gameplay.actor.revoked_at_ms = NOW - 1;
   const result = await state.composition.finishInvitedLoginV1(input(state.assertionBytes));
   assert.equal(result.outcome, "rejected");
   assert.equal(state.gameplayRaw.prepare("SELECT count(*) AS n FROM gameplay_identity_sessions").get().n, 0);
