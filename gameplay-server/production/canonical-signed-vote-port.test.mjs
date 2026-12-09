@@ -29,6 +29,7 @@ class SyntheticD1 {
   constructor(database) {
     this.database = database;
     this.failAtIndex = null;
+    this.beforeBatch = null;
   }
 
   prepare(sql) {
@@ -52,6 +53,11 @@ class SyntheticD1 {
   }
 
   async batch(statements) {
+    if (this.beforeBatch) {
+      const beforeBatch = this.beforeBatch;
+      this.beforeBatch = null;
+      beforeBatch(this.database);
+    }
     this.database.exec("BEGIN IMMEDIATE");
     try {
       const results = [];
@@ -368,4 +374,29 @@ test("closed vote window rejects without a durable ballot", async () => {
   assert.notEqual(response.status, 200);
   assert.equal(rowCount(database, "gameplay_social_ballots"), 0);
   assert.equal(rowCount(database, "gameplay_identity_consumed_nonces"), 0);
+});
+
+test("revocation between proof verification and transaction blocks nonce and ballot", async () => {
+  const database = openDatabase();
+  const d1 = new SyntheticD1(database);
+  insertBattle(database, BATTLE_ID);
+  await addSpectator(database, BATTLE_ID, "spectator-a");
+  const identity = await addIdentity(database, "spectator-a");
+  const handler = makeHandler(database, d1, identity);
+
+  d1.beforeBatch = database => {
+    database.prepare(
+      "UPDATE gameplay_identity_actor_security SET revoked_at_ms=? WHERE person_id=?",
+    ).run(NOW_MS, identity.personId);
+  };
+  const response = await handler(await signedRequest(identity, BATTLE_ID, "synthetic_nonce_0001"));
+
+  assert.notEqual(response.status, 200);
+  assert.equal(rowCount(database, "gameplay_social_ballots"), 0);
+  assert.equal(rowCount(database, "gameplay_identity_consumed_nonces"), 0);
+  assert.equal(
+    database.prepare("SELECT revoked_at_ms FROM gameplay_identity_actor_security WHERE person_id=?")
+      .get(identity.personId).revoked_at_ms,
+    NOW_MS,
+  );
 });
