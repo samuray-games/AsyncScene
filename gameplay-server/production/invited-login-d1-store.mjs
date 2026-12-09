@@ -52,6 +52,25 @@ const READ_PROOF_BY_CEREMONY = [
   "FROM gameplay_identity_login_proof_issuances WHERE ceremony_id=? LIMIT 2",
 ].join("\n");
 
+const READ_PRIVATE_PROOF_BY_ID = [
+  "SELECT p.proof_id,p.proof_version,p.issuer,p.audience,p.actor_id,",
+  "       p.device_public_key_sha256,p.issued_at_ms,p.expires_at_ms,",
+  "       p.ceremony_id,p.ceremony_digest",
+  "FROM gameplay_identity_login_proof_issuances p",
+  "JOIN gameplay_identity_login_ceremonies c",
+  "  ON c.ceremony_id=p.ceremony_id AND c.issuer=p.issuer",
+  "  AND c.actor_id=p.actor_id AND c.ceremony_digest=p.ceremony_digest",
+  "WHERE p.proof_id=? AND p.issuer=? AND c.consumed_at_ms IS NOT NULL",
+  "  AND c.consumed_at_ms<=p.issued_at_ms AND c.expires_at_ms>p.issued_at_ms",
+  "LIMIT 2",
+].join("\n");
+
+const PRIVATE_PROOF_ROW_FIELDS = Object.freeze([
+  "proof_id", "proof_version", "issuer", "audience", "actor_id",
+  "device_public_key_sha256", "issued_at_ms", "expires_at_ms",
+  "ceremony_id", "ceremony_digest",
+]);
+
 const TRUSTED_CURRENT_STATE = [
   "SELECT 1 FROM gameplay_identity_login_ceremonies c",
   "JOIN gameplay_identity_login_credentials w",
@@ -216,6 +235,29 @@ function proofFromReceipt(row) {
   });
 }
 
+function privateProofFromRow(row, requestedProofId, issuer) {
+  const value = exactSnapshot(row, PRIVATE_PROOF_ROW_FIELDS);
+  if (!value || value.proof_id !== requestedProofId
+      || value.proof_version !== VERSION || value.issuer !== issuer
+      || !validToken(value.audience) || !validId(value.proof_id)
+      || !validId(value.actor_id) || !validHash(value.device_public_key_sha256)
+      || !Number.isSafeInteger(value.issued_at_ms) || value.issued_at_ms <= 0
+      || !Number.isSafeInteger(value.expires_at_ms) || value.expires_at_ms <= value.issued_at_ms
+      || !validId(value.ceremony_id) || !validHash(value.ceremony_digest)) return null;
+  return Object.freeze({
+    version: value.proof_version,
+    issuer: value.issuer,
+    audience: value.audience,
+    proofId: value.proof_id,
+    actorId: value.actor_id,
+    devicePublicKeySha256: value.device_public_key_sha256,
+    issuedAtMs: value.issued_at_ms,
+    expiresAtMs: value.expires_at_ms,
+    ceremonyId: value.ceremony_id,
+    ceremonyDigest: value.ceremony_digest,
+  });
+}
+
 function sameProof(left, right) {
   return PROOF_FIELDS.every(field => left[field] === right[field]);
 }
@@ -257,6 +299,16 @@ export function createInvitedLoginD1Store({ db, issuer } = {}) {
     const proof = proofFromReceipt(rows[0]);
     if (!proof) throw new Error("Malformed stored proof");
     return { proof, assertionSha256: rows[0].assertion_sha256 };
+  }
+
+  async function readPrivateProofByIdV1(proofId) {
+    if (!validId(proofId)) return null;
+    const rows = await allRows(bind(db, READ_PRIVATE_PROOF_BY_ID, [proofId, issuer]));
+    if (rows.length > 1) throw new Error("Ambiguous private proof rows");
+    if (rows.length === 0) return null;
+    const proof = privateProofFromRow(rows[0], proofId, issuer);
+    if (!proof) throw new Error("Malformed stored private proof");
+    return proof;
   }
 
   async function readLoginState(value) {
@@ -391,5 +443,5 @@ export function createInvitedLoginD1Store({ db, issuer } = {}) {
     return Object.freeze({ outcome: sameProof(persisted.proof, proof) ? "issued" : "replayed", proof: persisted.proof });
   }
 
-  return Object.freeze({ readLoginState, commitVerifiedLoginV1 });
+  return Object.freeze({ readLoginState, commitVerifiedLoginV1, readPrivateProofByIdV1 });
 }
