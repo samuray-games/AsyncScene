@@ -3,7 +3,6 @@ import { createHash, createPublicKey, generateKeyPairSync, webcrypto } from "nod
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { createInvitedLoginD1Store } from "./invited-login-d1-store.mjs";
-import { createInvitedLoginProofVerifier } from "./invited-login-proof-verifier.mjs";
 import test, { mock } from "node:test";
 
 let currentJwk;
@@ -21,7 +20,10 @@ mock.module("@simplewebauthn/server/helpers", {
   },
 });
 
-const { createInvitedLoginPrivateComposition } = await import("./invited-login-private-composition.mjs");
+const [{ createInvitedLoginPrivateComposition }, { createInvitedLoginProofVerifier }] = await Promise.all([
+  import("./invited-login-private-composition.mjs"),
+  import("./invited-login-proof-verifier.mjs"),
+]);
 
 const NOW = 1_800_000_000_000;
 const ISSUER = "trusted-login-v1";
