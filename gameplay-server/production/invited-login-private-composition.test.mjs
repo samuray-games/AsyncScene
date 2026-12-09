@@ -3,6 +3,7 @@ import { createHash, createPublicKey, generateKeyPairSync, webcrypto } from "nod
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { createInvitedLoginD1Store } from "./invited-login-d1-store.mjs";
+import { createInviteLoginCommitAuthority } from "./invited-login-commit-authority.mjs";
 import test, { mock } from "node:test";
 
 let currentJwk;
@@ -221,6 +222,21 @@ test("seeded stored proof is returned by the existing verifier with exact assert
   assert.equal(proof.actorId, ACTOR_ID);
   assert.equal(proof.devicePublicKeySha256, state.deviceDigest);
   assert.equal(proof.ceremonyId, CEREMONY_ID);
+});
+
+test("synthetic gameplay database accepts the exact stored proof at authority boundary", async () => {
+  const state = fixture();
+  const store = createInvitedLoginD1Store({ db: state.proofDb, issuer: ISSUER });
+  const proof = await store.readPrivateProofByIdV1(PROOF_ID);
+  const authority = createInviteLoginCommitAuthority({
+    db: state.gameplay, verifyPrivateProof: async proofId => proofId === PROOF_ID ? proof : null,
+    issuer: ISSUER, audience: AUDIENCE, maxProofLifetimeMs: 20_000,
+    maxClockSkewMs: 500, apiOrigin: ORIGIN, sessionLifetimeMs: 30_000,
+    now: () => NOW, allocateSessionId: async () => SESSION_ID + "01",
+    cryptoProvider: webcrypto,
+  });
+  const committed = await authority.commitVerifiedInviteLoginV1(proof);
+  assert.equal(committed.outcome, "committed");
 });
 
 test("composed private flow commits one session and identical retry reuses its receipt", async () => {
