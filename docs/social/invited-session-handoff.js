@@ -3,7 +3,7 @@
 
   const SESSION_ID = /^[A-Za-z0-9_-]{16,128}$/u;
   const COMMIT_RESULT_FIELDS = Object.freeze(["outcome", "sessionId"]);
-  const SESSION_RESULT_FIELDS = Object.freeze(["sessionId"]);
+  const SESSION_CONTEXT_FIELDS = Object.freeze(["generation", "hasSession", "matchesApiOrigin", "validSession"]);
 
   function isPlainRecord(value) {
     if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
@@ -52,13 +52,13 @@
       && SESSION_ID.test(result.sessionId);
   }
 
-  function readSessionId(value) {
-    if (value === null || value === undefined) return { ok: true, sessionId: null };
-    const session = exactDataValues(value, SESSION_RESULT_FIELDS);
-    if (!session || typeof session.sessionId !== "string" || !SESSION_ID.test(session.sessionId)) {
-      return { ok: false, sessionId: null };
-    }
-    return { ok: true, sessionId: session.sessionId };
+  function readSessionContext(value) {
+    const context = exactDataValues(value, SESSION_CONTEXT_FIELDS);
+    if (!context || !Number.isSafeInteger(context.generation) || context.generation < 0
+        || typeof context.hasSession !== "boolean"
+        || typeof context.matchesApiOrigin !== "boolean"
+        || typeof context.validSession !== "boolean") return null;
+    return context;
   }
 
   /**
@@ -67,6 +67,9 @@
    * binding and return its exact first-commit result. getCurrentContext must return
    * an opaque object that is unique to the current trusted invocation and selected
    * session context; it must change when either changes, or return null when none.
+   * SocialSession's persisted generation atomically rejects intervening session
+   * writes and clears; it cannot represent a caller-only context change, which
+   * remains the trusted caller's responsibility.
    * Neither dependency may be backed by DOM, URL, or untrusted request input.
    */
   function createInvitedSessionHandoff({ transport, getCurrentContext } = {}) {
@@ -75,8 +78,8 @@
     if (typeof transport !== "function"
         || typeof getCurrentContext !== "function"
         || !socialSession
-        || typeof socialSession.getSession !== "function"
-        || typeof socialSession.setSession !== "function"
+        || typeof socialSession.getSessionContext !== "function"
+        || typeof socialSession.setSessionIfGeneration !== "function"
         || !game.SocialConfig
         || typeof game.SocialConfig.read !== "function") {
       throw new TypeError("Trusted transport, invocation context, and existing social session/config are required");
@@ -98,22 +101,17 @@
         if (!origin || !isCurrent()) return false;
 
         let beforeValue;
-        try { beforeValue = await socialSession.getSession(origin); } catch (_) { return false; }
-        const before = readSessionId(beforeValue);
-        if (!before.ok || !isCurrent() || readApprovedApiOrigin() !== origin) return false;
+        try { beforeValue = await socialSession.getSessionContext(origin); } catch (_) { return false; }
+        const before = readSessionContext(beforeValue);
+        if (!before || (before.hasSession && (!before.matchesApiOrigin || !before.validSession))
+            || !isCurrent() || readApprovedApiOrigin() !== origin) return false;
 
         let result;
         try { result = await transport(context); } catch (_) { return false; }
         if (!isCommittedResult(result) || !isCurrent() || readApprovedApiOrigin() !== origin) return false;
 
-        let currentValue;
-        try { currentValue = await socialSession.getSession(origin); } catch (_) { return false; }
-        const current = readSessionId(currentValue);
-        if (!current.ok || current.sessionId !== before.sessionId
-            || !isCurrent() || readApprovedApiOrigin() !== origin) return false;
-
-        await socialSession.setSession(result.sessionId, origin);
-        return true;
+        if (!isCurrent() || readApprovedApiOrigin() !== origin) return false;
+        return await socialSession.setSessionIfGeneration(result.sessionId, origin, before.generation);
       } catch (_) {
         return false;
       } finally {
