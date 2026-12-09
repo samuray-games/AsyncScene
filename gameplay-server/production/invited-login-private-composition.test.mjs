@@ -8,10 +8,10 @@ import test, { mock } from "node:test";
 
 let currentJwk;
 mock.module("@simplewebauthn/server", {
-  namedExports: { verifyAuthenticationResponse: async () => { throw new Error("unexpected WebAuthn verification in seeded-proof fixture"); } },
+  exports: { verifyAuthenticationResponse: async () => { throw new Error("unexpected WebAuthn verification in seeded-proof fixture"); } },
 });
 mock.module("@simplewebauthn/server/helpers", {
-  namedExports: {
+  exports: {
     COSEALG: { ES256: -7 },
     decodeCredentialPublicKey: () => new Map([
       [1, 2], [3, -7], [-1, 1],
