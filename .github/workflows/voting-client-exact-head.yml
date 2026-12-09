@@ -1,0 +1,74 @@
+name: Voting client tests (manual, exact head)
+
+# Draft only. Do not add this as a required check until exact-head execution
+# has been verified on the selected PR ref and separately approved.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Client pull request to check
+        required: true
+        type: choice
+        options:
+          - "559"
+          - "560"
+      expected_head_sha:
+        description: Full SHA of the PR head selected in Run workflow
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  voting-client:
+    name: Focused voting client test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Validate selected ref and immutable commit
+        id: scope
+        env:
+          TARGET: ${{ inputs.target }}
+          EXPECTED_HEAD: ${{ inputs.expected_head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            559) expected_ref=refs/heads/fix/polemia-main-client-cast-vote
+                 test_file=tools/test_social_contract.mjs ;;
+            560) expected_ref=refs/heads/codex/common-recognized-result-card-20261208
+                 test_file=tools/test_social_participant_outcome.mjs ;;
+            *) echo "Unsupported client PR"; exit 1 ;;
+          esac
+          [[ "$GITHUB_REF" == "$expected_ref" ]]
+          [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_SHA" == "$EXPECTED_HEAD" ]]
+          printf 'test_file=%s\n' "$test_file" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Run only the selected test
+        env:
+          EXPECTED_HEAD: ${{ inputs.expected_head_sha }}
+          TEST_FILE: ${{ steps.scope.outputs.test_file }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -f "$TEST_FILE"
+          node_bin="$(command -v node)"
+          # Only namespace setup uses root. Run test code unprivileged,
+          # with a clean environment and no external network route.
+          sudo unshare --net /bin/bash --noprofile --norc -c '
+            set -euo pipefail
+            ip link set dev lo up
+            uid="$1"; gid="$2"; shift 2
+            exec setpriv --reuid "$uid" --regid "$gid" --init-groups --no-new-privs -- "$@"
+          ' voting-client "$(id -u)" "$(id -g)" \
+            /usr/bin/env -i PATH=/usr/bin:/bin HOME="$HOME" \
+            "$node_bin" "$TEST_FILE"
