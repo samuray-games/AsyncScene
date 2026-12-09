@@ -9,6 +9,8 @@
   const DB_NAME = "asynchronia-social";
   const STORE = "kv";
   const SIGNATURE_SCHEME = "K1-SIG-V1";
+  const SESSION_GENERATION_KEY = "sessionGeneration";
+  const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
 
   function openDb() {
     return new Promise((resolve, reject) => {
@@ -42,7 +44,155 @@
     req.onerror = () => reject(req.error);
   }));
   const putValue = (key, value) => kv("readwrite", (store) => { store.put(value, key); });
-  const deleteValue = (key) => kv("readwrite", (store) => { store.delete(key); });
+  function sessionGeneration(value) {
+    if (value === undefined) return 0;
+    if (!Number.isSafeInteger(value) || value < 0 || value >= Number.MAX_SAFE_INTEGER) {
+      throw Error("INVALID_SESSION_GENERATION");
+    }
+    return value;
+  }
+
+  function readRequest(store, key) {
+    return new Promise((resolve, reject) => {
+      const req = store.get(key);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || Error("INDEXEDDB_READ_FAILED"));
+    });
+  }
+
+  async function getSessionContext(apiOrigin) {
+    if (typeof apiOrigin !== "string" || !apiOrigin) throw Error("INVALID_API_ORIGIN");
+    const [session, generationValue] = await kv("readonly", (store) => Promise.all([
+      readRequest(store, "session"),
+      readRequest(store, SESSION_GENERATION_KEY),
+    ]));
+    const generation = sessionGeneration(generationValue);
+    return Object.freeze({
+      generation,
+      hasSession: session !== undefined && session !== null,
+      matchesApiOrigin: session === undefined || session === null || session.apiOrigin === apiOrigin,
+      validSession: session === undefined || session === null
+        || (typeof session.sessionId === "string" && SESSION_ID_PATTERN.test(session.sessionId)),
+    });
+  }
+
+  function mutateSession(sessionId, apiOrigin, expectedGeneration, clear = false, contextGuard = null) {
+    if (!clear && (typeof sessionId !== "string" || !SESSION_ID_PATTERN.test(sessionId))) {
+      return Promise.reject(Error("INVALID_SESSION_ID"));
+    }
+    if (!clear && (typeof apiOrigin !== "string" || !apiOrigin)) {
+      return Promise.reject(Error("INVALID_API_ORIGIN"));
+    }
+    if (expectedGeneration !== undefined
+        && (!Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0)) {
+      return Promise.reject(Error("INVALID_SESSION_GENERATION"));
+    }
+    if (contextGuard !== null && typeof contextGuard !== "function") {
+      return Promise.reject(Error("INVALID_SESSION_CONTEXT_GUARD"));
+    }
+
+    return openDb().then((db) => new Promise((resolve, reject) => {
+      let tx;
+      try { tx = db.transaction(STORE, "readwrite"); } catch (error) {
+        db.close();
+        reject(error);
+        return;
+      }
+      const store = tx.objectStore(STORE);
+      let sessionReady = clear;
+      let generationReady = false;
+      let priorSession;
+      let nextGeneration;
+      let changed = clear;
+      let didWrite = false;
+      let stale = false;
+      let failure = null;
+
+      function abort(error, isStale = false) {
+        failure = error || null;
+        stale = isStale;
+        try { tx.abort(); } catch (_) {
+          db.close();
+          if (stale) resolve(false);
+          else reject(failure || Error("INDEXEDDB_TX_ABORTED"));
+        }
+      }
+
+      function applyWhenReady() {
+        if (!sessionReady || !generationReady || didWrite || failure || stale) return;
+        let currentGeneration;
+        try { currentGeneration = sessionGeneration(generationValue); } catch (error) {
+          abort(error);
+          return;
+        }
+        if (expectedGeneration !== undefined && currentGeneration !== expectedGeneration) {
+          abort(null, true);
+          return;
+        }
+        if (contextGuard !== null) {
+          let contextIsCurrent = false;
+          try { contextIsCurrent = contextGuard() === true; } catch (_) {}
+          if (!contextIsCurrent) {
+            abort(null, true);
+            return;
+          }
+        }
+        if (currentGeneration >= Number.MAX_SAFE_INTEGER - 1) {
+          abort(Error("SESSION_GENERATION_EXHAUSTED"));
+          return;
+        }
+        nextGeneration = currentGeneration + 1;
+        if (clear) {
+          store.delete("session");
+        } else {
+          changed = !priorSession || priorSession.sessionId !== sessionId || priorSession.apiOrigin !== apiOrigin;
+          store.put({ sessionId, apiOrigin }, "session");
+        }
+        store.put(nextGeneration, SESSION_GENERATION_KEY);
+        didWrite = true;
+      }
+
+      let generationValue;
+      let generationRequest;
+      let sessionRequest;
+      try {
+        generationRequest = store.get(SESSION_GENERATION_KEY);
+        generationRequest.onsuccess = () => {
+          generationValue = generationRequest.result;
+          generationReady = true;
+          applyWhenReady();
+        };
+        generationRequest.onerror = () => abort(generationRequest.error || Error("INDEXEDDB_READ_FAILED"));
+
+        if (!clear) {
+          sessionRequest = store.get("session");
+          sessionRequest.onsuccess = () => {
+            priorSession = sessionRequest.result;
+            sessionReady = true;
+            applyWhenReady();
+          };
+          sessionRequest.onerror = () => abort(sessionRequest.error || Error("INDEXEDDB_READ_FAILED"));
+        }
+      } catch (error) {
+        abort(error);
+      }
+
+      tx.oncomplete = () => {
+        db.close();
+        if (didWrite && (clear || changed)) {
+          dropAllDrafts();
+          announce();
+        }
+        resolve(expectedGeneration === undefined ? undefined : true);
+      };
+      tx.onerror = () => {};
+      tx.onabort = () => {
+        db.close();
+        if (stale) resolve(false);
+        else reject(failure || tx.error || Error("INDEXEDDB_TX_ABORTED"));
+      };
+    }));
+  }
 
   async function ensureDeviceKey() {
     const existing = await getValue("deviceKey");
@@ -78,13 +228,18 @@
   if (channel) channel.onmessage = () => { dropAllDrafts(); try { root.dispatchEvent(new root.CustomEvent(SESSION_EVENT)); } catch (_) {} };
 
   async function setSession(sessionId, apiOrigin) {
-    if (typeof sessionId !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(sessionId)) throw Error("INVALID_SESSION_ID");
-    if (typeof apiOrigin !== "string" || !apiOrigin) throw Error("INVALID_API_ORIGIN");
-    const prior = await getValue("session");
-    const changed = !prior || prior.sessionId !== sessionId || prior.apiOrigin !== apiOrigin;
-    if (changed) dropAllDrafts();
-    await putValue("session", { sessionId, apiOrigin });
-    if (changed) announce();
+    await mutateSession(sessionId, apiOrigin);
+  }
+
+  async function setSessionIfGeneration(sessionId, apiOrigin, expectedGeneration) {
+    return mutateSession(sessionId, apiOrigin, expectedGeneration);
+  }
+
+  function setSessionIfGenerationAndContext(sessionId, apiOrigin, expectedGeneration, contextGuard) {
+    if (typeof contextGuard !== "function") {
+      return Promise.reject(Error("INVALID_SESSION_CONTEXT_GUARD"));
+    }
+    return mutateSession(sessionId, apiOrigin, expectedGeneration, false, contextGuard);
   }
 
   async function getSession(apiOrigin) {
@@ -94,9 +249,7 @@
   }
 
   async function clearSession() {
-    dropAllDrafts();
-    await deleteValue("session");
-    announce();
+    await mutateSession(undefined, undefined, undefined, true);
   }
 
   function hex(buffer) {
@@ -136,6 +289,8 @@
 
   root.Game = root.Game || {};
   root.Game.SocialSession = Object.freeze({
-    SIGNATURE_SCHEME, SESSION_EVENT, canonicalString, ensureDeviceKey, setSession, getSession, clearSession, signRequest
+    SIGNATURE_SCHEME, SESSION_EVENT, canonicalString, ensureDeviceKey,
+    setSession, setSessionIfGeneration, setSessionIfGenerationAndContext,
+    getSession, getSessionContext, clearSession, signRequest
   });
 })(typeof window === "object" ? window : globalThis);
