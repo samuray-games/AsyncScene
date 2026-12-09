@@ -25,8 +25,18 @@ function createCredential() {
     [1, 2], [3, -7], [-1, 1], [-2, Buffer.from(jwk.x, "base64url")], [-3, Buffer.from(jwk.y, "base64url")],
   ]));
   const spki = pair.publicKey.export({ type: "spki", format: "der" });
-  const devicePublicKeySha256 = createHash("sha256").update(spki).digest("hex");
-  return { privateKey: pair.privateKey, publicKey, devicePublicKeySha256 };
+  const credentialPublicKeySha256 = createHash("sha256").update(spki).digest("hex");
+  return { privateKey: pair.privateKey, publicKey, credentialPublicKeySha256 };
+}
+
+function createDeviceBinding() {
+  const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const jwk = pair.publicKey.export({ format: "jwk" });
+  const spki = pair.publicKey.export({ type: "spki", format: "der" });
+  return {
+    devicePublicKeySha256: createHash("sha256").update(spki).digest("hex"),
+    devicePublicKeyJwkJson: JSON.stringify(jwk),
+  };
 }
 
 function makeAssertion({
@@ -59,9 +69,10 @@ function makeAssertion({
 }
 
 class SqliteLoginStore {
-  constructor({ credential, credentialId = CREDENTIAL_ID, failAfterConsume = false } = {}) {
+  constructor({ credential, deviceBinding, credentialId = CREDENTIAL_ID, failAfterConsume = false } = {}) {
     this.db = new DatabaseSync(":memory:");
     this.credentialId = credentialId;
+    this.deviceBinding = deviceBinding;
     this.readCount = 0;
     this.db.exec(sql);
     this.db.prepare(`INSERT INTO invited_login_test_ceremonies
@@ -94,6 +105,8 @@ class SqliteLoginStore {
       credential: credentialRow && {
         credentialId: credentialRow.credential_id,
         actorId: credentialRow.actor_id,
+        devicePublicKeySha256: this.deviceBinding.devicePublicKeySha256,
+        devicePublicKeyJwkJson: this.deviceBinding.devicePublicKeyJwkJson,
         publicKey: new Uint8Array(credentialRow.public_key),
         counter: credentialRow.counter,
         transports: ["internal"],
@@ -112,6 +125,8 @@ class SqliteLoginStore {
         const sameAssertion = prior.assertion_sha256 === assertionSha256
           && prior.actor_id === expectedCredential.actorId
           && prior.device_public_key_sha256 === expectedCredential.devicePublicKeySha256
+          && expectedCredential.devicePublicKeySha256 === this.deviceBinding.devicePublicKeySha256
+          && expectedCredential.devicePublicKeyJwkJson === this.deviceBinding.devicePublicKeyJwkJson
           && prior.issued_at_ms <= nowMs && prior.expires_at_ms > nowMs;
         if (!sameAssertion) {
           this.db.exec("ROLLBACK");
@@ -136,7 +151,9 @@ class SqliteLoginStore {
         && credential.active === 1
         && credential.actor_id === expectedCredential.actorId
         && Buffer.compare(Buffer.from(credential.public_key), Buffer.from(expectedCredential.publicKey)) === 0
-        && credential.counter === expectedCredential.counter;
+        && credential.counter === expectedCredential.counter
+        && expectedCredential.devicePublicKeySha256 === this.deviceBinding.devicePublicKeySha256
+        && expectedCredential.devicePublicKeyJwkJson === this.deviceBinding.devicePublicKeyJwkJson;
       if (!currentMatches) {
         this.db.exec("ROLLBACK");
         return { outcome: "rejected", proof: null };
@@ -196,8 +213,11 @@ class SqliteLoginStore {
   }
 }
 
-function fixture({ credential = createCredential(), credentialId = CREDENTIAL_ID, storeOptions = {}, clock = () => NOW } = {}) {
-  const store = new SqliteLoginStore({ credential, credentialId, ...storeOptions });
+function fixture({
+  credential = createCredential(), deviceBinding = createDeviceBinding(), credentialId = CREDENTIAL_ID,
+  storeOptions = {}, clock = () => NOW,
+} = {}) {
+  const store = new SqliteLoginStore({ credential, deviceBinding, credentialId, ...storeOptions });
   const verifier = createInvitedLoginProofVerifier({
     store,
     issuer: ISSUER,
@@ -209,7 +229,7 @@ function fixture({ credential = createCredential(), credentialId = CREDENTIAL_ID
     maxAssertionBytes: 8_192,
     now: clock,
   });
-  return { store, verifier, credential };
+  return { store, verifier, credential, deviceBinding };
 }
 
 function input(assertionBytes) {
@@ -217,7 +237,7 @@ function input(assertionBytes) {
 }
 
 test("verifies an actual synthetic WebAuthn assertion and issues the exact LOGIN-PROOF-V1 record once", async () => {
-  const { store, verifier, credential } = fixture();
+  const { store, verifier, credential, deviceBinding } = fixture();
   const assertion = makeAssertion(credential);
   const proof = await verifier.finishInvitedLoginV1(input(assertion));
 
@@ -229,7 +249,8 @@ test("verifies an actual synthetic WebAuthn assertion and issues the exact LOGIN
   assert.equal(proof.issuer, ISSUER);
   assert.equal(proof.audience, AUDIENCE);
   assert.equal(proof.actorId, "actor_0000000000000001");
-  assert.equal(proof.devicePublicKeySha256, credential.devicePublicKeySha256);
+  assert.equal(proof.devicePublicKeySha256, deviceBinding.devicePublicKeySha256);
+  assert.notEqual(proof.devicePublicKeySha256, credential.credentialPublicKeySha256);
   assert.equal(proof.ceremonyId, CEREMONY_ID);
   assert.equal(proof.ceremonyDigest, CEREMONY_DIGEST);
   assert.equal(proof.issuedAtMs, NOW);
@@ -353,12 +374,12 @@ test("rejects malformed requests and refuses missing trusted configuration", asy
 });
 
 test("composes with the existing LOGIN-PROOF-V1 receiver and exposes no session id on replay", async () => {
-  const { store, verifier, credential } = fixture();
+  const { store, verifier, credential, deviceBinding } = fixture();
   const assertionBytes = makeAssertion(credential);
   const pendingCeremony = {
     ceremonyId: CEREMONY_ID,
     ceremonyDigest: CEREMONY_DIGEST,
-    devicePublicKeySha256: credential.devicePublicKeySha256,
+    devicePublicKeySha256: deviceBinding.devicePublicKeySha256,
     assertionBytes,
   };
   const committedProofIds = new Set();
