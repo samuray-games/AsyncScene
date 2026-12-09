@@ -215,7 +215,7 @@ test("seeded stored proof is returned by the existing verifier with exact assert
     assertionSha256,
   });
   assert.ok(loginState?.credential);
-  assert.equal(loginState.existingProof?.proof?.proofId, PROOF_ID);
+  assert.equal(loginState.existingProof?.proofId, PROOF_ID);
   const proof = await verifier.finishInvitedLoginV1(input(state.assertionBytes));
   assert.equal(proof.proofId, PROOF_ID);
   assert.equal(proof.actorId, ACTOR_ID);
