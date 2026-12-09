@@ -50,6 +50,10 @@ function token(value) {
   return typeof value === "string" && TOKEN.test(value);
 }
 
+function validCredentialIdentifier(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 2048;
+}
+
 function validOrigin(origin, rpId) {
   if (typeof origin !== "string" || origin.length > 512
       || typeof rpId !== "string" || rpId.length < 1 || rpId.length > 253
@@ -103,7 +107,7 @@ function parseAssertion(assertionBytes) {
     "id", "rawId", "response", "type", "clientExtensionResults", "authenticatorAttachment", "transports",
   ]);
   if (Reflect.ownKeys(assertion).some(key => typeof key !== "string" || !allowed.has(key))
-      || !OPAQUE_ID.test(assertion.id)
+      || !validCredentialIdentifier(assertion.id)
       || assertion.rawId !== assertion.id
       || assertion.type !== "public-key"
       || assertion.authenticatorAttachment !== undefined
@@ -146,7 +150,7 @@ function validCeremony(value, ceremonyId, nowMs) {
 function validCredential(value, credentialId) {
   const credential = exactSnapshot(value, CREDENTIAL_FIELDS);
   if (!credential || credential.credentialId !== credentialId
-      || !OPAQUE_ID.test(credential.credentialId)
+      || !validCredentialIdentifier(credential.credentialId)
       || !OPAQUE_ID.test(credential.actorId)
       || !bytes(credential.publicKey) || credential.publicKey.byteLength > 8192
       || !Number.isSafeInteger(credential.counter) || credential.counter < 0

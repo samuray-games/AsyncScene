@@ -29,7 +29,9 @@ function createCredential() {
   return { privateKey: pair.privateKey, publicKey, devicePublicKeySha256 };
 }
 
-function makeAssertion({ privateKey, challenge = CHALLENGE, origin = ORIGIN, counter = 1 } = {}) {
+function makeAssertion({
+  privateKey, challenge = CHALLENGE, origin = ORIGIN, counter = 1, credentialId = CREDENTIAL_ID,
+} = {}) {
   const clientDataJSON = Buffer.from(JSON.stringify({
     type: "webauthn.get", challenge, origin, crossOrigin: false,
   }));
@@ -41,8 +43,8 @@ function makeAssertion({ privateKey, challenge = CHALLENGE, origin = ORIGIN, cou
   const clientDataHash = createHash("sha256").update(clientDataJSON).digest();
   const signature = sign("sha256", Buffer.concat([authData, clientDataHash]), privateKey);
   return Buffer.from(JSON.stringify({
-    id: CREDENTIAL_ID,
-    rawId: CREDENTIAL_ID,
+    id: credentialId,
+    rawId: credentialId,
     response: {
       authenticatorData: authData.toString("base64url"),
       clientDataJSON: clientDataJSON.toString("base64url"),
@@ -57,20 +59,23 @@ function makeAssertion({ privateKey, challenge = CHALLENGE, origin = ORIGIN, cou
 }
 
 class SqliteLoginStore {
-  constructor({ credential, failAfterConsume = false } = {}) {
+  constructor({ credential, credentialId = CREDENTIAL_ID, failAfterConsume = false } = {}) {
     this.db = new DatabaseSync(":memory:");
+    this.credentialId = credentialId;
+    this.readCount = 0;
     this.db.exec(sql);
     this.db.prepare(`INSERT INTO invited_login_test_ceremonies
       (ceremony_id, challenge, ceremony_digest, expires_at_ms, consumed_at_ms)
       VALUES (?, ?, ?, ?, NULL)`).run(CEREMONY_ID, CHALLENGE, CEREMONY_DIGEST, NOW + 60_000);
     this.db.prepare(`INSERT INTO invited_login_test_credentials
       (credential_id, actor_id, public_key, counter, active) VALUES (?, ?, ?, ?, 1)`)
-      .run(CREDENTIAL_ID, "actor_0000000000000001", credential.publicKey, 0);
+      .run(credentialId, "actor_0000000000000001", credential.publicKey, 0);
     this.failAfterConsume = failAfterConsume;
     this.failed = false;
   }
 
   async readLoginState({ ceremonyId, credentialId, assertionSha256 }) {
+    this.readCount++;
     const ceremonyRow = this.db.prepare(`SELECT * FROM invited_login_test_ceremonies WHERE ceremony_id = ?`)
       .get(ceremonyId);
     const credentialRow = this.db.prepare(`SELECT * FROM invited_login_test_credentials WHERE credential_id = ?`)
@@ -183,7 +188,7 @@ class SqliteLoginStore {
   }
 
   credential() {
-    return this.db.prepare(`SELECT * FROM invited_login_test_credentials WHERE credential_id = ?`).get(CREDENTIAL_ID);
+    return this.db.prepare(`SELECT * FROM invited_login_test_credentials WHERE credential_id = ?`).get(this.credentialId);
   }
 
   proofs() {
@@ -191,8 +196,8 @@ class SqliteLoginStore {
   }
 }
 
-function fixture({ credential = createCredential(), storeOptions = {}, clock = () => NOW } = {}) {
-  const store = new SqliteLoginStore({ credential, ...storeOptions });
+function fixture({ credential = createCredential(), credentialId = CREDENTIAL_ID, storeOptions = {}, clock = () => NOW } = {}) {
+  const store = new SqliteLoginStore({ credential, credentialId, ...storeOptions });
   const verifier = createInvitedLoginProofVerifier({
     store,
     issuer: ISSUER,
@@ -319,6 +324,20 @@ test("rejects an assertion whose authenticator counter is stale", async () => {
   }))), { outcome: "rejected" });
   assert.equal(store.proofs().length, 0);
   assert.equal(store.ceremony().consumed_at_ms, null);
+});
+
+test("accepts credential IDs through #463's 2048-character bound and rejects longer IDs", async () => {
+  const credentialId = "c".repeat(2_048);
+  const { store, verifier, credential } = fixture({ credentialId });
+  const proof = await verifier.finishInvitedLoginV1(input(makeAssertion({ ...credential, credentialId })));
+  assert.equal(proof.version, "LOGIN-PROOF-V1");
+  assert.equal(store.readCount, 1);
+
+  const tooLong = "c".repeat(2_049);
+  assert.deepEqual(await verifier.finishInvitedLoginV1(input(makeAssertion({
+    ...credential, credentialId: tooLong,
+  }))), { outcome: "rejected" });
+  assert.equal(store.readCount, 1);
 });
 
 test("rejects malformed requests and refuses missing trusted configuration", async () => {
