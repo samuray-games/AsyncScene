@@ -14,7 +14,7 @@
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
     let disposed = false;
 
-    async function request(method, path, body) {
+    async function request(method, path, body, { successBodyReadErrorCode = null } = {}) {
       if (disposed) throw new SocialApiError("DISPOSED", 0);
       const bodyText = body === undefined ? "" : JSON.stringify(body);
       const headers = await session.signRequest({ method, path, bodyText, sessionId });
@@ -31,7 +31,12 @@
       }
       if (disposed) throw new SocialApiError("DISPOSED", 0);
       let payload = null;
-      try { payload = await response.json(); } catch (_) { payload = null; }
+      try { payload = await response.json(); } catch (_) {
+        if (response.ok && successBodyReadErrorCode) {
+          throw new SocialApiError(successBodyReadErrorCode, 0);
+        }
+        payload = null;
+      }
       if (!response.ok) {
         const code = payload && typeof payload.error === "string" ? payload.error : "HTTP_" + response.status;
         throw new SocialApiError(code, response.status);
@@ -64,7 +69,12 @@
       // Do not retry or report success: surface the outcome as explicitly unknown.
       let receipt;
       try {
-        receipt = await request("POST", "/v1/battles/" + encodeURIComponent(battleId) + "/votes", { choice });
+        receipt = await request(
+          "POST",
+          "/v1/battles/" + encodeURIComponent(battleId) + "/votes",
+          { choice },
+          { successBodyReadErrorCode: "VOTE_OUTCOME_UNKNOWN" },
+        );
       } catch (error) {
         if (error instanceof SocialApiError && error.code === "NETWORK_ERROR") {
           throw new SocialApiError("VOTE_OUTCOME_UNKNOWN", 0);

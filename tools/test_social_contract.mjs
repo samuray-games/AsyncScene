@@ -312,6 +312,16 @@ test("client: spectator vote sends only the exact signed route/body and trusts t
   await assert.rejects(mismatch.castVote(battleId, "A"),
     (e) => e instanceof SocialApi.SocialApiError && e.code === "INVALID_VOTE_RESPONSE",
     "a response that does not confirm the requested choice is not trusted");
+
+  const refusal = SocialApi.create({
+    apiOrigin: "https://api.invalid",
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: async () => ({ ok: false, status: 409, json: async () => ({}) })
+  });
+  await assert.rejects(refusal.castVote(battleId, "A"),
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "HTTP_409" && e.status === 409,
+    "a definite server refusal remains distinct from an unknown result");
 });
 
 test("client: spectator vote remains unconfirmed if the server records it but the response is lost", async (t) => {
@@ -368,6 +378,45 @@ test("dispose: spectator vote sends no request after the API is disposed", async
   await assert.rejects(api.castVote("11111111-1111-4111-8111-111111111111", "A"),
     (e) => e instanceof SocialApi.SocialApiError && e.code === "DISPOSED");
   assert.equal(requests, 0);
+});
+
+test("client: vote with delivered 2xx headers but unreadable body is explicitly unknown", async (t) => {
+  const signer = await makeSigner();
+  const battleId = "22222222-2222-4222-8222-222222222222";
+  const recordedVotes = [];
+  let headersDelivered = false;
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    recordedVotes.push({ path: req.url, choice: body.choice });
+    res.writeHead(200, { "Content-Type": "application/json", "Content-Length": "64" });
+    res.flushHeaders();
+    res.write('{"choice":"A"');
+    setTimeout(() => res.destroy(), 25);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const apiOrigin = `http://127.0.0.1:${server.address().port}`;
+  let requests = 0;
+  const api = SocialApi.create({
+    apiOrigin,
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: async (url, init) => {
+      requests++;
+      const response = await fetch(url, init);
+      headersDelivered = response.ok;
+      return response;
+    }
+  });
+
+  await assert.rejects(api.castVote(battleId, "A"),
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "VOTE_OUTCOME_UNKNOWN" && e.status === 0);
+  assert.equal(headersDelivered, true, "the client received successful response headers before the body failed");
+  assert.deepEqual(recordedVotes, [{ path: `/v1/battles/${battleId}/votes`, choice: "A" }]);
+  assert.equal(requests, 1, "an unreadable vote receipt must not trigger another POST");
+  assert.equal(signer.calls.length, 1);
 });
 
 test("privacy and schema: every mock response matches the wire schema", async (t) => {
