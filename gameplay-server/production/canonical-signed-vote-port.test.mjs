@@ -28,7 +28,6 @@ const MIGRATIONS = Object.freeze([
 class SyntheticD1 {
   constructor(database) {
     this.database = database;
-    this.failAtIndex = null;
     this.beforeBatch = null;
   }
 
@@ -61,13 +60,8 @@ class SyntheticD1 {
     this.database.exec("BEGIN IMMEDIATE");
     try {
       const results = [];
-      for (let index = 0; index < statements.length; index++) {
-        if (this.failAtIndex === index) {
-          this.failAtIndex = null;
-          throw new Error("synthetic batch interruption");
-        }
-        const result = statements[index].run();
-        results.push(result);
+      for (const statement of statements) {
+        results.push(statement.run());
       }
       this.database.exec("COMMIT");
       return results;
