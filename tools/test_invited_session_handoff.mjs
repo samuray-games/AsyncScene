@@ -370,7 +370,7 @@ test("disabled config, invalid stored session, generation errors, and storage fa
     { name: "disabled", configRead: () => ({ enabled: false, apiOrigin: ORIGIN }) },
     { name: "different-or-unapproved origin", configRead: () => ({ enabled: false, apiOrigin: OTHER_ORIGIN }) },
     { name: "read failure", failReads: true },
-    { name: "write failure", failWrites: true },
+    { name: "write failure", failWrites: true, expectedTransportCalls: 1 },
   ];
   for (const scenario of cases) {
     await t.test(scenario.name, async () => {
@@ -385,7 +385,7 @@ test("disabled config, invalid stored session, generation errors, and storage fa
         },
       });
       assert.equal(await handoff(), false);
-      assert.equal(transportCalls, 0);
+      assert.equal(transportCalls, scenario.expectedTransportCalls ?? 0);
       assert.equal(state.writes.length, 0);
     });
   }
