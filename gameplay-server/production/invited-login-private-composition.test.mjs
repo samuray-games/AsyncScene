@@ -194,6 +194,15 @@ test("seeded stored proof is returned by the existing verifier with exact assert
     proofLifetimeMs: 10_000, maxProofLifetimeMs: 20_000,
     maxAssertionBytes: 16_384, now: () => NOW,
   });
+  const stored = await store.readPrivateProofByIdV1(PROOF_ID);
+  assert.equal(stored.proofId, PROOF_ID);
+  const loginState = await store.readLoginState({
+    ceremonyId: CEREMONY_ID,
+    credentialId: CREDENTIAL_ID,
+    assertionSha256: createHash("sha256").update(state.assertionBytes).digest("hex"),
+  });
+  assert.ok(loginState?.credential);
+  assert.equal(loginState.existingProof?.proof?.proofId, PROOF_ID);
   const proof = await verifier.finishInvitedLoginV1(input(state.assertionBytes));
   assert.equal(proof.proofId, PROOF_ID);
   assert.equal(proof.actorId, ACTOR_ID);
