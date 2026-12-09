@@ -183,6 +183,16 @@ export function createInvitedCredentialCanonicalStore({ db, expectedIssuer } = {
          credential_id, device_public_key_sha256, session_epoch, actor_epoch, device_key_epoch,
          webauthn_challenge_sha256, device_key_challenge_sha256, committed_at_ms)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, RECEIPT_COLUMNS.map(k => receipt[k])),
+      sqlStatement(db, `INSERT INTO gameplay_identity_credential_enrollment_write_guards
+        (ceremony_id, invite_digest_sha256, issuer, actor_id, person_id, device_id, credential_id,
+         device_public_key_sha256, session_epoch, actor_epoch, device_key_epoch,
+         webauthn_challenge_sha256, device_key_challenge_sha256, receipt_version, committed_at_ms)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [receipt.ceremony_id,
+        receipt.invite_digest_sha256, receipt.issuer, receipt.actor_id, receipt.person_id,
+        receipt.device_id, receipt.credential_id, receipt.device_public_key_sha256,
+        receipt.session_epoch, receipt.actor_epoch, receipt.device_key_epoch,
+        receipt.webauthn_challenge_sha256, receipt.device_key_challenge_sha256,
+        receipt.receipt_version, receipt.committed_at_ms]),
     ];
     return Object.freeze({ statements: Object.freeze(statements), expectedReceipt: receipt });
   }
