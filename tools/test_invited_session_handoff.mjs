@@ -325,6 +325,26 @@ test("an active session for another API origin is never replaced by the handoff"
   assert.equal(state.writes.length, 1);
 });
 
+test("an intervening different-origin session write defeats the pending invited write", async () => {
+  const pending = deferred();
+  const started = deferred();
+  const { handoff, socialSession, state } = createHarness({
+    transport: () => {
+      started.resolve();
+      return pending.promise;
+    },
+  });
+
+  const result = handoff();
+  await started.promise;
+  await socialSession.setSession(SWITCHED_SESSION, OTHER_ORIGIN);
+  pending.resolve({ outcome: "committed", sessionId: COMMITTED_SESSION });
+
+  assert.equal(await result, false);
+  await assertSession(socialSession, OTHER_ORIGIN, SWITCHED_SESSION);
+  assert.deepEqual(state.writes, [{ sessionId: SWITCHED_SESSION, apiOrigin: OTHER_ORIGIN }]);
+});
+
 test("clear followed by the same session value still defeats an old handoff (ABA)", async () => {
   const pending = deferred();
   const started = deferred();
