@@ -38,6 +38,7 @@ function createHarness({
 } = {}) {
   const state = {
     sessionId: initialSessionId,
+    sessionApiOrigin: initialSessionId === null ? null : ORIGIN,
     writes: [],
     configRead,
     currentContext,
@@ -51,12 +52,14 @@ function createHarness({
   const socialSession = {
     async getSession(apiOrigin) {
       if (state.failSessionRead) throw new Error("synthetic storage read failure");
-      if (apiOrigin !== state.configRead().apiOrigin || state.sessionId === null) return null;
+      if (apiOrigin !== state.configRead().apiOrigin || state.sessionId === null
+          || state.sessionApiOrigin !== apiOrigin) return null;
       return dataRecord({ sessionId: state.sessionId });
     },
     async setSession(sessionId, apiOrigin) {
       state.writes.push({ sessionId, apiOrigin });
       state.sessionId = sessionId;
+      state.sessionApiOrigin = apiOrigin;
     },
   };
   const browser = {
@@ -148,7 +151,7 @@ test("a replaced invocation context cannot install an old committed result", asy
   assert.equal(state.sessionId, null);
 });
 
-test("a session switch while the trusted transport is pending is preserved", async () => {
+test("a same-origin session switch while the trusted transport is pending is preserved", async () => {
   const pending = deferred();
   const started = deferred();
   const { handoff, state } = createHarness({
@@ -166,6 +169,32 @@ test("a session switch while the trusted transport is pending is preserved", asy
   assert.equal(await result, false);
   assert.equal(state.writes.length, 0);
   assert.equal(state.sessionId, SWITCHED_SESSION);
+});
+
+test("a switched account at another API origin invalidates the selected session context", async () => {
+  const oldContext = {};
+  const nextContext = {};
+  const pending = deferred();
+  const started = deferred();
+  const { handoff, state } = createHarness({
+    currentContext: oldContext,
+    transport: () => {
+      started.resolve();
+      return pending.promise;
+    },
+  });
+
+  const result = handoff();
+  await started.promise;
+  state.sessionId = SWITCHED_SESSION;
+  state.sessionApiOrigin = OTHER_ORIGIN;
+  state.currentContext = nextContext;
+  pending.resolve({ outcome: "committed", sessionId: COMMITTED_SESSION });
+
+  assert.equal(await result, false);
+  assert.equal(state.writes.length, 0);
+  assert.equal(state.sessionId, SWITCHED_SESSION);
+  assert.equal(state.sessionApiOrigin, OTHER_ORIGIN);
 });
 
 test("disabled or unapproved social config and storage read failures fail closed", async t => {
