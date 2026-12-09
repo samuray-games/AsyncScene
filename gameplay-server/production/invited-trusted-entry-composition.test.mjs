@@ -92,6 +92,17 @@ test("accepts supported byte forms at the bound and rejects unsupported or overs
   assert.deepEqual([...calls[0].gameKey], [9, 10]);
   assert.notEqual(calls[0].proofEnvelope.bytes, maxBytes.buffer);
 
+  const backingBytes = Uint8Array.of(99, 3, 4, 5, 88);
+  const byteView = backingBytes.subarray(1, 4);
+  const acceptedView = await entry.registerInvitedViewer({
+    proofEnvelope: { bytes: byteView }, gameKey: "trusted-game-key",
+  });
+  assert.deepEqual(acceptedView, { outcome: "registered" });
+  assert.deepEqual([...calls[1].proofEnvelope.bytes], [3, 4, 5]);
+  assert.notEqual(calls[1].proofEnvelope.bytes.buffer, backingBytes.buffer);
+  backingBytes[1] = 42;
+  assert.deepEqual([...calls[1].proofEnvelope.bytes], [3, 4, 5]);
+
   const oversized = await entry.registerInvitedViewer({
     proofEnvelope: { bytes: new Uint8Array(65_537) }, gameKey: "trusted-game-key",
   });
@@ -119,7 +130,7 @@ test("accepts supported byte forms at the bound and rejects unsupported or overs
   assert.deepEqual(deep, { outcome: "rejected" });
   assert.deepEqual(tooManyNodes, { outcome: "rejected" });
   assert.deepEqual(accessorResult, { outcome: "rejected" });
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
 });
 
 test("copies the exact trusted login ceremony and exposes only the session result", async () => {

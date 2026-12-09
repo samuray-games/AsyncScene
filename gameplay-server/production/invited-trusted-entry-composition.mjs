@@ -6,6 +6,31 @@ const MAX_DTO_DEPTH = 16;
 const MAX_DTO_NODES = 1_024;
 const MAX_DTO_VALUE_BYTES = 65_536;
 const MAX_DTO_TOTAL_BYTES = 262_144;
+const ARRAY_BUFFER_CONSTRUCTOR = ArrayBuffer;
+const UINT8_ARRAY_CONSTRUCTOR = Uint8Array;
+const REFLECT_APPLY = Reflect.apply;
+const TYPED_ARRAY_PROTOTYPE = Object.getPrototypeOf(UINT8_ARRAY_CONSTRUCTOR.prototype);
+const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  ARRAY_BUFFER_CONSTRUCTOR.prototype,
+  "byteLength",
+).get;
+const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTOTYPE,
+  "byteLength",
+).get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTOTYPE,
+  "byteOffset",
+).get;
+const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTOTYPE,
+  "buffer",
+).get;
+const TYPED_ARRAY_NAME_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTOTYPE,
+  Symbol.toStringTag,
+).get;
+const TYPED_ARRAY_SET = TYPED_ARRAY_PROTOTYPE.set;
 const UTF8 = new TextEncoder();
 const REGISTRATION_FIELDS = Object.freeze(["proofEnvelope", "gameKey", "credentialEnrollmentEnvelope"]);
 const ENROLLMENT_FIELDS = Object.freeze([
@@ -60,6 +85,29 @@ function addDtoBytes(budget, byteLength) {
   budget.bytes += byteLength;
 }
 
+function tryGetArrayBufferByteLength(value) {
+  try {
+    return REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH_GETTER, value, []);
+  } catch {
+    return null;
+  }
+}
+
+function tryGetTypedArrayName(value) {
+  try {
+    return REFLECT_APPLY(TYPED_ARRAY_NAME_GETTER, value, []);
+  } catch {
+    return undefined;
+  }
+}
+
+function copyByteRange(sourceBuffer, sourceByteOffset, byteLength) {
+  const source = new UINT8_ARRAY_CONSTRUCTOR(sourceBuffer, sourceByteOffset, byteLength);
+  const copy = new UINT8_ARRAY_CONSTRUCTOR(byteLength);
+  REFLECT_APPLY(TYPED_ARRAY_SET, copy, [source]);
+  return copy;
+}
+
 function cloneDto(value, budget, depth = 0) {
   budget.nodes += 1;
   if (budget.nodes > MAX_DTO_NODES || depth > MAX_DTO_DEPTH) {
@@ -75,15 +123,18 @@ function cloneDto(value, budget, depth = 0) {
     addDtoBytes(budget, UTF8.encode(value).byteLength);
     return value;
   }
-  if (value instanceof Uint8Array) {
-    addDtoBytes(budget, value.byteLength);
-    const copy = new Uint8Array(value.byteLength);
-    copy.set(value);
-    return copy;
+  const arrayBufferByteLength = tryGetArrayBufferByteLength(value);
+  if (arrayBufferByteLength !== null) {
+    addDtoBytes(budget, arrayBufferByteLength);
+    const copy = copyByteRange(value, 0, arrayBufferByteLength);
+    return REFLECT_APPLY(TYPED_ARRAY_BUFFER_GETTER, copy, []);
   }
-  if (value instanceof ArrayBuffer) {
-    addDtoBytes(budget, value.byteLength);
-    return value.slice(0);
+  if (tryGetTypedArrayName(value) === "Uint8Array") {
+    const byteLength = REFLECT_APPLY(TYPED_ARRAY_BYTE_LENGTH_GETTER, value, []);
+    const byteOffset = REFLECT_APPLY(TYPED_ARRAY_BYTE_OFFSET_GETTER, value, []);
+    const sourceBuffer = REFLECT_APPLY(TYPED_ARRAY_BUFFER_GETTER, value, []);
+    addDtoBytes(budget, byteLength);
+    return copyByteRange(sourceBuffer, byteOffset, byteLength);
   }
   if (typeof value !== "object") throw new TypeError("Unsupported registration DTO value");
   if (budget.ancestors.has(value)) throw new TypeError("Cyclic registration DTO is unsupported");
