@@ -278,8 +278,8 @@ function matchesRegistrationReceipt(snapshot, digest) {
     && digest === snapshot.inviteRow.invite_digest_sha256;
 }
 
-function validBatchReceipt(results) {
-  return Array.isArray(results) && results.length === 6
+function validBatchReceipt(results, expectedLength = 6) {
+  return Array.isArray(results) && results.length === expectedLength
     && results.every(result => result?.success === true
       && result.meta?.changes === 1);
 }
@@ -303,6 +303,8 @@ export function createInvitedRegistrationAuthority({
   expectedIssuer,
   expectedContext,
   now = () => Date.now(),
+  credentialEnrollmentStore = null,
+  verifyCredentialEnrollment = null,
 } = {}) {
   const validConfig = db !== null && typeof db === "object"
     && typeof db.prepare === "function"
@@ -312,7 +314,12 @@ export function createInvitedRegistrationAuthority({
     && typeof allocateId === "function"
     && typeof now === "function"
     && typeof expectedIssuer === "string" && TOKEN.test(expectedIssuer)
-    && typeof expectedContext === "string" && TOKEN.test(expectedContext);
+    && typeof expectedContext === "string" && TOKEN.test(expectedContext)
+    && ((credentialEnrollmentStore === null && verifyCredentialEnrollment === null)
+      || (credentialEnrollmentStore && typeof credentialEnrollmentStore.prepareEnrollmentStatements === "function"
+        && typeof credentialEnrollmentStore.verifyEnrollmentReceipt === "function"
+        && typeof credentialEnrollmentStore.verifyExistingEnrollment === "function"
+        && typeof verifyCredentialEnrollment === "function"));
 
   if (!validConfig) {
     return Object.freeze({
@@ -323,6 +330,8 @@ export function createInvitedRegistrationAuthority({
   async function prove(input) {
     if (!isRecord(input) || !Object.hasOwn(input, "proofEnvelope")
         || !Object.hasOwn(input, "gameKey")) return null;
+    const hasCredentialEnrollment = Object.hasOwn(input, "credentialEnrollmentEnvelope");
+    if (hasCredentialEnrollment && (!credentialEnrollmentStore || !verifyCredentialEnrollment)) return null;
     let nowMs;
     try { nowMs = now(); } catch { return null; }
     if (!Number.isSafeInteger(nowMs) || nowMs < 0) return null;
@@ -401,9 +410,30 @@ export function createInvitedRegistrationAuthority({
 
     const decision = decideInvitedRegistration(current.snapshot);
     if (decision.outcome === "already_registered") {
-      return matchesRegistrationReceipt(current, verified.inviteDigestSha256)
-        ? Object.freeze({ outcome: "already_registered" })
-        : Object.freeze({ outcome: "rejected" });
+      if (!matchesRegistrationReceipt(current, verified.inviteDigestSha256)) return Object.freeze({ outcome: "rejected" });
+      if (!hasCredentialEnrollment) return Object.freeze({ outcome: "already_registered" });
+      let enrollment;
+      try {
+        enrollment = await verifyCredentialEnrollment(input.credentialEnrollmentEnvelope, Object.freeze({
+          expectedIssuer, invitation: verified, personId: current.inviteRow.consumed_person_id,
+          deviceId, devicePublicKeyJwk: publicKeyJwk,
+          devicePublicKeySha256: verified.publicKeySha256,
+          sessionEpoch: current.inviteRow.consumed_session_epoch,
+          actorEpoch: current.inviteRow.consumed_actor_epoch,
+          deviceKeyEpoch: current.inviteRow.consumed_device_key_epoch,
+          nowMs,
+        }));
+      } catch { return Object.freeze({ outcome: "unavailable" }); }
+      const exact = await credentialEnrollmentStore.verifyExistingEnrollment({
+        verified, registration: {
+          personId: current.inviteRow.consumed_person_id, deviceId,
+          devicePublicKeyJwk: publicKeyJwk, devicePublicKeySha256: verified.publicKeySha256,
+          sessionEpoch: current.inviteRow.consumed_session_epoch,
+          actorEpoch: current.inviteRow.consumed_actor_epoch,
+          deviceKeyEpoch: current.inviteRow.consumed_device_key_epoch,
+        }, enrollment, nowMs,
+      });
+      return exact ? Object.freeze({ outcome: "already_registered" }) : Object.freeze({ outcome: "unavailable" });
     }
     if (decision.outcome !== "candidate") return Object.freeze({ outcome: "rejected" });
 
@@ -414,6 +444,29 @@ export function createInvitedRegistrationAuthority({
     if (typeof personId !== "string" || !PERSON_ID.test(personId)) {
       return Object.freeze({ outcome: "unavailable" });
     }
+    let enrollmentPlan = null;
+    let enrollment = null;
+    let writeNowMs = nowMs;
+    if (hasCredentialEnrollment) {
+      try {
+        enrollment = await verifyCredentialEnrollment(input.credentialEnrollmentEnvelope, Object.freeze({
+          expectedIssuer, invitation: verified, personId, deviceId,
+          devicePublicKeyJwk: publicKeyJwk, devicePublicKeySha256: verified.publicKeySha256,
+          sessionEpoch: 0, actorEpoch: 0, deviceKeyEpoch: 0, nowMs,
+        }));
+        writeNowMs = now();
+      } catch { return Object.freeze({ outcome: "unavailable" }); }
+      if (!Number.isSafeInteger(writeNowMs) || writeNowMs < 0) return Object.freeze({ outcome: "unavailable" });
+      enrollmentPlan = credentialEnrollmentStore.prepareEnrollmentStatements({
+        verified, registration: {
+          personId, deviceId, devicePublicKeyJwk: publicKeyJwk,
+          devicePublicKeySha256: verified.publicKeySha256,
+          sessionEpoch: 0, actorEpoch: 0, deviceKeyEpoch: 0,
+        }, enrollment, nowMs: writeNowMs,
+      });
+      if (!enrollmentPlan || !Array.isArray(enrollmentPlan.statements)
+          || enrollmentPlan.statements.length !== 3) return Object.freeze({ outcome: "rejected" });
+    }
     const proof = current.snapshot.proof;
     const statements = makeStatements({
       digest: verified.inviteDigestSha256,
@@ -423,9 +476,10 @@ export function createInvitedRegistrationAuthority({
       deviceId,
       jwkJson: JSON.stringify(publicKeyJwk),
       publicKeySha256: verified.publicKeySha256,
-      nowMs,
+      nowMs: writeNowMs,
       verifiedAtMs: verified.verifiedAtMs,
     });
+    if (enrollmentPlan) statements.push(...enrollmentPlan.statements);
 
     let results;
     try {
@@ -435,10 +489,13 @@ export function createInvitedRegistrationAuthority({
       return Object.freeze({ outcome: "unavailable" });
     }
 
-    if (!validBatchReceipt(results)) return Object.freeze({ outcome: "unavailable" });
+    if (!validBatchReceipt(results, statements.length)) return Object.freeze({ outcome: "unavailable" });
 
     const after = await confirmCommitted(db, verified, decisionProof, deviceId);
     if (!after || after.inviteRow.consumed_person_id !== personId) {
+      return Object.freeze({ outcome: "unavailable" });
+    }
+    if (enrollmentPlan && !await credentialEnrollmentStore.verifyEnrollmentReceipt(enrollmentPlan.expectedReceipt)) {
       return Object.freeze({ outcome: "unavailable" });
     }
     return Object.freeze({ outcome: "registered" });
