@@ -366,7 +366,9 @@ export function createInvitedLoginD1Store({ db, issuer } = {}) {
       if (existingProof === null) throw new Error("Malformed stored proof");
       if (!credential?.active
           || existingProof.devicePublicKeySha256 !== credential.devicePublicKeySha256) {
-        throw new Error("Stored proof no longer matches the trusted current device key");
+        // A stale or rotated key mapping is a policy rejection, not a usable replay
+        // and not a reason to reinterpret the persisted proof under a different key.
+        existingProof = null;
       }
     }
     return Object.freeze({ ceremony, credential, existingProof });
