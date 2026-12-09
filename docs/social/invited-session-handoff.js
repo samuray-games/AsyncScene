@@ -68,8 +68,9 @@
    * an opaque object that is unique to the current trusted invocation and selected
    * session context; it must change when either changes, or return null when none.
    * SocialSession's persisted generation atomically rejects intervening session
-   * writes and clears; it cannot represent a caller-only context change, which
-   * remains the trusted caller's responsibility.
+   * writes and clears. The same opaque context test is forwarded as a synchronous
+   * storage-write fence; the trusted caller must replace its token immediately
+   * when the normal player or invitation context changes.
    * Neither dependency may be backed by DOM, URL, or untrusted request input.
    */
   function createInvitedSessionHandoff({ transport, getCurrentContext } = {}) {
@@ -79,7 +80,7 @@
         || typeof getCurrentContext !== "function"
         || !socialSession
         || typeof socialSession.getSessionContext !== "function"
-        || typeof socialSession.setSessionIfGeneration !== "function"
+        || typeof socialSession.setSessionIfGenerationAndContext !== "function"
         || !game.SocialConfig
         || typeof game.SocialConfig.read !== "function") {
       throw new TypeError("Trusted transport, invocation context, and existing social session/config are required");
@@ -111,7 +112,7 @@
         if (!isCommittedResult(result) || !isCurrent() || readApprovedApiOrigin() !== origin) return false;
 
         if (!isCurrent() || readApprovedApiOrigin() !== origin) return false;
-        return await socialSession.setSessionIfGeneration(result.sessionId, origin, before.generation);
+        return await socialSession.setSessionIfGenerationAndContext(result.sessionId, origin, before.generation, isCurrent);
       } catch (_) {
         return false;
       } finally {
