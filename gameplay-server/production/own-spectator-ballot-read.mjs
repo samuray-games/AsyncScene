@@ -3,6 +3,7 @@ import { createSessionEffectStore } from "./session-effect-store.mjs";
 
 const BATTLE_PATH = /^\/v1\/battles\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/u;
 const SIGNATURE_SCHEME = "K1-SIG-V1";
+const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{16,128}$/u;
 const UNCONFIRMED = Object.freeze({ status: "unconfirmed" });
 
 const READ_OWN_BALLOT_SQL = [
@@ -68,7 +69,8 @@ function verifiedForBattle(result, path, origin) {
     && proof.method === "GET"
     && proof.path === path
     && proof.destinationOrigin === origin
-    && isSafeIdentity(proof.sessionId)
+    && typeof proof.sessionId === "string"
+    && SESSION_ID_PATTERN.test(proof.sessionId)
     && isSafeIdentity(proof.actorId);
 }
 
@@ -98,7 +100,10 @@ export function createOwnSpectatorBallotRead({
     throw new TypeError("Approved bounded K1 settings are required");
   }
   if (typeof now !== "function") throw new TypeError("A trusted server clock is required");
-  if (!cryptoProvider?.subtle || typeof cryptoProvider.subtle.verify !== "function") {
+  if (!cryptoProvider?.subtle
+      || typeof cryptoProvider.subtle.digest !== "function"
+      || typeof cryptoProvider.subtle.importKey !== "function"
+      || typeof cryptoProvider.subtle.verify !== "function") {
     throw new TypeError("Web Crypto signature verification is required");
   }
 
