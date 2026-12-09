@@ -198,10 +198,21 @@ test("seeded stored proof is returned by the existing verifier with exact assert
   });
   const stored = await store.readPrivateProofByIdV1(PROOF_ID);
   assert.equal(stored.proofId, PROOF_ID);
+  const assertionSha256 = createHash("sha256").update(state.assertionBytes).digest("hex");
+  const rawProof = state.proofDbRaw.prepare("SELECT proof_id,assertion_sha256,ceremony_id FROM gameplay_identity_login_proof_issuances WHERE proof_id=?").get(PROOF_ID);
+  assert.equal(rawProof.assertion_sha256, assertionSha256);
+  assert.equal(rawProof.ceremony_id, CEREMONY_ID);
+  const rawJoin = state.proofDbRaw.prepare(`
+    SELECT p.proof_id FROM gameplay_identity_login_ceremonies c
+    LEFT JOIN gameplay_identity_login_proof_issuances p
+      ON p.ceremony_id=c.ceremony_id AND p.assertion_sha256=?
+    WHERE c.ceremony_id=? AND c.issuer=? LIMIT 2
+  `).all(assertionSha256, CEREMONY_ID, ISSUER);
+  assert.equal(rawJoin[0]?.proof_id, PROOF_ID);
   const loginState = await store.readLoginState({
     ceremonyId: CEREMONY_ID,
     credentialId: CREDENTIAL_ID,
-    assertionSha256: createHash("sha256").update(state.assertionBytes).digest("hex"),
+    assertionSha256,
   });
   assert.ok(loginState?.credential);
   assert.equal(loginState.existingProof?.proof?.proofId, PROOF_ID);
