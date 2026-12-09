@@ -254,6 +254,22 @@ test("late durable-receipt failure rolls back every canonical registration and e
   raw.close();
 });
 
+test("a silently ignored final receipt insert causes an in-batch SQL error and full rollback", async () => {
+  const { raw, binding, store } = await setup();
+  await issuePending(store);
+  raw.exec(`CREATE TRIGGER silently_skip_enrollment_receipt BEFORE INSERT ON gameplay_identity_credential_enrollment_receipts
+    BEGIN SELECT RAISE(IGNORE); END`);
+  assert.deepEqual(await register(registrationAuthority(binding, store)), { outcome: "unavailable" });
+  assert.deepEqual(counts(raw), { gameplay_persons: 0, gameplay_identity_actor_security: 0,
+    gameplay_identity_devices: 0, gameplay_identity_auth_actor_bindings: 0,
+    gameplay_person_registration_requests: 0, gameplay_identity_login_credentials: 0,
+    gameplay_identity_registration_ceremonies: 1, gameplay_identity_credential_enrollment_receipts: 0 });
+  assert.equal(raw.prepare("SELECT consumed_at_ms FROM gameplay_identity_registration_invites").get().consumed_at_ms, null);
+  assert.equal(raw.prepare("SELECT consumed_at_ms FROM gameplay_identity_registration_ceremonies").get().consumed_at_ms, null);
+  assert.equal(raw.prepare("SELECT COUNT(*) n FROM gameplay_identity_credential_enrollment_write_guards").get().n, 0);
+  raw.close();
+});
+
 test("invalid candidate shape and key digest fail closed before building statements", async () => {
   const { raw, binding, store } = await setup();
   await issuePending(store);
