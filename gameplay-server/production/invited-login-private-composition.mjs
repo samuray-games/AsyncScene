@@ -120,10 +120,10 @@ export function createInvitedLoginPrivateComposition({
       } catch {
         throw new Error("Private proof issuer unavailable");
       }
-      if (result?.outcome === "unavailable" && result?.proof === null) {
+      if (result?.outcome === "unavailable") {
         throw new Error("Private proof issuer unavailable");
       }
-      if (result?.outcome === "rejected" && result?.proof === null) return null;
+      if (result?.outcome === "rejected") return null;
       return result;
     },
   });
