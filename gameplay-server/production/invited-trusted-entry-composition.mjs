@@ -2,7 +2,15 @@ const UNAVAILABLE = Object.freeze({ outcome: "unavailable" });
 const REJECTED = Object.freeze({ outcome: "rejected" });
 const OPAQUE_ID = /^[A-Za-z0-9_-]{16,128}$/u;
 const MAX_ENTRY_ASSERTION_BYTES = 65_536;
+const MAX_DTO_DEPTH = 16;
+const MAX_DTO_NODES = 1_024;
+const MAX_DTO_VALUE_BYTES = 65_536;
+const MAX_DTO_TOTAL_BYTES = 262_144;
+const UTF8 = new TextEncoder();
 const REGISTRATION_FIELDS = Object.freeze(["proofEnvelope", "gameKey", "credentialEnrollmentEnvelope"]);
+const ENROLLMENT_FIELDS = Object.freeze([
+  "proofEnvelope", "ceremonyId", "credentialEnvelope", "votingKeyProofEnvelope",
+]);
 const LOGIN_FIELDS = Object.freeze([
   "ceremonyId", "ceremonyDigest", "devicePublicKeySha256", "assertionBytes",
 ]);
@@ -19,7 +27,7 @@ function snapshotAllowed(value, allowedFields, requiredFields) {
   if (keys.some(key => typeof key !== "string" || !allowedFields.includes(key))
       || requiredFields.some(key => !keys.includes(key))) return null;
 
-  const copy = Object.create(null);
+  const copy = Object.create(Object.getPrototypeOf(value));
   for (const key of keys) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (!descriptor || !Object.hasOwn(descriptor, "value")
@@ -43,6 +51,102 @@ function trustedMethodObject(value, method) {
 
 function exactResult(value, fields) {
   return snapshotAllowed(value, fields, fields);
+}
+
+function addDtoBytes(budget, byteLength) {
+  if (byteLength > MAX_DTO_VALUE_BYTES || budget.bytes + byteLength > MAX_DTO_TOTAL_BYTES) {
+    throw new TypeError("Registration DTO exceeds its size bound");
+  }
+  budget.bytes += byteLength;
+}
+
+function cloneDto(value, budget, depth = 0) {
+  budget.nodes += 1;
+  if (budget.nodes > MAX_DTO_NODES || depth > MAX_DTO_DEPTH) {
+    throw new TypeError("Registration DTO exceeds its structure bound");
+  }
+  if (value === null || typeof value === "boolean") return value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new TypeError("Unsupported registration DTO number");
+    return value;
+  }
+  if (typeof value === "string") {
+    if (value.length > MAX_DTO_VALUE_BYTES) throw new TypeError("Registration DTO string is too large");
+    addDtoBytes(budget, UTF8.encode(value).byteLength);
+    return value;
+  }
+  if (value instanceof Uint8Array) {
+    addDtoBytes(budget, value.byteLength);
+    const copy = new Uint8Array(value.byteLength);
+    copy.set(value);
+    return copy;
+  }
+  if (value instanceof ArrayBuffer) {
+    addDtoBytes(budget, value.byteLength);
+    return value.slice(0);
+  }
+  if (typeof value !== "object") throw new TypeError("Unsupported registration DTO value");
+  if (budget.ancestors.has(value)) throw new TypeError("Cyclic registration DTO is unsupported");
+
+  budget.ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      if (Object.getPrototypeOf(value) !== Array.prototype || value.length > MAX_DTO_NODES) {
+        throw new TypeError("Unsupported registration DTO array");
+      }
+      const keys = Reflect.ownKeys(value);
+      if (keys.length !== value.length + 1 || keys[keys.length - 1] !== "length") {
+        throw new TypeError("Sparse or extended registration DTO array is unsupported");
+      }
+      const copy = [];
+      for (let index = 0; index < value.length; index += 1) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+        if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, "value")) {
+          throw new TypeError("Unsupported registration DTO array item");
+        }
+        copy.push(cloneDto(descriptor.value, budget, depth + 1));
+      }
+      return copy;
+    }
+
+    if (!isRecord(value)) throw new TypeError("Unsupported registration DTO object");
+    const copy = Object.create(Object.getPrototypeOf(value));
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key !== "string" || key.length > 256) throw new TypeError("Unsupported registration DTO key");
+      const keyBytes = UTF8.encode(key).byteLength;
+      addDtoBytes(budget, keyBytes);
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, "value")) {
+        throw new TypeError("Registration DTO accessors and hidden properties are unsupported");
+      }
+      Object.defineProperty(copy, key, {
+        value: cloneDto(descriptor.value, budget, depth + 1), enumerable: true,
+      });
+    }
+    return copy;
+  } finally {
+    budget.ancestors.delete(value);
+  }
+}
+
+function materializeRegistrationInput(value) {
+  const input = snapshotAllowed(value, REGISTRATION_FIELDS, ["proofEnvelope", "gameKey"]);
+  if (!input || !isRecord(input.proofEnvelope)
+      || Object.hasOwn(input, "credentialEnrollmentEnvelope")
+        && !isRecord(input.credentialEnrollmentEnvelope)) return null;
+
+  const budget = { nodes: 0, bytes: 0, ancestors: new WeakSet() };
+  const copy = Object.create(Object.getPrototypeOf(input));
+  copy.proofEnvelope = cloneDto(input.proofEnvelope, budget);
+  copy.gameKey = cloneDto(input.gameKey, budget);
+  if (Object.hasOwn(input, "credentialEnrollmentEnvelope")) {
+    const enrollment = snapshotAllowed(input.credentialEnrollmentEnvelope, ENROLLMENT_FIELDS, ENROLLMENT_FIELDS);
+    if (!enrollment || typeof enrollment.ceremonyId !== "string" || !OPAQUE_ID.test(enrollment.ceremonyId)
+        || !isRecord(enrollment.proofEnvelope) || !isRecord(enrollment.credentialEnvelope)
+        || !isRecord(enrollment.votingKeyProofEnvelope)) return null;
+    copy.credentialEnrollmentEnvelope = cloneDto(enrollment, budget);
+  }
+  return Object.freeze(copy);
 }
 
 function registrationResult(value) {
@@ -87,13 +191,11 @@ export function createTrustedInvitedEntryComposition({ registrationAuthority, lo
   async function registerInvitedViewer(value) {
     let input;
     try {
-      input = snapshotAllowed(value, REGISTRATION_FIELDS, ["proofEnvelope", "gameKey"]);
+      input = materializeRegistrationInput(value);
     } catch {
       return REJECTED;
     }
-    if (!input || !isRecord(input.proofEnvelope)
-        || Object.hasOwn(input, "credentialEnrollmentEnvelope")
-          && !isRecord(input.credentialEnrollmentEnvelope)) return REJECTED;
+    if (!input) return REJECTED;
     try {
       return registrationResult(await registrationAuthority.register(input));
     } catch {
