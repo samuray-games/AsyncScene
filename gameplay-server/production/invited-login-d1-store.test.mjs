@@ -293,7 +293,7 @@ test("does not replay a proof after its authoritative current device key mapping
   db.prepare("UPDATE gameplay_identity_devices SET public_key_jwk_json=? WHERE device_id=?")
     .run(otherKey.jwkJson, DEVICE_ID);
   const retry = await verifier.finishInvitedLoginV1(input(assertion));
-  assert.deepEqual(retry, { outcome: "unavailable" });
+  assert.deepEqual(retry, { outcome: "rejected" });
   assert.equal(state(db).proofs.length, 1);
   assert.equal(state(db).credential.counter, 1);
 });
