@@ -1,0 +1,29 @@
+name: Native check association probe
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+    branches:
+      - codex/native-check-association-base-20261209
+
+permissions:
+  contents: read
+
+jobs:
+  association:
+    name: native-check-association-probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    env:
+      PROBE_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      PROBE_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      PROBE_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Report event and commit metadata
+        run: |
+          printf 'event=%s\n' "$GITHUB_EVENT_NAME"
+          printf 'event_sha=%s\n' "$GITHUB_SHA"
+          printf 'event_ref=%s\n' "$GITHUB_REF"
+          printf 'workflow_sha=%s\n' "$PROBE_WORKFLOW_SHA"
+          printf 'pr_base_sha=%s\n' "$PROBE_PR_BASE_SHA"
+          printf 'pr_head_sha=%s\n' "$PROBE_PR_HEAD_SHA"
