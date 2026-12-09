@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { createHash, createPublicKey, generateKeyPairSync, webcrypto } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
+import { createInvitedLoginD1Store } from "./invited-login-d1-store.mjs";
+import { createInvitedLoginProofVerifier } from "./invited-login-proof-verifier.mjs";
 import test, { mock } from "node:test";
 
 let currentJwk;
@@ -182,6 +184,22 @@ function fixture({ proofMode = "valid", nowValue = NOW } = {}) {
 function input(assertionBytes = Buffer.from("{}")) {
   return { version: "LOGIN-PROOF-V1", ceremonyId: CEREMONY_ID, assertionBytes: new Uint8Array(assertionBytes) };
 }
+
+test("seeded stored proof is returned by the existing verifier with exact assertion binding", async () => {
+  const state = fixture();
+  const store = createInvitedLoginD1Store({ db: state.proofDb, issuer: ISSUER });
+  const verifier = createInvitedLoginProofVerifier({
+    store, issuer: ISSUER, audience: AUDIENCE,
+    expectedOrigin: ORIGIN, expectedRPID: "game.example",
+    proofLifetimeMs: 10_000, maxProofLifetimeMs: 20_000,
+    maxAssertionBytes: 16_384, now: () => NOW,
+  });
+  const proof = await verifier.finishInvitedLoginV1(input(state.assertionBytes));
+  assert.equal(proof.proofId, PROOF_ID);
+  assert.equal(proof.actorId, ACTOR_ID);
+  assert.equal(proof.devicePublicKeySha256, state.deviceDigest);
+  assert.equal(proof.ceremonyId, CEREMONY_ID);
+});
 
 test("composed private flow commits one session and identical retry reuses its receipt", async () => {
   const state = fixture();
