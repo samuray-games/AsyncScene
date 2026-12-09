@@ -79,6 +79,7 @@ function addBattle(database, battleId) {
     battleId,
     phase: "revealed",
     mechanicalOutcome: "DRAW",
+    socialVoteTrigger: "DRAW",
     deadlineAt: NOW_MS + 60_000,
   });
   database.prepare(
