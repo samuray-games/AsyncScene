@@ -65,7 +65,8 @@
    * Build an isolated handoff around the existing SocialConfig/SocialSession APIs.
    * transport must be a trusted in-process closure over the existing invite auth
    * binding and return its exact first-commit result. getCurrentContext must return
-   * an opaque, unique object for the current trusted invocation, or null when none.
+   * an opaque object that is unique to the current trusted invocation and selected
+   * session context; it must change when either changes, or return null when none.
    * Neither dependency may be backed by DOM, URL, or untrusted request input.
    */
   function createInvitedSessionHandoff({ transport, getCurrentContext } = {}) {
