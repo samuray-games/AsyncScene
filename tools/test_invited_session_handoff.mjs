@@ -164,6 +164,7 @@ test("a same-origin session switch while the trusted transport is pending is pre
   const result = handoff();
   await started.promise;
   state.sessionId = SWITCHED_SESSION;
+  state.sessionApiOrigin = ORIGIN;
   pending.resolve({ outcome: "committed", sessionId: COMMITTED_SESSION });
 
   assert.equal(await result, false);
