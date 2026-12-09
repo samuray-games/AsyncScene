@@ -101,7 +101,7 @@ class FakeTransaction {
           draft.delete(operation.key);
         }
         operation.request.onsuccess?.();
-        await Promise.resolve();
+        await new Promise(resolve => setImmediate(resolve));
       }
       if (this.aborted) {
         this.onabort?.();
