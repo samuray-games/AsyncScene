@@ -24,7 +24,8 @@
     INVALID_INPUT: "Ход не принят: проверь выбор.",
     IDEMPOTENCY_CONFLICT: "Этот запрос уже был отправлен с другими данными. Попробуй ещё раз.",
     RESERVATION_CONFLICT: "У тебя или у соперника уже идёт бой. Дождись его окончания.",
-    UNAUTHORIZED: "Сессия недействительна. Войди заново."
+    UNAUTHORIZED: "Сессия недействительна. Войди заново.",
+    INVALID_PROJECTION: "Ответ боя неполный. Обнови список боёв."
   };
 
   const el = (tag, className, text) => {
@@ -39,6 +40,44 @@
     b.addEventListener("click", onClick);
     return b;
   };
+  function recognizedOutcomeLabel(view, names) {
+    if (view.phase !== "final" || view.socialOutcome === "PENDING") return null;
+    const outcome = view.recognizedOutcome;
+    if (outcome === "DRAW") return "Признанный итог: ничья";
+    if (outcome !== "A_WIN" && outcome !== "B_WIN") return null;
+    const winnerSide = outcome[0];
+    const winnerName = winnerSide === view.selfSide ? (names.self || "Ты") : (names.opponent || "Соперник");
+    return "Признанный победитель: " + winnerName;
+  }
+  const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+  function isCompleteFinalProjection(view, battleId) {
+    if (!isRecord(view) || view.battleId !== battleId || !Number.isInteger(view.version) ||
+        view.version < 0 || view.schemaVersion !== 1 || view.rulesVersion !== "tactical_v1" ||
+        !Number.isInteger(view.deadlineAt) || view.phase !== "final" || view.revealed !== true ||
+        !["A", "B"].includes(view.selfSide) ||
+        typeof view.selfCommitted !== "boolean" || typeof view.opponentCommitted !== "boolean" ||
+        Object.prototype.hasOwnProperty.call(view, "readyTextOffers")) return false;
+    if (!isRecord(view.participants) || typeof view.participants.self !== "string" ||
+        typeof view.participants.opponent !== "string" ||
+        !isRecord(view.participantNames) || typeof view.participantNames.self !== "string" ||
+        typeof view.participantNames.opponent !== "string" ||
+        !isRecord(view.selections) || !isRecord(view.selections.A) || !isRecord(view.selections.B) ||
+        !isRecord(view.committedTexts) || !isRecord(view.resolution)) return false;
+    for (const side of ["A", "B"]) {
+      if (!isRecord(view.committedTexts[side])) return false;
+      for (const channel of ["attack", "defense"]) {
+        const text = view.committedTexts[side][channel];
+        if (!isRecord(text) || typeof text.text !== "string") return false;
+      }
+    }
+    const noVote = view.socialVoteTrigger === "NONE" && view.socialOutcome === "NONE";
+    return ["A_WIN", "B_WIN", "DRAW"].includes(view.mechanicalOutcome) &&
+      ["A_SUPPORT", "B_SUPPORT", "PENDING", "NONE"].includes(view.socialOutcome) &&
+      ["A_WIN", "B_WIN", "DRAW", "PENDING"].includes(view.recognizedOutcome) &&
+      ["NONE", "DRAW", "AUTHORED_TEXT", "BOTH"].includes(view.socialVoteTrigger) &&
+      (!noVote || view.recognizedOutcome === view.mechanicalOutcome);
+  }
   const uuid = () => (root.crypto && root.crypto.randomUUID) ? root.crypto.randomUUID()
     : Array.from(root.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -162,17 +201,28 @@
 
   // ---------- controller ----------
   const DISPOSED = Object.freeze({ code: "DISPOSED" });
+  const ACCESS_REVOKED = Object.freeze({ code: "ACCESS_REVOKED" });
 
   function createController({ api: rawApi, mount, apiOrigin }) {
     // After dispose() nothing of this controller may touch the DOM, drafts or the network result:
     // late responses of the previous session are dropped here.
     let disposed = false;
-    const api = Object.fromEntries(Object.keys(rawApi).filter((name) => name !== "dispose").map((name) => [name, (...args) => rawApi[name](...args).then(
-      (value) => { if (disposed) throw DISPOSED; return value; },
-      (error) => { throw disposed ? DISPOSED : error; })]));
+    let accessRevoked = false;
+    const api = Object.fromEntries(Object.keys(rawApi).filter((name) => name !== "dispose").map((name) => [name, (...args) => {
+      if (disposed) return Promise.reject(DISPOSED);
+      if (accessRevoked) return Promise.reject(ACCESS_REVOKED);
+      return rawApi[name](...args).then(
+        (value) => {
+          if (disposed) throw DISPOSED;
+          if (accessRevoked) throw ACCESS_REVOKED;
+          return value;
+        },
+        (error) => { throw disposed ? DISPOSED : (accessRevoked ? ACCESS_REVOKED : error); });
+    }]));
     const state = {
       me: null, players: [], battles: [], awaiting: 0,
-      views: new Map(), expanded: null, error: null, editing: 0, busy: new Set(), pendingCreate: null
+      views: new Map(), expanded: null, error: null, editing: 0, busy: new Set(), pendingCreate: null,
+      selectedOpponent: null
     };
     let pollTimer = null;
     let listTimer = null;
@@ -183,13 +233,36 @@
     // with exactly the payload it was first sent with (K1 §4.2).
     const touch = (view, draft) => { delete draft.commandId; save(view, draft); };
 
+    const clearProtectedState = () => {
+      accessRevoked = true;
+      state.me = null;
+      state.players = [];
+      state.battles = [];
+      state.awaiting = 0;
+      state.views.clear();
+      state.expanded = null;
+      state.selectedOpponent = null;
+      state.error = null;
+      state.editing = 0;
+      state.busy.clear();
+      state.pendingCreate = null;
+      root.clearInterval(pollTimer);
+      root.clearInterval(listTimer);
+      pollTimer = null;
+      listTimer = null;
+      purgeForeignDrafts(null);
+    };
+
     const setError = (error) => {
-      if (error === DISPOSED) return;
+      if (error === DISPOSED || error === ACCESS_REVOKED) return;
+      if (error && error.code === "UNAUTHORIZED") clearProtectedState();
       state.error = error ? (ERROR_TEXT[error.code] || "Ошибка: " + (error.code || "UNKNOWN")) : null;
     };
 
     async function refreshList() {
       const data = await api.listBattles();
+      if (disposed) throw DISPOSED;
+      if (accessRevoked) throw ACCESS_REVOKED;
       state.battles = Array.isArray(data.battles) ? data.battles : [];
       state.awaiting = Number(data.awaitingMyAction) || 0;
       if (!state.expanded) {
@@ -199,7 +272,35 @@
     }
 
     async function refreshBattle(battleId) {
-      const view = await api.getBattle(battleId);
+      let view;
+      try {
+        view = await api.getBattle(battleId);
+      } catch (error) {
+        if (error && error.code === "NOT_FOUND") {
+          state.views.delete(battleId);
+          state.battles = state.battles.filter((summary) => summary.battleId !== battleId);
+          if (state.expanded === battleId) state.expanded = null;
+        }
+        throw error;
+      }
+      if (disposed) throw DISPOSED;
+      if (accessRevoked) throw ACCESS_REVOKED;
+      const previous = state.views.get(battleId);
+      const previousIsFinal = isCompleteFinalProjection(previous, battleId);
+      if (!isRecord(view) || view.battleId !== battleId || !Number.isInteger(view.version) || view.version < 0) {
+        if (previousIsFinal) return previous;
+        state.views.delete(battleId);
+        throw { code: "INVALID_PROJECTION" };
+      }
+      if (previous && Number.isInteger(previous.version) && view.version < previous.version) return previous;
+      if (previousIsFinal && (!isCompleteFinalProjection(view, battleId) || view.version <= previous.version)) {
+        return previous;
+      }
+      if (view.phase === "final" && !isCompleteFinalProjection(view, battleId)) {
+        state.views.delete(battleId);
+        throw { code: "INVALID_PROJECTION" };
+      }
+      // Keep one complete API snapshot; never merge a final label with another response's details.
       state.views.set(battleId, view);
       return view;
     }
@@ -208,6 +309,8 @@
       try {
         await refreshList();
         if (state.expanded) await refreshBattle(state.expanded);
+        if (disposed) return;
+        if (accessRevoked) throw ACCESS_REVOKED;
         setError(null);
       } catch (error) {
         setError(error);
@@ -217,9 +320,12 @@
 
     async function start() {
       try {
-        state.me = await api.me();
+        const me = await api.me();
+        if (disposed || accessRevoked) return;
+        state.me = me;
         purgeForeignDrafts(scope());
         const players = await api.players();
+        if (disposed || accessRevoked) return;
         state.players = Array.isArray(players.players) ? players.players : [];
       } catch (error) {
         setError(error);
@@ -240,7 +346,10 @@
         const before = view ? view.version : null;
         const next = await refreshBattle(state.expanded);
         if (next.version !== before) { await refreshList(); render(); }
-      } catch (_) { /* next tick retries */ }
+      } catch (error) {
+        if (error && error.code === "UNAUTHORIZED") { setError(error); render(); }
+        /* Other transient errors retry on the next tick. */
+      }
     }
 
     async function challenge(opponentActorId) {
@@ -250,6 +359,7 @@
       }
       try {
         const res = await api.createBattle(opponentActorId, state.pendingCreate.clientOperationId);
+        if (disposed || accessRevoked) return;
         state.pendingCreate = null;
         state.expanded = res.battleId;
         await refreshAll();
@@ -282,6 +392,7 @@
       };
       try {
         await api.commit(battleId, commandId, selection, textIntent);
+        if (disposed || accessRevoked) return;
         dropDraft(scope(), view.selfSide, battleId);
         setError(null);
       } catch (error) {
@@ -439,7 +550,7 @@
 
     function renderResult(view, names) {
       const box = el("section", "sb-result");
-      box.append(el("h3", "sb-outcome", outcomeForMe(view.mechanicalOutcome, view.selfSide)));
+      box.append(el("p", "sb-outcome", "Механический итог: " + outcomeForMe(view.mechanicalOutcome, view.selfSide)));
       const r = view.resolution || {};
       const self = view.selfSide;
       const rival = self === "A" ? "B" : "A";
@@ -461,19 +572,32 @@
       details.append(el("p", "", "Защита: ты " + r["defense" + self] + ", " + opp + " " + r["defense" + rival] + "."));
       const why = button("Почему?", () => { details.hidden = !details.hidden; }, "sb-why");
       box.append(why, details);
-      if (view.socialVoteTrigger && view.socialVoteTrigger !== "NONE") {
-        box.append(el("p", "sb-social", view.socialOutcome === "PENDING"
-          ? "Толпа решает. Признанный итог появится после голосования."
-          : "Поддержка толпы: " + view.socialOutcome));
+      const recognizedLabel = recognizedOutcomeLabel(view, names);
+      if (recognizedLabel) {
+        box.append(el("h3", "sb-recognized-outcome", recognizedLabel));
+      } else if (view.socialOutcome === "PENDING" || ["DRAW", "AUTHORED_TEXT", "BOTH"].includes(view.socialVoteTrigger)) {
+        box.append(el("p", "sb-social", "Толпа решает. Признанный итог появится после голосования."));
       }
       return box;
     }
 
     function dispose() {
       disposed = true;
+      accessRevoked = true;
       root.clearInterval(pollTimer);
       root.clearInterval(listTimer);
+      state.me = null;
+      state.players = [];
+      state.battles = [];
+      state.awaiting = 0;
+      state.views.clear();
+      state.expanded = null;
+      state.selectedOpponent = null;
+      state.error = null;
       state.editing = 0;
+      state.busy.clear();
+      state.pendingCreate = null;
+      purgeForeignDrafts(null);
       if (typeof rawApi.dispose === "function") rawApi.dispose();
     }
 
@@ -543,7 +667,7 @@
   }
 
   root.Game = root.Game || {};
-  root.Game.SocialBattles = { boot, controller: null, purgeForeignDrafts };
+  root.Game.SocialBattles = { boot, controller: null, purgeForeignDrafts, recognizedOutcomeLabel };
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", () => { boot(); });
   else boot();
 })(window);

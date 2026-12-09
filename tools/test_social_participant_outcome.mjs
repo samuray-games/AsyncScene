@@ -1,0 +1,355 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const UI_FILE = path.join(ROOT, "AsyncScene", "Web", "social", "social-battles-ui.js");
+
+class FakeNode {
+  constructor(tagName, text = "") {
+    this.tagName = tagName;
+    this.children = [];
+    this.parentNode = null;
+    this.dataset = {};
+    this.attributes = {};
+    this.className = "";
+    this.hidden = false;
+    this._text = String(text);
+    this.listeners = {};
+  }
+  set textContent(value) { this._text = String(value ?? ""); this.children = []; }
+  get textContent() { return this._text + this.children.map((child) => child.textContent).join(""); }
+  get innerText() { return this.textContent; }
+  append(...nodes) {
+    for (const node of nodes) {
+      if (typeof node === "string") { this.children.push(new FakeNode("#text", node)); continue; }
+      node.parentNode = this;
+      this.children.push(node);
+    }
+  }
+  appendChild(node) { this.append(node); return node; }
+  replaceChildren(...nodes) { this.children = []; this._text = ""; this.append(...nodes); }
+  addEventListener(type, listener) { (this.listeners[type] ||= []).push(listener); }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  removeAttribute(name) { delete this.attributes[name]; }
+  after(node) { if (!this.parentNode) return; this.parentNode.insertBefore(node, this.nextSibling); }
+  insertBefore(node, reference) {
+    node.parentNode = this;
+    const index = this.children.indexOf(reference);
+    if (index < 0) this.children.push(node); else this.children.splice(index, 0, node);
+  }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const i = this.parentNode.children.indexOf(this);
+    return this.parentNode.children[i + 1] || null;
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  querySelectorAll(selector) {
+    const matches = [];
+    const className = selector.startsWith(".") ? selector.slice(1) : null;
+    const attributeName = selector.match(/^\[([^\]]+)\]$/)?.[1] || null;
+    const visit = (node) => {
+      if (className && String(node.className).split(/\s+/).includes(className)) matches.push(node);
+      if (attributeName && Object.prototype.hasOwnProperty.call(node.attributes, attributeName)) matches.push(node);
+      for (const child of node.children) visit(child);
+    };
+    visit(this);
+    return matches;
+  }
+  classList = { add: () => {}, remove: () => {}, contains: (name) => String(this.className).split(/\s+/).includes(name) };
+}
+
+class FakeDocument {
+  constructor() {
+    this.readyState = "loading";
+    this.hidden = false;
+    this.listeners = {};
+    this.root = new FakeNode("main");
+    this.anchor = new FakeNode("div");
+    this.anchor.id = "battlesBlock";
+    this.root.append(this.anchor);
+  }
+  createElement(tag) { return new FakeNode(tag); }
+  createTextNode(text) { return new FakeNode("#text", text); }
+  addEventListener(type, listener) { (this.listeners[type] ||= []).push(listener); }
+  removeEventListener() {}
+  getElementById(id) {
+    let found = null;
+    const visit = (node) => {
+      if (node.id === id) found = node;
+      for (const child of node.children) if (!found) visit(child);
+    };
+    visit(this.root);
+    return found;
+  }
+}
+
+function projection(overrides = {}) {
+  return {
+    battleId: "synthetic-battle", version: 1, schemaVersion: 1, rulesVersion: "tactical_v1",
+    deadlineAt: 1, phase: "final", revealed: true, selfSide: "A",
+    selfCommitted: true, opponentCommitted: true,
+    participants: { self: "viewer", opponent: "other" },
+    participantNames: { self: "Аня", opponent: "Боря" }, mechanicalOutcome: "A_WIN",
+    recognizedOutcome: "A_WIN", socialOutcome: "A_SUPPORT", socialVoteTrigger: "AUTHORED_TEXT",
+    resolution: { hitA: true, hitB: false, pressureA: 2, pressureB: 1 },
+    selections: {
+      A: { attackType: "P", defenseType: "S", attackColor: "y", defenseColor: "y" },
+      B: { attackType: "N", defenseType: "S", attackColor: "y", defenseColor: "y" }
+    },
+    committedTexts: {
+      A: { attack: { text: "a" }, defense: { text: "b" } },
+      B: { attack: { text: "c" }, defense: { text: "d" } }
+    },
+    ...overrides
+  };
+}
+
+async function createControllerHarness({ initialView, createApi, sessionId = "synthetic" }) {
+  const document = new FakeDocument();
+  let currentSession = sessionId;
+  const listeners = {};
+  const window = {
+    document, setInterval: () => 1, clearInterval() {},
+    addEventListener(type, listener) { (listeners[type] ||= []).push(listener); },
+    sessionStorage: { length: 0, key: () => null, getItem: () => null, setItem() {}, removeItem() {} },
+    Game: {
+      SocialConfig: { read: () => ({ enabled: true, apiOrigin: "http://synthetic.invalid" }) },
+      SocialSession: {
+        SESSION_EVENT: "synthetic-session",
+        getSession: async () => ({ sessionId: currentSession })
+      },
+      SocialApi: {
+        create: (options) => createApi ? createApi(options) : ({
+          me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
+          players: async () => ({ players: [] }),
+          listBattles: async () => ({ battles: [{ battleId: initialView.battleId, phase: "final" }] }),
+          getBattle: async () => initialView
+        })
+      }
+    }
+  };
+  class Option extends FakeNode {
+    constructor(text, value) { super("option", text); this.value = value; }
+  }
+  const source = await fs.readFile(UI_FILE, "utf8");
+  vm.runInNewContext(source, { window, document, Option });
+  const controller = await window.Game.SocialBattles.boot();
+  return {
+    controller, document, window, listeners,
+    setSession(value) { currentSession = value; },
+    async emitSessionChange() {
+      for (const listener of listeners["synthetic-session"] || []) listener();
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+}
+
+async function renderParticipantCard(view) {
+  const document = new FakeDocument();
+  const window = {
+    document, setInterval: () => 1, clearInterval() {}, addEventListener() {},
+    sessionStorage: { length: 0, key: () => null, getItem: () => null, setItem() {}, removeItem() {} },
+    Game: {
+      SocialConfig: { read: () => ({ enabled: true, apiOrigin: "http://synthetic.invalid" }) },
+      SocialSession: { SESSION_EVENT: "synthetic-session", getSession: async () => ({ sessionId: "synthetic" }) },
+      SocialApi: { create: () => ({
+        me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
+        players: async () => ({ players: [] }),
+        listBattles: async () => ({ battles: [{ battleId: view.battleId, phase: view.phase, awaitingMyAction: false }] }),
+        getBattle: async () => view
+      }) }
+    }
+  };
+  class Option extends FakeNode {
+    constructor(text, value) { super("option", text); this.value = value; }
+  }
+  const source = await fs.readFile(UI_FILE, "utf8");
+  vm.runInNewContext(source, { window, document, Option });
+  await window.Game.SocialBattles.boot();
+  const card = document.getElementById("socialBattlesBlock").querySelector(".sb-result");
+  assert.ok(card, "the actual participant renderer produced a result card");
+  const output = {
+    text: card.innerText,
+    recognizedCount: card.querySelectorAll(".sb-recognized-outcome").length,
+    waitingCount: card.querySelectorAll(".sb-social").length,
+    mechanicalCount: card.querySelectorAll(".sb-outcome").length,
+    cardCount: document.getElementById("socialBattlesBlock").querySelectorAll(".sb-result").length
+  };
+  window.Game.SocialBattles.controller.dispose();
+  return output;
+}
+
+test("participant result card distinguishes no-vote from an active vote", async () => {
+  const aWins = await renderParticipantCard(projection({ selfSide: "A", recognizedOutcome: "A_WIN" }));
+  const bSeesSameWinner = await renderParticipantCard(projection({
+    selfSide: "B", participantNames: { self: "Боря", opponent: "Аня" }, recognizedOutcome: "A_WIN"
+  }));
+  assert.match(aWins.text, /Признанный победитель: Аня/);
+  assert.match(bSeesSameWinner.text, /Признанный победитель: Аня/);
+  assert.equal(aWins.recognizedCount, 1);
+  assert.equal(bSeesSameWinner.recognizedCount, 1);
+  assert.equal(aWins.cardCount, 1);
+
+  const draw = await renderParticipantCard(projection({ mechanicalOutcome: "DRAW", recognizedOutcome: "DRAW" }));
+  assert.match(draw.text, /Признанный итог: ничья/);
+  assert.equal(draw.recognizedCount, 1);
+
+  const mechanicsDiffer = await renderParticipantCard(projection({
+    mechanicalOutcome: "B_WIN", recognizedOutcome: "A_WIN", socialOutcome: "B_SUPPORT"
+  }));
+  assert.match(mechanicsDiffer.text, /Механический итог: Поражение/);
+  assert.match(mechanicsDiffer.text, /Признанный победитель: Аня/);
+  assert.doesNotMatch(mechanicsDiffer.text, /A_SUPPORT|B_SUPPORT|Поддержка толпы/);
+
+  const noVote = await renderParticipantCard(projection({
+    mechanicalOutcome: "A_WIN", recognizedOutcome: "A_WIN",
+    socialOutcome: "NONE", socialVoteTrigger: "NONE"
+  }));
+  assert.match(noVote.text, /Признанный победитель: Аня/);
+  assert.equal(noVote.waitingCount, 0);
+  assert.equal(noVote.recognizedCount, 1);
+
+  for (const trigger of ["DRAW", "AUTHORED_TEXT", "BOTH"]) {
+    const pendingVote = await renderParticipantCard(projection({
+      recognizedOutcome: "PENDING", socialOutcome: "PENDING", socialVoteTrigger: trigger
+    }));
+    assert.match(pendingVote.text, /Толпа решает\. Признанный итог появится после голосования/);
+    assert.equal(pendingVote.waitingCount, 1, `${trigger} keeps the real pending vote state`);
+    assert.equal(pendingVote.recognizedCount, 0);
+  }
+
+});
+
+test("final PENDING vote suppresses a conflicting recognized result for both participants", async () => {
+  const conflict = {
+    mechanicalOutcome: "A_WIN", recognizedOutcome: "B_WIN",
+    socialOutcome: "PENDING", socialVoteTrigger: "AUTHORED_TEXT"
+  };
+  const a = await renderParticipantCard(projection({ selfSide: "A", ...conflict }));
+  const b = await renderParticipantCard(projection({
+    selfSide: "B", participantNames: { self: "Боря", opponent: "Аня" }, ...conflict
+  }));
+  for (const card of [a, b]) {
+    assert.match(card.text, /Толпа решает\. Признанный итог появится после голосования/);
+    assert.match(card.text, /Механический итог:/);
+    assert.doesNotMatch(card.text, /Признанный победитель|Признанный итог: ничья/);
+    assert.equal(card.waitingCount, 1);
+    assert.equal(card.recognizedCount, 0);
+  }
+});
+
+test("controller rejects mismatched no-vote outcome and accepts matching no-vote DRAW", async () => {
+  const mismatch = projection({
+    mechanicalOutcome: "A_WIN", recognizedOutcome: "B_WIN",
+    socialOutcome: "NONE", socialVoteTrigger: "NONE"
+  });
+  const rejected = await createControllerHarness({ initialView: mismatch });
+  assert.equal(rejected.controller.state.views.has(mismatch.battleId), false);
+  assert.match(rejected.controller.state.error, /Ответ боя неполный/);
+  assert.equal(rejected.document.getElementById("socialBattlesBlock").querySelectorAll(".sb-result").length, 0);
+
+  const draw = projection({
+    mechanicalOutcome: "DRAW", recognizedOutcome: "DRAW",
+    socialOutcome: "NONE", socialVoteTrigger: "NONE"
+  });
+  const accepted = await createControllerHarness({ initialView: draw });
+  assert.equal(accepted.controller.state.views.get(draw.battleId), draw);
+  assert.match(accepted.document.getElementById("socialBattlesBlock").innerText, /Признанный итог: ничья/);
+  assert.equal(accepted.document.getElementById("socialBattlesBlock").querySelectorAll(".sb-social").length, 0);
+  rejected.controller.dispose();
+  accepted.controller.dispose();
+});
+
+test("stale battle response cannot replace a complete newer final snapshot", async () => {
+  const current = projection({ version: 2, mechanicalOutcome: "DRAW", recognizedOutcome: "DRAW" });
+  const stale = projection({ version: 1, recognizedOutcome: "B_WIN" });
+  let calls = 0;
+  const harness = await createControllerHarness({
+    initialView: current,
+    createApi: () => ({
+      me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
+      players: async () => ({ players: [] }),
+      listBattles: async () => ({ battles: [{ battleId: current.battleId, phase: "final" }] }),
+      getBattle: async () => (++calls === 1 ? current : stale)
+    })
+  });
+  await harness.controller.refresh();
+  assert.equal(harness.controller.state.views.get(current.battleId), current);
+  assert.match(harness.document.getElementById("socialBattlesBlock").innerText, /Признанный итог: ничья/);
+  harness.controller.dispose();
+});
+
+test("UNAUTHORIZED clears cached projections", async () => {
+  const initial = projection();
+  let revoked = false;
+  const harness = await createControllerHarness({
+    initialView: initial,
+    createApi: () => ({
+      me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
+      players: async () => ({ players: [] }),
+      listBattles: async () => ({ battles: [{ battleId: initial.battleId, phase: "final" }] }),
+      getBattle: async () => {
+        if (revoked) throw { code: "UNAUTHORIZED" };
+        return initial;
+      }
+    })
+  });
+  const { controller, document, window } = harness;
+  const block = document.getElementById("socialBattlesBlock");
+  assert.equal(controller.state.views.get(initial.battleId), initial);
+  assert.match(block.innerText, /Признанный победитель: Аня/);
+  revoked = true;
+  await controller.refresh();
+  assert.equal(window.Game.SocialBattles.controller, controller);
+  assert.equal(controller.state.views.size, 0);
+  assert.equal(controller.state.me, null);
+  assert.equal(block.querySelectorAll(".sb-result").length, 0);
+  assert.match(block.innerText, /Сессия недействительна/);
+  controller.dispose();
+});
+
+test("session change discards a delayed response from the prior controller", async () => {
+  const firstView = projection({ participantNames: { self: "first", opponent: "Opponent" } });
+  const secondView = projection({
+    version: 2, participantNames: { self: "second", opponent: "Opponent" }
+  });
+  let oldGetCalls = 0;
+  let resolveOld;
+  const harness = await createControllerHarness({
+    initialView: firstView,
+    sessionId: "first",
+    createApi: ({ sessionId }) => ({
+      me: async () => ({ actorId: sessionId, allowedColors: ["y"] }),
+      players: async () => ({ players: [] }),
+      listBattles: async () => ({ battles: [{ battleId: firstView.battleId, phase: "final" }] }),
+      getBattle: async () => {
+        if (sessionId === "first" && ++oldGetCalls > 1) {
+          return new Promise((resolve) => { resolveOld = resolve; });
+        }
+        return sessionId === "first" ? firstView : secondView;
+      }
+    })
+  });
+  const firstController = harness.controller;
+  const pendingOldRefresh = firstController.refresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(typeof resolveOld, "function");
+  harness.setSession("second");
+  await harness.emitSessionChange();
+  const secondController = harness.window.Game.SocialBattles.controller;
+  assert.ok(secondController && secondController !== firstController);
+  assert.equal(firstController.disposed, true);
+  assert.equal(secondController.state.me.actorId, "second");
+  assert.match(harness.document.getElementById("socialBattlesBlock").innerText, /Признанный победитель: second/);
+  resolveOld(projection({ version: 99, recognizedOutcome: "B_WIN" }));
+  await pendingOldRefresh;
+  assert.equal(firstController.state.views.size, 0);
+  assert.equal(secondController.state.views.get(secondView.battleId), secondView);
+  secondController.dispose();
+});
