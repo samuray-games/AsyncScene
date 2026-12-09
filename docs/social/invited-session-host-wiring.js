@@ -23,6 +23,11 @@
     return ports;
   }
 
+  /**
+   * Trusted bootstrap only. The caller must inject the existing trusted
+   * invitation transport and active invocation context; neither is discovered
+   * from page content, URLs, requests, or test fixtures.
+   */
   function bindTrustedHost(portsValue) {
     const game = root.Game;
     const spectator = game && game.SocialSpectator;
