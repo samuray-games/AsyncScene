@@ -8,6 +8,7 @@ const SHA256 = /^[0-9a-f]{64}$/u;
 const FIRST_LOGIN_CEREMONY_LIFETIME_MS = 300_000;
 const ENROLLMENT_FIELDS = Object.freeze(["contractVersion", "consistency", "invitation", "registration", "credential", "ceremony", "nowMs"]);
 const ENROLLMENT_CREDENTIAL_FIELDS = Object.freeze(["credentialId", "publicKeyCose", "counter", "devicePublicKeySha256", "sessionEpoch", "actorEpoch", "deviceKeyEpoch"]);
+const VERIFIED_CREDENTIAL_ID = /^[A-Za-z0-9_-]{16,1024}$/u;
 const VERIFIED_FIELDS = Object.freeze([
   "verified", "context", "inviteDigestSha256", "issuer",
   "actorId", "publicKeySha256", "verifiedAtMs",
@@ -109,7 +110,7 @@ function normalizeJwk(value) {
 }
 
 function createFirstLoginCeremony({ issuer, actorId, deviceId, credentialId, sessionEpoch, actorEpoch, deviceKeyEpoch, nowMs }) {
-  if (!OPAQUE_ID.test(credentialId) || !Number.isSafeInteger(nowMs) || nowMs < 0) return null;
+  if (!VERIFIED_CREDENTIAL_ID.test(credentialId) || !Number.isSafeInteger(nowMs) || nowMs < 0) return null;
   const ceremonyId = randomBytes(24).toString("base64url");
   const challenge = randomBytes(32).toString("base64url");
   const expiresAtMs = nowMs + FIRST_LOGIN_CEREMONY_LIFETIME_MS;
