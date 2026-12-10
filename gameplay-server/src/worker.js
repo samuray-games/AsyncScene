@@ -922,7 +922,9 @@ async function commit(db, id, authorized, body) {
   return { error: "CONFLICT_RETRY_EXHAUSTED", status: 409 };
 }
 
-async function api(request, env) {
+const INVITED_ENTRY_PATHS = new Set(["/v1/invited/registration/start", "/v1/invited/registration", "/v1/invited/login"]);
+
+async function api(request, env, invitedEntry) {
   const pathname = new URL(request.url).pathname;
   const capabilityStatusMatch = /^\/v1\/admin\/battles\/([^/]+)\/capabilities\/([^/]+)\/status$/.exec(pathname);
   if (capabilityStatusMatch) {
@@ -1008,6 +1010,9 @@ async function api(request, env) {
   if (origin && (typeof env.ALLOWED_ORIGIN !== "string" || origin !== env.ALLOWED_ORIGIN)) {
     return encodeJSON({ error: "ORIGIN_FORBIDDEN" }, 403);
   }
+  if (invitedEntry !== null && INVITED_ENTRY_PATHS.has(pathname)) {
+    return await invitedEntry(request, env);
+  }
   const operatorMatch = /^\/v1\/admin\/battles\/([a-f0-9-]{36})\/capabilities\/([AB])\/(revoke|replace)$/.exec(pathname);
   if (operatorMatch) {
     // These server-to-server controls never opt into browser CORS, including
@@ -1068,39 +1073,47 @@ async function api(request, env) {
   return encodeJSON({ error: "METHOD_NOT_ALLOWED" }, 405, origin);
 }
 
-export default {
-  async fetch(request, env) {
-    try {
-      return await api(request, env);
-    } catch (error) {
-      const message = String(error?.message || "");
-      const input = message.includes("BODY_TOO_LARGE") ? 413
-        : message.includes("INVALID_BODY") || error instanceof SyntaxError ? 400 : 500;
-      // No stack, SQL, secret or internal private state in client responses.
-      return encodeJSON({ error: input === 500 ? "SERVER_ERROR" : "BAD_REQUEST" }, input);
-    }
-  },
-  async scheduled(_event, env) {
-    try {
-      config(env);
-      const rows = await env.DB.prepare(
-        `SELECT battle_id,phase,state_json
-         FROM gameplay_battles
-         WHERE phase = 'committed'
-            OR (phase IN ('created','waiting')
-                AND json_extract(state_json,'$.deadlineAt') <= ?)
-         ORDER BY CASE WHEN phase = 'committed' THEN 0 ELSE 1 END,
-                  updated_at_ms
-         LIMIT 100`
-      ).bind(Date.now()).all();
-      for (const row of rows.results || []) {
-        try {
-          if (row.phase === "committed") await applySystem(env.DB, row.battle_id, "reveal");
-          else if (JSON.parse(row.state_json).deadlineAt <= Date.now()) {
-            await applySystem(env.DB, row.battle_id, "expire");
-          }
-        } catch (_) { /* next cron pass retries; no secret logging */ }
+// Only a trusted server composition may opt in; the default Worker stays off.
+export function createGameplayWorker({ invitedEntry = null } = {}) {
+  if (invitedEntry !== null && typeof invitedEntry !== "function") {
+    throw new TypeError("Invited entry must be a trusted request handler");
+  }
+  return {
+    async fetch(request, env) {
+      try {
+        return await api(request, env, invitedEntry);
+      } catch (error) {
+        const message = String(error?.message || "");
+        const input = message.includes("BODY_TOO_LARGE") ? 413
+          : message.includes("INVALID_BODY") || error instanceof SyntaxError ? 400 : 500;
+        // No stack, SQL, secret or internal private state in client responses.
+        return encodeJSON({ error: input === 500 ? "SERVER_ERROR" : "BAD_REQUEST" }, input);
       }
-    } catch (_) { /* fail closed; do not expose game state */ }
-  },
-};
+    },
+    async scheduled(_event, env) {
+      try {
+        config(env);
+        const rows = await env.DB.prepare(
+          `SELECT battle_id,phase,state_json
+           FROM gameplay_battles
+           WHERE phase = 'committed'
+              OR (phase IN ('created','waiting')
+                  AND json_extract(state_json,'$.deadlineAt') <= ?)
+           ORDER BY CASE WHEN phase = 'committed' THEN 0 ELSE 1 END,
+                    updated_at_ms
+           LIMIT 100`
+        ).bind(Date.now()).all();
+        for (const row of rows.results || []) {
+          try {
+            if (row.phase === "committed") await applySystem(env.DB, row.battle_id, "reveal");
+            else if (JSON.parse(row.state_json).deadlineAt <= Date.now()) {
+              await applySystem(env.DB, row.battle_id, "expire");
+            }
+          } catch (_) { /* next cron pass retries; no secret logging */ }
+        }
+      } catch (_) { /* fail closed; do not expose game state */ }
+    },
+  };
+}
+
+export default createGameplayWorker();
