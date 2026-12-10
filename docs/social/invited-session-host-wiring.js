@@ -2,8 +2,8 @@
   "use strict";
 
   const PORT_KEYS = Object.freeze(["trustedTransport", "getActiveContext"]);
-  const REGISTRATION_FINISH_PORT_KEYS = Object.freeze([
-    "trustedTransport", "getActiveContext", "getAcceptedRegistrationResult", "finishAcceptedRegistration"
+  const ACCEPTED_REGISTRATION_PORT_KEYS = Object.freeze([
+    "trustedTransport", "getActiveContext", "getAcceptedRegistrationResult"
   ]);
   let activeRegistration = null;
 
@@ -14,8 +14,8 @@
     const keys = Reflect.ownKeys(value);
     const expectedKeys = keys.length === PORT_KEYS.length
       ? PORT_KEYS
-      : keys.length === REGISTRATION_FINISH_PORT_KEYS.length
-        ? REGISTRATION_FINISH_PORT_KEYS
+      : keys.length === ACCEPTED_REGISTRATION_PORT_KEYS.length
+        ? ACCEPTED_REGISTRATION_PORT_KEYS
         : null;
     if (!expectedKeys || keys.some(key => typeof key !== "string" || !expectedKeys.includes(key))) return null;
 
@@ -43,7 +43,10 @@
   /**
    * Trusted bootstrap only. The caller must inject the existing trusted
    * invitation transport and active invocation context; neither is discovered
-   * from page content, URLs, requests, or test fixtures.
+   * from page content, URLs, requests, or test fixtures. An explicit opt-in adds
+   * getAcceptedRegistrationResult(context); only its successful "registered"
+   * result is passed to the existing trustedTransport(context, result) port.
+   * Legacy two-port callers still invoke trustedTransport(context) unchanged.
    */
   function bindTrustedHost(portsValue) {
     const game = root.Game;
@@ -89,12 +92,12 @@
       return null;
     }
 
-    const hasRegistrationFinish = Object.hasOwn(ports, "getAcceptedRegistrationResult");
+    const hasAcceptedRegistrationPort = Object.hasOwn(ports, "getAcceptedRegistrationResult");
     const transport = context => {
       if (!isActive() || getCurrentContext() !== context) {
         throw new Error("INVITED_SESSION_HOST_CONTEXT_STALE");
       }
-      if (!hasRegistrationFinish) return ports.trustedTransport(context);
+      if (!hasAcceptedRegistrationPort) return ports.trustedTransport(context);
 
       return (async () => {
         const registrationResult = await ports.getAcceptedRegistrationResult(context);
@@ -102,7 +105,7 @@
             || !isAcceptedFirstRegistrationResult(registrationResult)) {
           throw new Error("INVITED_SESSION_HOST_REGISTRATION_NOT_ACCEPTED");
         }
-        const committedResult = await ports.finishAcceptedRegistration(registrationResult, context);
+        const committedResult = await ports.trustedTransport(context, registrationResult);
         if (!isActive() || getCurrentContext() !== context) {
           throw new Error("INVITED_SESSION_HOST_CONTEXT_STALE");
         }
