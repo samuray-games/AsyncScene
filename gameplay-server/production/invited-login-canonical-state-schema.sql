@@ -28,7 +28,7 @@ CREATE TABLE gameplay_identity_login_ceremonies (
     AND device_id NOT GLOB '*[^A-Za-z0-9_-]*'
   ),
   credential_id TEXT NOT NULL CHECK (
-    length(credential_id) BETWEEN 16 AND 128
+    length(credential_id) BETWEEN 16 AND 1024
     AND credential_id NOT GLOB '*[^A-Za-z0-9_-]*'
   ),
   challenge TEXT NOT NULL CHECK (
