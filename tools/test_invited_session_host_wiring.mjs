@@ -201,11 +201,11 @@ test("old cleanup cannot clear a newer registration", async () => {
 
 
 test("explicit opt-in forwards only a current accepted first registration to the existing finish port", async () => {
-  const registeredResult = Object.freeze({
-    outcome: "registered",
-    registrationAttemptId: "registration_attempt_000001",
-  });
   const h = makeHarness();
+  const registeredResult = vm.runInContext(
+    'Object.freeze({ outcome: "registered", registrationAttemptId: "registration_attempt_000001" })',
+    h.context
+  );
   let resultReads = 0;
   let finishCalls = 0;
   let forwardedResult;
@@ -251,7 +251,7 @@ test("explicit opt-in forwards only a current accepted first registration to the
       );
     },
     rejected.ports.getActiveContext,
-    async () => Object.freeze({ outcome: "already_registered" })
+    async () => vm.runInContext('Object.freeze({ outcome: "already_registered" })', rejected.context)
   ));
   assert.equal(await rejected.currentHandoff()(), false);
   assert.equal(rejectedFinishCalls, 0);
@@ -260,6 +260,10 @@ test("explicit opt-in forwards only a current accepted first registration to the
   const stale = makeHarness();
   let staleFinishCalls = 0;
   const originalContext = stale.current.context;
+  const staleRegistrationResult = vm.runInContext(
+    'Object.freeze({ outcome: "registered", registrationAttemptId: "registration_attempt_000001" })',
+    stale.context
+  );
   stale.bind(portsRecord(
     async () => {
       staleFinishCalls += 1;
@@ -272,7 +276,7 @@ test("explicit opt-in forwards only a current accepted first registration to the
     async context => {
       assert.equal(context, originalContext);
       stale.current.context = { invocation: 2 };
-      return registeredResult;
+      return staleRegistrationResult;
     }
   ));
   assert.equal(await stale.currentHandoff()(), false);
