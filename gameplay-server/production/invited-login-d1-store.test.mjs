@@ -119,6 +119,8 @@ function fixture({ barrierReads = {}, sessionEpoch = 3, actorEpoch = 5, deviceKe
   const deviceKey = credentialFixture();
   const db = new DatabaseSync(":memory:");
   db.exec(SCHEMA);
+  // Mirror the separate, proposed begin-schema field without changing this test-only schema file.
+  db.exec("ALTER TABLE gameplay_identity_login_ceremonies ADD COLUMN credential_id TEXT NOT NULL DEFAULT 'credential_000000000001'");
   db.prepare("INSERT INTO gameplay_persons(person_id) VALUES (?)").run(PERSON_ID);
   db.prepare("INSERT INTO gameplay_identity_auth_actor_bindings(issuer,actor_id,person_id) VALUES (?,?,?)")
     .run(ISSUER, ACTOR_ID, PERSON_ID);
@@ -161,6 +163,7 @@ function input(bytes) { return { version: "LOGIN-PROOF-V1", ceremonyId: CEREMONY
 function state(db) {
   return {
     ceremony: db.prepare("SELECT consumed_at_ms FROM gameplay_identity_login_ceremonies WHERE ceremony_id=?").get(CEREMONY_ID),
+    boundCredentialId: db.prepare("SELECT credential_id FROM gameplay_identity_login_ceremonies WHERE ceremony_id=?").get(CEREMONY_ID),
     credential: db.prepare("SELECT counter FROM gameplay_identity_login_credentials WHERE credential_id=?").get(CREDENTIAL_ID),
     proofs: db.prepare("SELECT * FROM gameplay_identity_login_proof_issuances WHERE ceremony_id=?").all(CEREMONY_ID),
   };
@@ -181,6 +184,47 @@ test("issues one proof bound to the current server-owned actor, device, epochs a
   assert.equal(persisted.credential.counter, 1);
   assert.equal(persisted.proofs.length, 1);
   assert.equal(persisted.proofs[0].assertion_sha256, createHash("sha256").update(assertion).digest("hex"));
+});
+
+test("requires the immutable ceremony credential binding on read and atomic finish", async () => {
+  const readCase = fixture();
+  readCase.db.prepare("UPDATE gameplay_identity_login_ceremonies SET credential_id=? WHERE ceremony_id=?")
+    .run("other_credential_000001", CEREMONY_ID);
+  const beforeRead = state(readCase.db);
+  const readResult = await readCase.verifier.finishInvitedLoginV1(input(assertionBytes(readCase.key)));
+  assert.deepEqual(readResult, { outcome: "rejected" });
+  assert.deepEqual(state(readCase.db), beforeRead);
+
+  const atomicCase = fixture();
+  let pendingCommit = null;
+  const captureVerifier = createInvitedLoginProofVerifier({
+    store: {
+      readLoginState: atomicCase.store.readLoginState,
+      readTrustedReplay: atomicCase.store.readTrustedReplay,
+      async commitVerifiedLoginV1(value) {
+        pendingCommit = value;
+        return { outcome: "rejected", proof: null };
+      },
+    },
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    expectedOrigin: ORIGIN,
+    expectedRPID: RP_ID,
+    proofLifetimeMs: 10_000,
+    maxProofLifetimeMs: 10_000,
+    maxAssertionBytes: 16_384,
+    now: () => NOW,
+  });
+  const assertion = assertionBytes(atomicCase.key);
+  assert.deepEqual(await captureVerifier.finishInvitedLoginV1(input(assertion)), { outcome: "rejected" });
+  assert.ok(pendingCommit);
+
+  atomicCase.db.prepare("UPDATE gameplay_identity_login_ceremonies SET credential_id=? WHERE ceremony_id=?")
+    .run("other_credential_000001", CEREMONY_ID);
+  const beforeAtomic = state(atomicCase.db);
+  const atomicResult = await atomicCase.store.commitVerifiedLoginV1(pendingCommit);
+  assert.deepEqual(atomicResult, { outcome: "rejected", proof: null });
+  assert.deepEqual(state(atomicCase.db), beforeAtomic);
 });
 
 test("returns the same persisted proof for a duplicate and serializes concurrent duplicates", async () => {
@@ -297,3 +341,4 @@ test("does not replay a proof after its authoritative current device key mapping
   assert.equal(state(db).proofs.length, 1);
   assert.equal(state(db).credential.counter, 1);
 });
+
