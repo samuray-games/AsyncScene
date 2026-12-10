@@ -9,7 +9,11 @@
 -- apply until that exact prerequisite exists and is independently checked.
 -- The finish store must map this row to the candidate verifier's exact
 -- five-field ceremony DTO: ceremonyId, challenge, ceremonyDigest, expiresAtMs,
--- consumedAtMs; the additional columns stay server-private.
+-- consumedAtMs; credential_id and other added columns stay server-private.
+-- The pinned candidate reader must additionally require the assertion-resolved
+-- credential_id to equal this stored ceremony binding before verification/consume.
+-- The pinned reader does not currently enforce this comparison; finish compatibility
+-- therefore remains blocked until that separately scoped reader change is reviewed.
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE gameplay_identity_login_ceremonies (
@@ -28,6 +32,7 @@ CREATE TABLE gameplay_identity_login_ceremonies (
   device_id TEXT NOT NULL CHECK (
     length(device_id) BETWEEN 16 AND 128 AND device_id NOT GLOB '*[^A-Za-z0-9_-]*'
   ),
+  credential_id TEXT NOT NULL CHECK (length(credential_id) BETWEEN 1 AND 2048),
   challenge TEXT NOT NULL CHECK (
     length(challenge) BETWEEN 16 AND 1024 AND challenge NOT GLOB '*[^A-Za-z0-9_-]*'
   ),
@@ -58,7 +63,9 @@ CREATE TABLE gameplay_identity_login_ceremonies (
   FOREIGN KEY (issuer, actor_id)
     REFERENCES gameplay_identity_auth_actor_bindings(issuer, actor_id) ON DELETE RESTRICT,
   FOREIGN KEY (device_id)
-    REFERENCES gameplay_identity_devices(device_id) ON DELETE RESTRICT
+    REFERENCES gameplay_identity_devices(device_id) ON DELETE RESTRICT,
+  FOREIGN KEY (credential_id)
+    REFERENCES gameplay_identity_login_credentials(credential_id) ON DELETE RESTRICT
 );
 
 -- The trusted writer also rechecks an unused, unrevoked, unexpired invite in
@@ -73,7 +80,7 @@ WHEN NOT EXISTS (
   JOIN gameplay_identity_actor_security a ON a.person_id = b.person_id
   JOIN gameplay_identity_devices d ON d.device_id = w.device_id AND d.person_id = b.person_id
   WHERE w.issuer = NEW.issuer AND w.actor_id = NEW.actor_id
-    AND w.device_id = NEW.device_id AND w.active = 1
+    AND w.device_id = NEW.device_id AND w.credential_id = NEW.credential_id AND w.active = 1
     AND w.session_epoch = NEW.session_epoch AND w.actor_epoch = NEW.actor_epoch
     AND w.device_key_epoch = NEW.device_key_epoch
     AND a.session_epoch = NEW.session_epoch AND a.actor_epoch = NEW.actor_epoch
@@ -86,6 +93,7 @@ CREATE TRIGGER gameplay_identity_login_ceremony_guard_update
 BEFORE UPDATE ON gameplay_identity_login_ceremonies
 WHEN NEW.ceremony_id <> OLD.ceremony_id
   OR NEW.issuer <> OLD.issuer OR NEW.actor_id <> OLD.actor_id OR NEW.device_id <> OLD.device_id
+  OR NEW.credential_id <> OLD.credential_id
   OR NEW.challenge <> OLD.challenge OR NEW.ceremony_digest <> OLD.ceremony_digest
   OR NEW.expires_at_ms <> OLD.expires_at_ms
   OR NEW.session_epoch <> OLD.session_epoch OR NEW.actor_epoch <> OLD.actor_epoch
