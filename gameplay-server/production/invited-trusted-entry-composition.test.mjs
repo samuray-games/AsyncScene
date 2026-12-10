@@ -21,6 +21,7 @@ const pendingLogin = Object.freeze({
 
 function authority(register) { return Object.freeze({ register }); }
 function login(finishInvitedLoginV1) { return Object.freeze({ finishInvitedLoginV1 }); }
+function loginBegin(beginInvitedLoginV1) { return Object.freeze({ beginInvitedLoginV1 }); }
 
 test("requires the existing private registration and login capabilities", () => {
   assert.throws(() => createTrustedInvitedEntryComposition(), /Trusted registration and private login callbacks/);
@@ -71,6 +72,44 @@ test("forwards only server registration fields and returns a bounded outcome", a
     proofEnvelope: registrationInput.proofEnvelope,
     gameKey: registrationInput.gameKey,
   }), { outcome: "registered" });
+});
+
+test("begin composition stays off by default and returns only a detached trusted ceremony", async () => {
+  const calls = [];
+  const beginResult = Object.freeze({ outcome: "begun", ceremony: Object.freeze({
+    ceremonyId: "ceremony_000000000001",
+    challenge: "A".repeat(43),
+    ceremonyDigest: "c".repeat(64),
+    expiresAtMs: 1_800_000_000_000,
+  }) });
+  const make = enabled => createTrustedInvitedEntryComposition({
+    registrationAuthority: authority(async () => Object.freeze({ outcome: "registered" })),
+    loginComposition: login(async () => Object.freeze({ outcome: "rejected" })),
+    loginBeginAuthority: loginBegin(async input => {
+      calls.push(input);
+      return beginResult;
+    }),
+    ...(enabled ? { enableLoginBegin: true } : {}),
+  });
+
+  const disabled = make(false);
+  assert.deepEqual(Object.keys(disabled).sort(), ["finishInvitedViewerLoginV1", "registerInvitedViewer"]);
+  assert.equal(disabled.beginInvitedViewerLoginV1, undefined);
+  assert.equal(calls.length, 0);
+
+  const enabled = make(true);
+  assert.deepEqual(Object.keys(enabled).sort(), [
+    "beginInvitedViewerLoginV1", "finishInvitedViewerLoginV1", "registerInvitedViewer",
+  ]);
+  const proofEnvelope = { opaqueProof: { value: "synthetic" } };
+  const result = await enabled.beginInvitedViewerLoginV1({ proofEnvelope });
+  assert.deepEqual(result, beginResult);
+  assert.notEqual(calls[0].proofEnvelope, proofEnvelope);
+  assert.deepEqual(Object.keys(calls[0]), ["proofEnvelope"]);
+  proofEnvelope.opaqueProof.value = "changed";
+  assert.equal(calls[0].proofEnvelope.opaqueProof.value, "synthetic");
+  assert.deepEqual(await enabled.beginInvitedViewerLoginV1({ proofEnvelope, extra: true }), { outcome: "rejected" });
+  assert.equal(calls.length, 1);
 });
 
 test("accepts supported byte forms at the bound and rejects unsupported or oversized DTO shapes", async () => {
