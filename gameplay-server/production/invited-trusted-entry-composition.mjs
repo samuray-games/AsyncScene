@@ -1,6 +1,8 @@
 const UNAVAILABLE = Object.freeze({ outcome: "unavailable" });
 const REJECTED = Object.freeze({ outcome: "rejected" });
 const OPAQUE_ID = /^[A-Za-z0-9_-]{16,128}$/u;
+const BEGIN_CHALLENGE = /^[A-Za-z0-9_-]{16,1024}$/u;
+const BEGIN_DIGEST = /^[0-9a-f]{64}$/u;
 const MAX_ENTRY_ASSERTION_BYTES = 65_536;
 const MAX_DTO_DEPTH = 16;
 const MAX_DTO_NODES = 1_024;
@@ -223,6 +225,38 @@ function loginResult(value) {
   return UNAVAILABLE;
 }
 
+function materializeBeginInput(value) {
+  const input = snapshotAllowed(value, ["proofEnvelope"], ["proofEnvelope"]);
+  if (!input || !isRecord(input.proofEnvelope)) return null;
+  const budget = { nodes: 0, bytes: 0, ancestors: new WeakSet() };
+  const proofEnvelope = cloneDto(input.proofEnvelope, budget);
+  if (!isRecord(proofEnvelope)) return null;
+  return Object.freeze({ proofEnvelope });
+}
+
+function beginLoginResult(value) {
+  const outcome = isRecord(value) ? value.outcome : null;
+  if (outcome === "rejected" || outcome === "unavailable") {
+    return exactResult(value, ["outcome"]) ? Object.freeze({ outcome }) : UNAVAILABLE;
+  }
+  const result = exactResult(value, ["outcome", "ceremony"]);
+  if (!result || outcome !== "begun") return UNAVAILABLE;
+  const ceremony = exactResult(result.ceremony,
+    ["ceremonyId", "challenge", "ceremonyDigest", "expiresAtMs"]);
+  if (!ceremony || typeof ceremony.ceremonyId !== "string" || !OPAQUE_ID.test(ceremony.ceremonyId)
+      || typeof ceremony.challenge !== "string" || !BEGIN_CHALLENGE.test(ceremony.challenge)
+      || typeof ceremony.ceremonyDigest !== "string" || !BEGIN_DIGEST.test(ceremony.ceremonyDigest)
+      || !Number.isSafeInteger(ceremony.expiresAtMs) || ceremony.expiresAtMs <= 0) {
+    return UNAVAILABLE;
+  }
+  return Object.freeze({ outcome, ceremony: Object.freeze({
+    ceremonyId: ceremony.ceremonyId,
+    challenge: ceremony.challenge,
+    ceremonyDigest: ceremony.ceremonyDigest,
+    expiresAtMs: ceremony.expiresAtMs,
+  }) });
+}
+
 /**
  * Compose the existing server-owned registration and private login capabilities
  * into the small function contract a future game entry mount can call. The
@@ -233,9 +267,15 @@ function loginResult(value) {
  * Keep the returned methods server-side; never hand raw invite or identity data
  * to the registration callback, or accept identity/session claims as input.
  */
-export function createTrustedInvitedEntryComposition({ registrationAuthority, loginComposition } = {}) {
+export function createTrustedInvitedEntryComposition({
+  registrationAuthority, loginComposition, loginBeginAuthority, enableLoginBegin = false,
+} = {}) {
+  if (typeof enableLoginBegin !== "boolean") {
+    throw new TypeError("The invited-login begin adapter must be explicitly enabled or disabled");
+  }
   if (!trustedMethodObject(registrationAuthority, "register")
-      || !trustedMethodObject(loginComposition, "finishInvitedLoginV1")) {
+      || !trustedMethodObject(loginComposition, "finishInvitedLoginV1")
+      || enableLoginBegin && !trustedMethodObject(loginBeginAuthority, "beginInvitedLoginV1")) {
     throw new TypeError("Trusted registration and private login callbacks are required");
   }
 
@@ -277,5 +317,22 @@ export function createTrustedInvitedEntryComposition({ registrationAuthority, lo
     }
   }
 
-  return Object.freeze({ registerInvitedViewer, finishInvitedViewerLoginV1 });
+  const composition = { registerInvitedViewer, finishInvitedViewerLoginV1 };
+  if (enableLoginBegin) {
+    composition.beginInvitedViewerLoginV1 = async function beginInvitedViewerLoginV1(value) {
+      let input;
+      try {
+        input = materializeBeginInput(value);
+      } catch {
+        return REJECTED;
+      }
+      if (!input) return REJECTED;
+      try {
+        return beginLoginResult(await loginBeginAuthority.beginInvitedLoginV1(input));
+      } catch {
+        return UNAVAILABLE;
+      }
+    };
+  }
+  return Object.freeze(composition);
 }
