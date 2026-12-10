@@ -1,6 +1,8 @@
 const UNAVAILABLE = Object.freeze({ outcome: "unavailable" });
 const REJECTED = Object.freeze({ outcome: "rejected" });
 const OPAQUE_ID = /^[A-Za-z0-9_-]{16,128}$/u;
+const BEGIN_CHALLENGE = /^[A-Za-z0-9_-]{16,1024}$/u;
+const BEGIN_DIGEST = /^[0-9a-f]{64}$/u;
 const MAX_ENTRY_ASSERTION_BYTES = 65_536;
 const MAX_DTO_DEPTH = 16;
 const MAX_DTO_NODES = 1_024;
@@ -201,11 +203,28 @@ function materializeRegistrationInput(value) {
 }
 
 function registrationResult(value) {
-  const result = exactResult(value, ["outcome"]);
+  const result = exactResult(value, ["outcome"])
+    || exactResult(value, ["outcome", "loginCeremony"]);
   if (!result || !["registered", "already_registered", "rejected", "unavailable"].includes(result.outcome)) {
     return UNAVAILABLE;
   }
-  return Object.freeze({ outcome: result.outcome });
+  if (result.outcome !== "registered" || !Object.hasOwn(result, "loginCeremony")) {
+    return Object.freeze({ outcome: result.outcome });
+  }
+  const ceremony = exactResult(result.loginCeremony,
+    ["ceremonyId", "challenge", "ceremonyDigest", "expiresAtMs"]);
+  if (!ceremony || typeof ceremony.ceremonyId !== "string" || !OPAQUE_ID.test(ceremony.ceremonyId)
+      || typeof ceremony.challenge !== "string" || !BEGIN_CHALLENGE.test(ceremony.challenge)
+      || typeof ceremony.ceremonyDigest !== "string" || !BEGIN_DIGEST.test(ceremony.ceremonyDigest)
+      || !Number.isSafeInteger(ceremony.expiresAtMs) || ceremony.expiresAtMs <= 0) {
+    return UNAVAILABLE;
+  }
+  return Object.freeze({ outcome: "registered", loginCeremony: Object.freeze({
+    ceremonyId: ceremony.ceremonyId,
+    challenge: ceremony.challenge,
+    ceremonyDigest: ceremony.ceremonyDigest,
+    expiresAtMs: ceremony.expiresAtMs,
+  }) });
 }
 
 function loginResult(value) {
