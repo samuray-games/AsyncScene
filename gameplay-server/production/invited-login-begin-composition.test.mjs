@@ -131,7 +131,11 @@ test("pinned begin authority and D1 writer compose with the default-off entry ad
       assert.deepEqual(input.proofEnvelope, { synthetic: "trusted-fixture" });
       return Object.freeze({
         outcome: "eligible",
-        ...IDs,
+        actorId: IDs.actorId,
+        deviceId: IDs.deviceId,
+        credentialId: IDs.credentialId,
+        inviteDigestSha256: IDs.inviteDigestSha256,
+        devicePublicKeySha256: IDs.devicePublicKeySha256,
         issuer: ISSUER,
         sessionEpoch: 2,
         actorEpoch: 3,
