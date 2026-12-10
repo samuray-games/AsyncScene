@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { readFile } from 'node:fs/promises';
 import { createInvitedLoginBeginD1Writer } from './invited-login-begin-d1-writer.mjs';
+import { createInvitedLoginBeginAuthority } from './invited-login-begin-authority.mjs';
 
 const nowMs = 1_800_000_000_000;
 const issuer = 'trusted-provider';
@@ -105,6 +106,29 @@ async function writerFor(opts = {}) {
   const writer = createInvitedLoginBeginD1Writer({ database, expectedIssuer: issuer, now: () => nowMs });
   return { writer, db };
 }
+
+test('begin authority returns a ceremony only after the synthetic D1 writer persists it', async () => {
+  const { database, db } = await makeDb();
+  const resolver = Object.freeze({ async resolveEligibleInvitedLogin() {
+    return Object.freeze({ outcome: 'eligible', inviteDigestSha256, issuer, actorId, deviceId,
+      credentialId, devicePublicKeySha256, sessionEpoch: 2, actorEpoch: 3, deviceKeyEpoch: 4 });
+  } });
+  const writer = createInvitedLoginBeginD1Writer({ database, expectedIssuer: issuer, now: () => nowMs });
+  const authority = createInvitedLoginBeginAuthority({ invitationResolver: resolver,
+    ceremonyWriter: writer, expectedIssuer: issuer, now: () => nowMs });
+  const result = await authority.beginInvitedLoginV1({ proofEnvelope: Object.freeze({ synthetic: true }) });
+  assert.equal(result.outcome, 'begun');
+  assert.equal('credentialId' in result.ceremony, false);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM gameplay_identity_login_ceremonies').get().n, 1);
+
+  const expired = await makeDb({ invite: { expires_at_ms: nowMs } });
+  const failingWriter = createInvitedLoginBeginD1Writer({ database: expired.database, expectedIssuer: issuer, now: () => nowMs });
+  const failingAuthority = createInvitedLoginBeginAuthority({ invitationResolver: resolver,
+    ceremonyWriter: failingWriter, expectedIssuer: issuer, now: () => nowMs });
+  assert.deepEqual(await failingAuthority.beginInvitedLoginV1({ proofEnvelope: Object.freeze({ synthetic: true }) }),
+    { outcome: 'unavailable' });
+  assert.equal(expired.db.prepare('SELECT count(*) AS n FROM gameplay_identity_login_ceremonies').get().n, 0);
+});
 
 test('valid context atomically persists exact ceremony and returns its exact receipt', async () => {
   const { writer, db } = await writerFor();
