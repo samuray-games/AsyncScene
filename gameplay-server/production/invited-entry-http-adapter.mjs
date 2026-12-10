@@ -2,6 +2,7 @@ import { createTrustedInvitedEntryComposition } from "./invited-trusted-entry-co
 
 const REGISTRATION_PATH = "/v1/invited/registration";
 const LOGIN_PATH = "/v1/invited/login";
+const LOGIN_BEGIN_PATH = "/v1/invited/login/begin";
 const PREFLIGHT_HEADERS = new Set(["content-type"]);
 const MAX_BODY_BYTES = 262_144;
 const MAX_ASSERTION_BYTES = 65_536;
@@ -9,6 +10,7 @@ const BASE64URL = /^[A-Za-z0-9_-]+$/u;
 const OPAQUE_ID = /^[A-Za-z0-9_-]{16,128}$/u;
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
 const REGISTRATION_FIELDS = Object.freeze(["proofEnvelope", "credentialEnrollmentEnvelope"]);
+const LOGIN_BEGIN_FIELDS = Object.freeze(["proofEnvelope"]);
 const LOGIN_FIELDS = Object.freeze([
   "ceremonyId", "ceremonyDigest", "devicePublicKeySha256", "assertionBytesBase64url",
 ]);
@@ -163,10 +165,15 @@ function canonicalHttpsOrigin(value) {
 export function createInvitedEntryHttpAdapter({
   registrationAuthority,
   loginComposition,
+  loginBeginAuthority,
+  enableLoginBegin = false,
   gameKey,
   expectedDestinationOrigin,
   allowedPageOrigins,
 } = {}) {
+  if (typeof enableLoginBegin !== "boolean") {
+    throw new TypeError("The invited-login begin adapter must be explicitly enabled or disabled");
+  }
   if (!canonicalHttpsOrigin(expectedDestinationOrigin)) {
     throw new TypeError("A canonical HTTPS destination origin is required");
   }
@@ -180,6 +187,8 @@ export function createInvitedEntryHttpAdapter({
   const trustedEntry = createTrustedInvitedEntryComposition({
     registrationAuthority,
     loginComposition,
+    loginBeginAuthority,
+    enableLoginBegin,
   });
   const allowedOrigins = new Set(allowedPageOrigins);
 
@@ -193,7 +202,8 @@ export function createInvitedEntryHttpAdapter({
     }
     const isRegistration = url.pathname === REGISTRATION_PATH;
     const isLogin = url.pathname === LOGIN_PATH;
-    if (!isRegistration && !isLogin) return null;
+    const isLoginBegin = enableLoginBegin && url.pathname === LOGIN_BEGIN_PATH;
+    if (!isRegistration && !isLogin && !isLoginBegin) return null;
     const requestOrigin = request.headers.get("Origin");
     const pageOrigin = requestOrigin !== null && allowedOrigins.has(requestOrigin)
       ? requestOrigin : null;
@@ -242,6 +252,32 @@ export function createInvitedEntryHttpAdapter({
         result = { outcome: "unavailable" };
       }
       return outcomeResponse(result, "registration", pageOrigin);
+    }
+
+    if (isLoginBegin) {
+      if (!exactFields(body, LOGIN_BEGIN_FIELDS, LOGIN_BEGIN_FIELDS)
+          || !isRecord(body.proofEnvelope)) {
+        return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
+      }
+      let result;
+      try {
+        result = await trustedEntry.beginInvitedViewerLoginV1({ proofEnvelope: body.proofEnvelope });
+      } catch {
+        result = { outcome: "unavailable" };
+      }
+      if (!isRecord(result) || result.outcome === "unavailable") {
+        return jsonResponse({ outcome: "unavailable" }, 503, pageOrigin);
+      }
+      if (result.outcome === "rejected") {
+        return jsonResponse({ outcome: "rejected" }, 401, pageOrigin);
+      }
+      if (result.outcome !== "begun" || !exactFields(result, ["outcome", "ceremony"], ["outcome", "ceremony"])
+          || !exactFields(result.ceremony,
+            ["ceremonyId", "challenge", "ceremonyDigest", "expiresAtMs"],
+            ["ceremonyId", "challenge", "ceremonyDigest", "expiresAtMs"])) {
+        return jsonResponse({ outcome: "unavailable" }, 503, pageOrigin);
+      }
+      return jsonResponse({ outcome: "begun", ceremony: result.ceremony }, 200, pageOrigin);
     }
 
     if (!exactFields(body, LOGIN_FIELDS, LOGIN_FIELDS)) {
