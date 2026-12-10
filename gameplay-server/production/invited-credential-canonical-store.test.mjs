@@ -331,6 +331,35 @@ test("a first-login ceremony storage failure rolls back credential and registrat
   raw.close();
 });
 
+test("registration invite reader reports only current first-use eligibility", async () => {
+  const eligible = await setup();
+  assert.equal(await eligible.store.isRegistrationInviteEligible(INVITE, NOW), true);
+  assert.equal(await eligible.store.isRegistrationInviteEligible("not-a-digest", NOW), false);
+  assert.equal(await eligible.store.isRegistrationInviteEligible("f".repeat(64), NOW), false);
+  eligible.raw.close();
+
+  const revoked = await setup();
+  revoked.raw.prepare("UPDATE gameplay_identity_registration_invites SET revoked_at_ms=? WHERE invite_digest_sha256=?")
+    .run(NOW, INVITE);
+  assert.equal(await revoked.store.isRegistrationInviteEligible(INVITE, NOW), false);
+  revoked.raw.close();
+
+  const expired = await setup({ inviteExpiry: NOW + 50 });
+  assert.equal(await expired.store.isRegistrationInviteEligible(INVITE, NOW + 49), true);
+  assert.equal(await expired.store.isRegistrationInviteEligible(INVITE, NOW + 50), false);
+  expired.raw.close();
+
+  const used = await setup();
+  await issuePending(used.store);
+  const registration = await register(registrationAuthority(used.binding, used.store));
+  assert.equal(registration.outcome, "registered");
+  assert.equal(await used.store.isRegistrationInviteEligible(INVITE, NOW + 1), false);
+  used.raw.close();
+
+  const unavailable = createInvitedCredentialCanonicalStore({});
+  assert.equal(await unavailable.isRegistrationInviteEligible(INVITE, NOW), false);
+});
+
 test("invalid candidate shape and key digest fail closed before building statements", async () => {
   const { raw, binding, store } = await setup();
   await issuePending(store);

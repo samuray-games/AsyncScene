@@ -168,6 +168,7 @@ export function createInvitedCredentialCanonicalStore({ db, expectedIssuer } = {
     preparePendingRegistration() { return null; },
     async issuePendingRegistration() { return UNAVAILABLE; },
     async readPendingRegistration() { return null; },
+    async isRegistrationInviteEligible() { return false; },
     prepareEnrollmentStatements() { return null; },
     async verifyEnrollmentReceipt() { return false; },
     async verifyExistingEnrollment() { return false; },
@@ -213,6 +214,33 @@ export function createInvitedCredentialCanonicalStore({ db, expectedIssuer } = {
         expiresAtMs: row.expires_at_ms, consumedAtMs: row.consumed_at_ms,
       });
     } catch { return null; }
+  }
+
+  // The digest must come from an already validated server-side invitation/ceremony flow.
+  // This read reports only current first-use eligibility; it does not verify proof or identity.
+  async function isRegistrationInviteEligible(inviteDigestSha256, nowMs = Date.now()) {
+    if (typeof inviteDigestSha256 !== "string" || !HASH.test(inviteDigestSha256) || !time(nowMs)) return false;
+    try {
+      const result = await db.prepare(`SELECT invite_digest_sha256, issued_at_ms, expires_at_ms,
+        revoked_at_ms, consumed_at_ms
+        FROM gameplay_identity_registration_invites WHERE invite_digest_sha256=? LIMIT 2`)
+        .bind(inviteDigestSha256).all();
+      const resultRows = rows(result);
+      if (!resultRows || resultRows.length !== 1
+          || !exact(resultRows[0], ["invite_digest_sha256", "issued_at_ms", "expires_at_ms",
+            "revoked_at_ms", "consumed_at_ms"])) return false;
+      const row = resultRows[0];
+      if (row.invite_digest_sha256 !== inviteDigestSha256
+          || !time(row.issued_at_ms) || !time(row.expires_at_ms)
+          || row.expires_at_ms <= row.issued_at_ms
+          || !(row.revoked_at_ms === null
+            || (time(row.revoked_at_ms) && row.revoked_at_ms >= row.issued_at_ms))
+          || !(row.consumed_at_ms === null
+            || (time(row.consumed_at_ms) && row.consumed_at_ms >= row.issued_at_ms
+              && row.consumed_at_ms < row.expires_at_ms))) return false;
+      return row.revoked_at_ms === null && row.consumed_at_ms === null
+        && row.issued_at_ms <= nowMs && row.expires_at_ms > nowMs;
+    } catch { return false; }
   }
 
   function prepareEnrollmentStatements({ verified, registration, enrollment, firstLoginCeremony, nowMs } = {}) {
@@ -378,5 +406,5 @@ export function createInvitedCredentialCanonicalStore({ db, expectedIssuer } = {
   }
 
   return Object.freeze({ preparePendingRegistration, issuePendingRegistration, readPendingRegistration,
-    prepareEnrollmentStatements, verifyEnrollmentReceipt, verifyExistingEnrollment });
+    isRegistrationInviteEligible, prepareEnrollmentStatements, verifyEnrollmentReceipt, verifyExistingEnrollment });
 }
