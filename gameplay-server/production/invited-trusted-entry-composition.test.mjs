@@ -73,6 +73,60 @@ test("forwards only server registration fields and returns a bounded outcome", a
   }), { outcome: "registered" });
 });
 
+test("forwards only the validated first registered login ceremony", async () => {
+  const loginCeremony = Object.freeze({
+    ceremonyId: "ceremony_000000000001",
+    challenge: "A".repeat(43),
+    ceremonyDigest: "c".repeat(64),
+    expiresAtMs: 1_800_000_000_000,
+  });
+  const entry = createTrustedInvitedEntryComposition({
+    registrationAuthority: authority(async () => Object.freeze({
+      outcome: "registered",
+      loginCeremony,
+    })),
+    loginComposition: login(async () => Object.freeze({ outcome: "rejected" })),
+  });
+  const result = await entry.registerInvitedViewer(registrationInput);
+  assert.deepEqual(result, { outcome: "registered", loginCeremony });
+  assert.equal(Object.isFrozen(result.loginCeremony), true);
+  assert.deepEqual(Object.keys(result.loginCeremony).sort(),
+    ["ceremonyDigest", "ceremonyId", "challenge", "expiresAtMs"]);
+  for (const field of ["actorId", "personId", "deviceId", "credentialId", "sessionId"]) {
+    assert.equal(Object.hasOwn(result, field), false);
+  }
+
+  const alreadyRegistered = createTrustedInvitedEntryComposition({
+    registrationAuthority: authority(async () => Object.freeze({
+      outcome: "already_registered",
+      loginCeremony,
+    })),
+    loginComposition: login(async () => Object.freeze({ outcome: "rejected" })),
+  });
+  assert.deepEqual(await alreadyRegistered.registerInvitedViewer(registrationInput),
+    { outcome: "already_registered" });
+
+  const invalidCeremonies = [
+    { ...loginCeremony, ceremonyId: "short" },
+    { ...loginCeremony, challenge: "contains padding=" },
+    { ...loginCeremony, challenge: "x".repeat(1_025) },
+    { ...loginCeremony, ceremonyDigest: "not-a-digest" },
+    { ...loginCeremony, expiresAtMs: 0 },
+    { ...loginCeremony, extra: "must-not-pass" },
+  ];
+  for (const invalid of invalidCeremonies) {
+    const invalidEntry = createTrustedInvitedEntryComposition({
+      registrationAuthority: authority(async () => Object.freeze({
+        outcome: "registered",
+        loginCeremony: invalid,
+      })),
+      loginComposition: login(async () => Object.freeze({ outcome: "rejected" })),
+    });
+    assert.deepEqual(await invalidEntry.registerInvitedViewer(registrationInput),
+      { outcome: "unavailable" });
+  }
+});
+
 test("accepts supported byte forms at the bound and rejects unsupported or oversized DTO shapes", async () => {
   const calls = [];
   const entry = createTrustedInvitedEntryComposition({
