@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createInvitedEntryHttpAdapter } from "./invited-entry-http-adapter.mjs";
 
-const ORIGIN = "https://game.example.test";
+const PAGE_ORIGIN = "https://game.example.test";
+const API_ORIGIN = "https://api.example.test";
 const GAME_KEY = "server-only-game-key";
 const REGISTRATION_PATH = "/v1/invited/registration";
 const LOGIN_PATH = "/v1/invited/login";
@@ -22,19 +23,26 @@ function loginComposition(finishInvitedLoginV1) {
 
 function adapter({ register = async () => Object.freeze({ outcome: "registered" }),
   finish = async () => Object.freeze({ outcome: "committed", sessionId: SESSION_ID }),
-  gameKey = GAME_KEY, origin = ORIGIN } = {}) {
+  gameKey = GAME_KEY, destinationOrigin = API_ORIGIN,
+  allowedPageOrigins = [PAGE_ORIGIN] } = {}) {
   return createInvitedEntryHttpAdapter({
     registrationAuthority: registrationAuthority(register),
     loginComposition: loginComposition(finish),
     gameKey,
-    expectedDestinationOrigin: origin,
+    expectedDestinationOrigin: destinationOrigin,
+    allowedPageOrigins,
   });
 }
 
-function request(path, body, { method = "POST", headers = {}, origin = ORIGIN } = {}) {
-  return new Request(origin + path, {
+function request(path, body, { method = "POST", headers = {}, destinationOrigin = API_ORIGIN,
+  pageOrigin = null } = {}) {
+  return new Request(destinationOrigin + path, {
     method,
-    headers: body === undefined ? headers : { "Content-Type": "application/json", ...headers },
+    headers: {
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(pageOrigin === null ? {} : { Origin: pageOrigin }),
+      ...headers,
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
@@ -48,18 +56,34 @@ function assertNoStore(response) {
 test("requires trusted ports and server-owned route configuration", () => {
   assert.throws(() => createInvitedEntryHttpAdapter(), /canonical HTTPS destination origin/);
   assert.throws(() => createInvitedEntryHttpAdapter({
-    expectedDestinationOrigin: ORIGIN,
+    expectedDestinationOrigin: API_ORIGIN,
+    allowedPageOrigins: [],
   }), /server-owned game key/);
   assert.throws(() => createInvitedEntryHttpAdapter({
-    expectedDestinationOrigin: ORIGIN,
+    expectedDestinationOrigin: API_ORIGIN,
+    allowedPageOrigins: [],
     gameKey: GAME_KEY,
   }), /Trusted registration and private login callbacks/);
   assert.throws(() => createInvitedEntryHttpAdapter({
     registrationAuthority: registrationAuthority(async () => ({ outcome: "registered" })),
     loginComposition: loginComposition(async () => ({ outcome: "rejected" })),
     gameKey: GAME_KEY,
+    allowedPageOrigins: [PAGE_ORIGIN],
     expectedDestinationOrigin: "https://game.example.test/path",
   }), /canonical HTTPS destination origin/);
+  assert.throws(() => createInvitedEntryHttpAdapter({
+    registrationAuthority: registrationAuthority(async () => ({ outcome: "registered" })),
+    loginComposition: loginComposition(async () => ({ outcome: "rejected" })),
+    gameKey: GAME_KEY,
+    expectedDestinationOrigin: API_ORIGIN,
+  }), /explicit array of canonical HTTPS page origins/);
+  assert.throws(() => createInvitedEntryHttpAdapter({
+    registrationAuthority: registrationAuthority(async () => ({ outcome: "registered" })),
+    loginComposition: loginComposition(async () => ({ outcome: "rejected" })),
+    gameKey: GAME_KEY,
+    expectedDestinationOrigin: API_ORIGIN,
+    allowedPageOrigins: ["https://game.example.test/path"],
+  }), /explicit array of canonical HTTPS page origins/);
 });
 
 test("registers through the existing authority with only server-owned gameKey", async () => {
@@ -216,10 +240,101 @@ test("route selection, origin, query, method, and cookie failures are bounded", 
   const wrongMethod = await handle(request(LOGIN_PATH, undefined, { method: "GET" }));
   assert.equal(wrongMethod.status, 405);
   assertNoStore(wrongMethod);
-  const wrongOrigin = await handle(request(LOGIN_PATH, {}, { origin: "https://other.example.test" }));
+  const wrongOrigin = await handle(request(LOGIN_PATH, {}, {
+    destinationOrigin: "https://other.example.test",
+  }));
   assert.equal(wrongOrigin.status, 404);
+  const disallowedPage = await handle(request(LOGIN_PATH, {}, {
+    pageOrigin: "https://other.example.test",
+  }));
+  assert.equal(disallowedPage.status, 403);
+  assert.equal(disallowedPage.headers.get("access-control-allow-origin"), null);
   const query = await handle(request(LOGIN_PATH + "?next=elsewhere", {}));
   assert.equal(query.status, 404);
   const cookie = await handle(request(LOGIN_PATH, {}, { headers: { Cookie: "session=legacy" } }));
   assert.equal(cookie.status, 401);
+});
+
+test("browser POST checks page Origin separately and returns only the exact allowlisted CORS origin", async () => {
+  let calls = 0;
+  const handle = adapter({ register: async () => {
+    calls += 1;
+    return Object.freeze({ outcome: "registered" });
+  } });
+  const response = await handle(request(REGISTRATION_PATH, {
+    proofEnvelope: { proof: "synthetic-proof" },
+  }, { pageOrigin: PAGE_ORIGIN }));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("access-control-allow-origin"), PAGE_ORIGIN);
+  assert.equal(response.headers.get("vary"), "Origin");
+  assert.equal(response.headers.get("access-control-allow-credentials"), null);
+  assertNoStore(response);
+
+  const denied = await handle(request(REGISTRATION_PATH, {
+    proofEnvelope: { proof: "synthetic-proof" },
+  }, { pageOrigin: "https://unlisted.example.test" }));
+  assert.equal(denied.status, 403);
+  assert.deepEqual(await denied.json(), { outcome: "rejected" });
+  assert.equal(denied.headers.get("access-control-allow-origin"), null);
+  assert.equal(calls, 1);
+
+  const noOrigin = await handle(request(REGISTRATION_PATH, {
+    proofEnvelope: { proof: "synthetic-proof" },
+  }));
+  assert.equal(noOrigin.status, 200);
+  assert.equal(noOrigin.headers.get("access-control-allow-origin"), null);
+});
+
+test("preflight is limited to both entry POST paths and Content-Type without credentials", async () => {
+  const handle = adapter();
+  for (const path of [REGISTRATION_PATH, LOGIN_PATH]) {
+    const response = await handle(request(path, undefined, {
+      method: "OPTIONS",
+      pageOrigin: PAGE_ORIGIN,
+      headers: {
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+      },
+    }));
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get("access-control-allow-origin"), PAGE_ORIGIN);
+    assert.equal(response.headers.get("access-control-allow-methods"), "POST");
+    assert.equal(response.headers.get("access-control-allow-headers"), "Content-Type");
+    assert.equal(response.headers.get("access-control-allow-credentials"), null);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.match(response.headers.get("vary"), /Origin/u);
+    assert.match(response.headers.get("vary"), /Access-Control-Request-Method/u);
+    assert.match(response.headers.get("vary"), /Access-Control-Request-Headers/u);
+  }
+
+  const deniedHeader = await handle(request(LOGIN_PATH, undefined, {
+    method: "OPTIONS",
+    pageOrigin: PAGE_ORIGIN,
+    headers: {
+      "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "content-type, session-id, signature",
+    },
+  }));
+  assert.equal(deniedHeader.status, 403);
+  assert.equal(deniedHeader.headers.get("access-control-allow-headers"), null);
+
+  const deniedMethod = await handle(request(LOGIN_PATH, undefined, {
+    method: "OPTIONS",
+    pageOrigin: PAGE_ORIGIN,
+    headers: { "Access-Control-Request-Method": "GET" },
+  }));
+  assert.equal(deniedMethod.status, 403);
+
+  const deniedOrigin = await handle(request(LOGIN_PATH, undefined, {
+    method: "OPTIONS",
+    pageOrigin: "https://unlisted.example.test",
+    headers: { "Access-Control-Request-Method": "POST" },
+  }));
+  assert.equal(deniedOrigin.status, 403);
+
+  assert.equal(await handle(request("/v1/votes", undefined, {
+    method: "OPTIONS",
+    pageOrigin: PAGE_ORIGIN,
+    headers: { "Access-Control-Request-Method": "POST" },
+  })), null);
 });

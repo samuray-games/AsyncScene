@@ -2,6 +2,7 @@ import { createTrustedInvitedEntryComposition } from "./invited-trusted-entry-co
 
 const REGISTRATION_PATH = "/v1/invited/registration";
 const LOGIN_PATH = "/v1/invited/login";
+const PREFLIGHT_HEADERS = new Set(["content-type"]);
 const MAX_BODY_BYTES = 262_144;
 const MAX_ASSERTION_BYTES = 65_536;
 const BASE64URL = /^[A-Za-z0-9_-]+$/u;
@@ -17,36 +18,54 @@ function isRecord(value) {
     && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 }
 
-function jsonResponse(value, status = 200) {
+function jsonResponse(value, status = 200, pageOrigin = null) {
+  const headers = {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json; charset=utf-8",
+    "X-Content-Type-Options": "nosniff",
+  };
+  if (pageOrigin !== null) {
+    headers["Access-Control-Allow-Origin"] = pageOrigin;
+    headers.Vary = "Origin";
+  }
   return new Response(JSON.stringify(value), {
     status,
+    headers,
+  });
+}
+
+function preflightResponse(pageOrigin) {
+  return new Response(null, {
+    status: 204,
     headers: {
       "Cache-Control": "no-store",
-      "Content-Type": "application/json; charset=utf-8",
-      "X-Content-Type-Options": "nosniff",
+      "Access-Control-Allow-Origin": pageOrigin,
+      "Access-Control-Allow-Methods": "POST",
+      "Access-Control-Allow-Headers": "Content-Type",
+      Vary: "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
     },
   });
 }
 
-function outcomeResponse(result, kind) {
+function outcomeResponse(result, kind, pageOrigin = null) {
   if (!isRecord(result) || typeof result.outcome !== "string") {
-    return jsonResponse({ outcome: "unavailable" }, 503);
+    return jsonResponse({ outcome: "unavailable" }, 503, pageOrigin);
   }
   if (kind === "registration") {
     if (result.outcome === "registered" || result.outcome === "already_registered") {
-      return jsonResponse({ outcome: result.outcome });
+      return jsonResponse({ outcome: result.outcome }, 200, pageOrigin);
     }
-    if (result.outcome === "rejected") return jsonResponse({ outcome: "rejected" }, 400);
-    return jsonResponse({ outcome: "unavailable" }, 503);
+    if (result.outcome === "rejected") return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
+    return jsonResponse({ outcome: "unavailable" }, 503, pageOrigin);
   }
   if (result.outcome === "committed" && typeof result.sessionId === "string") {
-    return jsonResponse({ outcome: "committed", sessionId: result.sessionId });
+    return jsonResponse({ outcome: "committed", sessionId: result.sessionId }, 200, pageOrigin);
   }
   if (result.outcome === "already_committed") {
-    return jsonResponse({ outcome: "already_committed" }, 409);
+    return jsonResponse({ outcome: "already_committed" }, 409, pageOrigin);
   }
-  if (result.outcome === "rejected") return jsonResponse({ outcome: "rejected" }, 401);
-  return jsonResponse({ outcome: "unavailable" }, 503);
+  if (result.outcome === "rejected") return jsonResponse({ outcome: "rejected" }, 401, pageOrigin);
+  return jsonResponse({ outcome: "unavailable" }, 503, pageOrigin);
 }
 
 function exactFields(value, allowed, required) {
@@ -146,9 +165,14 @@ export function createInvitedEntryHttpAdapter({
   loginComposition,
   gameKey,
   expectedDestinationOrigin,
+  allowedPageOrigins,
 } = {}) {
   if (!canonicalHttpsOrigin(expectedDestinationOrigin)) {
     throw new TypeError("A canonical HTTPS destination origin is required");
+  }
+  if (!Array.isArray(allowedPageOrigins)
+      || !allowedPageOrigins.every(canonicalHttpsOrigin)) {
+    throw new TypeError("An explicit array of canonical HTTPS page origins is required");
   }
   if (gameKey === undefined || gameKey === null) {
     throw new TypeError("The server-owned game key is required");
@@ -157,6 +181,7 @@ export function createInvitedEntryHttpAdapter({
     registrationAuthority,
     loginComposition,
   });
+  const allowedOrigins = new Set(allowedPageOrigins);
 
   return async function handleInvitedEntry(request) {
     if (!request || typeof request.url !== "string" || !request.headers) {
@@ -169,14 +194,35 @@ export function createInvitedEntryHttpAdapter({
     const isRegistration = url.pathname === REGISTRATION_PATH;
     const isLogin = url.pathname === LOGIN_PATH;
     if (!isRegistration && !isLogin) return null;
-    if (request.method !== "POST") return jsonResponse({ outcome: "rejected" }, 405);
-    if (url.origin !== expectedDestinationOrigin || url.search !== "") {
-      return jsonResponse({ outcome: "rejected" }, 404);
+    const requestOrigin = request.headers.get("Origin");
+    const pageOrigin = requestOrigin !== null && allowedOrigins.has(requestOrigin)
+      ? requestOrigin : null;
+    if (requestOrigin !== null && pageOrigin === null) {
+      return jsonResponse({ outcome: "rejected" }, 403);
     }
-    if (request.headers.has("Cookie")) return jsonResponse({ outcome: "rejected" }, 401);
+    if (url.origin !== expectedDestinationOrigin || url.search !== "") {
+      return jsonResponse({ outcome: "rejected" }, 404, pageOrigin);
+    }
+    if (request.method === "OPTIONS") {
+      if (pageOrigin === null
+          || request.headers.get("Access-Control-Request-Method") !== "POST") {
+        return jsonResponse({ outcome: "rejected" }, 403, pageOrigin);
+      }
+      const requestedHeadersText = request.headers.get("Access-Control-Request-Headers");
+      const requestedHeaders = requestedHeadersText === null ? []
+        : requestedHeadersText.split(",").map(header => header.trim().toLowerCase());
+      if (requestedHeaders.some(header => header.length === 0 || !PREFLIGHT_HEADERS.has(header))) {
+        return jsonResponse({ outcome: "rejected" }, 403, pageOrigin);
+      }
+      return preflightResponse(pageOrigin);
+    }
+    if (request.method !== "POST") {
+      return jsonResponse({ outcome: "rejected" }, 405, pageOrigin);
+    }
+    if (request.headers.has("Cookie")) return jsonResponse({ outcome: "rejected" }, 401, pageOrigin);
 
     const body = await readJson(request);
-    if (!body) return jsonResponse({ outcome: "rejected" }, 400);
+    if (!body) return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
 
     if (isRegistration) {
       const required = ["proofEnvelope"];
@@ -184,7 +230,7 @@ export function createInvitedEntryHttpAdapter({
           || !isRecord(body.proofEnvelope)
           || Object.hasOwn(body, "credentialEnrollmentEnvelope")
             && !isRecord(body.credentialEnrollmentEnvelope)) {
-        return jsonResponse({ outcome: "rejected" }, 400);
+        return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
       }
       let result;
       try {
@@ -195,19 +241,19 @@ export function createInvitedEntryHttpAdapter({
       } catch {
         result = { outcome: "unavailable" };
       }
-      return outcomeResponse(result, "registration");
+      return outcomeResponse(result, "registration", pageOrigin);
     }
 
     if (!exactFields(body, LOGIN_FIELDS, LOGIN_FIELDS)) {
-      return jsonResponse({ outcome: "rejected" }, 400);
+      return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
     }
     if (typeof body.ceremonyId !== "string" || !OPAQUE_ID.test(body.ceremonyId)
         || typeof body.ceremonyDigest !== "string" || !SHA256_HEX.test(body.ceremonyDigest)
         || typeof body.devicePublicKeySha256 !== "string" || !SHA256_HEX.test(body.devicePublicKeySha256)) {
-      return jsonResponse({ outcome: "rejected" }, 400);
+      return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
     }
     const assertionBytes = canonicalBytes(body.assertionBytesBase64url);
-    if (!assertionBytes) return jsonResponse({ outcome: "rejected" }, 400);
+    if (!assertionBytes) return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
     let result;
     try {
       result = await trustedEntry.finishInvitedViewerLoginV1({
@@ -219,6 +265,6 @@ export function createInvitedEntryHttpAdapter({
     } catch {
       result = { outcome: "unavailable" };
     }
-    return outcomeResponse(result, "login");
+    return outcomeResponse(result, "login", pageOrigin);
   };
 }
