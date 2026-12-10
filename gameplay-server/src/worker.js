@@ -7,6 +7,7 @@
 import "../../AsyncScene/Web/conflict/tactical-resolver.js";
 import "../../AsyncScene/Web/conflict/tactical-lifecycle.js";
 import { deriveSocialVoteId, canonicalWordSignature, TEXT_NORMALIZATION_VERSION } from "./social-vote-contract.mjs";
+import { createInvitedEntryHttpAdapter } from "../production/invited-entry-http-adapter.mjs";
 
 const lifecycle = globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
 const MAX_BODY = 8192;
@@ -922,7 +923,7 @@ async function commit(db, id, authorized, body) {
   return { error: "CONFLICT_RETRY_EXHAUSTED", status: 409 };
 }
 
-async function api(request, env) {
+async function api(request, env, invitedEntry = null) {
   const pathname = new URL(request.url).pathname;
   const capabilityStatusMatch = /^\/v1\/admin\/battles\/([^/]+)\/capabilities\/([^/]+)\/status$/.exec(pathname);
   if (capabilityStatusMatch) {
@@ -1008,6 +1009,10 @@ async function api(request, env) {
   if (origin && (typeof env.ALLOWED_ORIGIN !== "string" || origin !== env.ALLOWED_ORIGIN)) {
     return encodeJSON({ error: "ORIGIN_FORBIDDEN" }, 403);
   }
+  if (invitedEntry) {
+    const invitedEntryResponse = await invitedEntry(request);
+    if (invitedEntryResponse) return invitedEntryResponse;
+  }
   const operatorMatch = /^\/v1\/admin\/battles\/([a-f0-9-]{36})\/capabilities\/([AB])\/(revoke|replace)$/.exec(pathname);
   if (operatorMatch) {
     // These server-to-server controls never opt into browser CORS, including
@@ -1068,10 +1073,14 @@ async function api(request, env) {
   return encodeJSON({ error: "METHOD_NOT_ALLOWED" }, 405, origin);
 }
 
-export default {
+export function createGameplayWorker({ invitedEntryOptions = null } = {}) {
+  const invitedEntry = invitedEntryOptions === null
+    ? null
+    : createInvitedEntryHttpAdapter(invitedEntryOptions);
+  return {
   async fetch(request, env) {
     try {
-      return await api(request, env);
+      return await api(request, env, invitedEntry);
     } catch (error) {
       const message = String(error?.message || "");
       const input = message.includes("BODY_TOO_LARGE") ? 413
@@ -1103,4 +1112,7 @@ export default {
       }
     } catch (_) { /* fail closed; do not expose game state */ }
   },
-};
+  };
+}
+
+export default createGameplayWorker();
