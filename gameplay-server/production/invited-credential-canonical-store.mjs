@@ -4,6 +4,7 @@ const HASH = /^[0-9a-f]{64}$/u;
 const ID = /^[A-Za-z0-9_-]{16,128}$/u;
 const TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const CREDENTIAL = /^[A-Za-z0-9_-]{1,2048}$/u;
+const VERIFIED_CREDENTIAL_ID = /^[A-Za-z0-9_-]{16,1024}$/u;
 const UNAVAILABLE = Object.freeze({ outcome: "unavailable" });
 const COMMIT_FIELDS = Object.freeze(["contractVersion", "consistency", "invitation", "registration", "credential", "ceremony", "nowMs"]);
 const INVITATION_FIELDS = Object.freeze(["inviteDigestSha256", "issuer", "actorId", "verifiedAtMs"]);
@@ -73,7 +74,7 @@ function canonicalInput({ verified, registration, enrollment, firstLoginCeremony
     const l = firstLoginCeremony;
     if (!exact(l, FIRST_LOGIN_CEREMONY_FIELDS) || !ID.test(l.ceremonyId)
         || l.issuer !== expectedIssuer || l.actorId !== i.actorId || l.deviceId !== r.deviceId
-        || l.credentialId !== c.credentialId || !ID.test(l.credentialId)
+        || l.credentialId !== c.credentialId || !VERIFIED_CREDENTIAL_ID.test(l.credentialId)
         || typeof l.challenge !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(l.challenge)
         || !HASH.test(l.ceremonyDigest) || !time(l.expiresAtMs) || l.expiresAtMs <= nowMs
         || l.expiresAtMs - nowMs > FIRST_LOGIN_LIFETIME_MS || l.consumedAtMs !== null
@@ -137,7 +138,7 @@ function loginCeremonyMatches(row, expected, { allowConsumed = false, committedA
       || row.device_key_epoch !== expected.deviceKeyEpoch
       || (expected.challenge !== undefined && row.challenge !== expected.challenge)
       || !ID.test(row.ceremony_id) || !TOKEN.test(row.issuer) || !ID.test(row.actor_id)
-      || !ID.test(row.device_id) || !ID.test(row.credential_id) || !HASH.test(row.ceremony_digest)
+      || !ID.test(row.device_id) || !VERIFIED_CREDENTIAL_ID.test(row.credential_id) || !HASH.test(row.ceremony_digest)
       || typeof row.challenge !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(row.challenge)
       || !time(row.expires_at_ms) || row.expires_at_ms <= committedAtMs
       || row.expires_at_ms - committedAtMs > FIRST_LOGIN_LIFETIME_MS
