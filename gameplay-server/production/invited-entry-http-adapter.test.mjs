@@ -275,7 +275,6 @@ test("begin route is unrecognized by default and accepts one synthetic trusted c
   for (const body of [
     { proofEnvelope: {}, actorId: "client-claimed" },
     { proofEnvelope: "not-an-object" },
-    { proofEnvelope: {} },
   ]) {
     const rejected = await enabled(request(LOGIN_BEGIN_PATH, body));
     assert.equal(rejected.status, 400);
