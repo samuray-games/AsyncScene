@@ -77,6 +77,7 @@ class FakeElement {
 function makeHarness({ enabled = true, projection, votePromise } = {}) {
   const document = {
     readyState: "loading",
+    addEventListener() {},
     createElement(tag) { return new FakeElement(tag, document); },
     getElementById(id) { return this.root.querySelector("#" + id); }
   };
