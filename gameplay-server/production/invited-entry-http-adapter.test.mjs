@@ -24,13 +24,15 @@ function loginComposition(finishInvitedLoginV1) {
 function adapter({ register = async () => Object.freeze({ outcome: "registered" }),
   finish = async () => Object.freeze({ outcome: "committed", sessionId: SESSION_ID }),
   gameKey = GAME_KEY, destinationOrigin = API_ORIGIN,
-  allowedPageOrigins = [PAGE_ORIGIN] } = {}) {
+  allowedPageOrigins = [PAGE_ORIGIN],
+  includeFirstLoginCeremony = false } = {}) {
   return createInvitedEntryHttpAdapter({
     registrationAuthority: registrationAuthority(register),
     loginComposition: loginComposition(finish),
     gameKey,
     expectedDestinationOrigin: destinationOrigin,
     allowedPageOrigins,
+    includeFirstLoginCeremony,
   });
 }
 
@@ -102,6 +104,51 @@ test("registers through the existing authority with only server-owned gameKey", 
   assert.equal(received.gameKey, GAME_KEY);
   assert.deepEqual(Object.keys(received).sort(), ["gameKey", "proofEnvelope"]);
   assertNoStore(response);
+});
+
+test("first login ceremony is returned only for registered and behind explicit opt-in", async () => {
+  const loginCeremony = Object.freeze({
+    ceremonyId: "ceremony_000000000001",
+    challenge: "A".repeat(43),
+    ceremonyDigest: "c".repeat(64),
+    expiresAtMs: 1_800_000_000_000,
+  });
+  const register = async () => Object.freeze({ outcome: "registered", loginCeremony });
+  const body = { proofEnvelope: { proof: "synthetic-proof" } };
+
+  const defaultHandle = adapter({ register });
+  const defaultResponse = await defaultHandle(request(REGISTRATION_PATH, body));
+  assert.equal(defaultResponse.status, 200);
+  assert.deepEqual(await defaultResponse.json(), { outcome: "registered" });
+  assertNoStore(defaultResponse);
+
+  const enabledHandle = adapter({ register, includeFirstLoginCeremony: true });
+  const enabledResponse = await enabledHandle(request(REGISTRATION_PATH, body));
+  assert.equal(enabledResponse.status, 200);
+  assert.deepEqual(await enabledResponse.json(), { outcome: "registered", loginCeremony });
+  assertNoStore(enabledResponse);
+
+  const alreadyHandle = adapter({
+    includeFirstLoginCeremony: true,
+    register: async () => Object.freeze({ outcome: "already_registered" }),
+  });
+  const alreadyResponse = await alreadyHandle(request(REGISTRATION_PATH, body));
+  assert.equal(alreadyResponse.status, 200);
+  assert.deepEqual(await alreadyResponse.json(), { outcome: "already_registered" });
+  assertNoStore(alreadyResponse);
+
+  const leakedFieldHandle = adapter({
+    includeFirstLoginCeremony: true,
+    register: async () => Object.freeze({
+      outcome: "registered",
+      loginCeremony,
+      sessionId: "must-not-leak",
+    }),
+  });
+  const leakedFieldResponse = await leakedFieldHandle(request(REGISTRATION_PATH, body));
+  assert.equal(leakedFieldResponse.status, 503);
+  assert.deepEqual(await leakedFieldResponse.json(), { outcome: "unavailable" });
+  assertNoStore(leakedFieldResponse);
 });
 
 test("registration exposes only bounded registered/already/rejected/unavailable outcomes", async () => {
