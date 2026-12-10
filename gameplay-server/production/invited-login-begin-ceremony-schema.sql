@@ -7,6 +7,9 @@
 -- canonical gameplay_identity_login_credentials relation. That relation is
 -- referenced by the candidate contract but absent on assigned main. Do not
 -- apply until that exact prerequisite exists and is independently checked.
+-- The finish store must map this row to the candidate verifier's exact
+-- five-field ceremony DTO: ceremonyId, challenge, ceremonyDigest, expiresAtMs,
+-- consumedAtMs; the additional columns stay server-private.
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE gameplay_identity_login_ceremonies (
