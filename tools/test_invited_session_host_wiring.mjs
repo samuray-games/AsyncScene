@@ -203,7 +203,7 @@ test("old cleanup cannot clear a newer registration", async () => {
 test("explicit opt-in forwards only a current accepted first registration to the existing finish port", async () => {
   const h = makeHarness();
   const registeredResult = vm.runInContext(
-    'Object.freeze({ outcome: "registered", registrationAttemptId: "registration_attempt_000001" })',
+    'Object.freeze({ outcome: "registered", loginCeremony: Object.freeze({ ceremonyId: "ceremony_000000000001", challenge: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", ceremonyDigest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", expiresAtMs: 1900000000000 }) })',
     h.context
   );
   let resultReads = 0;
@@ -235,6 +235,15 @@ test("explicit opt-in forwards only a current accepted first registration to the
   assert.equal(resultReads, 1);
   assert.equal(finishCalls, 1);
   assert.equal(forwardedResult, registeredResult);
+  assert.deepEqual(JSON.parse(JSON.stringify(forwardedResult)), {
+    outcome: "registered",
+    loginCeremony: {
+      ceremonyId: "ceremony_000000000001",
+      challenge: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      ceremonyDigest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      expiresAtMs: 1900000000000,
+    },
+  });
   assert.equal(forwardedContext, h.current.context);
   assert.deepEqual(JSON.parse(JSON.stringify(h.calls.writes)),
     [["session_invited_0123456789", "https://vote.example", 4]]);
