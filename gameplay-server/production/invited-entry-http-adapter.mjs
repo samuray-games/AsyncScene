@@ -47,13 +47,32 @@ function preflightResponse(pageOrigin) {
   });
 }
 
-function outcomeResponse(result, kind, pageOrigin = null) {
+function outcomeResponse(result, kind, pageOrigin = null, includeFirstLoginCeremony = false) {
   if (!isRecord(result) || typeof result.outcome !== "string") {
     return jsonResponse({ outcome: "unavailable" }, 503, pageOrigin);
   }
   if (kind === "registration") {
-    if (result.outcome === "registered" || result.outcome === "already_registered") {
-      return jsonResponse({ outcome: result.outcome }, 200, pageOrigin);
+    if (result.outcome === "registered") {
+      if (exactFields(result, ["outcome"], ["outcome"])) {
+        return jsonResponse({ outcome: "registered" }, 200, pageOrigin);
+      }
+      if (!exactFields(result, ["outcome", "loginCeremony"], ["outcome", "loginCeremony"])
+          || !validFirstLoginCeremony(result.loginCeremony)) {
+        return jsonResponse({ outcome: "unavailable" }, 503, pageOrigin);
+      }
+      if (!includeFirstLoginCeremony) return jsonResponse({ outcome: "registered" }, 200, pageOrigin);
+      const ceremony = result.loginCeremony;
+      return jsonResponse({ outcome: "registered", loginCeremony: {
+        ceremonyId: ceremony.ceremonyId,
+        challenge: ceremony.challenge,
+        ceremonyDigest: ceremony.ceremonyDigest,
+        expiresAtMs: ceremony.expiresAtMs,
+      } }, 200, pageOrigin);
+    }
+    if (result.outcome === "already_registered") {
+      return exactFields(result, ["outcome"], ["outcome"])
+        ? jsonResponse({ outcome: "already_registered" }, 200, pageOrigin)
+        : jsonResponse({ outcome: "unavailable" }, 503, pageOrigin);
     }
     if (result.outcome === "rejected") return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
     return jsonResponse({ outcome: "unavailable" }, 503, pageOrigin);
@@ -72,6 +91,15 @@ function exactFields(value, allowed, required) {
   if (!isRecord(value)) return false;
   const keys = Object.keys(value);
   return keys.every(key => allowed.includes(key)) && required.every(key => Object.hasOwn(value, key));
+}
+
+function validFirstLoginCeremony(value) {
+  const fields = ["ceremonyId", "challenge", "ceremonyDigest", "expiresAtMs"];
+  return exactFields(value, fields, fields)
+    && typeof value.ceremonyId === "string" && OPAQUE_ID.test(value.ceremonyId)
+    && typeof value.challenge === "string" && /^[A-Za-z0-9_-]{16,1024}$/u.test(value.challenge)
+    && typeof value.ceremonyDigest === "string" && SHA256_HEX.test(value.ceremonyDigest)
+    && Number.isSafeInteger(value.expiresAtMs) && value.expiresAtMs > 0;
 }
 
 function canonicalBytes(value) {
@@ -166,7 +194,11 @@ export function createInvitedEntryHttpAdapter({
   gameKey,
   expectedDestinationOrigin,
   allowedPageOrigins,
+  includeFirstLoginCeremony = false,
 } = {}) {
+  if (typeof includeFirstLoginCeremony !== "boolean") {
+    throw new TypeError("The first-login ceremony response must be explicitly enabled or disabled");
+  }
   if (!canonicalHttpsOrigin(expectedDestinationOrigin)) {
     throw new TypeError("A canonical HTTPS destination origin is required");
   }
@@ -241,7 +273,7 @@ export function createInvitedEntryHttpAdapter({
       } catch {
         result = { outcome: "unavailable" };
       }
-      return outcomeResponse(result, "registration", pageOrigin);
+      return outcomeResponse(result, "registration", pageOrigin, includeFirstLoginCeremony);
     }
 
     if (!exactFields(body, LOGIN_FIELDS, LOGIN_FIELDS)) {
