@@ -45,8 +45,11 @@ function context(v, issuer) {
  * credential, device, or epoch fields from the request.
  *
  * createLoginCeremony must atomically recheck the invite digest and canonical
- * credential/actor/device state, insert this exact ceremony, and return an
- * exact readback receipt {outcome:"persisted", ceremonyId, ceremonyDigest}.
+ * credential/actor/device state, insert this exact ceremony including credentialId,
+ * and return an exact readback receipt
+ * {outcome:"persisted", ceremonyId, ceremonyDigest, credentialId} matching the
+ * inserted row. The private finish reader must require the assertion-resolved
+ * credentialId to equal this ceremony-bound credentialId before accepting proof.
  * It fails closed for races, stale state, partial writes, or ambiguous results.
  */
 export function createInvitedLoginBeginAuthority({
@@ -82,14 +85,14 @@ export function createInvitedLoginBeginAuthority({
         .update(challenge).update("\n").update(String(expiresAtMs)).digest("hex");
       const ceremony = Object.freeze({
         ceremonyId, issuer: c.issuer, actorId: c.actorId, deviceId: c.deviceId,
-        challenge, ceremonyDigest, expiresAtMs, consumedAtMs: null,
+        credentialId: c.credentialId, challenge, ceremonyDigest, expiresAtMs, consumedAtMs: null,
         sessionEpoch: c.sessionEpoch, actorEpoch: c.actorEpoch, deviceKeyEpoch: c.deviceKeyEpoch,
       });
       const ack = exact(await ceremonyWriter.createLoginCeremony(Object.freeze({
         eligibleContext: c, ceremony,
-      })), ["outcome", "ceremonyId", "ceremonyDigest"]);
+      })), ["outcome", "ceremonyId", "ceremonyDigest", "credentialId"]);
       if (!ack || ack.outcome !== "persisted" || ack.ceremonyId !== ceremonyId
-          || ack.ceremonyDigest !== ceremonyDigest) return FAIL;
+          || ack.ceremonyDigest !== ceremonyDigest || ack.credentialId !== c.credentialId) return FAIL;
       return Object.freeze({ outcome: "begun", ceremony: Object.freeze({
         ceremonyId, challenge, ceremonyDigest, expiresAtMs,
       }) });
