@@ -8,10 +8,13 @@ const WEB_HANDOFF = readFileSync(new URL("../AsyncScene/Web/social/invited-sessi
 const DOCS_WIRING = readFileSync(new URL("../docs/social/invited-session-host-wiring.js", import.meta.url), "utf8");
 const WEB_WIRING = readFileSync(new URL("../AsyncScene/Web/social/invited-session-host-wiring.js", import.meta.url), "utf8");
 
-function portsRecord(trustedTransport, getActiveContext) {
+function portsRecord(trustedTransport, getActiveContext, getAcceptedRegistrationResult) {
   const value = Object.create(null);
   value.trustedTransport = trustedTransport;
   value.getActiveContext = getActiveContext;
+  if (getAcceptedRegistrationResult !== undefined) {
+    value.getAcceptedRegistrationResult = getAcceptedRegistrationResult;
+  }
   return value;
 }
 
@@ -194,4 +197,85 @@ test("old cleanup cannot clear a newer registration", async () => {
   assert.equal(h.calls.transport, 1);
   assert.equal(newCleanup(), true);
   assert.equal(h.currentHandoff(), null);
+});
+
+
+test("explicit opt-in forwards only a current accepted first registration to the existing finish port", async () => {
+  const registeredResult = Object.freeze({
+    outcome: "registered",
+    registrationAttemptId: "registration_attempt_000001",
+  });
+  const h = makeHarness();
+  let resultReads = 0;
+  let finishCalls = 0;
+  let forwardedResult;
+  let forwardedContext;
+  const existingFinishPort = async (context, registrationResult) => {
+    finishCalls += 1;
+    forwardedContext = context;
+    forwardedResult = registrationResult;
+    return vm.runInContext(
+      '({ outcome: "committed", sessionId: "session_invited_0123456789" })',
+      h.context
+    );
+  };
+  const getAcceptedRegistrationResult = async context => {
+    resultReads += 1;
+    assert.equal(context, h.current.context);
+    return registeredResult;
+  };
+  const cleanup = h.bind(portsRecord(
+    existingFinishPort, h.ports.getActiveContext, getAcceptedRegistrationResult
+  ));
+  assert.equal(typeof cleanup, "function");
+  assert.equal(h.calls.transport, 0);
+  assert.equal(resultReads, 0);
+  assert.equal(finishCalls, 0);
+  assert.equal(await h.currentHandoff()(), true);
+  assert.equal(resultReads, 1);
+  assert.equal(finishCalls, 1);
+  assert.equal(forwardedResult, registeredResult);
+  assert.equal(forwardedContext, h.current.context);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.calls.writes)),
+    [["session_invited_0123456789", "https://vote.example", 4]]);
+  cleanup();
+
+  const rejected = makeHarness();
+  let rejectedFinishCalls = 0;
+  rejected.bind(portsRecord(
+    async () => {
+      rejectedFinishCalls += 1;
+      return vm.runInContext(
+        '({ outcome: "committed", sessionId: "session_invited_0123456789" })',
+        rejected.context
+      );
+    },
+    rejected.ports.getActiveContext,
+    async () => Object.freeze({ outcome: "already_registered" })
+  ));
+  assert.equal(await rejected.currentHandoff()(), false);
+  assert.equal(rejectedFinishCalls, 0);
+  assert.equal(rejected.calls.writes.length, 0);
+
+  const stale = makeHarness();
+  let staleFinishCalls = 0;
+  const originalContext = stale.current.context;
+  stale.bind(portsRecord(
+    async () => {
+      staleFinishCalls += 1;
+      return vm.runInContext(
+        '({ outcome: "committed", sessionId: "session_invited_0123456789" })',
+        stale.context
+      );
+    },
+    stale.ports.getActiveContext,
+    async context => {
+      assert.equal(context, originalContext);
+      stale.current.context = { invocation: 2 };
+      return registeredResult;
+    }
+  ));
+  assert.equal(await stale.currentHandoff()(), false);
+  assert.equal(staleFinishCalls, 0);
+  assert.equal(stale.calls.writes.length, 0);
 });
