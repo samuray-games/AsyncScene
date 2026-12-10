@@ -38,7 +38,7 @@
     DRAW: "ничья"
   })[key] || key;
 
-  function renderCard(proj) {
+  function renderCard(proj, voteUi = {}) {
     const names = proj.participantNames || { A: "?", B: "?" };
     const card = el("article", "sp-card");
     card.setAttribute("data-battle-id", proj.battleId);
@@ -94,18 +94,39 @@
       card.append(el("p", "sp-mechanical", "Механически: " + OUTCOME_LABEL(proj.mechanicalOutcome, names)));
     }
 
-    // Vote line.
+    // Vote line. Eligibility and open state are always server-provided.
     const v = proj.vote;
     if (v) {
-      if (v.status === "open" && v.myBallot) {
+      const receipt = voteUi.receipt;
+      if (receipt && (receipt.choice === "A" || receipt.choice === "B")) {
+        const voter = receipt.choice === "A" ? names.A : names.B;
+        card.append(el("p", "sp-vote sp-vote-confirmed", "Твой голос учтён: за " + voter));
+      } else if (v.status === "open" && v.myBallot) {
         const voter = v.myBallot === "A" ? names.A : names.B;
         card.append(el("p", "sp-vote", "Твой голос учтён: за " + voter));
+      } else if (v.status === "open" && voteUi.unknown) {
+        card.append(el("p", "sp-vote sp-vote-unknown", "Не удалось подтвердить отправку. Обнови карточку позже."));
+      } else if (v.status === "open" && voteUi.pendingChoice) {
+        card.append(el("p", "sp-vote sp-vote-pending", "Отправляем голос…"));
       } else if (v.status === "open") {
         card.append(el("p", "sp-vote", "Толпа решает"));
       } else if (v.status === "closed" && !proj.socialOutcome) {
         card.append(el("p", "sp-vote", "Голосование закрыто. Итог подводится."));
       } else if (v.status === "none" && proj.phase === "revealed" && !proj.recognizedOutcome) {
         card.append(el("p", "sp-vote sp-vote-awaiting", "Результат ожидается."));
+      }
+
+      if (v.status === "open" && v.eligible === true && !v.myBallot && !voteUi.receipt) {
+        for (const [choice, name] of [["A", names.A], ["B", names.B]]) {
+          const button = el("button", "sp-vote-button", "Голосовать за " + name);
+          button.type = "button";
+          button.setAttribute("data-vote-choice", choice);
+          button.disabled = Boolean(voteUi.pendingChoice || voteUi.unknown);
+          button.addEventListener("click", () => {
+            if (typeof voteUi.onVote === "function") voteUi.onVote(choice);
+          });
+          card.append(button);
+        }
       }
     }
 
@@ -130,6 +151,44 @@
     let timer = null;
     let expandedId = null;
     let pollGen = 0; // incremented to invalidate in-flight polls on click or dispose
+    const pendingVotes = new Map();
+    const confirmedVotes = new Map();
+    const unknownVotes = new Set();
+
+    function repaintCard(battleId, proj, slot) {
+      if (disposed || !slot.isConnected) return;
+      slot.replaceChildren(renderCard(proj, {
+        pendingChoice: pendingVotes.get(battleId) || null,
+        receipt: confirmedVotes.get(battleId) || null,
+        unknown: unknownVotes.has(battleId),
+        onVote: choice => submitVote(battleId, proj, choice, slot)
+      }));
+    }
+
+    async function submitVote(battleId, proj, choice, slot) {
+      const vote = proj.vote;
+      if (pendingVotes.has(battleId) || confirmedVotes.has(battleId) || unknownVotes.has(battleId)) return;
+      if (!vote || vote.status !== "open" || vote.eligible !== true || vote.myBallot) return;
+      if (choice !== "A" && choice !== "B") return;
+
+      pendingVotes.set(battleId, choice);
+      repaintCard(battleId, proj, slot);
+      try {
+        if (typeof api.castVote !== "function") throw new Error("castVote unavailable");
+        const receipt = await api.castVote(battleId, choice);
+        if (!receipt || receipt.choice !== choice || typeof receipt.replayed !== "boolean") {
+          throw new Error("invalid vote receipt");
+        }
+        if (disposed || !slot.isConnected) return;
+        confirmedVotes.set(battleId, receipt);
+        unknownVotes.delete(battleId);
+      } catch (_) {
+        if (!disposed && slot.isConnected) unknownVotes.add(battleId);
+      } finally {
+        pendingVotes.delete(battleId);
+        repaintCard(battleId, proj, slot);
+      }
+    }
 
     function dispose() {
       disposed = true;
@@ -175,7 +234,7 @@
     async function loadCard(battleId, slot) {
       try {
         const proj = await api.getBattle(battleId);
-        if (!disposed && slot.isConnected) slot.replaceChildren(renderCard(proj));
+        if (!disposed && slot.isConnected) repaintCard(battleId, proj, slot);
       } catch (_) {
         if (slot.isConnected) slot.replaceChildren(el("p", "sp-error", "Не удалось загрузить бой."));
       }
