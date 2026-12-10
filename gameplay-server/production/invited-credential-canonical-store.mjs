@@ -1,8 +1,9 @@
-import { createHash, createPublicKey } from "node:crypto";
+import { createHash, createPublicKey, randomBytes } from "node:crypto";
 
 const HASH = /^[0-9a-f]{64}$/u;
 const ID = /^[A-Za-z0-9_-]{16,128}$/u;
 const TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
+const INVITE_TOKEN = /^[A-Za-z0-9_-]{43}$/u;
 const CREDENTIAL = /^[A-Za-z0-9_-]{1,2048}$/u;
 const VERIFIED_CREDENTIAL_ID = /^[A-Za-z0-9_-]{16,1024}$/u;
 const UNAVAILABLE = Object.freeze({ outcome: "unavailable" });
@@ -169,6 +170,8 @@ export function createInvitedCredentialCanonicalStore({ db, expectedIssuer } = {
     async issuePendingRegistration() { return UNAVAILABLE; },
     async readPendingRegistration() { return null; },
     async isRegistrationInviteEligible() { return false; },
+    async issueRegistrationInvite() { return UNAVAILABLE; },
+    async readRegistrationInvite() { return null; },
     prepareEnrollmentStatements() { return null; },
     async verifyEnrollmentReceipt() { return false; },
     async verifyExistingEnrollment() { return false; },
@@ -241,6 +244,49 @@ export function createInvitedCredentialCanonicalStore({ db, expectedIssuer } = {
       return row.revoked_at_ms === null && row.consumed_at_ms === null
         && row.issued_at_ms <= nowMs && row.expires_at_ms > nowMs;
     } catch { return false; }
+  }
+
+  // This capability is for trusted owner-side server code only. The raw token is
+  // returned once to its caller; only its digest and lifecycle are persisted.
+  async function issueRegistrationInvite({ issuedAtMs, expiresAtMs } = {}) {
+    if (!time(issuedAtMs) || !time(expiresAtMs) || expiresAtMs <= issuedAtMs) return UNAVAILABLE;
+    const rawToken = randomBytes(32).toString("base64url");
+    if (!INVITE_TOKEN.test(rawToken)) return UNAVAILABLE;
+    const digest = sha(Buffer.from(rawToken, "ascii"));
+    try {
+      const result = await db.batch([sqlStatement(db,
+        `INSERT INTO gameplay_identity_registration_invites
+          (invite_digest_sha256, issued_at_ms, expires_at_ms)
+         VALUES (?, ?, ?)`, [digest, issuedAtMs, expiresAtMs])]);
+      return Array.isArray(result) && result.length === 1 && result[0]?.success === true
+        && result[0]?.meta?.changes === 1
+        ? Object.freeze({ outcome: "issued", token: rawToken, expiresAtMs }) : UNAVAILABLE;
+    } catch { return UNAVAILABLE; }
+  }
+
+  // Redemption must use a digest obtained from the submitted high-entropy token,
+  // then prove that this exact digest was issued and remains usable.
+  async function readRegistrationInvite(inviteDigestSha256, nowMs = Date.now()) {
+    if (typeof inviteDigestSha256 !== "string" || !HASH.test(inviteDigestSha256) || !time(nowMs)) return null;
+    try {
+      const result = await db.prepare(`SELECT invite_digest_sha256, issued_at_ms, expires_at_ms,
+        revoked_at_ms, consumed_at_ms FROM gameplay_identity_registration_invites
+        WHERE invite_digest_sha256=? LIMIT 2`).bind(inviteDigestSha256).all();
+      const resultRows = rows(result);
+      if (!resultRows || resultRows.length !== 1
+          || !exact(resultRows[0], ["invite_digest_sha256", "issued_at_ms", "expires_at_ms",
+            "revoked_at_ms", "consumed_at_ms"])) return null;
+      const row = resultRows[0];
+      if (row.invite_digest_sha256 !== inviteDigestSha256 || !time(row.issued_at_ms)
+          || !time(row.expires_at_ms) || row.expires_at_ms <= row.issued_at_ms
+          || !(row.revoked_at_ms === null || time(row.revoked_at_ms) && row.revoked_at_ms >= row.issued_at_ms)
+          || !(row.consumed_at_ms === null || time(row.consumed_at_ms)
+            && row.consumed_at_ms >= row.issued_at_ms && row.consumed_at_ms < row.expires_at_ms)
+          || row.revoked_at_ms !== null || row.consumed_at_ms !== null
+          || row.issued_at_ms > nowMs || row.expires_at_ms <= nowMs) return null;
+      return Object.freeze({ outcome: "eligible", inviteDigestSha256,
+        issuedAtMs: row.issued_at_ms, expiresAtMs: row.expires_at_ms });
+    } catch { return null; }
   }
 
   function prepareEnrollmentStatements({ verified, registration, enrollment, firstLoginCeremony, nowMs } = {}) {
@@ -406,5 +452,7 @@ export function createInvitedCredentialCanonicalStore({ db, expectedIssuer } = {
   }
 
   return Object.freeze({ preparePendingRegistration, issuePendingRegistration, readPendingRegistration,
-    isRegistrationInviteEligible, prepareEnrollmentStatements, verifyEnrollmentReceipt, verifyExistingEnrollment });
+    isRegistrationInviteEligible, issueRegistrationInvite, readRegistrationInvite,
+    prepareEnrollmentStatements, verifyEnrollmentReceipt, verifyExistingEnrollment });
 }
+
