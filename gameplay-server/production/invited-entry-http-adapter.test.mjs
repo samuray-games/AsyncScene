@@ -7,6 +7,7 @@ const API_ORIGIN = "https://api.example.test";
 const GAME_KEY = "server-only-game-key";
 const REGISTRATION_PATH = "/v1/invited/registration";
 const LOGIN_PATH = "/v1/invited/login";
+const LOGIN_BEGIN_PATH = "/v1/invited/login/begin";
 const SESSION_ID = "opaque_session_id_0001";
 const CEREMONY_ID = "ceremony_000000000001";
 const DIGEST = "a".repeat(64);
@@ -21,13 +22,20 @@ function loginComposition(finishInvitedLoginV1) {
   return Object.freeze({ finishInvitedLoginV1 });
 }
 
+function loginBeginAuthority(beginInvitedLoginV1) {
+  return Object.freeze({ beginInvitedLoginV1 });
+}
+
 function adapter({ register = async () => Object.freeze({ outcome: "registered" }),
   finish = async () => Object.freeze({ outcome: "committed", sessionId: SESSION_ID }),
+  begin = async () => Object.freeze({ outcome: "unavailable" }), enableBegin = false,
   gameKey = GAME_KEY, destinationOrigin = API_ORIGIN,
   allowedPageOrigins = [PAGE_ORIGIN] } = {}) {
   return createInvitedEntryHttpAdapter({
     registrationAuthority: registrationAuthority(register),
     loginComposition: loginComposition(finish),
+    loginBeginAuthority: loginBeginAuthority(begin),
+    enableLoginBegin: enableBegin,
     gameKey,
     expectedDestinationOrigin: destinationOrigin,
     allowedPageOrigins,
@@ -232,6 +240,49 @@ test("login replay, rejection, and unavailable outcomes never issue a session", 
   const malformedResponse = await malformedAuthority(request(LOGIN_PATH, body));
   assert.equal(malformedResponse.status, 503);
   assert.deepEqual(await malformedResponse.json(), { outcome: "unavailable" });
+});
+
+test("begin route is unrecognized by default and accepts one synthetic trusted ceremony when enabled", async () => {
+  let disabledCalls = 0;
+  const disabled = adapter({ begin: async () => {
+    disabledCalls += 1;
+    return Object.freeze({ outcome: "unavailable" });
+  } });
+  assert.equal(await disabled(request(LOGIN_BEGIN_PATH, { proofEnvelope: { opaque: "synthetic" } })), null);
+  assert.equal(disabledCalls, 0);
+
+  const calls = [];
+  const ceremony = Object.freeze({
+    ceremonyId: CEREMONY_ID,
+    challenge: "A".repeat(43),
+    ceremonyDigest: "c".repeat(64),
+    expiresAtMs: 1_800_000_000_000,
+  });
+  const enabled = adapter({ enableBegin: true, begin: async input => {
+    calls.push(input);
+    return Object.freeze({ outcome: "begun", ceremony });
+  } });
+  const proofEnvelope = { proof: "synthetic-invitation-proof" };
+  const response = await enabled(request(LOGIN_BEGIN_PATH, { proofEnvelope }, { pageOrigin: PAGE_ORIGIN }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { outcome: "begun", ceremony });
+  assert.deepEqual(Object.keys(calls[0]), ["proofEnvelope"]);
+  assert.notEqual(calls[0].proofEnvelope, proofEnvelope);
+  assert.deepEqual(calls[0].proofEnvelope, proofEnvelope);
+  assert.equal(response.headers.get("access-control-allow-origin"), PAGE_ORIGIN);
+  assertNoStore(response);
+
+  for (const body of [
+    { proofEnvelope: {}, actorId: "client-claimed" },
+    { proofEnvelope: "not-an-object" },
+    { proofEnvelope: {} },
+  ]) {
+    const rejected = await enabled(request(LOGIN_BEGIN_PATH, body));
+    assert.equal(rejected.status, 400);
+    assert.deepEqual(await rejected.json(), { outcome: "rejected" });
+    assertNoStore(rejected);
+  }
+  assert.equal(calls.length, 1);
 });
 
 test("route selection, origin, query, method, and cookie failures are bounded", async () => {
