@@ -17,7 +17,6 @@ const ACTOR = "actor_000000000001";
 const PERSON = "person_000000000001";
 const DEVICE = "device_000000000001";
 const REGISTRATION_CEREMONY = "registration_ceremony_0001";
-const LOGIN_CEREMONY = "login_ceremony_000001";
 const EXPIRED_CEREMONY = "login_ceremony_expired01";
 const CREDENTIAL = "credential_000000000001";
 const ORIGIN = "https://login.example.test";
@@ -113,10 +112,10 @@ function assertionBytes(challenge, credentialPair, counter = 1, credentialId = C
 function insertLoginCeremony(raw, { ceremonyId, credential, challenge, expiresAtMs }) {
   const digest = challengeDigest(challenge, ceremonyId);
   raw.prepare("INSERT INTO gameplay_identity_login_ceremonies " +
-    "(ceremony_id, issuer, actor_id, device_id, challenge, ceremony_digest, expires_at_ms, " +
+    "(ceremony_id, issuer, actor_id, device_id, credential_id, challenge, ceremony_digest, expires_at_ms, " +
     "consumed_at_ms, session_epoch, actor_epoch, device_key_epoch) " +
-    "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)")
-    .run(ceremonyId, ISSUER, ACTOR, DEVICE, challenge, digest, expiresAtMs,
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)")
+    .run(ceremonyId, ISSUER, ACTOR, DEVICE, credential.credential_id, challenge, digest, expiresAtMs,
       credential.session_epoch, credential.actor_epoch, credential.device_key_epoch);
   return digest;
 }
@@ -209,11 +208,23 @@ test("canonical registration feeds persisted login reader, private session autho
     expectedIssuer: ISSUER, expectedContext: "game-registration-v1", now: () => NOW,
   });
 
-  assert.deepEqual(await registrationAuthority.register({
+  assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM gameplay_identity_login_ceremonies").get().n, 0);
+  const registrationResult = await registrationAuthority.register({
     proofEnvelope: Object.freeze({ synthetic: true }),
     gameKey: "synthetic-trusted-game-key",
     credentialEnrollmentEnvelope: Object.freeze({ synthetic: true }),
-  }), { outcome: "registered" });
+  });
+  assert.equal(registrationResult.outcome, "registered");
+  const loginCeremony = registrationResult.loginCeremony;
+  assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM gameplay_identity_login_ceremonies").get().n, 1);
+  const createdLoginCeremony = raw.prepare(
+    "SELECT credential_id, challenge, ceremony_digest, expires_at_ms, consumed_at_ms " +
+    "FROM gameplay_identity_login_ceremonies WHERE ceremony_id=?").get(loginCeremony.ceremonyId);
+  assert.deepEqual(createdLoginCeremony, {
+    credential_id: CREDENTIAL, challenge: loginCeremony.challenge,
+    ceremony_digest: loginCeremony.ceremonyDigest, expires_at_ms: loginCeremony.expiresAtMs,
+    consumed_at_ms: null,
+  });
 
   const persisted = raw.prepare("SELECT c.credential_id, c.issuer, c.actor_id, c.public_key_cose, " +
       "c.device_public_key_sha256, c.person_id, c.device_id, c.session_epoch, c.actor_epoch, " +
@@ -231,11 +242,10 @@ test("canonical registration feeds persisted login reader, private session autho
   assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM gameplay_identity_sessions").get().n, 0);
   assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM gameplay_identity_login_proof_receipts").get().n, 0);
 
-  // Seed only a fresh challenge from the persisted canonical credential and device epochs.
-  const challenge = Buffer.from("fresh synthetic login challenge for source test").toString("base64url");
-  const digest = insertLoginCeremony(raw, {
-    ceremonyId: LOGIN_CEREMONY, credential: persisted, challenge, expiresAtMs: NOW + 15_000,
-  });
+  // Continue through the private finish reader with the bounded ceremony returned
+  // only after registration and the exact enrollment/login readbacks succeeded.
+  const challenge = loginCeremony.challenge;
+  const digest = loginCeremony.ceremonyDigest;
   const assertion = assertionBytes(challenge, credentialPair);
   const composition = createInvitedLoginPrivateComposition({
     proofDb: db, gameplayDb: db, issuer: ISSUER, audience: AUDIENCE,
@@ -245,7 +255,7 @@ test("canonical registration feeds persisted login reader, private session autho
     allocateSessionId: () => SESSION_ID, cryptoProvider: webcrypto,
   });
   const pending = {
-    ceremonyId: LOGIN_CEREMONY, ceremonyDigest: digest,
+    ceremonyId: loginCeremony.ceremonyId, ceremonyDigest: digest,
     devicePublicKeySha256: voteHash, assertionBytes: new Uint8Array(assertion),
   };
   assert.deepEqual(await composition.finishInvitedLoginV1(pending), {
@@ -296,20 +306,20 @@ test("canonical registration feeds persisted login reader, private session autho
   assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM gameplay_identity_login_proof_receipts").get().n, 1);
   const reader = createInvitedLoginD1Store({ db, issuer: ISSUER });
   const replayState = await reader.readLoginState({
-    ceremonyId: LOGIN_CEREMONY, credentialId: CREDENTIAL,
+    ceremonyId: loginCeremony.ceremonyId, credentialId: CREDENTIAL,
     assertionSha256: createHash("sha256").update(assertion).digest("hex"),
   });
   assert.ok(replayState.existingProof);
 
   // Missing credential mapping fails closed at the actual login reader.
   const missingState = await reader.readLoginState({
-    ceremonyId: LOGIN_CEREMONY, credentialId: "missing_credential_000001",
+    ceremonyId: loginCeremony.ceremonyId, credentialId: "missing_credential_000001",
     assertionSha256: "d".repeat(64),
   });
   assert.equal(missingState.credential, null);
   const missingAssertion = assertionBytes(challenge, credentialPair, 1, "missing_credential_000001");
   assert.deepEqual(await composition.finishInvitedLoginV1({
-    ceremonyId: LOGIN_CEREMONY, ceremonyDigest: digest, devicePublicKeySha256: voteHash,
+    ceremonyId: loginCeremony.ceremonyId, ceremonyDigest: digest, devicePublicKeySha256: voteHash,
     assertionBytes: new Uint8Array(missingAssertion),
   }), { outcome: "rejected" });
   assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM gameplay_identity_login_proof_issuances").get().n, 1);

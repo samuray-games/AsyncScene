@@ -15,7 +15,6 @@ const PERSON = "person_000000000001";
 const DEVICE = "device_000000000001";
 const CEREMONY = "ceremony_000000000001";
 const CREDENTIAL = "credential_000000000001";
-const LOGIN_CEREMONY = "login_ceremony_0000001";
 const SNAPSHOT = "snapshot_000000000001";
 const WEB_CHALLENGE = Buffer.from("synthetic-webauthn-registration-challenge");
 const KEY_CHALLENGE = Buffer.from("synthetic-device-key-possession-challenge");
@@ -76,21 +75,11 @@ function d1(db) {
 function database({ inviteExpiry = NOW + 20_000, ceremonyExpiry = NOW + 10_000 } = {}) {
   const raw = new DatabaseSync(":memory:");
   raw.exec(tableSql);
-  for (const name of ["identity-session-schema.sql", "invited-identity-enrollment-schema.sql", "invited-credential-canonical-schema.sql"]) {
+  for (const name of ["identity-session-schema.sql", "invited-identity-enrollment-schema.sql",
+    "invited-credential-canonical-schema.sql", "invited-login-canonical-state-schema.sql",
+    "invited-login-proof-receipt-schema.sql"]) {
     raw.exec(readFileSync(new URL(`./${name}`, import.meta.url), "utf8"));
   }
-  raw.exec(`CREATE TABLE gameplay_identity_login_ceremonies (
-    ceremony_id TEXT NOT NULL PRIMARY KEY, issuer TEXT NOT NULL, actor_id TEXT NOT NULL,
-    device_id TEXT NOT NULL, challenge TEXT NOT NULL, ceremony_digest TEXT NOT NULL,
-    expires_at_ms INTEGER NOT NULL, consumed_at_ms INTEGER, session_epoch INTEGER NOT NULL,
-    actor_epoch INTEGER NOT NULL, device_key_epoch INTEGER NOT NULL
-  );
-  CREATE TABLE gameplay_identity_login_proof_issuances (
-    proof_id TEXT NOT NULL PRIMARY KEY, proof_version TEXT NOT NULL, issuer TEXT NOT NULL,
-    audience TEXT NOT NULL, actor_id TEXT NOT NULL, device_public_key_sha256 TEXT NOT NULL,
-    issued_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, ceremony_id TEXT NOT NULL UNIQUE,
-    ceremony_digest TEXT NOT NULL, assertion_sha256 TEXT NOT NULL
-  );`);
   raw.prepare(`INSERT INTO gameplay_identity_registration_invites
     (invite_digest_sha256, issued_at_ms, expires_at_ms, revoked_at_ms, consumed_at_ms,
      consumed_issuer, consumed_actor_id, consumed_person_id, consumed_device_id,
@@ -130,8 +119,8 @@ async function setup(opts) {
 function counts(db) {
   const names=["gameplay_persons","gameplay_identity_actor_security","gameplay_identity_devices",
     "gameplay_identity_auth_actor_bindings","gameplay_person_registration_requests",
-    "gameplay_identity_login_credentials","gameplay_identity_registration_ceremonies",
-    "gameplay_identity_credential_enrollment_receipts"];
+    "gameplay_identity_login_credentials","gameplay_identity_login_ceremonies",
+    "gameplay_identity_registration_ceremonies","gameplay_identity_credential_enrollment_receipts"];
   return Object.fromEntries(names.map(name => [name,db.prepare(`SELECT COUNT(*) n FROM ${name}`).get().n]));
 }
 function register(authority, enrollmentEnvelope = {}) {
@@ -154,8 +143,12 @@ test("pending dual challenges are persisted as server state and expose the exact
 test("opt-in writer appends credential, challenge consumption and exact receipt to the canonical registration batch", async () => {
   const { raw, binding, store } = await setup();
   assert.deepEqual(await issuePending(store), { outcome: "pending" });
+  assert.equal(counts(raw).gameplay_identity_login_ceremonies, 0);
   const result = await register(registrationAuthority(binding, store));
-  assert.deepEqual(result, { outcome: "registered" });
+  assert.equal(result.outcome, "registered");
+  assert.deepEqual(Object.keys(result.loginCeremony).sort(),
+    ["ceremonyDigest", "ceremonyId", "challenge", "expiresAtMs"]);
+  assert.equal(Object.hasOwn(result.loginCeremony, "credentialId"), false);
   const c = raw.prepare(`SELECT credential_id, issuer, actor_id, person_id, device_id, public_key_cose,
     device_public_key_sha256, counter, transports_json, active, session_epoch, actor_epoch, device_key_epoch
     FROM gameplay_identity_login_credentials`).get();
@@ -172,27 +165,40 @@ test("opt-in writer appends credential, challenge consumption and exact receipt 
   assert.equal(receipt.device_id, DEVICE);
   assert.equal(receipt.receipt_version, "INVITED-CREDENTIAL-ENROLLMENT-RECEIPT-V1");
   assert.equal(receipt.committed_at_ms, NOW);
+  assert.equal(receipt.first_login_ceremony_id, result.loginCeremony.ceremonyId);
+  assert.equal(receipt.first_login_ceremony_digest, result.loginCeremony.ceremonyDigest);
+  assert.equal(receipt.first_login_expires_at_ms, result.loginCeremony.expiresAtMs);
+  const login = raw.prepare("SELECT * FROM gameplay_identity_login_ceremonies").get();
+  assert.equal(login.ceremony_id, result.loginCeremony.ceremonyId);
+  assert.equal(login.credential_id, CREDENTIAL);
+  assert.equal(login.challenge, result.loginCeremony.challenge);
+  assert.equal(login.ceremony_digest, result.loginCeremony.ceremonyDigest);
+  assert.equal(login.consumed_at_ms, null);
+  assert.equal(counts(raw).gameplay_identity_login_ceremonies, 1);
   assert.equal(raw.prepare("SELECT consumed_at_ms FROM gameplay_identity_registration_ceremonies").get().consumed_at_ms, NOW);
   assert.equal(raw.prepare("SELECT consumed_person_id FROM gameplay_identity_registration_invites").get().consumed_person_id, PERSON);
   assert.deepEqual(await register(registrationAuthority(binding, store, () => NOW + 1)), { outcome: "already_registered" });
   assert.deepEqual(counts(raw), { gameplay_persons: 1, gameplay_identity_actor_security: 1,
     gameplay_identity_devices: 1, gameplay_identity_auth_actor_bindings: 1,
     gameplay_person_registration_requests: 1, gameplay_identity_login_credentials: 1,
-    gameplay_identity_registration_ceremonies: 1, gameplay_identity_credential_enrollment_receipts: 1 });
+    gameplay_identity_login_ceremonies: 1, gameplay_identity_registration_ceremonies: 1,
+    gameplay_identity_credential_enrollment_receipts: 1 });
   raw.close();
 });
 
-test("existing login reader reads the writer-created canonical credential row without pre-seeding it", async () => {
+test("existing login reader reads the registration-created credential-bound ceremony", async () => {
   const { raw, binding, store } = await setup();
   await issuePending(store);
-  assert.deepEqual(await register(registrationAuthority(binding, store)), { outcome: "registered" });
-  raw.prepare(`INSERT INTO gameplay_identity_login_ceremonies
-    (ceremony_id,issuer,actor_id,device_id,challenge,ceremony_digest,expires_at_ms,consumed_at_ms,
-     session_epoch,actor_epoch,device_key_epoch) VALUES (?,?,?,?,?,?,?,NULL,?,?,?)`)
-    .run(LOGIN_CEREMONY, ISSUER, ACTOR, DEVICE, "separate-login-challenge", "e".repeat(64),
-      NOW + 10_000, 0, 0, 0);
+  assert.equal(counts(raw).gameplay_identity_login_ceremonies, 0);
+  const result = await register(registrationAuthority(binding, store));
+  assert.equal(result.outcome, "registered");
+  const ceremony = result.loginCeremony;
+  const stored = raw.prepare("SELECT * FROM gameplay_identity_login_ceremonies WHERE ceremony_id=?").get(ceremony.ceremonyId);
+  assert.equal(stored.credential_id, CREDENTIAL);
+  assert.equal(stored.challenge, ceremony.challenge);
+  assert.equal(counts(raw).gameplay_identity_login_ceremonies, 1);
   const reader = createInvitedLoginD1Store({ db: binding, issuer: ISSUER });
-  const state = await reader.readLoginState({ ceremonyId: LOGIN_CEREMONY,
+  const state = await reader.readLoginState({ ceremonyId: ceremony.ceremonyId,
     credentialId: CREDENTIAL, assertionSha256: "d".repeat(64) });
   assert.equal(state.credential.credentialId, CREDENTIAL);
   assert.equal(state.credential.actorId, ACTOR);
@@ -215,7 +221,8 @@ test("a stale challenge aborts the whole authority D1 batch, including identity 
   assert.deepEqual(counts(raw), { gameplay_persons: 0, gameplay_identity_actor_security: 0,
     gameplay_identity_devices: 0, gameplay_identity_auth_actor_bindings: 0,
     gameplay_person_registration_requests: 0, gameplay_identity_login_credentials: 0,
-    gameplay_identity_registration_ceremonies: 1, gameplay_identity_credential_enrollment_receipts: 0 });
+    gameplay_identity_login_ceremonies: 0, gameplay_identity_registration_ceremonies: 1,
+    gameplay_identity_credential_enrollment_receipts: 0 });
   assert.equal(raw.prepare("SELECT consumed_at_ms FROM gameplay_identity_registration_invites").get().consumed_at_ms, null);
   assert.equal(raw.prepare("SELECT consumed_at_ms FROM gameplay_identity_registration_ceremonies").get().consumed_at_ms, null);
   raw.close();
@@ -249,7 +256,8 @@ test("late durable-receipt failure rolls back every canonical registration and e
   assert.deepEqual(counts(raw), { gameplay_persons: 0, gameplay_identity_actor_security: 0,
     gameplay_identity_devices: 0, gameplay_identity_auth_actor_bindings: 0,
     gameplay_person_registration_requests: 0, gameplay_identity_login_credentials: 0,
-    gameplay_identity_registration_ceremonies: 1, gameplay_identity_credential_enrollment_receipts: 0 });
+    gameplay_identity_login_ceremonies: 0, gameplay_identity_registration_ceremonies: 1,
+    gameplay_identity_credential_enrollment_receipts: 0 });
   assert.equal(raw.prepare("SELECT consumed_at_ms FROM gameplay_identity_registration_invites").get().consumed_at_ms, null);
   raw.close();
 });
@@ -263,10 +271,29 @@ test("a silently ignored final receipt insert causes an in-batch SQL error and f
   assert.deepEqual(counts(raw), { gameplay_persons: 0, gameplay_identity_actor_security: 0,
     gameplay_identity_devices: 0, gameplay_identity_auth_actor_bindings: 0,
     gameplay_person_registration_requests: 0, gameplay_identity_login_credentials: 0,
-    gameplay_identity_registration_ceremonies: 1, gameplay_identity_credential_enrollment_receipts: 0 });
+    gameplay_identity_login_ceremonies: 0, gameplay_identity_registration_ceremonies: 1,
+    gameplay_identity_credential_enrollment_receipts: 0 });
   assert.equal(raw.prepare("SELECT consumed_at_ms FROM gameplay_identity_registration_invites").get().consumed_at_ms, null);
   assert.equal(raw.prepare("SELECT consumed_at_ms FROM gameplay_identity_registration_ceremonies").get().consumed_at_ms, null);
   assert.equal(raw.prepare("SELECT COUNT(*) n FROM gameplay_identity_credential_enrollment_write_guards").get().n, 0);
+  raw.close();
+});
+
+test("a first-login ceremony storage failure rolls back credential and registration atomically", async () => {
+  const { raw, binding, store } = await setup();
+  await issuePending(store);
+  assert.equal(counts(raw).gameplay_identity_login_ceremonies, 0);
+  raw.exec(`CREATE TRIGGER fail_first_login_ceremony BEFORE INSERT ON gameplay_identity_login_ceremonies
+    BEGIN SELECT RAISE(ABORT, 'SYNTHETIC_LOGIN_CEREMONY_WRITE_FAILURE'); END`);
+  const result = await register(registrationAuthority(binding, store));
+  assert.deepEqual(result, { outcome: "unavailable" });
+  assert.deepEqual(counts(raw), { gameplay_persons: 0, gameplay_identity_actor_security: 0,
+    gameplay_identity_devices: 0, gameplay_identity_auth_actor_bindings: 0,
+    gameplay_person_registration_requests: 0, gameplay_identity_login_credentials: 0,
+    gameplay_identity_login_ceremonies: 0, gameplay_identity_registration_ceremonies: 1,
+    gameplay_identity_credential_enrollment_receipts: 0 });
+  assert.equal(raw.prepare("SELECT consumed_at_ms FROM gameplay_identity_registration_invites").get().consumed_at_ms, null);
+  assert.equal(raw.prepare("SELECT consumed_at_ms FROM gameplay_identity_registration_ceremonies").get().consumed_at_ms, null);
   raw.close();
 });
 

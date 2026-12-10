@@ -10,6 +10,8 @@ const INVITATION_FIELDS = Object.freeze(["inviteDigestSha256", "issuer", "actorI
 const REGISTRATION_FIELDS = Object.freeze(["personId", "deviceId", "devicePublicKeyJwk", "devicePublicKeySha256", "sessionEpoch", "actorEpoch", "deviceKeyEpoch"]);
 const CREDENTIAL_FIELDS = Object.freeze(["credentialId", "publicKeyCose", "counter", "devicePublicKeySha256", "sessionEpoch", "actorEpoch", "deviceKeyEpoch"]);
 const CEREMONY_FIELDS = Object.freeze(["ceremonyId", "webauthnChallengeBytes", "deviceKeyChallengeBytes"]);
+const FIRST_LOGIN_CEREMONY_FIELDS = Object.freeze(["ceremonyId", "issuer", "actorId", "deviceId", "credentialId", "challenge", "ceremonyDigest", "expiresAtMs", "consumedAtMs", "sessionEpoch", "actorEpoch", "deviceKeyEpoch"]);
+const FIRST_LOGIN_LIFETIME_MS = 300_000;
 
 function isRecord(v) {
   if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
@@ -39,7 +41,7 @@ function sha(bytesValue) { return createHash("sha256").update(bytesValue).digest
 function sqlStatement(db, sql, values) { return db.prepare(sql).bind(...values); }
 function rows(result) { return result?.success === true && Array.isArray(result.results) ? result.results : null; }
 
-function canonicalInput({ verified, registration, enrollment, nowMs, expectedIssuer }) {
+function canonicalInput({ verified, registration, enrollment, firstLoginCeremony = null, nowMs, expectedIssuer }) {
   if (!exact(enrollment, COMMIT_FIELDS) || enrollment.contractVersion !== "INVITED-CREDENTIAL-ENROLLMENT-CANDIDATE-V1"
       || enrollment.consistency !== "single-transaction" || !time(enrollment.nowMs) || enrollment.nowMs > nowMs
       || !exact(enrollment.invitation, INVITATION_FIELDS) || !exact(enrollment.registration, REGISTRATION_FIELDS)
@@ -65,14 +67,32 @@ function canonicalInput({ verified, registration, enrollment, nowMs, expectedIss
   const web = bytes(y.webauthnChallengeBytes, 16, 512);
   const keyChallenge = bytes(y.deviceKeyChallengeBytes, 16, 512);
   if (!device || device.digest !== r.devicePublicKeySha256 || !cose || !web || !keyChallenge) return null;
+
+  let loginChallenge = null;
+  if (firstLoginCeremony !== null) {
+    const l = firstLoginCeremony;
+    if (!exact(l, FIRST_LOGIN_CEREMONY_FIELDS) || !ID.test(l.ceremonyId)
+        || l.issuer !== expectedIssuer || l.actorId !== i.actorId || l.deviceId !== r.deviceId
+        || l.credentialId !== c.credentialId || !ID.test(l.credentialId)
+        || typeof l.challenge !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(l.challenge)
+        || !HASH.test(l.ceremonyDigest) || !time(l.expiresAtMs) || l.expiresAtMs <= nowMs
+        || l.expiresAtMs - nowMs > FIRST_LOGIN_LIFETIME_MS || l.consumedAtMs !== null
+        || l.sessionEpoch !== r.sessionEpoch || l.actorEpoch !== r.actorEpoch
+        || l.deviceKeyEpoch !== r.deviceKeyEpoch) return null;
+    loginChallenge = Buffer.from(l.challenge, "base64url");
+    if (loginChallenge.length !== 32 || loginChallenge.toString("base64url") !== l.challenge
+        || createHash("sha256").update(l.ceremonyId).update("\n").update(l.challenge)
+          .update("\n").update(String(l.expiresAtMs)).digest("hex") !== l.ceremonyDigest) return null;
+  }
   return Object.freeze({
-    invitation: i, registration: r, credential: c, ceremony: y, nowMs,
-    jwkJson: JSON.stringify(device.jwk), cose, web, keyChallenge,
+    invitation: i, registration: r, credential: c, ceremony: y,
+    firstLoginCeremony, loginChallenge, nowMs,
+    jwkJson: JSON.stringify(device.jwk), cose, web, keyChallenge, key: device,
     webHash: sha(web), keyHash: sha(keyChallenge), transportsJson: "[]",
   });
 }
 
-function receiptFor(d) {
+function receiptBaseFor(d) {
   return Object.freeze({
     invite_digest_sha256: d.invitation.inviteDigestSha256,
     ceremony_id: d.ceremony.ceremonyId,
@@ -87,12 +107,52 @@ function receiptFor(d) {
     committed_at_ms: d.nowMs,
   });
 }
-const RECEIPT_COLUMNS = Object.keys(receiptFor({
+function receiptFor(d) {
+  const l = d.firstLoginCeremony;
+  if (!l) return null;
+  return Object.freeze({
+    ...receiptBaseFor(d),
+    first_login_ceremony_id: l.ceremonyId,
+    first_login_ceremony_digest: l.ceremonyDigest,
+    first_login_expires_at_ms: l.expiresAtMs,
+  });
+}
+const RECEIPT_SAMPLE = {
   invitation:{inviteDigestSha256:"",issuer:"",actorId:""},
   registration:{personId:"",deviceId:"",devicePublicKeySha256:"",sessionEpoch:0,actorEpoch:0,deviceKeyEpoch:0},
   credential:{credentialId:""}, ceremony:{ceremonyId:""}, webHash:"", keyHash:"", nowMs:0,
+};
+const BASE_RECEIPT_COLUMNS = Object.keys(receiptBaseFor(RECEIPT_SAMPLE));
+const RECEIPT_COLUMNS = Object.keys(receiptFor({
+  ...RECEIPT_SAMPLE,
+  firstLoginCeremony:{ceremonyId:"",ceremonyDigest:"",expiresAtMs:0},
 }));
 
+function loginCeremonyMatches(row, expected, { allowConsumed = false, committedAtMs = 0 } = {}) {
+  if (!row || !expected || row.ceremony_id !== expected.ceremonyId
+      || row.issuer !== expected.issuer || row.actor_id !== expected.actorId
+      || row.device_id !== expected.deviceId || row.credential_id !== expected.credentialId
+      || row.ceremony_digest !== expected.ceremonyDigest || row.expires_at_ms !== expected.expiresAtMs
+      || row.session_epoch !== expected.sessionEpoch || row.actor_epoch !== expected.actorEpoch
+      || row.device_key_epoch !== expected.deviceKeyEpoch
+      || (expected.challenge !== undefined && row.challenge !== expected.challenge)
+      || !ID.test(row.ceremony_id) || !TOKEN.test(row.issuer) || !ID.test(row.actor_id)
+      || !ID.test(row.device_id) || !ID.test(row.credential_id) || !HASH.test(row.ceremony_digest)
+      || typeof row.challenge !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(row.challenge)
+      || !time(row.expires_at_ms) || row.expires_at_ms <= committedAtMs
+      || row.expires_at_ms - committedAtMs > FIRST_LOGIN_LIFETIME_MS
+      || ![row.session_epoch,row.actor_epoch,row.device_key_epoch].every(time)) return false;
+  const challenge = Buffer.from(row.challenge, "base64url");
+  if (challenge.length !== 32 || challenge.toString("base64url") !== row.challenge
+      || createHash("sha256").update(row.ceremony_id).update("\n").update(row.challenge)
+        .update("\n").update(String(row.expires_at_ms)).digest("hex") !== row.ceremony_digest) return false;
+  if (row.consumed_at_ms === null) return true;
+  return allowConsumed && time(row.consumed_at_ms)
+    && row.consumed_at_ms >= committedAtMs && row.consumed_at_ms < row.expires_at_ms;
+}
+
+/**
+ * Canonical credential enrollment extension
 /**
  * Canonical credential enrollment extension for the existing invited registration
  * authority. It only produces D1 statements; the authority must append them to its
@@ -154,10 +214,12 @@ export function createInvitedCredentialCanonicalStore({ db, expectedIssuer } = {
     } catch { return null; }
   }
 
-  function prepareEnrollmentStatements({ verified, registration, enrollment, nowMs } = {}) {
-    const d = canonicalInput({ verified, registration, enrollment, nowMs, expectedIssuer });
-    if (!d) return null;
+  function prepareEnrollmentStatements({ verified, registration, enrollment, firstLoginCeremony, nowMs } = {}) {
+    const d = canonicalInput({ verified, registration, enrollment, firstLoginCeremony, nowMs, expectedIssuer });
+    if (!d || !d.firstLoginCeremony) return null;
     const receipt = receiptFor(d);
+    const expectedReceipt = Object.freeze({ ...receipt, firstLoginCeremony: d.firstLoginCeremony });
+    const first = d.firstLoginCeremony;
     const statements = [
       sqlStatement(db, `INSERT INTO gameplay_identity_login_credentials
         (credential_id, issuer, actor_id, person_id, device_id, public_key_cose,
@@ -170,6 +232,13 @@ export function createInvitedCredentialCanonicalStore({ db, expectedIssuer } = {
         d.credential.counter, d.transportsJson, d.registration.sessionEpoch, d.registration.actorEpoch,
         d.registration.deviceKeyEpoch, d.invitation.inviteDigestSha256, d.ceremony.ceremonyId,
         d.webHash, d.keyHash, d.nowMs]),
+      sqlStatement(db, `INSERT INTO gameplay_identity_login_ceremonies
+        (ceremony_id, issuer, actor_id, device_id, credential_id, challenge, ceremony_digest,
+         expires_at_ms, consumed_at_ms, session_epoch, actor_epoch, device_key_epoch)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+      [first.ceremonyId, first.issuer, first.actorId, first.deviceId, first.credentialId,
+        first.challenge, first.ceremonyDigest, first.expiresAtMs,
+        first.sessionEpoch, first.actorEpoch, first.deviceKeyEpoch]),
       sqlStatement(db, `UPDATE gameplay_identity_registration_ceremonies
         SET consumed_at_ms=?, consumed_person_id=?, consumed_device_id=?, credential_id=?
         WHERE ceremony_id=? AND invite_digest_sha256=? AND issuer=? AND actor_id=?
@@ -181,8 +250,10 @@ export function createInvitedCredentialCanonicalStore({ db, expectedIssuer } = {
       sqlStatement(db, `INSERT INTO gameplay_identity_credential_enrollment_receipts
         (invite_digest_sha256, ceremony_id, receipt_version, issuer, actor_id, person_id, device_id,
          credential_id, device_public_key_sha256, session_epoch, actor_epoch, device_key_epoch,
-         webauthn_challenge_sha256, device_key_challenge_sha256, committed_at_ms)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, RECEIPT_COLUMNS.map(k => receipt[k])),
+         webauthn_challenge_sha256, device_key_challenge_sha256, committed_at_ms,
+         first_login_ceremony_id, first_login_ceremony_digest, first_login_expires_at_ms)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      RECEIPT_COLUMNS.map(k => receipt[k])),
       sqlStatement(db, `INSERT INTO gameplay_identity_credential_enrollment_write_guards
         (ceremony_id, invite_digest_sha256, issuer, actor_id, person_id, device_id, credential_id,
          device_public_key_sha256, session_epoch, actor_epoch, device_key_epoch,
@@ -194,7 +265,11 @@ export function createInvitedCredentialCanonicalStore({ db, expectedIssuer } = {
         receipt.webauthn_challenge_sha256, receipt.device_key_challenge_sha256,
         receipt.receipt_version, receipt.committed_at_ms]),
     ];
-    return Object.freeze({ statements: Object.freeze(statements), expectedReceipt: receipt });
+    return Object.freeze({
+      statements: Object.freeze(statements),
+      expectedReceipt,
+      firstLoginCeremony: first,
+    });
   }
 
   async function issuePendingRegistration(value) {
@@ -210,23 +285,42 @@ export function createInvitedCredentialCanonicalStore({ db, expectedIssuer } = {
   async function verifyExistingEnrollment({ verified, registration, enrollment, nowMs } = {}) {
     const d = canonicalInput({ verified, registration, enrollment, nowMs, expectedIssuer });
     if (!d) return false;
-    const expected = receiptFor(d);
+    const expected = receiptBaseFor(d);
     try {
       const results = await db.batch([
-        db.prepare(`SELECT ${RECEIPT_COLUMNS.join(",")} FROM gameplay_identity_credential_enrollment_receipts WHERE invite_digest_sha256=? LIMIT 2`)
-          .bind(expected.invite_digest_sha256),
+        db.prepare(`SELECT ${RECEIPT_COLUMNS.join(",")} FROM gameplay_identity_credential_enrollment_receipts
+          WHERE invite_digest_sha256=? LIMIT 2`).bind(expected.invite_digest_sha256),
         db.prepare(`SELECT credential_id, issuer, actor_id, person_id, device_id, public_key_cose,
           device_public_key_sha256, counter, transports_json, active, session_epoch, actor_epoch,
           device_key_epoch, invite_digest_sha256, registration_ceremony_id,
           registration_webauthn_challenge_sha256, registration_device_challenge_sha256, created_at_ms
           FROM gameplay_identity_login_credentials WHERE credential_id=? LIMIT 2`).bind(expected.credential_id),
+        db.prepare(`SELECT l.ceremony_id, l.issuer, l.actor_id, l.device_id, l.credential_id,
+          l.challenge, l.ceremony_digest, l.expires_at_ms, l.consumed_at_ms,
+          l.session_epoch, l.actor_epoch, l.device_key_epoch
+          FROM gameplay_identity_login_ceremonies l
+          JOIN gameplay_identity_credential_enrollment_receipts r
+            ON r.first_login_ceremony_id = l.ceremony_id
+          WHERE r.invite_digest_sha256=? LIMIT 2`).bind(expected.invite_digest_sha256),
       ]);
-      const recRows = rows(results?.[0]), credRows = rows(results?.[1]);
-      if (!recRows || recRows.length !== 1 || !credRows || credRows.length !== 1) return false;
-      const rec = recRows[0], cred = credRows[0];
-      if (RECEIPT_COLUMNS.some(k => k !== "committed_at_ms" && rec[k] !== expected[k])
+      const recRows = rows(results?.[0]), credRows = rows(results?.[1]), loginRows = rows(results?.[2]);
+      if (!recRows || recRows.length !== 1 || !credRows || credRows.length !== 1
+          || !loginRows || loginRows.length !== 1) return false;
+      const rec = recRows[0], cred = credRows[0], login = loginRows[0];
+      if (BASE_RECEIPT_COLUMNS.some(k => k !== "committed_at_ms" && rec[k] !== expected[k])
+          || !ID.test(rec.first_login_ceremony_id) || !HASH.test(rec.first_login_ceremony_digest)
+          || !time(rec.first_login_expires_at_ms)
           || !time(rec.committed_at_ms) || rec.committed_at_ms < d.invitation.verifiedAtMs
-          || rec.committed_at_ms > nowMs) return false;
+          || rec.committed_at_ms > nowMs
+          || rec.first_login_expires_at_ms <= rec.committed_at_ms
+          || rec.first_login_expires_at_ms - rec.committed_at_ms > FIRST_LOGIN_LIFETIME_MS) return false;
+      const expectedLogin = {
+        ceremonyId: rec.first_login_ceremony_id, issuer: rec.issuer, actorId: rec.actor_id,
+        deviceId: rec.device_id, credentialId: rec.credential_id,
+        ceremonyDigest: rec.first_login_ceremony_digest, expiresAtMs: rec.first_login_expires_at_ms,
+        sessionEpoch: rec.session_epoch, actorEpoch: rec.actor_epoch, deviceKeyEpoch: rec.device_key_epoch,
+      };
+      if (!loginCeremonyMatches(login, expectedLogin, { allowConsumed: true, committedAtMs: rec.committed_at_ms })) return false;
       return cred.credential_id === d.credential.credentialId && cred.issuer === expected.issuer
         && cred.actor_id === expected.actor_id && cred.person_id === expected.person_id
         && cred.device_id === expected.device_id && cred.public_key_cose instanceof Uint8Array
@@ -243,33 +337,45 @@ export function createInvitedCredentialCanonicalStore({ db, expectedIssuer } = {
   }
 
   async function verifyEnrollmentReceipt(expectedReceipt) {
-    if (!isRecord(expectedReceipt) || RECEIPT_COLUMNS.some(k => !Object.hasOwn(expectedReceipt, k))) return false;
+    if (!isRecord(expectedReceipt) || RECEIPT_COLUMNS.some(k => !Object.hasOwn(expectedReceipt, k))
+        || !exact(expectedReceipt.firstLoginCeremony, FIRST_LOGIN_CEREMONY_FIELDS)) return false;
     try {
       const results = await db.batch([
-        db.prepare(`SELECT ${RECEIPT_COLUMNS.join(",")} FROM gameplay_identity_credential_enrollment_receipts WHERE invite_digest_sha256=? LIMIT 2`)
-          .bind(expectedReceipt.invite_digest_sha256),
+        db.prepare(`SELECT ${RECEIPT_COLUMNS.join(",")} FROM gameplay_identity_credential_enrollment_receipts
+          WHERE invite_digest_sha256=? LIMIT 2`).bind(expectedReceipt.invite_digest_sha256),
         db.prepare(`SELECT credential_id, issuer, actor_id, person_id, device_id, public_key_cose,
           device_public_key_sha256, counter, transports_json, active, session_epoch, actor_epoch,
           device_key_epoch, invite_digest_sha256, registration_ceremony_id,
           registration_webauthn_challenge_sha256, registration_device_challenge_sha256, created_at_ms
           FROM gameplay_identity_login_credentials WHERE credential_id=? LIMIT 2`).bind(expectedReceipt.credential_id),
+        db.prepare(`SELECT ceremony_id, issuer, actor_id, device_id, credential_id, challenge,
+          ceremony_digest, expires_at_ms, consumed_at_ms, session_epoch, actor_epoch, device_key_epoch
+          FROM gameplay_identity_login_ceremonies WHERE ceremony_id=? LIMIT 2`)
+          .bind(expectedReceipt.first_login_ceremony_id),
       ]);
-      const recRows = rows(results?.[0]), credRows = rows(results?.[1]);
-      if (!recRows || recRows.length !== 1 || !credRows || credRows.length !== 1) return false;
-      const rec = recRows[0], cred = credRows[0];
+      const recRows = rows(results?.[0]), credRows = rows(results?.[1]), loginRows = rows(results?.[2]);
+      if (!recRows || recRows.length !== 1 || !credRows || credRows.length !== 1
+          || !loginRows || loginRows.length !== 1) return false;
+      const rec = recRows[0], cred = credRows[0], login = loginRows[0];
       if (RECEIPT_COLUMNS.some(k => rec[k] !== expectedReceipt[k])) return false;
+      const expectedLogin = expectedReceipt.firstLoginCeremony;
+      if (!loginCeremonyMatches(login, expectedLogin, {
+        allowConsumed: false, committedAtMs: expectedReceipt.committed_at_ms,
+      })) return false;
       return cred.credential_id === expectedReceipt.credential_id
         && cred.issuer === expectedReceipt.issuer && cred.actor_id === expectedReceipt.actor_id
         && cred.person_id === expectedReceipt.person_id && cred.device_id === expectedReceipt.device_id
         && cred.device_public_key_sha256 === expectedReceipt.device_public_key_sha256
         && cred.session_epoch === expectedReceipt.session_epoch && cred.actor_epoch === expectedReceipt.actor_epoch
-        && cred.device_key_epoch === expectedReceipt.device_key_epoch && cred.invite_digest_sha256 === expectedReceipt.invite_digest_sha256
+        && cred.device_key_epoch === expectedReceipt.device_key_epoch
+        && cred.invite_digest_sha256 === expectedReceipt.invite_digest_sha256
         && cred.registration_ceremony_id === expectedReceipt.ceremony_id
         && cred.registration_webauthn_challenge_sha256 === expectedReceipt.webauthn_challenge_sha256
         && cred.registration_device_challenge_sha256 === expectedReceipt.device_key_challenge_sha256
         && cred.created_at_ms === expectedReceipt.committed_at_ms && cred.active === 1;
     } catch { return false; }
   }
+
   return Object.freeze({ preparePendingRegistration, issuePendingRegistration, readPendingRegistration,
     prepareEnrollmentStatements, verifyEnrollmentReceipt, verifyExistingEnrollment });
 }

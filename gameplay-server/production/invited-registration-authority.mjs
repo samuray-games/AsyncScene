@@ -1,9 +1,13 @@
+import { createHash, randomBytes } from "node:crypto";
 import { decideInvitedRegistration } from "./invited-registration-replay-guard.mjs";
 
 const OPAQUE_ID = /^[A-Za-z0-9_-]{16,128}$/u;
 const PERSON_ID = /^[A-Za-z0-9_-]{1,64}$/u;
 const TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
+const FIRST_LOGIN_CEREMONY_LIFETIME_MS = 300_000;
+const ENROLLMENT_FIELDS = Object.freeze(["contractVersion", "consistency", "invitation", "registration", "credential", "ceremony", "nowMs"]);
+const ENROLLMENT_CREDENTIAL_FIELDS = Object.freeze(["credentialId", "publicKeyCose", "counter", "devicePublicKeySha256", "sessionEpoch", "actorEpoch", "deviceKeyEpoch"]);
 const VERIFIED_FIELDS = Object.freeze([
   "verified", "context", "inviteDigestSha256", "issuer",
   "actorId", "publicKeySha256", "verifiedAtMs",
@@ -102,6 +106,21 @@ function normalizeJwk(value) {
       || typeof jwk.x !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(jwk.x)
       || typeof jwk.y !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(jwk.y)) return null;
   return Object.freeze({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y });
+}
+
+function createFirstLoginCeremony({ issuer, actorId, deviceId, credentialId, sessionEpoch, actorEpoch, deviceKeyEpoch, nowMs }) {
+  if (!OPAQUE_ID.test(credentialId) || !Number.isSafeInteger(nowMs) || nowMs < 0) return null;
+  const ceremonyId = randomBytes(24).toString("base64url");
+  const challenge = randomBytes(32).toString("base64url");
+  const expiresAtMs = nowMs + FIRST_LOGIN_CEREMONY_LIFETIME_MS;
+  if (!OPAQUE_ID.test(ceremonyId) || !Number.isSafeInteger(expiresAtMs)
+      || expiresAtMs <= nowMs) return null;
+  const ceremonyDigest = createHash("sha256").update(ceremonyId).update("\n")
+    .update(challenge).update("\n").update(String(expiresAtMs)).digest("hex");
+  return Object.freeze({
+    ceremonyId, issuer, actorId, deviceId, credentialId, challenge, ceremonyDigest,
+    expiresAtMs, consumedAtMs: null, sessionEpoch, actorEpoch, deviceKeyEpoch,
+  });
 }
 
 function eligibleInviteSql() {
@@ -457,15 +476,29 @@ export function createInvitedRegistrationAuthority({
         writeNowMs = now();
       } catch { return Object.freeze({ outcome: "unavailable" }); }
       if (!Number.isSafeInteger(writeNowMs) || writeNowMs < 0) return Object.freeze({ outcome: "unavailable" });
+      const enrollmentData = exactData(enrollment, ENROLLMENT_FIELDS);
+      const credentialData = enrollmentData && exactData(enrollmentData.credential, ENROLLMENT_CREDENTIAL_FIELDS);
+      if (!enrollmentData || enrollmentData.contractVersion !== "INVITED-CREDENTIAL-ENROLLMENT-CANDIDATE-V1"
+          || enrollmentData.consistency !== "single-transaction" || !credentialData
+          || typeof credentialData.credentialId !== "string") {
+        return Object.freeze({ outcome: "unavailable" });
+      }
+      const firstLoginCeremony = createFirstLoginCeremony({
+        issuer: expectedIssuer, actorId: verified.actorId, deviceId,
+        credentialId: credentialData.credentialId, sessionEpoch: 0, actorEpoch: 0,
+        deviceKeyEpoch: 0, nowMs: writeNowMs,
+      });
+      if (!firstLoginCeremony) return Object.freeze({ outcome: "unavailable" });
       enrollmentPlan = credentialEnrollmentStore.prepareEnrollmentStatements({
         verified, registration: {
           personId, deviceId, devicePublicKeyJwk: publicKeyJwk,
           devicePublicKeySha256: verified.publicKeySha256,
           sessionEpoch: 0, actorEpoch: 0, deviceKeyEpoch: 0,
-        }, enrollment, nowMs: writeNowMs,
+        }, enrollment, firstLoginCeremony, nowMs: writeNowMs,
       });
       if (!enrollmentPlan || !Array.isArray(enrollmentPlan.statements)
-          || enrollmentPlan.statements.length !== 4) return Object.freeze({ outcome: "rejected" });
+          || enrollmentPlan.statements.length !== 5
+          || !enrollmentPlan.firstLoginCeremony) return Object.freeze({ outcome: "rejected" });
     }
     const proof = current.snapshot.proof;
     const statements = makeStatements({
@@ -497,6 +530,12 @@ export function createInvitedRegistrationAuthority({
     }
     if (enrollmentPlan && !await credentialEnrollmentStore.verifyEnrollmentReceipt(enrollmentPlan.expectedReceipt)) {
       return Object.freeze({ outcome: "unavailable" });
+    }
+    if (enrollmentPlan) {
+      const { ceremonyId, challenge, ceremonyDigest, expiresAtMs } = enrollmentPlan.firstLoginCeremony;
+      return Object.freeze({ outcome: "registered", loginCeremony: Object.freeze({
+        ceremonyId, challenge, ceremonyDigest, expiresAtMs,
+      }) });
     }
     return Object.freeze({ outcome: "registered" });
   }

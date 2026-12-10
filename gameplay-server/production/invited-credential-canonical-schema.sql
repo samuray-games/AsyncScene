@@ -194,9 +194,23 @@ CREATE TABLE gameplay_identity_credential_enrollment_receipts (
   webauthn_challenge_sha256 TEXT NOT NULL CHECK (length(webauthn_challenge_sha256) = 64),
   device_key_challenge_sha256 TEXT NOT NULL CHECK (length(device_key_challenge_sha256) = 64),
   committed_at_ms INTEGER NOT NULL CHECK (typeof(committed_at_ms) = 'integer' AND committed_at_ms BETWEEN 0 AND 9007199254740991),
+  first_login_ceremony_id TEXT NOT NULL UNIQUE,
+  first_login_ceremony_digest TEXT NOT NULL CHECK (
+    length(first_login_ceremony_digest) = 64 AND first_login_ceremony_digest NOT GLOB '*[^0-9a-f]*'
+  ),
+  first_login_expires_at_ms INTEGER NOT NULL CHECK (
+    typeof(first_login_expires_at_ms) = 'integer'
+    AND first_login_expires_at_ms BETWEEN 1 AND 9007199254740991
+    AND first_login_expires_at_ms > committed_at_ms
+    AND first_login_expires_at_ms <= committed_at_ms + 300000
+  ),
   UNIQUE (ceremony_id, invite_digest_sha256, issuer, actor_id, person_id, device_id, credential_id,
     device_public_key_sha256, session_epoch, actor_epoch, device_key_epoch,
     webauthn_challenge_sha256, device_key_challenge_sha256),
+  UNIQUE (first_login_ceremony_id, issuer, actor_id, device_id, credential_id, first_login_ceremony_digest),
+  FOREIGN KEY (first_login_ceremony_id, issuer, actor_id, device_id, credential_id, first_login_ceremony_digest)
+    REFERENCES gameplay_identity_login_ceremonies(ceremony_id, issuer, actor_id, device_id, credential_id, ceremony_digest)
+    ON DELETE RESTRICT,
   FOREIGN KEY (credential_id, issuer, actor_id, device_id)
     REFERENCES gameplay_identity_login_credentials(credential_id, issuer, actor_id, device_id) ON DELETE RESTRICT,
   FOREIGN KEY (ceremony_id, invite_digest_sha256, issuer, actor_id, device_public_key_sha256)
