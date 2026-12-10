@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { createInvitedRegistrationLinkAuthority } from "./invited-registration-link-authority.mjs";
+import { createInvitedEntryHttpAdapter } from "./invited-entry-http-adapter.mjs";
 
 const NOW = 1_900_000_000_000;
 const ISSUER = "invited-registration-v1";
@@ -9,6 +12,49 @@ const CONTEXT = "owner-link-passkey-v1";
 const ORIGIN = "https://play.example.test";
 const RP_ID = "example.test";
 const base64url = value => Buffer.from(value).toString("base64url");
+const TABLE_SQL = `
+CREATE TABLE gameplay_persons (person_id TEXT NOT NULL PRIMARY KEY, created_at_ms INTEGER NOT NULL);
+CREATE TABLE gameplay_person_registration_requests (
+  idempotency_key_sha256 TEXT NOT NULL PRIMARY KEY,
+  person_id TEXT NOT NULL REFERENCES gameplay_persons(person_id) ON DELETE RESTRICT,
+  created_at_ms INTEGER NOT NULL
+);
+`;
+
+function sqliteD1() {
+  const raw = new DatabaseSync(":memory:");
+  raw.exec(TABLE_SQL);
+  for (const name of ["identity-session-schema.sql", "invited-identity-enrollment-schema.sql",
+    "invited-credential-canonical-schema.sql", "invited-login-canonical-state-schema.sql",
+    "invited-login-proof-receipt-schema.sql"]) {
+    raw.exec(readFileSync(new URL(`./${name}`, import.meta.url), "utf8"));
+  }
+  const db = {
+    prepare(sql) {
+      return { sql, values: [], bind(...values) { return { sql, values,
+        async first() { return raw.prepare(sql).get(...values) ?? null; },
+        async all() { return { success: true, results: raw.prepare(sql).all(...values) }; },
+        async run() { const result = raw.prepare(sql).run(...values);
+          return { success: true, meta: { changes: Number(result.changes) } }; },
+      }; } };
+    },
+    async batch(statements) {
+      raw.exec("BEGIN IMMEDIATE");
+      try {
+        const results = statements.map(statement => {
+          if (/^\s*SELECT\b/iu.test(statement.sql)) {
+            return { success: true, results: raw.prepare(statement.sql).all(...statement.values), meta: { changes: 0 } };
+          }
+          const result = raw.prepare(statement.sql).run(...statement.values);
+          return { success: true, results: [], meta: { changes: Number(result.changes) } };
+        });
+        raw.exec("COMMIT");
+        return results;
+      } catch (error) { try { raw.exec("ROLLBACK"); } catch {} throw error; }
+    },
+  };
+  return { raw, db };
+}
 
 class InviteCeremonyD1 {
   constructor() { this.invites = new Map(); this.ceremonies = new Map(); }
@@ -67,76 +113,95 @@ class InviteCeremonyD1 {
 }
 
 function configuredAuthority({ db, now = () => NOW, verifyWebAuthnRegistration = async () => null,
-  authorizeOwnerIssuance = async () => true } = {}) {
+  authorizeOwnerIssuance = async () => true, matchGameKey = async () => ({ matched: false }),
+  allocateId } = {}) {
   let nextId = 0;
   return createInvitedRegistrationLinkAuthority({
     db, expectedIssuer: ISSUER, expectedContext: CONTEXT, expectedOrigin: ORIGIN,
     expectedRpId: RP_ID, rpName: "Test Game", maxInviteLifetimeMs: 86_400_000,
     registrationLifetimeMs: 300_000, webauthnTimeoutMs: 120_000,
     verifyWebAuthnRegistration, authorizeOwnerIssuance,
-    matchGameKey: async () => ({ matched: false }),
-    allocateId: async kind => `${kind.replaceAll("-", "_")}_${String(++nextId).padStart(16, "0")}`,
+    matchGameKey,
+    allocateId: allocateId ?? (async kind => `${kind.replaceAll("-", "_")}_${String(++nextId).padStart(16, "0")}`),
     now,
   });
 }
 
-test("owner link redeems one issued record and verifies bound device and passkey ceremony", async () => {
-  const db = new InviteCeremonyD1();
+test("owner link registers a passkey and hands the persisted first-login ceremony to the existing session finish", async t => {
+  const { raw, db } = sqliteD1();
+  t.after(() => raw.close());
   const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const jwk = publicKey.export({ format: "jwk" });
   let webauthnContext;
+  let loginInput;
   const authority = configuredAuthority({ db, verifyWebAuthnRegistration: async (_credential, context) => {
     webauthnContext = context;
     return { verified: true, issuer: ISSUER, actorId: context.expectedActorId,
       origin: context.expectedOrigin, rpId: context.expectedRpId, userVerified: true,
       credentialId: "credential_000000000001", publicKeyCose: Uint8Array.of(1, 2, 3),
       counter: 0, challengeBytes: new Uint8Array(context.expectedChallengeBytes) };
+  }, matchGameKey: async ({ gameKey, verifiedProof }) => {
+    assert.equal(gameKey, "trusted-game-key");
+    return { matched: true, publicKeySha256: verifiedProof.publicKeySha256, publicKeyJwk: jwk };
   } });
+  const adapter = createInvitedEntryHttpAdapter({
+    registrationAuthority: authority.registrationAuthority, beginRegistration: authority.beginRegistration,
+    loginComposition: Object.freeze({ async finishInvitedLoginV1(input) {
+      loginInput = input;
+      return { outcome: "committed", sessionId: "session_000000000001" };
+    } }),
+    gameKey: "trusted-game-key", expectedDestinationOrigin: ORIGIN, allowedPageOrigins: [ORIGIN],
+  });
 
   const issued = await authority.issueOwnerInvite({ expiresInMs: 60_000 });
   assert.equal(issued.outcome, "issued");
   assert.match(issued.href, /^https:\/\/play\.example\.test\/#invite=[A-Za-z0-9_-]{43}$/u);
   const token = issued.href.slice(issued.href.indexOf("#invite=") + "#invite=".length);
-  const begun = await authority.beginRegistration({
-    version: "INVITED-REGISTRATION-BEGIN-V1", inviteToken: token, devicePublicJwk: jwk,
-  });
+  const startResponse = await adapter(new Request(`${ORIGIN}/v1/invited/registration/start`, {
+    method: "POST", headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+    body: JSON.stringify({ version: "INVITED-REGISTRATION-BEGIN-V1", inviteToken: token, devicePublicJwk: jwk }),
+  }));
+  assert.equal(startResponse.status, 200);
+  const begun = await startResponse.json();
   assert.equal(begun.outcome, "pending");
-  assert.equal(db.invites.size, 1);
-  const storedInvite = [...db.invites.values()][0];
+  const storedInvite = raw.prepare("SELECT * FROM gameplay_identity_registration_invites").get();
   assert.equal(Object.hasOwn(storedInvite, "token"), false);
   assert.equal(storedInvite.invite_digest_sha256.length, 64);
 
-  const ceremony = db.ceremonies.get(begun.ceremonyId);
+  const ceremony = raw.prepare("SELECT * FROM gameplay_identity_registration_ceremonies WHERE ceremony_id=?")
+    .get(begun.ceremonyId);
   const signature = sign("sha256", ceremony.device_key_challenge,
     { key: privateKey, dsaEncoding: "ieee-p1363" });
-  const proofEnvelope = { version: "INVITED-REGISTRATION-PROOF-V1", inviteToken: token,
-    ceremonyId: begun.ceremonyId, devicePublicJwk: jwk,
-    deviceProofSignatureBase64url: base64url(signature) };
-  const verified = await authority.verificationPorts.verifyRegistrationProof(proofEnvelope, {
-    expectedIssuer: ISSUER, expectedContext: CONTEXT, nowMs: NOW,
-  });
-  assert.equal(verified?.verified, true);
-  assert.equal(verified?.context, CONTEXT);
-  assert.equal(verified?.inviteDigestSha256, storedInvite.invite_digest_sha256);
-
-  const enrollment = await authority.verificationPorts.verifyCredentialEnrollment({
-    proofEnvelope, ceremonyId: begun.ceremonyId, credentialEnvelope: { id: "synthetic-response" },
-    votingKeyProofEnvelope: { version: "INVITED-DEVICE-PROOF-V1",
-      signatureBase64url: proofEnvelope.deviceProofSignatureBase64url },
-  }, {
-    expectedIssuer: ISSUER,
-    invitation: { inviteDigestSha256: verified.inviteDigestSha256, actorId: verified.actorId },
-    personId: "person_000000000001", deviceId: "device_000000000001",
-    devicePublicKeyJwk: jwk, devicePublicKeySha256: verified.publicKeySha256,
-    sessionEpoch: 0, actorEpoch: 0, deviceKeyEpoch: 0, nowMs: NOW,
-  });
-  assert.equal(enrollment?.contractVersion, "INVITED-CREDENTIAL-ENROLLMENT-CANDIDATE-V1");
-  assert.equal(enrollment?.consistency, "single-transaction");
-  assert.equal(enrollment?.credential.credentialId, "credential_000000000001");
+  const registrationResponse = await adapter(new Request(`${ORIGIN}/v1/invited/registration`, {
+    method: "POST", headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+    body: JSON.stringify({ version: "INVITED-PASSKEY-ENROLLMENT-V1", inviteToken: token,
+      ceremonyId: begun.ceremonyId, devicePublicJwk: jwk,
+      deviceProofSignatureBase64url: base64url(signature), credentialEnvelope: { id: "synthetic-response" } }),
+  }));
+  assert.equal(registrationResponse.status, 200);
+  const registered = await registrationResponse.json();
+  assert.equal(registered.outcome, "registered");
+  assert.ok(registered.loginCeremony.ceremonyId);
+  assert.equal(registered.loginCeremony.ceremonyDigest.length, 64);
+  assert.equal(raw.prepare("SELECT consumed_at_ms FROM gameplay_identity_registration_invites").get().consumed_at_ms, NOW);
+  assert.equal(raw.prepare("SELECT COUNT(*) AS count FROM gameplay_identity_login_credentials").get().count, 1);
   assert.equal(webauthnContext.expectedOrigin, ORIGIN);
   assert.equal(webauthnContext.expectedRpId, RP_ID);
   assert.equal(webauthnContext.requireUserVerification, true);
-  assert.deepEqual(Buffer.from(webauthnContext.expectedChallengeBytes), ceremony.webauthn_challenge);
+  assert.deepEqual(Buffer.from(webauthnContext.expectedChallengeBytes), Buffer.from(ceremony.webauthn_challenge));
+
+  const loginResponse = await adapter(new Request(`${ORIGIN}/v1/invited/login`, {
+    method: "POST", headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+    body: JSON.stringify({ ceremonyId: registered.loginCeremony.ceremonyId,
+      ceremonyDigest: registered.loginCeremony.ceremonyDigest,
+      devicePublicKeySha256: begun.devicePublicKeySha256,
+      assertionBytesBase64url: base64url(Buffer.from("synthetic assertion")) }),
+  }));
+  assert.equal(loginResponse.status, 200);
+  assert.deepEqual(await loginResponse.json(), { outcome: "committed", sessionId: "session_000000000001" });
+  assert.equal(loginInput.ceremonyId, registered.loginCeremony.ceremonyId);
+  assert.equal(loginInput.ceremonyDigest, registered.loginCeremony.ceremonyDigest);
+  assert.deepEqual(Buffer.from(loginInput.assertionBytes), Buffer.from("synthetic assertion"));
 });
 
 test("unknown invite, invalid device proof, and failed WebAuthn verification fail closed", async () => {
