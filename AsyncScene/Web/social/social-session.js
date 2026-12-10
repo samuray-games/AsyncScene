@@ -26,7 +26,10 @@
         const tx = db.transaction(STORE, mode);
         const store = tx.objectStore(STORE);
         let out;
-        Promise.resolve(fn(store)).then((value) => { out = value; }, reject);
+        Promise.resolve().then(() => fn(store)).then((value) => { out = value; }, (error) => {
+          try { tx.abort(); } catch (_) {}
+          reject(error);
+        });
         tx.oncomplete = () => resolve(out);
         tx.onerror = () => reject(tx.error || Error("INDEXEDDB_TX_FAILED"));
         tx.onabort = () => reject(tx.error || Error("INDEXEDDB_TX_ABORTED"));
@@ -41,8 +44,22 @@
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   }));
-  const putValue = (key, value) => kv("readwrite", (store) => { store.put(value, key); });
-  const deleteValue = (key) => kv("readwrite", (store) => { store.delete(key); });
+  function readInStore(store, key) {
+    return new Promise((resolve, reject) => {
+      const request = store.get(key);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+  const sessionRevision = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  function bumpRevision(store, value) {
+    const revision = sessionRevision(value) + 1;
+    if (!Number.isSafeInteger(revision)) throw Error("SESSION_REVISION_EXHAUSTED");
+    store.put(revision, "sessionRevision");
+  }
+  function sameDevice(a, b) {
+    return !!a && !!b && ["kty", "crv", "x", "y"].every(name => a[name] === b[name]);
+  }
 
   async function ensureDeviceKey() {
     const existing = await getValue("deviceKey");
@@ -51,8 +68,18 @@
       { name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]
     );
     const publicJwk = await root.crypto.subtle.exportKey("jwk", pair.publicKey);
-    await putValue("deviceKey", { privateKey: pair.privateKey, publicJwk });
-    return { publicJwk };
+    return await kv("readwrite", async store => {
+      const current = await readInStore(store, "deviceKey");
+      if (current?.privateKey && current.publicJwk) return { publicJwk: current.publicJwk };
+      store.put({ privateKey: pair.privateKey, publicJwk }, "deviceKey");
+      return { publicJwk };
+    });
+  }
+
+  async function signInvitedDeviceChallenge(challenge, expectedDevice) {
+    const key = await getValue("deviceKey");
+    if (!key?.privateKey || !sameDevice(key.publicJwk, expectedDevice)) throw Error("INVITED_DEVICE_CHANGED");
+    return base64url(await root.crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key.privateKey, challenge));
   }
 
   // Drafts are per account (K1 §1.3): a session change in this tab drops every draft.
@@ -80,11 +107,40 @@
   async function setSession(sessionId, apiOrigin) {
     if (typeof sessionId !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(sessionId)) throw Error("INVALID_SESSION_ID");
     if (typeof apiOrigin !== "string" || !apiOrigin) throw Error("INVALID_API_ORIGIN");
-    const prior = await getValue("session");
-    const changed = !prior || prior.sessionId !== sessionId || prior.apiOrigin !== apiOrigin;
-    if (changed) dropAllDrafts();
-    await putValue("session", { sessionId, apiOrigin });
-    if (changed) announce();
+    const changed = await kv("readwrite", async store => {
+      const [prior, revision] = await Promise.all([readInStore(store, "session"), readInStore(store, "sessionRevision")]);
+      if (prior?.sessionId === sessionId && prior.apiOrigin === apiOrigin) return false;
+      bumpRevision(store, revision);
+      store.put({ sessionId, apiOrigin }, "session");
+      return true;
+    });
+    if (changed) { dropAllDrafts(); announce(); }
+  }
+
+  async function firstInvitedSessionRevision() {
+    return await kv("readonly", async store => {
+      const [session, revision] = await Promise.all([readInStore(store, "session"), readInStore(store, "sessionRevision")]);
+      return session ? null : sessionRevision(revision);
+    });
+  }
+
+  async function storeFirstInvitedSession({ sessionId, apiOrigin, expectedRevision, expectedDevice, isCurrent }) {
+    if (typeof sessionId !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(sessionId)
+        || typeof apiOrigin !== "string" || !apiOrigin.startsWith("https://")
+        || !Number.isSafeInteger(expectedRevision) || typeof isCurrent !== "function"
+        || !isCurrent()) return false;
+    const stored = await kv("readwrite", async store => {
+      const [session, revision, key] = await Promise.all([
+        readInStore(store, "session"), readInStore(store, "sessionRevision"), readInStore(store, "deviceKey"),
+      ]);
+      if (session || sessionRevision(revision) !== expectedRevision || !sameDevice(key?.publicJwk, expectedDevice)
+          || !isCurrent()) return false;
+      bumpRevision(store, revision);
+      store.put({ sessionId, apiOrigin }, "session");
+      return true;
+    });
+    if (stored) { dropAllDrafts(); announce(); }
+    return stored;
   }
 
   async function getSession(apiOrigin) {
@@ -94,8 +150,12 @@
   }
 
   async function clearSession() {
+    await kv("readwrite", async store => {
+      const revision = await readInStore(store, "sessionRevision");
+      bumpRevision(store, revision);
+      store.delete("session");
+    });
     dropAllDrafts();
-    await deleteValue("session");
     announce();
   }
 
@@ -136,6 +196,7 @@
 
   root.Game = root.Game || {};
   root.Game.SocialSession = Object.freeze({
-    SIGNATURE_SCHEME, SESSION_EVENT, canonicalString, ensureDeviceKey, setSession, getSession, clearSession, signRequest
+    SIGNATURE_SCHEME, SESSION_EVENT, canonicalString, ensureDeviceKey, setSession, getSession, clearSession, signRequest,
+    firstInvitedSessionRevision, signInvitedDeviceChallenge, storeFirstInvitedSession
   });
 })(typeof window === "object" ? window : globalThis);
