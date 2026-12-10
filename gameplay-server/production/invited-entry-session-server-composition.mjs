@@ -3,7 +3,7 @@ import { createInvitedRegistrationLinkAuthorityWithSimpleWebAuthn } from "./invi
 import { createInvitedLoginPrivateComposition } from "./invited-login-private-composition.mjs";
 
 const OPTION_FIELDS = Object.freeze([
-  "proofDb", "gameplayDb", "issuer", "context", "audience", "expectedOrigin", "expectedRPID",
+  "identityDb", "issuer", "context", "audience", "expectedOrigin", "expectedRPID",
   "apiOrigin", "expectedDestinationOrigin", "allowedPageOrigins", "rpName",
   "maxInviteLifetimeMs", "registrationLifetimeMs", "webauthnTimeoutMs",
   "proofLifetimeMs", "maxProofLifetimeMs", "maxAssertionBytes", "maxClockSkewMs",
@@ -55,17 +55,16 @@ function positiveSafeInteger(value) {
  * is not imported by the default Worker. Keep both returned methods inside a
  * trusted server constructor and never expose issueOwnerInvite as an HTTP route.
  *
- * proofDb is deliberately the same server binding for invite/registration and
- * private login proof/ceremony state. gameplayDb remains a distinct binding for
- * the existing session commit authority. Supply separately provisioned D1
- * bindings; the factory does not infer or create either database.
+ * Registration, proof issuance and session issuance must use the same
+ * canonical identity binding: registration creates the actor and device the
+ * session authority looks up. No binding is inferred or provisioned here.
  */
 export function createInvitedEntrySessionServerComposition(options) {
   if (!exactOptions(options)) {
     throw new TypeError("Complete explicit invited-entry server configuration is required");
   }
   const {
-    proofDb, gameplayDb, issuer, context, audience, expectedOrigin, expectedRPID,
+    identityDb, issuer, context, audience, expectedOrigin, expectedRPID,
     apiOrigin, expectedDestinationOrigin, allowedPageOrigins, rpName,
     maxInviteLifetimeMs, registrationLifetimeMs, webauthnTimeoutMs,
     proofLifetimeMs, maxProofLifetimeMs, maxAssertionBytes, maxClockSkewMs,
@@ -73,8 +72,8 @@ export function createInvitedEntrySessionServerComposition(options) {
     allocateId, allocateSessionId, now,
   } = options;
 
-  if (!validD1Binding(proofDb) || !validD1Binding(gameplayDb) || proofDb === gameplayDb) {
-    throw new TypeError("Separate explicit proof/registration and gameplay D1 bindings are required");
+  if (!validD1Binding(identityDb)) {
+    throw new TypeError("An explicit canonical identity D1 binding is required");
   }
   if (typeof now !== "function" || typeof authorizeOwnerIssuance !== "function"
       || typeof matchGameKey !== "function" || typeof allocateId !== "function"
@@ -103,7 +102,7 @@ export function createInvitedEntrySessionServerComposition(options) {
 
   const pageOrigins = Object.freeze([...allowedPageOrigins]);
   const registration = createInvitedRegistrationLinkAuthorityWithSimpleWebAuthn({
-    db: proofDb,
+    db: identityDb,
     expectedIssuer: issuer,
     expectedContext: context,
     expectedOrigin,
@@ -118,8 +117,8 @@ export function createInvitedEntrySessionServerComposition(options) {
     now,
   });
   const login = createInvitedLoginPrivateComposition({
-    proofDb,
-    gameplayDb,
+    proofDb: identityDb,
+    gameplayDb: identityDb,
     issuer,
     audience,
     expectedOrigin,
