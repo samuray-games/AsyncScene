@@ -36,7 +36,8 @@ const READ_LOGIN_STATE = [
   "       p.ceremony_id AS proof_ceremony_id,p.ceremony_digest AS proof_ceremony_digest",
   "FROM gameplay_identity_login_ceremonies c",
   "LEFT JOIN gameplay_identity_login_credentials w",
-  "  ON w.credential_id=? AND w.issuer=c.issuer AND w.actor_id=c.actor_id AND w.device_id=c.device_id",
+  "  ON w.credential_id=c.credential_id AND w.credential_id=?",
+  "  AND w.issuer=c.issuer AND w.actor_id=c.actor_id AND w.device_id=c.device_id",
   "LEFT JOIN gameplay_identity_auth_actor_bindings b",
   "  ON b.issuer=c.issuer AND b.actor_id=c.actor_id",
   "LEFT JOIN gameplay_identity_actor_security a ON a.person_id=b.person_id",
@@ -76,6 +77,7 @@ const TRUSTED_CURRENT_STATE = [
   "SELECT 1 FROM gameplay_identity_login_ceremonies c",
   "JOIN gameplay_identity_login_credentials w",
   "  ON w.credential_id=? AND w.issuer=c.issuer AND w.actor_id=c.actor_id AND w.device_id=c.device_id",
+  "  AND w.credential_id=c.credential_id",
   "JOIN gameplay_identity_auth_actor_bindings b ON b.issuer=c.issuer AND b.actor_id=c.actor_id",
   "JOIN gameplay_identity_actor_security a ON a.person_id=b.person_id",
   "JOIN gameplay_identity_devices d ON d.device_id=c.device_id AND d.person_id=b.person_id",
@@ -105,6 +107,7 @@ const ADVANCE_COUNTER = [
   "    JOIN gameplay_identity_actor_security a ON a.person_id=b.person_id",
   "    JOIN gameplay_identity_devices d ON d.device_id=c.device_id AND d.person_id=b.person_id",
   "    WHERE c.ceremony_id=? AND c.issuer=? AND c.actor_id=? AND c.device_id=gameplay_identity_login_credentials.device_id",
+  "      AND c.credential_id=gameplay_identity_login_credentials.credential_id",
   "      AND c.challenge=? AND c.ceremony_digest=? AND c.expires_at_ms=? AND c.consumed_at_ms=?",
   "      AND c.session_epoch=a.session_epoch AND c.actor_epoch=a.actor_epoch",
   "      AND c.device_key_epoch=d.device_key_epoch AND a.revoked_at_ms IS NULL AND d.revoked_at_ms IS NULL",
@@ -122,6 +125,7 @@ const INSERT_PROOF = [
   "WHERE EXISTS (SELECT 1 FROM gameplay_identity_login_ceremonies c",
   "  JOIN gameplay_identity_login_credentials w",
   "    ON w.credential_id=? AND w.issuer=c.issuer AND w.actor_id=c.actor_id AND w.device_id=c.device_id",
+  "    AND w.credential_id=c.credential_id",
   "  JOIN gameplay_identity_auth_actor_bindings b ON b.issuer=c.issuer AND b.actor_id=c.actor_id",
   "  JOIN gameplay_identity_actor_security a ON a.person_id=b.person_id",
   "  JOIN gameplay_identity_devices d ON d.device_id=c.device_id AND d.person_id=b.person_id",
@@ -489,3 +493,4 @@ export function createInvitedLoginD1Store({ db, issuer } = {}) {
 
   return Object.freeze({ readLoginState, commitVerifiedLoginV1, readPrivateProofByIdV1 });
 }
+
