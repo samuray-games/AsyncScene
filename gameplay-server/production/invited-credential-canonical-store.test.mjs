@@ -201,6 +201,37 @@ test("opt-in writer appends credential, challenge consumption and exact receipt 
   raw.close();
 });
 
+test("accepted 129-character verified credential ID keeps its canonical first-login binding and receipt", async () => {
+  const { raw, binding, store } = await setup();
+  assert.deepEqual(await issuePending(store), { outcome: "pending" });
+  const credentialId = "c".repeat(129);
+  const enrollment = enrollmentInput();
+  enrollment.credential.credentialId = credentialId;
+  const authority = registrationAuthority(binding, store, () => NOW, {
+    enrollmentVerifier: async () => enrollment,
+  });
+  const result = await register(authority);
+  assert.equal(result.outcome, "registered");
+
+  const credential = raw.prepare("SELECT credential_id, issuer, actor_id, person_id, device_id, device_public_key_sha256, session_epoch, actor_epoch, device_key_epoch, active FROM gameplay_identity_login_credentials").get();
+  assert.deepEqual(credential, {
+    credential_id: credentialId, issuer: ISSUER, actor_id: ACTOR, person_id: PERSON,
+    device_id: DEVICE, device_public_key_sha256: KEY_HASH,
+    session_epoch: 0, actor_epoch: 0, device_key_epoch: 0, active: 1,
+  });
+  const receipt = raw.prepare("SELECT credential_id, person_id, device_id, first_login_ceremony_id, first_login_ceremony_digest FROM gameplay_identity_credential_enrollment_receipts").get();
+  assert.equal(receipt.credential_id, credentialId);
+  assert.equal(receipt.person_id, PERSON);
+  assert.equal(receipt.device_id, DEVICE);
+  assert.equal(receipt.first_login_ceremony_id, result.loginCeremony.ceremonyId);
+  assert.equal(receipt.first_login_ceremony_digest, result.loginCeremony.ceremonyDigest);
+
+  const ceremony = raw.prepare("SELECT credential_id, issuer, actor_id, device_id, session_epoch, actor_epoch, device_key_epoch FROM gameplay_identity_login_ceremonies").get();
+  assert.deepEqual(ceremony, { credential_id: credentialId, issuer: ISSUER, actor_id: ACTOR,
+    device_id: DEVICE, session_epoch: 0, actor_epoch: 0, device_key_epoch: 0 });
+  raw.close();
+});
+
 test("default registration remains no-ceremony when enrollment is not requested", async () => {
   const { raw, binding, store } = await setup();
   assert.deepEqual(await issuePending(store), { outcome: "pending" });
