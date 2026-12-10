@@ -142,11 +142,11 @@ test("rejects registration identity/configuration claims and malformed/oversized
     assert.deepEqual(await response.json(), { outcome: "rejected" });
     assertNoStore(response);
   }
-  const wrongType = await handle(new Request(ORIGIN + REGISTRATION_PATH, {
+  const wrongType = await handle(new Request(API_ORIGIN + REGISTRATION_PATH, {
     method: "POST", headers: { "Content-Type": "text/plain" }, body: "{}",
   }));
   assert.equal(wrongType.status, 400);
-  const oversized = await handle(new Request(ORIGIN + REGISTRATION_PATH, {
+  const oversized = await handle(new Request(API_ORIGIN + REGISTRATION_PATH, {
     method: "POST",
     headers: { "Content-Type": "application/json", "Content-Length": "262145" },
     body: JSON.stringify({ proofEnvelope: { padding: "x".repeat(262_145) } }),
