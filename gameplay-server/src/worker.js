@@ -1078,40 +1078,40 @@ export function createGameplayWorker({ invitedEntryOptions = null } = {}) {
     ? null
     : createInvitedEntryHttpAdapter(invitedEntryOptions);
   return {
-  async fetch(request, env) {
-    try {
-      return await api(request, env, invitedEntry);
-    } catch (error) {
-      const message = String(error?.message || "");
-      const input = message.includes("BODY_TOO_LARGE") ? 413
-        : message.includes("INVALID_BODY") || error instanceof SyntaxError ? 400 : 500;
-      // No stack, SQL, secret or internal private state in client responses.
-      return encodeJSON({ error: input === 500 ? "SERVER_ERROR" : "BAD_REQUEST" }, input);
-    }
-  },
-  async scheduled(_event, env) {
-    try {
-      config(env);
-      const rows = await env.DB.prepare(
-        `SELECT battle_id,phase,state_json
-         FROM gameplay_battles
-         WHERE phase = 'committed'
-            OR (phase IN ('created','waiting')
-                AND json_extract(state_json,'$.deadlineAt') <= ?)
-         ORDER BY CASE WHEN phase = 'committed' THEN 0 ELSE 1 END,
-                  updated_at_ms
-         LIMIT 100`
-      ).bind(Date.now()).all();
-      for (const row of rows.results || []) {
-        try {
-          if (row.phase === "committed") await applySystem(env.DB, row.battle_id, "reveal");
-          else if (JSON.parse(row.state_json).deadlineAt <= Date.now()) {
-            await applySystem(env.DB, row.battle_id, "expire");
-          }
-        } catch (_) { /* next cron pass retries; no secret logging */ }
+    async fetch(request, env) {
+      try {
+        return await api(request, env, invitedEntry);
+      } catch (error) {
+        const message = String(error?.message || "");
+        const input = message.includes("BODY_TOO_LARGE") ? 413
+          : message.includes("INVALID_BODY") || error instanceof SyntaxError ? 400 : 500;
+        // No stack, SQL, secret or internal private state in client responses.
+        return encodeJSON({ error: input === 500 ? "SERVER_ERROR" : "BAD_REQUEST" }, input);
       }
-    } catch (_) { /* fail closed; do not expose game state */ }
-  },
+    },
+    async scheduled(_event, env) {
+      try {
+        config(env);
+        const rows = await env.DB.prepare(
+          `SELECT battle_id,phase,state_json
+           FROM gameplay_battles
+           WHERE phase = 'committed'
+              OR (phase IN ('created','waiting')
+                  AND json_extract(state_json,'$.deadlineAt') <= ?)
+           ORDER BY CASE WHEN phase = 'committed' THEN 0 ELSE 1 END,
+                    updated_at_ms
+           LIMIT 100`
+        ).bind(Date.now()).all();
+        for (const row of rows.results || []) {
+          try {
+            if (row.phase === "committed") await applySystem(env.DB, row.battle_id, "reveal");
+            else if (JSON.parse(row.state_json).deadlineAt <= Date.now()) {
+              await applySystem(env.DB, row.battle_id, "expire");
+            }
+          } catch (_) { /* next cron pass retries; no secret logging */ }
+        }
+      } catch (_) { /* fail closed; do not expose game state */ }
+    },
   };
 }
 
