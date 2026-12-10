@@ -10,13 +10,14 @@ const eligible = Object.freeze({
   credentialId: "credential_000000000001", devicePublicKeySha256: "b".repeat(64),
   sessionEpoch: 2, actorEpoch: 3, deviceKeyEpoch: 4,
 });
-function make({ resolve = async () => eligible, persist = true } = {}) {
+function make({ resolve = async () => eligible, persist = true, receiptCredentialId } = {}) {
   const writes = [];
   const invitationResolver = Object.freeze({ resolveEligibleInvitedLogin: resolve });
   const ceremonyWriter = Object.freeze({ async createLoginCeremony(input) {
     writes.push(input);
     return persist ? { outcome: "persisted", ceremonyId: input.ceremony.ceremonyId,
-      ceremonyDigest: input.ceremony.ceremonyDigest } : { outcome: "unavailable" };
+      ceremonyDigest: input.ceremony.ceremonyDigest,
+      credentialId: receiptCredentialId ?? input.ceremony.credentialId } : { outcome: "unavailable" };
   } });
   return { writes, begin: createInvitedLoginBeginAuthority({
     invitationResolver, ceremonyWriter, expectedIssuer: issuer, now: () => 1_800_000_000_000,
@@ -29,6 +30,8 @@ test("eligible invitation gets one write acknowledgement before bounded ceremony
   assert.equal(result.outcome, "begun");
   assert.equal(f.writes.length, 1);
   assert.equal(f.writes[0].eligibleContext.credentialId, eligible.credentialId);
+  assert.equal(f.writes[0].ceremony.credentialId, eligible.credentialId);
+  assert.equal("credentialId" in result.ceremony, false);
   assert.deepEqual([f.writes[0].ceremony.actorId, f.writes[0].ceremony.deviceId,
     f.writes[0].ceremony.sessionEpoch, f.writes[0].ceremony.actorEpoch,
     f.writes[0].ceremony.deviceKeyEpoch], [eligible.actorId, eligible.deviceId, 2, 3, 4]);
@@ -36,6 +39,13 @@ test("eligible invitation gets one write acknowledgement before bounded ceremony
   assert.deepEqual(Object.keys(result.ceremony).sort(),
     ["ceremonyDigest", "ceremonyId", "challenge", "expiresAtMs"]);
   assert.equal("sessionId" in result, false);
+});
+
+test("writer receipt must confirm the same persisted canonical credential", async () => {
+  const f = make({ receiptCredentialId: "credential_000000000002" });
+  assert.deepEqual(await f.begin.beginInvitedLoginV1({ proofEnvelope }), { outcome: "unavailable" });
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.writes[0].ceremony.credentialId, eligible.credentialId);
 });
 
 test("unconfirmed invitation performs no write and returns no ceremony", async () => {
