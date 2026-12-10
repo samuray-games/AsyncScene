@@ -2,6 +2,9 @@
   "use strict";
 
   const PORT_KEYS = Object.freeze(["trustedTransport", "getActiveContext"]);
+  const REGISTRATION_FINISH_PORT_KEYS = Object.freeze([
+    "trustedTransport", "getActiveContext", "getAcceptedRegistrationResult", "finishAcceptedRegistration"
+  ]);
   let activeRegistration = null;
 
   function readPortBundle(value) {
@@ -9,11 +12,15 @@
     const prototype = Object.getPrototypeOf(value);
     if (prototype !== Object.prototype && prototype !== null) return null;
     const keys = Reflect.ownKeys(value);
-    if (keys.length !== PORT_KEYS.length
-        || keys.some(key => typeof key !== "string" || !PORT_KEYS.includes(key))) return null;
+    const expectedKeys = keys.length === PORT_KEYS.length
+      ? PORT_KEYS
+      : keys.length === REGISTRATION_FINISH_PORT_KEYS.length
+        ? REGISTRATION_FINISH_PORT_KEYS
+        : null;
+    if (!expectedKeys || keys.some(key => typeof key !== "string" || !expectedKeys.includes(key))) return null;
 
     const ports = Object.create(null);
-    for (const key of PORT_KEYS) {
+    for (const key of expectedKeys) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !Object.hasOwn(descriptor, "value")
           || descriptor.get !== undefined || descriptor.set !== undefined
@@ -21,6 +28,16 @@
       Object.defineProperty(ports, key, { value: descriptor.value, enumerable: true });
     }
     return ports;
+  }
+
+  function isAcceptedFirstRegistrationResult(value) {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) return false;
+    const outcome = Object.getOwnPropertyDescriptor(value, "outcome");
+    return Boolean(outcome && Object.hasOwn(outcome, "value")
+      && outcome.get === undefined && outcome.set === undefined
+      && outcome.enumerable === true && outcome.value === "registered");
   }
 
   /**
@@ -72,11 +89,25 @@
       return null;
     }
 
+    const hasRegistrationFinish = Object.hasOwn(ports, "getAcceptedRegistrationResult");
     const transport = context => {
       if (!isActive() || getCurrentContext() !== context) {
         throw new Error("INVITED_SESSION_HOST_CONTEXT_STALE");
       }
-      return ports.trustedTransport(context);
+      if (!hasRegistrationFinish) return ports.trustedTransport(context);
+
+      return (async () => {
+        const registrationResult = await ports.getAcceptedRegistrationResult(context);
+        if (!isActive() || getCurrentContext() !== context
+            || !isAcceptedFirstRegistrationResult(registrationResult)) {
+          throw new Error("INVITED_SESSION_HOST_REGISTRATION_NOT_ACCEPTED");
+        }
+        const committedResult = await ports.finishAcceptedRegistration(registrationResult, context);
+        if (!isActive() || getCurrentContext() !== context) {
+          throw new Error("INVITED_SESSION_HOST_CONTEXT_STALE");
+        }
+        return committedResult;
+      })();
     };
 
     let handoff;
