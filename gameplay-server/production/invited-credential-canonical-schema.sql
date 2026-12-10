@@ -257,8 +257,8 @@ BEGIN SELECT RAISE(ABORT, 'ENROLLMENT_RECEIPT_IMMUTABLE'); END;
 
 -- This enrollment receipt is distinct from gameplay_identity_login_proof_receipts
 -- (source proof/session result) and gameplay_identity_login_proof_issuances
--- (the separate login ceremony authorization record). The login candidate also
--- expects gameplay_identity_login_ceremonies; none are issued by this enrollment writer.
+-- (the separate login ceremony authorization record). This enrollment writer
+-- creates the initial credential-bound ceremony, but never issues a login proof.
 
 -- The final statement in the same D1 batch inserts this transient assertion row.
 -- Its composite foreign key makes a missing/no-op receipt a SQL error inside the
