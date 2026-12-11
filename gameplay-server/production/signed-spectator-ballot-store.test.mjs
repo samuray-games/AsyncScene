@@ -5,7 +5,7 @@ import { webcrypto } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { createK1RequestVerifier } from "./k1-request-auth.mjs";
 import { createCastVoteRoute } from "./cast-vote-route.mjs";
-import { createSignedSpectatorBallotStore, createSignedSpectatorVoteHandler } from "./signed-spectator-ballot-store.mjs";
+import { createSignedSpectatorBallotStore, createSignedSpectatorVoteHandler, readSpectatorVoteEligibility } from "./signed-spectator-ballot-store.mjs";
 import { createGameplayWorker } from "../src/worker.js";
 
 const DESTINATION = "https://vote.example";
@@ -325,6 +325,12 @@ test("actual signed route commits one valid spectator ballot with its nonce", as
   insertBattle(database, BATTLE_ID, NOW_MS + 60_000);
   await addSpectator(database, BATTLE_ID, "spectator-a");
   const identity = await insertIdentity(database, "spectator-a", SESSION_ID);
+  const eligible = (actorId, nowMs = NOW_MS) => readSpectatorVoteEligibility(d1, { battleId: BATTLE_ID, actorId, nowMs });
+  assert.equal(await eligible("spectator-a"), true);
+  assert.equal(await eligible("participant-a"), false);
+  assert.equal(await eligible("not-admitted"), false);
+  assert.equal(await eligible("spectator-a", NOW_MS + 60_000), false);
+  assert.equal(rowCount(database, "gameplay_identity_consumed_nonces"), 0);
   const signedVote = createSignedSpectatorVoteHandler({ db: d1, expectedDestinationOrigin: DESTINATION,
     approvedSettings: SETTINGS, now: () => NOW_MS, cryptoProvider: webcrypto });
   const worker = createGameplayWorker({ signedVote });
@@ -333,6 +339,7 @@ test("actual signed route commits one valid spectator ballot with its nonce", as
 
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { choice: "A", replayed: false });
+  assert.equal(await eligible("spectator-a"), false);
   assert.equal(rowCount(database, "gameplay_social_ballots"), 1);
   assert.equal(rowCount(database, "gameplay_social_ballots", " WHERE person_id = ?", ["spectator-a"]), 1);
   assert.equal(rowCount(database, "gameplay_identity_consumed_nonces"), 1);
