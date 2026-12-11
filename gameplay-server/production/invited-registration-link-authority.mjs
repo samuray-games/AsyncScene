@@ -103,6 +103,40 @@ export function invitedViewerHref(origin, token) {
   return `${origin}${page}#invite=${token}`;
 }
 
+function ownerInviteWriter({ canonicalStore, expectedOrigin, maxInviteLifetimeMs, authorizeOwnerIssuance, now }) {
+  return async function issueOwnerInvite(input) {
+    const request = snapshot(input, ["expiresInMs"]);
+    if (!request || !safeTime(request.expiresInMs) || request.expiresInMs <= 0
+        || request.expiresInMs > maxInviteLifetimeMs) return REJECTED;
+    let nowMs;
+    try { nowMs = now(); } catch { return UNAVAILABLE; }
+    if (!safeTime(nowMs) || request.expiresInMs > Number.MAX_SAFE_INTEGER - nowMs) return UNAVAILABLE;
+    let ownerAuthorized = false;
+    try { ownerAuthorized = await authorizeOwnerIssuance(Object.freeze({ nowMs, expiresInMs: request.expiresInMs })); }
+    catch { return UNAVAILABLE; }
+    if (ownerAuthorized !== true) return REJECTED;
+    const issued = await canonicalStore.issueRegistrationInvite({
+      issuedAtMs: nowMs, expiresAtMs: nowMs + request.expiresInMs,
+    });
+    if (issued?.outcome !== "issued" || !TOKEN.test(issued.token)) return UNAVAILABLE;
+    // The opaque token stays in the fragment, so it is not sent in HTTP request URLs or referrers.
+    return Object.freeze({ outcome: "issued", href: invitedViewerHref(expectedOrigin, issued.token),
+      expiresAtMs: issued.expiresAtMs, contractVersion: LINK_VERSION });
+  };
+}
+
+/** Use the single canonical invitation writer from an internal, authenticated caller. */
+export function createInvitedOwnerLinkIssuer({ db, expectedIssuer, expectedOrigin,
+  maxInviteLifetimeMs, authorizeOwnerIssuance, now } = {}) {
+  if (!canonicalOrigin(expectedOrigin) || !safeTime(maxInviteLifetimeMs)
+      || maxInviteLifetimeMs < 1 || maxInviteLifetimeMs > 31_536_000_000
+      || typeof authorizeOwnerIssuance !== "function" || typeof now !== "function") {
+    throw new TypeError("Strict owner invitation configuration is required");
+  }
+  const canonicalStore = createInvitedCredentialCanonicalStore({ db, expectedIssuer });
+  return ownerInviteWriter({ canonicalStore, expectedOrigin, maxInviteLifetimeMs, authorizeOwnerIssuance, now });
+}
+
 export function createInvitedRegistrationLinkAuthority(options = {}) {
   const {
     db, expectedIssuer, expectedContext, expectedOrigin, expectedRpId, rpName,
@@ -127,25 +161,8 @@ export function createInvitedRegistrationLinkAuthority(options = {}) {
 
   const canonicalStore = createInvitedCredentialCanonicalStore({ db, expectedIssuer });
 
-  async function issueOwnerInvite(input) {
-    const request = snapshot(input, ["expiresInMs"]);
-    if (!request || !safeTime(request.expiresInMs) || request.expiresInMs <= 0
-        || request.expiresInMs > maxInviteLifetimeMs) return REJECTED;
-    let nowMs;
-    try { nowMs = now(); } catch { return UNAVAILABLE; }
-    if (!safeTime(nowMs) || request.expiresInMs > Number.MAX_SAFE_INTEGER - nowMs) return UNAVAILABLE;
-    let ownerAuthorized = false;
-    try { ownerAuthorized = await authorizeOwnerIssuance(Object.freeze({ nowMs, expiresInMs: request.expiresInMs })); }
-    catch { return UNAVAILABLE; }
-    if (ownerAuthorized !== true) return REJECTED;
-    const issued = await canonicalStore.issueRegistrationInvite({
-      issuedAtMs: nowMs, expiresAtMs: nowMs + request.expiresInMs,
-    });
-    if (issued?.outcome !== "issued" || !TOKEN.test(issued.token)) return UNAVAILABLE;
-    // The opaque token stays in the fragment, so it is not sent in HTTP request URLs or referrers.
-    return Object.freeze({ outcome: "issued", href: invitedViewerHref(expectedOrigin, issued.token),
-      expiresAtMs: issued.expiresAtMs, contractVersion: LINK_VERSION });
-  }
+  const issueOwnerInvite = ownerInviteWriter({ canonicalStore, expectedOrigin, maxInviteLifetimeMs,
+    authorizeOwnerIssuance, now });
 
   async function beginRegistration(input) {
     const request = snapshot(input, ["version", "inviteToken", "devicePublicJwk"]);
