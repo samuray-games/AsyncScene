@@ -13,7 +13,7 @@ import {
 const ISSUER = "invited-registration-v1";
 const ACTOR_ID = `invite_${"a".repeat(64)}`;
 const ORIGIN = "https://play.example.test";
-const RP_ID = "example.test";
+const RP_ID = new URL(ORIGIN).hostname;
 const b64url = value => Buffer.from(value).toString("base64url");
 
 function registrationFixture({ challengeBytes, origin = ORIGIN, rpId = RP_ID } = {}) {
@@ -77,7 +77,7 @@ test("SimpleWebAuthn verifies the stored challenge and maps only the verified cr
   assert.ok(result.publicKeyCose instanceof Uint8Array);
   assert.ok(result.publicKeyCose.byteLength > 0);
   assert.equal(result.counter, 0);
-  assert.deepEqual(result.challengeBytes, fixture.challenge);
+  assert.deepEqual(result.challengeBytes, new Uint8Array(fixture.challenge));
 });
 
 test("wrong challenge, wrong origin, and non-HTTPS server context fail closed", async () => {
