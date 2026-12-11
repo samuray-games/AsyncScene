@@ -1131,6 +1131,18 @@ async function api(request, env, invitedEntry, signedVote, readFinalOutcome, vot
     return encodeJSON({ generation: capability.generation, status: capability.status });
   }
 
+  // The configured invitation adapter owns verification and session issuance.
+  // These three exact paths use the same DB and browser origin, not legacy admin credentials.
+  if (invitedEntry !== null && INVITED_ENTRY_PATHS.has(pathname)) {
+    if (!env.DB || typeof env.ALLOWED_ORIGIN !== "string" || !env.ALLOWED_ORIGIN) {
+      return encodeJSON({ error: "INVITED_ENTRY_CONFIGURATION_UNAVAILABLE" }, 503);
+    }
+    const entryOrigin = request.headers.get("origin");
+    if (entryOrigin && entryOrigin !== env.ALLOWED_ORIGIN) {
+      return encodeJSON({ error: "ORIGIN_FORBIDDEN" }, 403);
+    }
+    return await invitedEntry(request, env);
+  }
   config(env);
   const textOffersMatch = /^\/v1\/admin\/battles\/([a-f0-9-]{36})\/text-offers$/.exec(pathname);
   if (textOffersMatch) {
@@ -1191,9 +1203,6 @@ async function api(request, env, invitedEntry, signedVote, readFinalOutcome, vot
   const origin = request.headers.get("origin");
   if (origin && (typeof env.ALLOWED_ORIGIN !== "string" || origin !== env.ALLOWED_ORIGIN)) {
     return encodeJSON({ error: "ORIGIN_FORBIDDEN" }, 403);
-  }
-  if (invitedEntry !== null && INVITED_ENTRY_PATHS.has(pathname)) {
-    return await invitedEntry(request, env);
   }
   const operatorMatch = /^\/v1\/admin\/battles\/([a-f0-9-]{36})\/capabilities\/([AB])\/(revoke|replace)$/.exec(pathname);
   if (operatorMatch) {

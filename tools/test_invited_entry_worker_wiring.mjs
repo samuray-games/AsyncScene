@@ -59,3 +59,20 @@ test("explicit signed vote uses the existing endpoint without diverting legacy r
   assert.doesNotMatch((await defaultWorker.fetch(ballot("OPTIONS", preflight), env))
     .headers.get("Access-Control-Allow-Headers"), /signature-nonce/i);
 });
+
+
+test("invited entry needs its DB and origin but not unrelated admin settings", async () => {
+  const entryEnv = { DB: {}, ALLOWED_ORIGIN: origin };
+  let called = 0;
+  const worker = createGameplayWorker({ invitedEntry: async (_input, binding) => {
+    assert.equal(binding, entryEnv);
+    called++;
+    return new Response(null, { status: 204 });
+  } });
+  assert.equal((await worker.fetch(request(start), entryEnv)).status, 204);
+  assert.equal((await worker.fetch(request(login, "https://other.example.test"), entryEnv)).status, 403);
+  assert.equal((await worker.fetch(request(start), { ALLOWED_ORIGIN: origin })).status, 503);
+  assert.equal((await worker.fetch(request(start), { DB: {} })).status, 503);
+  assert.equal((await worker.fetch(request("/v1/invited/issue"), env)).status, 404);
+  assert.equal(called, 1);
+});
