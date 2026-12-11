@@ -924,7 +924,10 @@ async function commit(db, id, authorized, body) {
 
 const INVITED_ENTRY_PATHS = new Set(["/v1/invited/registration/start", "/v1/invited/registration", "/v1/invited/login"]);
 
-async function api(request, env, invitedEntry) {
+const SIGNED_VOTE_HEADERS = ["session-id", "signature", "signature-nonce", "signature-timestamp"];
+const VOTE_PATH = /^\/v1\/battles\/[a-f0-9-]{36}\/votes$/;
+
+async function api(request, env, invitedEntry, signedVote) {
   const pathname = new URL(request.url).pathname;
   const capabilityStatusMatch = /^\/v1\/admin\/battles\/([^/]+)\/capabilities\/([^/]+)\/status$/.exec(pathname);
   if (capabilityStatusMatch) {
@@ -1032,6 +1035,32 @@ async function api(request, env, invitedEntry) {
     const { status, ...payload } = result;
     return encodeJSON(payload, status, null);
   }
+  if (signedVote !== null && VOTE_PATH.test(pathname)) {
+    if (request.method === "OPTIONS" && origin &&
+        request.headers.get("Access-Control-Request-Method") === "POST") {
+      const requested = (request.headers.get("Access-Control-Request-Headers") ?? "")
+        .toLowerCase().split(",").map(name => name.trim());
+      if (requested.some(name => SIGNED_VOTE_HEADERS.includes(name))) {
+        if (!requested.every(name => name === "content-type" || SIGNED_VOTE_HEADERS.includes(name))) {
+          return encodeJSON({ error: "ORIGIN_FORBIDDEN" }, 403, origin);
+        }
+        return new Response(null, { status: 204, headers: {
+          "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "POST",
+          "Access-Control-Allow-Headers": ["Content-Type", ...SIGNED_VOTE_HEADERS].join(", "),
+          "Cache-Control": "no-store", "Vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+        } });
+      }
+    }
+    if (request.method === "POST" && SIGNED_VOTE_HEADERS.some(name => request.headers.has(name))) {
+      const result = await signedVote(request, env);
+      if (!(result instanceof Response)) return encodeJSON({ error: "COMMIT_REJECTED" }, 503, origin);
+      if (!origin) return result;
+      const headers = new Headers(result.headers);
+      headers.set("Access-Control-Allow-Origin", origin);
+      headers.append("Vary", "Origin");
+      return new Response(result.body, { status: result.status, headers });
+    }
+  }
   if (request.method === "OPTIONS") return encodeJSON({ ok: true }, 200, origin);
   if (pathname === "/v1/admin/battles" && request.method === "POST") {
     if (!adminAuthorized(request, env)) return encodeJSON({ error: "UNAUTHORIZED" }, 401, origin);
@@ -1074,14 +1103,17 @@ async function api(request, env, invitedEntry) {
 }
 
 // Only a trusted server composition may opt in; the default Worker stays off.
-export function createGameplayWorker({ invitedEntry = null } = {}) {
+export function createGameplayWorker({ invitedEntry = null, signedVote = null } = {}) {
   if (invitedEntry !== null && typeof invitedEntry !== "function") {
     throw new TypeError("Invited entry must be a trusted request handler");
+  }
+  if (signedVote !== null && typeof signedVote !== "function") {
+    throw new TypeError("Signed vote must be a trusted request handler");
   }
   return {
     async fetch(request, env) {
       try {
-        return await api(request, env, invitedEntry);
+        return await api(request, env, invitedEntry, signedVote);
       } catch (error) {
         const message = String(error?.message || "");
         const input = message.includes("BODY_TOO_LARGE") ? 413
