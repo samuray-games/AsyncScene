@@ -74,7 +74,7 @@ class FakeElement {
   }
 }
 
-function makeHarness({ enabled = true, projection, votePromise } = {}) {
+function makeHarness({ enabled = true, projection, votePromise, inChat = false, summaryId = 'battle-1', serverEligible = false } = {}) {
   const document = {
     readyState: "loading",
     addEventListener() {},
@@ -87,17 +87,19 @@ function makeHarness({ enabled = true, projection, votePromise } = {}) {
   anchor.setAttribute("id", "socialBattlesBlock");
   document.root.append(parent);
   parent.append(anchor);
+  if (inChat) { const chat = new FakeElement('div', document); chat.setAttribute('id', 'chatLog'); parent.append(chat); }
 
   let castCalls = 0;
   let disposed = false;
   const api = {
     async listPublicBattles() {
-      return { battles: [{ battleId: "battle-1", phase: "revealed", participantNames: { A: "Красный", B: "Синий" } }] };
+      return { battles: [{ battleId: summaryId, phase: "revealed", participantNames: { A: "Красный", B: "Синий" } }] };
     },
     async getBattle() { return projection; },
+    async getVoteEligibility(id) { assert.equal(id, summaryId); return serverEligible; },
     castVote(battleId, choice) {
       castCalls++;
-      assert.equal(battleId, "battle-1");
+      assert.equal(battleId, summaryId);
       assert.ok(choice === "A" || choice === "B");
       return votePromise();
     },
@@ -225,4 +227,38 @@ test("card refresh cannot forget a pending or confirmed vote", async () => {
   assert.equal(buttons(refreshed).length, 0);
   assert.equal(hasText(refreshed, "Твой голос учтён"), true);
   assert.equal(h.castCalls, 1);
+});
+
+
+test("ordinary chat receives the exact server battle and does not open a second panel", async () => {
+  const id = "a12b34cd-1234-4abc-8def-0123456789ab";
+  const h = makeHarness({ inChat: true, summaryId: id, serverEligible: true,
+    projection: { battleId: id, phase: "revealed", participantNames: { A: "Аня", B: "Боря" },
+      vote: { status: "open", eligible: true } },
+    votePromise: async () => ({ choice: "A", replayed: false })
+  });
+  await h.root.Game.SocialSpectator.boot();
+  await flush();
+  const chat = h.document.getElementById("chatLog");
+  assert.equal(h.document.root.querySelector(".sp-block"), null);
+  const host = h.document.root.querySelector(".sp-chat-vote");
+  assert.equal(host.parentNode, chat);
+  assert.equal(buttons(host).length, 2);
+  const first = buttons(host)[0];
+  chat.replaceChildren();
+  h.root.Game.SocialSpectator.reattachChatCard(chat);
+  first.click();
+  await flush();
+  assert.equal(h.castCalls, 1);
+  assert.equal(buttons(host).length, 0);
+});
+
+test("ordinary chat hides a mismatched server projection", async () => {
+  const h = makeHarness({ inChat: true, summaryId: "a12b34cd-1234-4abc-8def-0123456789ab",
+    serverEligible: true, projection: { battleId: "b12b34cd-1234-4abc-8def-0123456789ab",
+      phase: "revealed", vote: { status: "open", eligible: true } } });
+  await h.root.Game.SocialSpectator.boot();
+  await flush();
+  assert.equal(buttons(h.document.getElementById("chatLog")).length, 0);
+  assert.equal(h.castCalls, 0);
 });

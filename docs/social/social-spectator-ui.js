@@ -207,9 +207,23 @@
       try {
         const result = await api.listPublicBattles();
         if (disposed || pollGen !== gen) return; // stale: a newer poll was started
-        render(result.battles || []);
+        if (mount.inline) renderChatBattle(result.battles || []);
+        else render(result.battles || []);
       } catch (_) {}
       if (!disposed && pollGen === gen) timer = setTimeout(poll, POLL_MS);
+    }
+
+    function renderChatBattle(list) {
+      const ids = [...new Set(list.filter(item => item?.phase === "revealed"
+        && typeof item.battleId === "string"
+        && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(item.battleId))
+        .map(item => item.battleId))];
+      shownCards.clear();
+      mount.body.replaceChildren();
+      if (ids.length !== 1) return;
+      const slot = el("div", "sp-card-slot");
+      mount.body.append(slot);
+      loadCard(ids[0], slot);
     }
 
     function render(list) {
@@ -239,6 +253,7 @@
     async function loadCard(battleId, slot) {
       try {
         const proj = await api.getBattle(battleId);
+        if (!proj || proj.battleId !== battleId) return;
         if (!disposed && slot.isConnected) repaintCard(battleId, proj, slot);
       } catch (_) {
         if (slot.isConnected) slot.replaceChildren(el("p", "sp-error", "Не удалось загрузить бой."));
@@ -248,7 +263,22 @@
     return { dispose, start: poll };
   }
 
+  let chatVoteHost = null;
+
+  function reattachChatCard(chat) {
+    if (chatVoteHost && chat && chatVoteHost.parentNode !== chat) chat.append(chatVoteHost);
+  }
+
   function ensureMount() {
+    const chat = doc.getElementById("chatLog");
+    if (chat) {
+      if (!chatVoteHost) {
+        chatVoteHost = el("div", "sp-chat-vote");
+        chatVoteHost.id = "socialSpectatorRoot";
+      }
+      reattachChatCard(chat);
+      return { body: chatVoteHost, inline: true };
+    }
     let block = doc.getElementById("socialSpectatorBlock");
     if (block) return { block, body: block.querySelector(".sp-root") };
     const anchor = doc.getElementById("socialBattlesBlock") || doc.getElementById("battlesBlock");
@@ -299,7 +329,7 @@
   }
 
   root.Game = root.Game || {};
-  root.Game.SocialSpectator = { boot, getActive: () => active };
+  root.Game.SocialSpectator = { boot, reattachChatCard, getActive: () => active };
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", () => { boot(); });
   else boot();
 })(window);

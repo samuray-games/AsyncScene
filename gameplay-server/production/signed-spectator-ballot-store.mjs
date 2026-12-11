@@ -5,16 +5,16 @@ import { createCastVoteRoute } from "./cast-vote-route.mjs";
 const BATTLE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const MAX_SAFE_MS = Number.MAX_SAFE_INTEGER;
 
-const ELIGIBLE_VOTE_FROM = `FROM gameplay_social_votes AS v
+const openSpectatorVoteFrom = requireVoteWindow => `FROM gameplay_social_votes AS v
+${requireVoteWindow ? "JOIN gameplay_social_vote_deadlines AS d ON d.vote_id = v.vote_id" : ""}
 JOIN gameplay_battles AS b
   ON b.battle_id = v.battle_id
 JOIN gameplay_battle_spectator_capabilities AS c
   ON c.battle_id = v.battle_id
-WHERE v.battle_id = ?
-  AND v.status = 'open'
+WHERE v.status = 'open'
   AND b.phase = 'revealed'
-  AND json_type(b.state_json, '$.deadlineAt') = 'integer'
-  AND CAST(json_extract(b.state_json, '$.deadlineAt') AS INTEGER) > ?
+  AND ${requireVoteWindow ? "d.status = 'open' AND d.deadline_at_ms > ?" :
+    "json_type(b.state_json, '$.deadlineAt') = 'integer' AND CAST(json_extract(b.state_json, '$.deadlineAt') AS INTEGER) > ?"}
   AND c.person_id = ?
   AND c.status = 'active'
   AND NOT EXISTS (
@@ -23,6 +23,10 @@ WHERE v.battle_id = ?
     WHERE participant.battle_id = v.battle_id
       AND participant.person_id = c.person_id
   )
+`;
+
+const eligibleVoteFrom = requireVoteWindow => `${openSpectatorVoteFrom(requireVoteWindow)}
+  AND v.battle_id = ?
   AND NOT EXISTS (
     SELECT 1
     FROM gameplay_social_ballots AS existing
@@ -31,7 +35,7 @@ WHERE v.battle_id = ?
   )
 `;
 
-const INSERT_CANONICAL_BALLOT_SQL = `
+const insertCanonicalBallotSql = requireVoteWindow => `
 INSERT INTO gameplay_social_ballots
   (vote_id, person_id, choice, capability_token_sha256, capability_generation, cast_at_ms)
 SELECT
@@ -41,7 +45,7 @@ SELECT
   c.token_sha256,
   c.generation,
   ?
-${ELIGIBLE_VOTE_FROM}`;
+${eligibleVoteFrom(requireVoteWindow)}`;
 
 const PROOF_FIELDS = Object.freeze([
   "scheme",
@@ -95,12 +99,12 @@ function rejected() {
 }
 
 /** Read-only hint for an already verified server-side identity. The write rechecks it atomically. */
-export async function readSpectatorVoteEligibility(db, { battleId, actorId, nowMs } = {}) {
+export async function readSpectatorVoteEligibility(db, { battleId, actorId, nowMs, requireVoteWindow = false } = {}) {
   if (typeof battleId !== "string" || !BATTLE_ID_RE.test(battleId)
       || typeof actorId !== "string" || actorId.length < 1 || actorId.length > 64
       || !Number.isSafeInteger(nowMs) || nowMs < 0) return false;
-  const row = await db.prepare(`SELECT 1 AS eligible ${ELIGIBLE_VOTE_FROM} LIMIT 1`)
-    .bind(battleId, nowMs, actorId).first();
+  const row = await db.prepare(`SELECT 1 AS eligible ${eligibleVoteFrom(requireVoteWindow)} LIMIT 1`)
+    .bind(nowMs, actorId, battleId).first();
   return row?.eligible === 1;
 }
 
@@ -123,6 +127,7 @@ export function createSignedSpectatorBallotStore({
   approvedSettings,
   now = () => Date.now(),
   cryptoProvider = globalThis.crypto,
+  requireVoteWindow = false,
 } = {}) {
   if (!db || typeof db.prepare !== "function" || typeof db.batch !== "function") {
     throw new TypeError("The authoritative D1 database is required");
@@ -185,12 +190,12 @@ export function createSignedSpectatorBallotStore({
             return null;
           }
 
-          return db.prepare(INSERT_CANONICAL_BALLOT_SQL).bind(
+          return db.prepare(insertCanonicalBallotSql(requireVoteWindow)).bind(
             choice,
             trustedNowMs,
-            battleId,
             trustedNowMs,
             personId,
+            battleId,
           );
         },
       });
@@ -213,18 +218,57 @@ export function createSignedSpectatorBallotStore({
 /** Compose the existing route and transaction using the same trusted database. */
 export function createSignedSpectatorVoteHandler(options) {
   const { db, expectedDestinationOrigin, approvedSettings,
-    now = () => Date.now(), cryptoProvider = globalThis.crypto } = options;
+    now = () => Date.now(), cryptoProvider = globalThis.crypto, requireVoteWindow = false } = options;
   const voteTransaction = createSignedSpectatorBallotStore(options);
-  return createCastVoteRoute({
-    expectedDestinationOrigin, voteTransaction, cryptoProvider,
-    verifyProof(request, { expectedMethod, expectedPath }) {
-      const seam = {
-        expectedDestinationOrigin, expectedMethod, expectedPath, approvedSettings, now,
-      };
-      const { resolveTrustedSession } = createSessionEffectStore({
-        ...seam, db, createK1Verifier: input => createK1RequestVerifier({ ...input, cryptoProvider }),
-      });
-      return createK1RequestVerifier({ ...seam, resolveTrustedSession, cryptoProvider })(request);
-    },
-  });
+  function verifyProof(request, { expectedMethod, expectedPath }) {
+    const seam = {
+      expectedDestinationOrigin, expectedMethod, expectedPath, approvedSettings, now,
+    };
+    const { resolveTrustedSession } = createSessionEffectStore({
+      ...seam, db, createK1Verifier: input => createK1RequestVerifier({ ...input, cryptoProvider }),
+    });
+    return createK1RequestVerifier({ ...seam, resolveTrustedSession, cryptoProvider })(request);
+  }
+
+  const cast = createCastVoteRoute({ expectedDestinationOrigin, voteTransaction, cryptoProvider, verifyProof });
+  return async function handleSignedVote(request) {
+    if (request.method !== "GET") return cast(request);
+    const headers = { "Cache-Control": "no-store" };
+    const url = new URL(request.url);
+    const directory = url.pathname === "/v1/battles" && url.search === "?scope=public";
+    const battlePath = /^\/v1\/battles\/([a-f0-9-]{36})(\/votes)?$/u.exec(url.pathname);
+    const battleId = battlePath?.[1];
+    if (url.origin !== expectedDestinationOrigin ||
+        (!directory && (!battleId || url.search || !BATTLE_ID_RE.test(battleId))) ||
+        request.headers.has("cookie") || request.headers.has("authorization")) {
+      return new Response(null, { status: 401, headers });
+    }
+    const verification = await verifyProof(request, { expectedMethod: "GET", expectedPath: url.pathname + url.search });
+    if (verification?.ok !== true || verification.verifiedRequest?.method !== "GET") {
+      return new Response(null, { status: 401, headers });
+    }
+    const actorId = verification.verifiedRequest.actorId;
+    const nowMs = now();
+    if (!Number.isSafeInteger(nowMs) || nowMs < 0) return new Response(null, { status: 503, headers });
+    if (directory) {
+      // Only pre-authorized spectator battles. Never enumerate the general battle table.
+      const found = await db.prepare(`SELECT v.battle_id AS battleId ${openSpectatorVoteFrom(requireVoteWindow)}
+        ORDER BY v.battle_id LIMIT 2`).bind(nowMs, actorId).all();
+      return Response.json({ battles: found.results.map(row => ({ battleId: row.battleId, phase: "revealed" })) }, { headers });
+    }
+    const eligible = await readSpectatorVoteEligibility(db, { battleId, actorId, nowMs, requireVoteWindow });
+    if (battlePath[2]) return Response.json({ eligible }, { headers });
+    const row = await db.prepare(`SELECT
+      (SELECT choice FROM gameplay_social_ballots
+       WHERE vote_id = v.vote_id AND person_id = c.person_id) AS myBallot
+      ${openSpectatorVoteFrom(requireVoteWindow)} AND v.battle_id = ? LIMIT 1`).bind(nowMs, actorId, battleId).first();
+    if (!row) return Response.json({ error: "NOT_FOUND" }, { status: 404, headers });
+    const vote = { status: "open", eligible };
+    if (row.myBallot === "A" || row.myBallot === "B") {
+      vote.myBallot = row.myBallot;
+      vote.eligible = false;
+    }
+    return Response.json({ battleId, phase: "revealed",
+      participantNames: { A: "Сторона А", B: "Сторона Б" }, vote }, { headers });
+  };
 }

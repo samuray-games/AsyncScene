@@ -109,6 +109,17 @@
       listBattles: () => request("GET", "/v1/battles?scope=mine"),
       listPublicBattles: (cursor) => request("GET", "/v1/battles?scope=public" + (cursor ? "&cursor=" + enc(cursor) : "")),
       getBattle: (battleId) => request("GET", "/v1/battles/" + enc(battleId)),
+      async getVoteEligibility(battleId) {
+        if (typeof battleId !== "string" ||
+            !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(battleId)) {
+          throw new SocialApiError("INVALID_BATTLE_ID", 0);
+        }
+        const result = await request("GET", "/v1/battles/" + enc(battleId) + "/votes");
+        if (!result || typeof result.eligible !== "boolean") {
+          throw new SocialApiError("INVALID_VOTE_ELIGIBILITY", 0);
+        }
+        return result.eligible;
+      },
       castVote,
       createBattle: (opponentActorId, clientOperationId) =>
         withRetry(() => request("POST", "/v1/battles", { opponentActorId, clientOperationId })),
