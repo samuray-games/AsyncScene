@@ -6,6 +6,12 @@
 
 import "../../AsyncScene/Web/conflict/tactical-resolver.js";
 import "../../AsyncScene/Web/conflict/tactical-lifecycle.js";
+import { prepareRanklessFirstBattleStart } from "../production/first-battle-chat-start.mjs";
+import { readFirstBattlePair } from "../production/invited-owner-service.mjs";
+import { buildOrdinaryBattleCatalog } from "../production/ordinary-battle-catalog.mjs";
+import { createSignedChatBattleCommit } from "../production/signed-chat-battle-commit.mjs";
+import { createSignedChatBattleRead } from "../production/signed-chat-battle-read.mjs";
+import { createSignedChatBattleHandler } from "../production/signed-chat-battle-handler.mjs";
 import { createSignedSpectatorVoteHandler } from "../production/signed-spectator-ballot-store.mjs";
 import { deriveSocialVoteId, canonicalWordSignature, TEXT_NORMALIZATION_VERSION } from "./social-vote-contract.mjs";
 
@@ -161,6 +167,10 @@ function config(env) {
       env.OPERATOR_READ_TOKEN === env.ADMIN_CONTROL_TOKEN) {
     throw new Error("GAMEPLAY_CONFIG_INVALID");
   }
+  return gameplayCommitWindowMs(env);
+}
+
+function gameplayCommitWindowMs(env) {
   const windowMs = Number(env.COMMIT_WINDOW_MS);
   if (!Number.isSafeInteger(windowMs) || windowMs < 60000 || windowMs > 604800000) {
     throw new Error("GAMEPLAY_WINDOW_POLICY_MISSING");
@@ -323,8 +333,12 @@ async function participantView(db, state, participantId) {
   if (state.phase !== "revealed") {
     const rows = await db.prepare("SELECT channel,offer_id,phrase_text FROM gameplay_battle_text_offers WHERE battle_id=? AND side=? ORDER BY channel,offer_id")
       .bind(state.battleId, side).all();
+    const offers = rows.results || [];
     return { ...view, readyTextOffers: { catalogVersion: catalog.catalog_version,
-      normalizationVersion: catalog.normalization_version, offers: rows.results || [] } };
+      normalizationVersion: catalog.normalization_version,
+      offers: catalog.catalog_version === "ordinary-chat-existing-lines-v1"
+        ? offers.map(row => ({channel:row.channel,offerId:row.offer_id,text:row.phrase_text,
+          tacticType:row.offer_id.split("_").at(-1)})) : offers } };
   }
   const rows = await db.prepare("SELECT side,attack_offer_id,attack_text,attack_words_edited,defense_offer_id,defense_text,defense_words_edited FROM gameplay_battle_text_commits WHERE battle_id=? ORDER BY side")
     .bind(state.battleId).all();
@@ -1105,7 +1119,7 @@ const INVITED_ENTRY_PATHS = new Set(["/v1/invited/registration/start", "/v1/invi
 const SIGNED_VOTE_HEADERS = ["session-id", "signature", "signature-nonce", "signature-timestamp"];
 const VOTE_PATH = /^\/v1\/battles\/[a-f0-9-]{36}\/votes$/;
 
-async function api(request, env, invitedEntry, signedVote, readFinalOutcome, voteClosure) {
+async function api(request, env, invitedEntry, signedVote, readFinalOutcome, voteClosure, signedChatBattle, readSignedChatBattle, signedChatCommit, signedChatStart) {
   const url = new URL(request.url);
   const { pathname } = url;
   const capabilityStatusMatch = /^\/v1\/admin\/battles\/([^/]+)\/capabilities\/([^/]+)\/status$/.exec(pathname);
@@ -1148,10 +1162,34 @@ async function api(request, env, invitedEntry, signedVote, readFinalOutcome, vot
   const origin = request.headers.get("origin");
   const signedSpectatorRead = (pathname === "/v1/battles" && url.search === "?scope=public")
     || /^\/v1\/battles\/[a-f0-9-]{36}$/u.test(pathname);
-  if (signedVote !== null && (VOTE_PATH.test(pathname) || signedSpectatorRead)) {
+  const startPath = (pathname === "/v1/me" && !url.search)
+    || (pathname === "/v1/players" && url.search === "?scope=challengeable")
+    || (pathname === "/v1/battles" && url.search === "?scope=mine");
+  const chatStart = signedChatStart !== null && startPath &&
+    (request.method === "GET" || (request.method === "OPTIONS" &&
+      request.headers.get("Access-Control-Request-Method")==="GET"));
+  const chatCreate = pathname === "/v1/battles" && !url.search &&
+    (request.method === "POST" ||
+      (request.method === "OPTIONS" && request.headers.get("Access-Control-Request-Method") === "POST"));
+  const chatDetail = request.method === "GET" && !url.search &&
+    /^\/v1\/battles\/([a-f0-9-]{36})$/u.exec(pathname);
+  if (readSignedChatBattle && chatDetail &&
+      SIGNED_VOTE_HEADERS.some(name => request.headers.has(name))) {
+    if (origin && origin !== env.ALLOWED_ORIGIN) return encodeJSON({error:"ORIGIN_FORBIDDEN"},403);
+    const own = await readSignedChatBattle(request, chatDetail[1]);
+    if (own) return encodeJSON(own,200,origin);
+  }
+  const commitMatch = !url.search && (request.method === "POST" ||
+    (request.method === "OPTIONS" && request.headers.get("Access-Control-Request-Method") === "POST")) &&
+    /^\/v1\/battles\/([a-f0-9-]{36})\/commit$/u.exec(pathname);
+  const chatCommit = commitMatch && signedChatCommit !== null &&
+    (request.method === "OPTIONS" || SIGNED_VOTE_HEADERS.some(name => request.headers.has(name)));
+  const signedHandler = chatStart ? signedChatStart : chatCreate ? signedChatBattle
+    : chatCommit ? req => signedChatCommit(req,commitMatch[1]) : signedVote;
+  if (signedHandler !== null && (chatStart || chatCreate || chatCommit || VOTE_PATH.test(pathname) || signedSpectatorRead)) {
     const requestedMethod = request.headers.get("Access-Control-Request-Method");
     if (request.method === "OPTIONS" && origin &&
-        (requestedMethod === "GET" || (requestedMethod === "POST" && VOTE_PATH.test(pathname)))) {
+        (requestedMethod === "GET" || (requestedMethod === "POST" && (chatCreate || chatCommit || VOTE_PATH.test(pathname))))) {
       const requested = (request.headers.get("Access-Control-Request-Headers") ?? "")
         .toLowerCase().split(",").map(name => name.trim());
       if (requested.some(name => SIGNED_VOTE_HEADERS.includes(name))) {
@@ -1166,12 +1204,12 @@ async function api(request, env, invitedEntry, signedVote, readFinalOutcome, vot
         } });
       }
     }
-    if ((request.method === "GET" || (request.method === "POST" && VOTE_PATH.test(pathname)))
-        && SIGNED_VOTE_HEADERS.some(name => request.headers.has(name))) {
+    if ((request.method === "GET" || (request.method === "POST" && (chatCreate || chatCommit || VOTE_PATH.test(pathname))))
+        && (chatStart || chatCreate || chatCommit || SIGNED_VOTE_HEADERS.some(name => request.headers.has(name)))) {
       if (origin && origin !== env.ALLOWED_ORIGIN) {
         return encodeJSON({ error: "ORIGIN_FORBIDDEN" }, 403);
       }
-      const result = await signedVote(request, env);
+      const result = await signedHandler(request, env);
       if (!(result instanceof Response)) return encodeJSON({ error: "COMMIT_REJECTED" }, 503, origin);
       if (!origin) return result;
       const headers = new Headers(result.headers);
@@ -1310,7 +1348,7 @@ async function api(request, env, invitedEntry, signedVote, readFinalOutcome, vot
 }
 
 // Only a trusted server composition may opt in; the default Worker stays off.
-export function createGameplayWorker({ invitedEntry = null, signedVote = null, readFinalOutcome = null, voteClosure = null } = {}) {
+export function createGameplayWorker({ invitedEntry = null, signedVote = null, readFinalOutcome = null, voteClosure = null, signedChatBattle = null, readSignedChatBattle = null, signedChatCommit = null, signedChatStart = null } = {}) {
   if (voteClosure !== null && (!voteClosure.db || typeof voteClosure.now !== "function")) {
     throw new TypeError("Vote closure needs the trusted gameplay binding and clock");
   }
@@ -1323,10 +1361,13 @@ export function createGameplayWorker({ invitedEntry = null, signedVote = null, r
   if (signedVote !== null && typeof signedVote !== "function") {
     throw new TypeError("Signed vote must be a trusted request handler");
   }
+  if (signedChatBattle !== null && typeof signedChatBattle !== "function") {
+    throw new TypeError("Signed battle creation must have a trusted request handler");
+  }
   return {
     async fetch(request, env) {
       try {
-        return await api(request, env, invitedEntry, signedVote, readFinalOutcome, voteClosure);
+        return await api(request, env, invitedEntry, signedVote, readFinalOutcome, voteClosure, signedChatBattle, readSignedChatBattle, signedChatCommit, signedChatStart);
       } catch (error) {
         const message = String(error?.message || "");
         const input = message.includes("BODY_TOO_LARGE") ? 413
@@ -1403,6 +1444,131 @@ export function createConfiguredGameplayWorker(now = () => Date.now(), invitedEn
       await worker.scheduled(event, env);
     },
   };
+}
+
+// Prepared composition only. The default production worker is unchanged until
+// both fighters can use the signed battle and the existing schema is approved.
+export function prepareSignedChatBattleForWorker(env, now = () => Date.now(), playerLine = null) {
+  const catalog = playerLine === null ? null : buildOrdinaryBattleCatalog(playerLine);
+  return createSignedChatBattleHandler({
+    async ensureCatalog(battleId) {
+      if (!catalog) return true;
+      const sealed = async () => env.DB.prepare(
+        "SELECT catalog_version FROM gameplay_battle_text_catalogs WHERE battle_id=? AND sealed=1"
+      ).bind(battleId).first();
+      const existing = await sealed();
+      if (existing) return existing.catalog_version === catalog.catalogVersion;
+      await pinTextOffers(env.DB, battleId, catalog);
+      return (await sealed())?.catalog_version === catalog.catalogVersion;
+    },
+    db: env.DB,
+    expectedDestinationOrigin: env.SIGNED_VOTE_API_ORIGIN,
+    approvedSettings: {
+      maxClockSkewMs: Number(env.SIGNED_VOTE_MAX_CLOCK_SKEW_MS),
+      maxBodyBytes: Number(env.SIGNED_VOTE_MAX_BODY_BYTES),
+    },
+    now,
+    buildGenesis({participants, createdAt}) {
+      if (!participantValid(participants.A) || !participantValid(participants.B)) return null;
+      const created = lifecycle.createBattle({
+        battleId: crypto.randomUUID(), participants, createdAt,
+        deadlineAt: createdAt + gameplayCommitWindowMs(env),
+      });
+      return created.ok ? created.state : null;
+    },
+  });
+}
+
+async function ranklessParticipantProjection(db,row,actor,view) {
+  const pair=await readFirstBattlePair(db,actor);
+  if(!pair || pair.opponentId!==view.participants.opponent) return view;
+  return {...view,selfSide:row.side,participantNames:{self:pair.selfName,opponent:pair.opponentName}};
+}
+
+export function prepareSignedChatBattleReadForWorker(env, now = () => Date.now()) {
+  return createSignedChatBattleRead({
+    db: env.DB, now, expectedDestinationOrigin: env.SIGNED_VOTE_API_ORIGIN,
+    approvedSettings: {
+      maxClockSkewMs: Number(env.SIGNED_VOTE_MAX_CLOCK_SKEW_MS),
+      maxBodyBytes: Number(env.SIGNED_VOTE_MAX_BODY_BYTES),
+    },
+    async project(row, actorId) {
+      const restored = lifecycle.restore(row.state_json);
+      if (!restored.ok || restored.state.version !== row.version) throw Error("CORRUPT_BATTLE");
+      const view = await ranklessParticipantProjection(env.DB,row,actorId,await participantView(env.DB,restored.state,actorId));
+      return applySavedParticipantOutcome(view, ({battleId,version}) => env.DB.prepare(
+        `SELECT battle_id AS battleId,battle_version AS version,'final' AS phase,
+                recognized_outcome AS recognizedOutcome,social_outcome AS socialOutcome
+         FROM gameplay_closed_draw_recognition WHERE battle_id=? AND battle_version=?`
+      ).bind(battleId,version).first());
+    },
+  });
+}
+
+export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePolicy=null) {
+  return createSignedChatBattleCommit({
+    db:env.DB,now,expectedDestinationOrigin:env.SIGNED_VOTE_API_ORIGIN,
+    approvedSettings:{maxClockSkewMs:Number(env.SIGNED_VOTE_MAX_CLOCK_SKEW_MS),
+      maxBodyBytes:Number(env.SIGNED_VOTE_MAX_BODY_BYTES)},
+    readBody:parseBody,
+    async prepareMove(db,battleId,snap,actor,body,ts) {
+      if(!exactObjectKeys(body,["commandId","selection","textIntent"]) ||
+         typeof body.commandId!=="string" || !/^[A-Za-z0-9:_-]{4,100}$/.test(body.commandId)) {
+        return {error:"INVALID_COMMAND",status:400};
+      }
+      if(body.selection?.attackColor!=="y" || body.selection?.defenseColor!=="y") {
+        return {error:"INVALID_SELECTION",status:409};
+      }
+      const restored=lifecycle.restore(snap.state_json);
+      if(!restored.ok || restored.state.version!==snap.version) throw Error("CORRUPT_BATTLE");
+      const state=restored.state;
+      if(state.participants[snap.side]?.id!==actor) return {error:"NOT_FOUND",status:404};
+      const text=await prepareTextIntent(db,battleId,snap.side,body);
+      if(text.error) return text;
+      if(!text.value) return {error:"TEXT_INTENT_REQUIRED",status:409};
+      const commandId=snap.side+":"+body.commandId;
+      const fingerprint=canonical({side:snap.side,commandId:body.commandId,selection:body.selection,textIntent:body.textIntent});
+      const prior=await storedReceipt(db,battleId,commandId);
+      if(prior) return prior.fingerprint===fingerprint
+        ? {replayed:true,receipt:{code:prior.code,eventIds:JSON.parse(prior.event_ids_json),version:prior.recorded_version}}
+        : {error:"COMMAND_ID_REUSE",status:409};
+      if(Object.hasOwn(state.commits,snap.side)) return {error:"ALREADY_COMMITTED",status:409};
+      const move=lifecycle.execute(state,{type:"commit",commandId,expectedVersion:state.version,
+        actorId:actor,participantId:actor,selection:body.selection},ts);
+      if(!move.ok) return {error:move.error,status:409};
+      const events=move.state.events.filter(e=>move.eventIds.includes(e.eventId));
+      if(events.length!==move.eventIds.length) throw Error("EVENT_SOURCE_MISMATCH");
+      return {commandId,fingerprint,events,state:move.state,now:ts,textIntent:text.value,
+        receipt:{code:move.code,eventIds:move.eventIds,version:move.state.version}};
+    },
+    async project(row,actor) {
+      const restored=lifecycle.restore(row.state_json);
+      if(!restored.ok || restored.state.version!==row.version) throw Error("CORRUPT_BATTLE");
+      return ranklessParticipantProjection(env.DB,row,actor,await participantView(env.DB,restored.state,actor));
+    },
+    async reveal(battleId) {
+      try { await applySystem(env.DB,battleId,"reveal",votePolicy); } catch (_) { /* existing recovery owns reveal */ }
+    },
+  });
+}
+
+// Explicit composition for the approved single first fight. Keeping the
+// default unchanged prevents a code merge from changing the live game.
+export function prepareRanklessFirstBattleWorker(env,playerLine,now=()=>Date.now()) {
+  if(typeof playerLine!=="function") throw new TypeError("Existing game lines required");
+  const usePolicy=()=>socialVotePolicy(env);
+  usePolicy();
+  const options={db:env.DB,expectedDestinationOrigin:env.SIGNED_VOTE_API_ORIGIN,
+    approvedSettings:{maxClockSkewMs:Number(env.SIGNED_VOTE_MAX_CLOCK_SKEW_MS),
+      maxBodyBytes:Number(env.SIGNED_VOTE_MAX_BODY_BYTES)},now};
+  return createGameplayWorker({
+    signedVote:createSignedSpectatorVoteHandler({...options,requireVoteWindow:true}),
+    signedChatStart:prepareRanklessFirstBattleStart(options),
+    signedChatBattle:prepareSignedChatBattleForWorker(env,now,playerLine),
+    readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,now),
+    signedChatCommit:prepareSignedChatCommitForWorker(env,now,usePolicy),
+    voteClosure:{db:env.DB,now},
+  });
 }
 
 export default createConfiguredGameplayWorker();
