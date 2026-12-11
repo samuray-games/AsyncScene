@@ -3,10 +3,10 @@ import { bindBattlePairFromOwnerPanel, issueInviteFromOwnerPanel, listBattlePair
 
 import gameplayWorker, { prepareRanklessFirstBattleWorker } from "../src/worker.js";
 import { selectRanklessBattleWorker } from "./rankless-worker-selector.mjs";
-import existingBattleLines from "../../AsyncScene/Web/conflict/local-draft-duel.js";
+import { playerLine as existingBattleLine } from "./first-battle-existing-lines.mjs";
 
 function activeGameplayWorker(env) {
-  return selectRanklessBattleWorker(env,gameplayWorker,prepareRanklessFirstBattleWorker,existingBattleLines.playerLine);
+  return selectRanklessBattleWorker(env,gameplayWorker,prepareRanklessFirstBattleWorker,existingBattleLine);
 }
 
 const INVITED_PATHS = new Set([

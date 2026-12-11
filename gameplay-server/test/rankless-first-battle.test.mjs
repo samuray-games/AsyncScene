@@ -6,12 +6,21 @@ import {readFileSync,readdirSync} from 'node:fs';
 import {createHash,randomBytes} from 'node:crypto';
 import {createSignedChatStart} from '../production/signed-chat-start.mjs';
 import {bindBattlePairFromOwnerPanel,issueInviteFromOwnerPanel,listBattlePairRolesFromOwnerPanel} from '../production/invited-owner-service.mjs';
-import {createRequire} from 'node:module';
-const {playerLine}=createRequire(import.meta.url)('../../AsyncScene/Web/conflict/local-draft-duel.js');
+import {playerLine} from '../production/first-battle-existing-lines.mjs';
 import {createGameplayWorker,prepareRanklessFirstBattleWorker} from '../src/worker.js';
 let timestamp=Date.now();
 const browserOrigin='https://chat.example', api='https://game.example';
 const path='/v1/battles', session='synthetic-session-0001', device='synthetic-device-0001';
+
+test('the server uses exactly the battle lines already shipped in the game',()=>{
+  const src=readFileSync(new URL('../../AsyncScene/Web/conflict/local-draft-duel.js',import.meta.url),'utf8');
+  const module={exports:{}};
+  vm.runInNewContext(src,{module});
+  const fromGame=module.exports.playerLine;
+  assert.equal(typeof fromGame,'function');
+  for(const channel of ['attack','defense']) for(const incoming of [false,true])
+    for(const i of [0,1,2]) assert.equal(playerLine(channel,i,incoming),fromGame(channel,i,incoming));
+});
 
 test('normal signed call creates the real game record and retry returns it',async()=>{
   const engine=new DatabaseSync(':memory:');
