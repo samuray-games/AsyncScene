@@ -30,3 +30,32 @@ test("explicit entry handler receives just the existing entry paths, after the o
   assert.equal((await worker.fetch(request("/v1/invited/issue"), env)).status, 404);
   assert.deepEqual(received, [["OPTIONS", start], ["POST", "/v1/invited/registration"], ["POST", login]]);
 });
+
+test("explicit signed vote uses the existing endpoint without diverting legacy requests", async () => {
+  const vote = "/v1/battles/01234567-1234-1234-1234-123456789abc/votes";
+  const calls = [];
+  const worker = createGameplayWorker({ signedVote: async (input, binding) => {
+    assert.equal(binding, env);
+    calls.push(input.headers.get("Session-Id"));
+    return new Response(null, { status: 401 });
+  } });
+  function ballot(method, headers = {}, pageOrigin = origin) {
+    return new Request("https://api.example.test" + vote, { method, headers: { Origin: pageOrigin, ...headers } });
+  }
+  const preflight = { "Access-Control-Request-Method": "POST",
+    "Access-Control-Request-Headers": "Content-Type, Session-Id, Signature, Signature-Nonce, Signature-Timestamp" };
+  const allowed = await worker.fetch(ballot("OPTIONS", preflight), env);
+  assert.equal(allowed.status, 204);
+  assert.match(allowed.headers.get("Access-Control-Allow-Headers"), /signature-nonce/);
+  assert.equal((await worker.fetch(ballot("OPTIONS",
+    { ...preflight, "Access-Control-Request-Headers": "Session-Id, Authorization" }), env)).status, 403);
+  assert.equal((await worker.fetch(ballot("POST", { "Session-Id": "fixture" }, "https://other.example.test"), env)).status, 403);
+  assert.equal((await worker.fetch(ballot("POST"), env)).status, 401);
+  assert.deepEqual(calls, []);
+  const signed = await worker.fetch(ballot("POST", { "Session-Id": "fixture" }), env);
+  assert.equal(signed.status, 401);
+  assert.equal(signed.headers.get("Access-Control-Allow-Origin"), origin);
+  assert.deepEqual(calls, ["fixture"]);
+  assert.doesNotMatch((await defaultWorker.fetch(ballot("OPTIONS", preflight), env))
+    .headers.get("Access-Control-Allow-Headers"), /signature-nonce/i);
+});
