@@ -97,6 +97,12 @@ function boundedWebauthnResult(value, expected) {
  * The configured WebAuthn verifier must be the deployment's trusted verifier; no verifier
  * or issuer/origin/RP defaults are supplied here.
  */
+// WebAuthn remains scoped to the origin; the one-time link must open the game path.
+export function invitedViewerHref(origin, token) {
+  const page = origin === "https://samuray-games.github.io" ? "/AsyncScene/" : "/";
+  return `${origin}${page}#invite=${token}`;
+}
+
 export function createInvitedRegistrationLinkAuthority(options = {}) {
   const {
     db, expectedIssuer, expectedContext, expectedOrigin, expectedRpId, rpName,
@@ -137,7 +143,7 @@ export function createInvitedRegistrationLinkAuthority(options = {}) {
     });
     if (issued?.outcome !== "issued" || !TOKEN.test(issued.token)) return UNAVAILABLE;
     // The opaque token stays in the fragment, so it is not sent in HTTP request URLs or referrers.
-    return Object.freeze({ outcome: "issued", href: `${expectedOrigin}/#invite=${issued.token}`,
+    return Object.freeze({ outcome: "issued", href: invitedViewerHref(expectedOrigin, issued.token),
       expiresAtMs: issued.expiresAtMs, contractVersion: LINK_VERSION });
   }
 

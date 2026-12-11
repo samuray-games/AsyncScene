@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { createInvitedRegistrationLinkAuthority } from "./invited-registration-link-authority.mjs";
+import { createInvitedRegistrationLinkAuthority, invitedViewerHref } from "./invited-registration-link-authority.mjs";
 import { createInvitedEntryHttpAdapter } from "./invited-entry-http-adapter.mjs";
 
 const NOW = 1_900_000_000_000;
@@ -250,4 +250,15 @@ test("unknown invite, invalid device proof, and failed WebAuthn verification fai
     sessionEpoch: 0, actorEpoch: 0, deviceKeyEpoch: 0, nowMs: NOW,
   });
   assert.equal(failedWebauthn, null);
+});
+
+
+test("issued links open the ordinary game path and keep the invite in the fragment", () => {
+  const token = "A".repeat(43);
+  const live = new URL(invitedViewerHref("https://samuray-games.github.io", token));
+  assert.equal(live.origin, "https://samuray-games.github.io");
+  assert.equal(live.pathname, "/AsyncScene/");
+  assert.equal(live.search, "");
+  assert.equal(live.hash, "#invite=" + token);
+  assert.equal(invitedViewerHref(ORIGIN, token), ORIGIN + "/#invite=" + token);
 });
