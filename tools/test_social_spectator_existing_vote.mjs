@@ -1,0 +1,228 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+import test from "node:test";
+
+const source = fs.readFileSync(new URL("../AsyncScene/Web/social/social-spectator-ui.js", import.meta.url), "utf8");
+
+class FakeElement {
+  constructor(tag, document) {
+    this.tagName = tag.toUpperCase();
+    this.ownerDocument = document;
+    this.children = [];
+    this.attributes = {};
+    this.listeners = {};
+    this.parentNode = null;
+    this.className = "";
+    this._text = "";
+    this.disabled = false;
+  }
+  set textContent(value) { this._text = String(value ?? ""); this.children = []; }
+  get textContent() { return this._text + this.children.map(child => child.textContent).join(""); }
+  setAttribute(key, value) { this.attributes[key] = String(value); }
+  append(...nodes) {
+    for (const node of nodes) {
+      if (node.parentNode) node.parentNode.children = node.parentNode.children.filter(child => child !== node);
+      node.parentNode = this;
+      this.children.push(node);
+    }
+  }
+  replaceChildren(...nodes) {
+    for (const child of this.children) child.parentNode = null;
+    this.children = [];
+    this.append(...nodes);
+  }
+  addEventListener(type, callback) { (this.listeners[type] ||= []).push(callback); }
+  dispatch(type) { for (const callback of this.listeners[type] || []) callback({ target: this }); }
+  click() { this.dispatch("click"); }
+  get isConnected() {
+    let node = this;
+    while (node) {
+      if (node === this.ownerDocument.root) return true;
+      node = node.parentNode;
+    }
+    return false;
+  }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const index = this.parentNode.children.indexOf(this);
+    return this.parentNode.children[index + 1] || null;
+  }
+  insertBefore(node, reference) {
+    if (node.parentNode) node.parentNode.children = node.parentNode.children.filter(child => child !== node);
+    node.parentNode = this;
+    const index = reference ? this.children.indexOf(reference) : -1;
+    if (index < 0) this.children.push(node);
+    else this.children.splice(index, 0, node);
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  querySelectorAll(selector) {
+    const matches = [];
+    const testMatch = node => selector[0] === "."
+      ? node.className.split(/\\s+/).includes(selector.slice(1))
+      : selector[0] === "#"
+        ? node.attributes.id === selector.slice(1)
+        : node.tagName.toLowerCase() === selector.toLowerCase();
+    const visit = node => {
+      for (const child of node.children) {
+        if (testMatch(child)) matches.push(child);
+        visit(child);
+      }
+    };
+    visit(this);
+    return matches;
+  }
+}
+
+function makeHarness({ enabled = true, projection, votePromise } = {}) {
+  const document = {
+    readyState: "loading",
+    addEventListener() {},
+    createElement(tag) { return new FakeElement(tag, document); },
+    getElementById(id) { return this.root.querySelector("#" + id); }
+  };
+  document.root = new FakeElement("body", document);
+  const parent = new FakeElement("main", document);
+  const anchor = new FakeElement("section", document);
+  anchor.setAttribute("id", "socialBattlesBlock");
+  document.root.append(parent);
+  parent.append(anchor);
+
+  let castCalls = 0;
+  let disposed = false;
+  const api = {
+    async listPublicBattles() {
+      return { battles: [{ battleId: "battle-1", phase: "revealed", participantNames: { A: "Красный", B: "Синий" } }] };
+    },
+    async getBattle() { return projection; },
+    castVote(battleId, choice) {
+      castCalls++;
+      assert.equal(battleId, "battle-1");
+      assert.ok(choice === "A" || choice === "B");
+      return votePromise();
+    },
+    dispose() { disposed = true; }
+  };
+  const storage = new Map();
+  if (enabled) storage.set("asynchronia.spectator.v1", JSON.stringify({ enabled: true }));
+  const root = {
+    document,
+    localStorage: { getItem(key) { return storage.get(key) ?? null; } },
+    Game: {
+      SocialConfig: { read: () => ({ enabled: true, apiOrigin: "https://example.invalid" }) },
+      SocialSession: { getSession: async () => ({ sessionId: "synthetic-session" }), SESSION_EVENT: "session" },
+      SocialApi: { create: () => api }
+    },
+    addEventListener() {}
+  };
+  vm.runInNewContext(source, { window: root, clearTimeout() {}, setTimeout() { return 1; } }, { filename: "social-spectator-ui.js" });
+  return {
+    async openCard() {
+      await root.Game.SocialSpectator.boot();
+      document.root.querySelector(".sp-item").click();
+      await flush();
+      return document.root.querySelector(".sp-card-slot");
+    },
+    root, document, api,
+    get castCalls() { return castCalls; },
+    get disposed() { return disposed; }
+  };
+}
+
+async function flush() {
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+}
+
+function buttons(slot) { return slot.querySelectorAll("button"); }
+function hasText(node, text) { return node.textContent.includes(text); }
+
+test("spectator vote stays default-off", async () => {
+  const h = makeHarness({ enabled: false, projection: { battleId: "battle-1" }, votePromise: async () => ({}) });
+  await h.root.Game.SocialSpectator.boot();
+  assert.equal(h.document.getElementById("socialSpectatorBlock"), null);
+  assert.equal(h.castCalls, 0);
+});
+
+test("only an open, server-eligible ballot exposes vote buttons", async () => {
+  for (const vote of [
+    { status: "closed", eligible: true },
+    { status: "open", eligible: false }
+  ]) {
+    const h = makeHarness({
+      projection: { battleId: "battle-1", phase: "revealed", participantNames: { A: "Красный", B: "Синий" }, vote },
+      votePromise: async () => ({ choice: "A", replayed: false })
+    });
+    const slot = await h.openCard();
+    assert.equal(buttons(slot).length, 0);
+    assert.equal(h.castCalls, 0);
+  }
+
+  const h = makeHarness({
+    projection: { battleId: "battle-1", phase: "revealed", participantNames: { A: "Красный", B: "Синий" }, vote: { status: "open", eligible: true } },
+    votePromise: async () => ({ choice: "A", replayed: false })
+  });
+  const slot = await h.openCard();
+  assert.equal(buttons(slot).length, 2);
+});
+
+test("duplicate clicks are guarded and success appears only after a matching receipt", async () => {
+  let resolveVote;
+  const h = makeHarness({
+    projection: { battleId: "battle-1", phase: "revealed", participantNames: { A: "Красный", B: "Синий" }, vote: { status: "open", eligible: true } },
+    votePromise: () => new Promise(resolve => { resolveVote = resolve; })
+  });
+  const slot = await h.openCard();
+  const firstButton = buttons(slot)[0];
+  firstButton.click();
+  assert.equal(h.castCalls, 1);
+  assert.ok(hasText(slot, "Отправляем голос"));
+  assert.ok(!hasText(slot, "Твой голос учтён"));
+  assert.ok(buttons(slot).every(button => button.disabled));
+
+  firstButton.click();
+  assert.equal(h.castCalls, 1);
+  resolveVote({ choice: "A", replayed: false });
+  await flush();
+
+  assert.ok(hasText(slot, "Твой голос учтён: за Красный"));
+  assert.equal(buttons(slot).length, 0);
+});
+
+test("an ambiguous/rejected result is not presented as success or resent", async () => {
+  const h = makeHarness({
+    projection: { battleId: "battle-1", phase: "revealed", participantNames: { A: "Красный", B: "Синий" }, vote: { status: "open", eligible: true } },
+    votePromise: async () => { throw new Error("synthetic unknown result"); }
+  });
+  const slot = await h.openCard();
+  const firstButton = buttons(slot)[0];
+  firstButton.click();
+  await flush();
+  assert.equal(h.castCalls, 1);
+  assert.ok(!hasText(slot, "Твой голос учтён"));
+  assert.ok(hasText(slot, "Не удалось подтвердить отправку"));
+  assert.ok(buttons(slot).every(button => button.disabled));
+});
+
+test("card refresh cannot forget a pending or confirmed vote", async () => {
+  let resolveVote;
+  const promise = new Promise(resolve => { resolveVote = resolve; });
+  const h = makeHarness({
+    projection: { battleId: "battle-1", phase: "revealed", participantNames: { A: "Красный", B: "Синий" }, vote: { status: "open", eligible: true } },
+    votePromise: () => promise
+  });
+  const original = await h.openCard();
+  buttons(original)[0].click();
+  await flush();
+  h.document.root.querySelector(".sp-item").click();
+  await flush();
+  h.document.root.querySelector(".sp-item").click();
+  await flush();
+  const refreshed = h.document.root.querySelector(".sp-card-slot");
+  assert.notEqual(refreshed, original);
+  assert.equal(buttons(refreshed)[0].disabled, true);
+  resolveVote({ choice: "A", replayed: false });
+  await flush();
+  assert.equal(buttons(refreshed).length, 0);
+  assert.equal(hasText(refreshed, "Твой голос учтён"), true);
+  assert.equal(h.castCalls, 1);
+});
