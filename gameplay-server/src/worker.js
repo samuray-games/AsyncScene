@@ -1143,6 +1143,43 @@ async function api(request, env, invitedEntry, signedVote, readFinalOutcome, vot
     }
     return await invitedEntry(request, env);
   }
+  // Signed spectator routes have their own server-side authentication and vote policy.
+  // Legacy battle/admin configuration still gates every route not handled here.
+  const origin = request.headers.get("origin");
+  const signedSpectatorRead = (pathname === "/v1/battles" && url.search === "?scope=public")
+    || /^\/v1\/battles\/[a-f0-9-]{36}$/u.test(pathname);
+  if (signedVote !== null && (VOTE_PATH.test(pathname) || signedSpectatorRead)) {
+    const requestedMethod = request.headers.get("Access-Control-Request-Method");
+    if (request.method === "OPTIONS" && origin &&
+        (requestedMethod === "GET" || (requestedMethod === "POST" && VOTE_PATH.test(pathname)))) {
+      const requested = (request.headers.get("Access-Control-Request-Headers") ?? "")
+        .toLowerCase().split(",").map(name => name.trim());
+      if (requested.some(name => SIGNED_VOTE_HEADERS.includes(name))) {
+        if (origin !== env.ALLOWED_ORIGIN) return encodeJSON({ error: "ORIGIN_FORBIDDEN" }, 403);
+        if (!requested.every(name => name === "content-type" || SIGNED_VOTE_HEADERS.includes(name))) {
+          return encodeJSON({ error: "ORIGIN_FORBIDDEN" }, 403, origin);
+        }
+        return new Response(null, { status: 204, headers: {
+          "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": requestedMethod,
+          "Access-Control-Allow-Headers": ["Content-Type", ...SIGNED_VOTE_HEADERS].join(", "),
+          "Cache-Control": "no-store", "Vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+        } });
+      }
+    }
+    if ((request.method === "GET" || (request.method === "POST" && VOTE_PATH.test(pathname)))
+        && SIGNED_VOTE_HEADERS.some(name => request.headers.has(name))) {
+      if (origin && origin !== env.ALLOWED_ORIGIN) {
+        return encodeJSON({ error: "ORIGIN_FORBIDDEN" }, 403);
+      }
+      const result = await signedVote(request, env);
+      if (!(result instanceof Response)) return encodeJSON({ error: "COMMIT_REJECTED" }, 503, origin);
+      if (!origin) return result;
+      const headers = new Headers(result.headers);
+      headers.set("Access-Control-Allow-Origin", origin);
+      headers.append("Vary", "Origin");
+      return new Response(result.body, { status: result.status, headers });
+    }
+  }
   config(env);
   const textOffersMatch = /^\/v1\/admin\/battles\/([a-f0-9-]{36})\/text-offers$/.exec(pathname);
   if (textOffersMatch) {
@@ -1200,7 +1237,6 @@ async function api(request, env, invitedEntry, signedVote, readFinalOutcome, vot
     }
     return encodeJSON({ error: "METHOD_NOT_ALLOWED" }, 405, null);
   }
-  const origin = request.headers.get("origin");
   if (origin && (typeof env.ALLOWED_ORIGIN !== "string" || origin !== env.ALLOWED_ORIGIN)) {
     return encodeJSON({ error: "ORIGIN_FORBIDDEN" }, 403);
   }
@@ -1222,36 +1258,6 @@ async function api(request, env, invitedEntry, signedVote, readFinalOutcome, vot
     const result = await mutateCapability(env.DB, battleId, side, operation, body.expectedGeneration);
     const { status, ...payload } = result;
     return encodeJSON(payload, status, null);
-  }
-  const signedSpectatorRead = (pathname === "/v1/battles" && url.search === "?scope=public")
-    || /^\/v1\/battles\/[a-f0-9-]{36}$/u.test(pathname);
-  if (signedVote !== null && (VOTE_PATH.test(pathname) || signedSpectatorRead)) {
-    const requestedMethod = request.headers.get("Access-Control-Request-Method");
-    if (request.method === "OPTIONS" && origin &&
-        (requestedMethod === "GET" || (requestedMethod === "POST" && VOTE_PATH.test(pathname)))) {
-      const requested = (request.headers.get("Access-Control-Request-Headers") ?? "")
-        .toLowerCase().split(",").map(name => name.trim());
-      if (requested.some(name => SIGNED_VOTE_HEADERS.includes(name))) {
-        if (!requested.every(name => name === "content-type" || SIGNED_VOTE_HEADERS.includes(name))) {
-          return encodeJSON({ error: "ORIGIN_FORBIDDEN" }, 403, origin);
-        }
-        return new Response(null, { status: 204, headers: {
-          "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": requestedMethod,
-          "Access-Control-Allow-Headers": ["Content-Type", ...SIGNED_VOTE_HEADERS].join(", "),
-          "Cache-Control": "no-store", "Vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
-        } });
-      }
-    }
-    if ((request.method === "GET" || (request.method === "POST" && VOTE_PATH.test(pathname)))
-        && SIGNED_VOTE_HEADERS.some(name => request.headers.has(name))) {
-      const result = await signedVote(request, env);
-      if (!(result instanceof Response)) return encodeJSON({ error: "COMMIT_REJECTED" }, 503, origin);
-      if (!origin) return result;
-      const headers = new Headers(result.headers);
-      headers.set("Access-Control-Allow-Origin", origin);
-      headers.append("Vary", "Origin");
-      return new Response(result.body, { status: result.status, headers });
-    }
   }
   if (request.method === "OPTIONS") return encodeJSON({ ok: true }, 200, origin);
   if (pathname === "/v1/admin/battles" && request.method === "POST") {
