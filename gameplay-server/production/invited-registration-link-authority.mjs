@@ -208,6 +208,8 @@ export function createInvitedRegistrationLinkAuthority(options = {}) {
     });
   }
 
+  // Only a successful verification can attach key material to this exact proof object.
+  const verifiedKeys = new WeakMap();
   async function verifyRegistrationProof(input, authorityContext) {
     const proof = snapshot(input, ["version", "inviteToken", "ceremonyId", "devicePublicJwk", "deviceProofSignatureBase64url"]);
     if (!proof || proof.version !== PROOF_VERSION || !TOKEN.test(proof.inviteToken)
@@ -238,8 +240,10 @@ export function createInvitedRegistrationLinkAuthority(options = {}) {
       expectedChallengeBytes: pending.deviceKeyChallengeBytes,
     });
     if (binding?.outcome !== "matched" || binding.devicePublicKeySha256 !== key.sha256) return null;
-    return Object.freeze({ verified: true, context: expectedContext, inviteDigestSha256,
+    const verified = Object.freeze({ verified: true, context: expectedContext, inviteDigestSha256,
       issuer: expectedIssuer, actorId, publicKeySha256: key.sha256, verifiedAtMs: authorityContext.nowMs });
+    verifiedKeys.set(verified, key.jwk);
+    return verified;
   }
 
   async function verifyCredentialEnrollment(input, context) {
@@ -298,6 +302,7 @@ export function createInvitedRegistrationLinkAuthority(options = {}) {
 
   const registrationAuthority = createInvitedRegistrationAuthority({
     db, expectedIssuer, expectedContext, now, verifyRegistrationProof, matchGameKey, allocateId,
+    readVerifiedDevicePublicJwk: verified => verifiedKeys.get(verified) ?? null,
     credentialEnrollmentStore: canonicalStore, verifyCredentialEnrollment,
   });
   const verificationPorts = Object.freeze({ verifyRegistrationProof, verifyCredentialEnrollment });

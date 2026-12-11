@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { createInvitedRegistrationLinkAuthority, invitedViewerHref } from "./invited-registration-link-authority.mjs";
 import { createInvitedEntryHttpAdapter } from "./invited-entry-http-adapter.mjs";
+import { createVerifiedRegistrationGameKeyMatcher } from "./invited-game-device-key-binding.mjs";
 
 const NOW = 1_900_000_000_000;
 const ISSUER = "invited-registration-v1";
@@ -140,10 +141,7 @@ test("owner link registers a passkey and hands the persisted first-login ceremon
       origin: context.expectedOrigin, rpId: context.expectedRpId, userVerified: true,
       credentialId: "credential_000000000001", publicKeyCose: Uint8Array.of(1, 2, 3),
       counter: 0, challengeBytes: new Uint8Array(context.expectedChallengeBytes) };
-  }, matchGameKey: async ({ gameKey, verifiedProof }) => {
-    assert.equal(gameKey, "trusted-game-key");
-    return { matched: true, publicKeySha256: verifiedProof.publicKeySha256, publicKeyJwk: jwk };
-  } });
+  }, matchGameKey: createVerifiedRegistrationGameKeyMatcher({ serverGameKey: "trusted-game-key", context: CONTEXT }) });
   const adapter = createInvitedEntryHttpAdapter({
     registrationAuthority: authority.registrationAuthority, beginRegistration: authority.beginRegistration,
     loginComposition: Object.freeze({ async finishInvitedLoginV1(input) {
@@ -261,4 +259,20 @@ test("issued links open the ordinary game path and keep the invite in the fragme
   assert.equal(live.search, "");
   assert.equal(live.hash, "#invite=" + token);
   assert.equal(invitedViewerHref(ORIGIN, token), ORIGIN + "/#invite=" + token);
+});
+
+
+test("the runtime matcher denies missing attestation, a different device and a non-server key", async () => {
+  const one = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey;
+  const two = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey;
+  const { createHash } = await import("node:crypto");
+  const digest = createHash("sha256").update(one.export({ format: "der", type: "spki" })).digest("hex");
+  const verify = createVerifiedRegistrationGameKeyMatcher({ serverGameKey: "fixture-server-only", context: CONTEXT });
+  const args = { gameKey: "fixture-server-only", expectedContext: CONTEXT,
+    verifiedProof: { verified: true, context: CONTEXT, publicKeySha256: digest } };
+  assert.equal(await verify(args, null), null);
+  assert.equal(await verify(args, two.export({ format: "jwk" })), null);
+  assert.equal(await verify({ ...args, gameKey: "different" }, one.export({ format: "jwk" })), null);
+  assert.equal(await verify({ ...args, storedPublicKeyJwk: two.export({ format: "jwk" }) }, one.export({ format: "jwk" })), null);
+  assert.equal((await verify(args, one.export({ format: "jwk" }))).matched, true);
 });

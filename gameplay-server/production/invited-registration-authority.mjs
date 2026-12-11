@@ -319,6 +319,7 @@ export function createInvitedRegistrationAuthority({
   db,
   verifyRegistrationProof,
   matchGameKey,
+  readVerifiedDevicePublicJwk = null,
   allocateId,
   expectedIssuer,
   expectedContext,
@@ -331,6 +332,7 @@ export function createInvitedRegistrationAuthority({
     && typeof db.batch === "function"
     && typeof verifyRegistrationProof === "function"
     && typeof matchGameKey === "function"
+    && (readVerifiedDevicePublicJwk === null || typeof readVerifiedDevicePublicJwk === "function")
     && typeof allocateId === "function"
     && typeof now === "function"
     && typeof expectedIssuer === "string" && TOKEN.test(expectedIssuer)
@@ -421,7 +423,7 @@ export function createInvitedRegistrationAuthority({
         verifiedProof: verified,
         storedPublicKeyJwk: storedJwk,
         expectedContext,
-      }));
+      }), readVerifiedDevicePublicJwk?.(rawProof) ?? null);
     } catch { return null; }
     if (!isRecord(matched) || matched.matched !== true
         || matched.publicKeySha256 !== verified.publicKeySha256) return null;

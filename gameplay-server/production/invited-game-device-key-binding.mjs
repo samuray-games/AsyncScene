@@ -139,3 +139,27 @@ export async function bindInvitedGameDeviceKeyBinding(input) {
     return REJECTED;
   }
 }
+
+/** Use only key material bound by the existing server-side ceremony verifier. */
+export function createVerifiedRegistrationGameKeyMatcher({ serverGameKey, context } = {}) {
+  if (typeof serverGameKey !== "string" || serverGameKey.length === 0 || serverGameKey.length > 512
+      || typeof context !== "string" || context.length === 0) {
+    throw new TypeError("Trusted registration key configuration is required");
+  }
+  return async function matchGameKey(input, signedDeviceKey) {
+    const proof = input?.verifiedProof;
+    if (input?.gameKey !== serverGameKey || input.expectedContext !== context
+        || proof?.verified !== true || proof.context !== context
+        || typeof proof.publicKeySha256 !== "string" || !SHA256_HEX.test(proof.publicKeySha256)) return null;
+    const attested = validPublicP256Jwk(signedDeviceKey);
+    if (!attested) return null;
+    const publicKeyJwk = input.storedPublicKeyJwk ?? attested;
+    for (const publicJwk of new Set([attested, publicKeyJwk])) {
+      const binding = await bindInvitedGameDeviceKeyBinding({
+        version: BINDING_VERSION, publicJwk, devicePublicKeySha256: proof.publicKeySha256,
+      });
+      if (binding.outcome !== "bound") return null;
+    }
+    return Object.freeze({ matched: true, publicKeySha256: proof.publicKeySha256, publicKeyJwk });
+  };
+}
