@@ -32,6 +32,8 @@ jobs:
         run: node --test gameplay-server/test/hosted_chat03b2_d1_preflight.test.mjs
       - name: Local two-player harness safety tests
         run: node --test gameplay-server/test/two_player_harness.test.mjs
+      - name: First battle without ranks through the owner service and ordinary chat
+        run: node --test gameplay-server/test/rankless-first-battle.test.mjs gameplay-server/test/rankless-worker-selector.test.mjs
       - name: Install Wrangler (no Cloudflare credentials)
         run: npm install --no-save --package-lock=false wrangler@4
       - name: Private Worker API integration under isolated local workerd/D1

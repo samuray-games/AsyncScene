@@ -5,6 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {createHash,randomBytes} from 'node:crypto';
 import {createSignedChatStart} from '../production/signed-chat-start.mjs';
+import {bindBattlePairFromOwnerPanel,issueInviteFromOwnerPanel,listBattlePairRolesFromOwnerPanel} from '../production/invited-owner-service.mjs';
 import {createRequire} from 'node:module';
 const {playerLine}=createRequire(import.meta.url)('../../AsyncScene/Web/conflict/local-draft-duel.js');
 import {createGameplayWorker,prepareRanklessFirstBattleWorker} from '../src/worker.js';
@@ -54,7 +55,26 @@ test('normal signed call creates the real game record and retry returns it',asyn
     .run(otherDevice,'fighter-two',JSON.stringify(await crypto.subtle.exportKey('jwk',otherKeys.publicKey)),timestamp-10);
   engine.prepare('INSERT INTO gameplay_identity_sessions VALUES (?,?,?,?,0,0,0,?,?,NULL)')
     .run(otherSession,'fighter-two',otherDevice,api,timestamp-10,timestamp+3600000);
-  engine.exec("INSERT INTO gameplay_owner_battle_pair VALUES(1,'fighter-one','cop',0,'fighter-two','neutral',0,0,0,'Player A','Player B')");
+  // Test the exact named RPC without importing the Cloudflare runtime.
+  const rpcSource=readFileSync(new URL('../production/gameplay-worker-owner-entrypoint.mjs',import.meta.url),'utf8');
+  const rpcClass=rpcSource.indexOf('export class OwnerInviteEntrypoint ');
+  assert.ok(rpcClass>=0);
+  const EntryPoint=vm.runInNewContext(rpcSource.slice(rpcClass).replace(/^export /,'')+
+    '\nOwnerInviteEntrypoint;',{
+      WorkerEntrypoint:class {constructor(env){this.env=env;}},
+      bindBattlePairFromOwnerPanel,issueInviteFromOwnerPanel,listBattlePairRolesFromOwnerPanel,
+    });
+  const ownerServiceProof=randomBytes(32).toString('base64url');
+  const panel=new EntryPoint({DB:db,INVITED_OWNER_SERVICE_SECRET:ownerServiceProof});
+  const pair=[{personId:'fighter-one',role:'cop',displayName:'Player A'},
+    {personId:'fighter-two',role:'neutral',displayName:'Player B'}];
+  const before=await panel.bindBattlePair(randomBytes(32).toString('base64url'),pair);
+  assert.equal(before.outcome,'rejected');
+  assert.equal(engine.prepare('SELECT COUNT(*) AS n FROM gameplay_owner_battle_pair').get().n,0);
+  const roles=await panel.listBattlePairRoles(ownerServiceProof);
+  assert.equal(roles.outcome,'ok');
+  assert.ok(roles.roles.some(role=>role.id==='cop'));
+  assert.equal((await panel.bindBattlePair(ownerServiceProof,pair)).outcome,'bound');
   const env={DB:db,ALLOWED_ORIGIN:browserOrigin,SIGNED_VOTE_API_ORIGIN:api,
     SIGNED_VOTE_MAX_CLOCK_SKEW_MS:60000,SIGNED_VOTE_MAX_BODY_BYTES:512,COMMIT_WINDOW_MS:3600000,SOCIAL_VOTE_QUORUM:7,SOCIAL_VOTE_DURATION_MS:60000};
   const server=prepareRanklessFirstBattleWorker(env,playerLine,()=>timestamp);
