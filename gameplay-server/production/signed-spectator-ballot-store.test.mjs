@@ -709,3 +709,33 @@ test("newly revealed draw opens its voting window in the same transition", async
     assert.equal(rowCount(database, "gameplay_social_vote_deadlines"), 1);
   } finally { database.close(); }
 });
+
+test("signed vote routing does not require legacy admin settings", async () => {
+  const origin = "https://game.example";
+  const votePath = `/v1/battles/${BATTLE_ID}/votes`;
+  let calls = 0;
+  const worker = createGameplayWorker({
+    signedVote: async () => {
+      calls += 1;
+      return new Response(null, { status: 202 });
+    },
+  });
+  const env = { ALLOWED_ORIGIN: origin };
+  const send = (path, method, headers) =>
+    worker.fetch(new Request(DESTINATION + path, { method, headers }), env);
+  const signed = { origin, "session-id": SESSION_ID };
+  const result = await send(votePath, "POST", signed);
+  assert.equal(result.status, 202);
+  assert.equal(result.headers.get("access-control-allow-origin"), origin);
+  assert.equal((await send(votePath, "OPTIONS", {
+    origin,
+    "access-control-request-method": "POST",
+    "access-control-request-headers": "content-type, session-id, signature",
+  })).status, 204);
+  const foreign = await send(votePath, "POST", { ...signed, origin: "https://other.example" });
+  assert.equal(foreign.status, 403);
+  assert.equal(foreign.headers.get("access-control-allow-origin"), null);
+  assert.equal((await send(votePath, "POST", { origin })).status, 500);
+  assert.equal((await send("/v1/admin/battles", "POST", signed)).status, 500);
+  assert.equal(calls, 1);
+});
