@@ -146,6 +146,7 @@
             expectedDevice: jwk, isCurrent,
           })) throw Error("INVITED_SESSION_NOT_STORED");
           if (!isCurrent()) return;
+          root.Game?.SocialConfig?.confirmInvitedEntry?.(origin);
           finish("Вы вошли зрителем.");
           root.history.replaceState(root.history.state, "", root.location.pathname + root.location.search);
         }
