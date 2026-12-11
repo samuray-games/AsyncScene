@@ -4,8 +4,20 @@
   "use strict";
 
   const STORAGE_KEY = "asynchronia.socialBattles.v1";
-  // Approved non-loopback API origins. Empty until the owner approves a staging origin.
-  const APPROVED_API_ORIGINS = Object.freeze([]);
+  const GAME_ORIGIN = "https://samuray-games.github.io";
+  const GAME_PATH = "/AsyncScene/";
+  const GAME_API = "https://polemia-gameplay-prod.raykhalit.workers.dev";
+  let invitedEntryConfirmed = false;
+
+  function isPublishedGame() {
+    return root.location?.origin === GAME_ORIGIN && root.location?.pathname === GAME_PATH;
+  }
+
+  function confirmInvitedEntry(apiOrigin) {
+    if (!isPublishedGame() || apiOrigin !== GAME_API) return;
+    invitedEntryConfirmed = true;
+    try { root.localStorage.setItem(STORAGE_KEY, JSON.stringify({ enabled: true, apiOrigin: GAME_API })); } catch (_) {}
+  }
   const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
   function parseOrigin(value) {
@@ -31,16 +43,19 @@
   function read() {
     let raw = null;
     try { raw = JSON.parse(root.localStorage.getItem(STORAGE_KEY) || "null"); } catch (_) { raw = null; }
+    if (isPublishedGame() && (invitedEntryConfirmed || /^#invite=[A-Za-z0-9_-]{43}$/u.test(root.location.hash)
+      || (raw?.enabled === true && raw.apiOrigin === GAME_API))) {
+      return { enabled: true, apiOrigin: GAME_API };
+    }
     if (!raw || raw.enabled !== true) return { enabled: false, reason: "FLAG_OFF" };
     const api = parseOrigin(raw.apiOrigin);
     if (!api) return { enabled: false, reason: "API_ORIGIN_INVALID" };
-    const approved = APPROVED_API_ORIGINS.includes(api.origin);
     // A loopback API is allowed only from a loopback page (local development and tests).
     const loopbackPair = isLoopback(api) && pageIsLoopback();
-    if (!approved && !loopbackPair) return { enabled: false, reason: "API_ORIGIN_NOT_APPROVED" };
+    if (!loopbackPair) return { enabled: false, reason: "API_ORIGIN_NOT_APPROVED" };
     return { enabled: true, apiOrigin: api.origin };
   }
 
   root.Game = root.Game || {};
-  root.Game.SocialConfig = Object.freeze({ STORAGE_KEY, read });
+  root.Game.SocialConfig = Object.freeze({ STORAGE_KEY, read, confirmInvitedEntry });
 })(typeof window === "object" ? window : globalThis);

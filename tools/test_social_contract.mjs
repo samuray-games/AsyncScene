@@ -8,6 +8,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { startMockServer, canonicalJson } from "./mock_social_battle_server.mjs";
 import { validate, assertValid } from "./social_wire_schema.mjs";
@@ -262,6 +263,263 @@ test("dispose: withRetry does not retry after dispose", async (t) => {
     (e) => e instanceof SocialApi.SocialApiError && e.code === "DISPOSED"
   );
   assert.equal(attempt, 1, "withRetry stops after dispose");
+});
+
+
+test("client: spectator vote sends only the exact signed route/body and trusts the server receipt", async () => {
+  const signer = await makeSigner();
+  const battleId = "11111111-1111-4111-8111-111111111111";
+  const requests = [];
+  const api = SocialApi.create({
+    apiOrigin: "https://api.invalid",
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: async (url, init) => {
+      requests.push({ url, init });
+      return { ok: true, json: async () => ({ choice: "A", replayed: true }) };
+    }
+  });
+
+  assert.deepEqual(await api.castVote(battleId, "A"), { choice: "A", replayed: true });
+  assert.equal(requests.length, 1);
+  assert.equal(signer.calls.length, 1);
+  for (let i = 0; i < requests.length; i++) {
+    const { url, init } = requests[i];
+    const path = "/v1/battles/" + battleId + "/votes";
+    assert.equal(url, "https://api.invalid" + path);
+    assert.equal(init.method, "POST");
+    assert.equal(init.body, '{"choice":"A"}');
+    assert.deepEqual(JSON.parse(init.body), { choice: "A" });
+    assert.equal(init.headers["Session-Id"], "synthetic-session");
+    assert.equal(signer.calls[i].method, init.method);
+    assert.equal(signer.calls[i].path, path);
+    assert.equal(signer.calls[i].bodyText, init.body, "the K1 signature covers the exact bytes sent");
+  }
+
+  const requestCount = requests.length;
+  await assert.rejects(api.castVote("not-a-canonical-id", "A"),
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "INVALID_BATTLE_ID");
+  await assert.rejects(api.castVote(battleId, "C"),
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "INVALID_VOTE_CHOICE");
+  assert.equal(requests.length, requestCount, "invalid input is rejected before network transport");
+
+  const mismatch = SocialApi.create({
+    apiOrigin: "https://api.invalid",
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: async () => ({ ok: true, json: async () => ({ choice: "B", replayed: false }) })
+  });
+  await assert.rejects(mismatch.castVote(battleId, "A"),
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "INVALID_VOTE_RESPONSE",
+    "a response that does not confirm the requested choice is not trusted");
+
+  const refusal = SocialApi.create({
+    apiOrigin: "https://api.invalid",
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: async () => ({ ok: false, status: 409, json: async () => ({}) })
+  });
+  await assert.rejects(refusal.castVote(battleId, "A"),
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "HTTP_409" && e.status === 409,
+    "a definite server refusal remains distinct from an unknown result");
+});
+
+test("client: spectator vote remains unconfirmed if the server records it but the response is lost", async (t) => {
+  const signer = await makeSigner();
+  const requests = [];
+  const receivedVotes = [];
+  const recordedVotes = new Map();
+  const battleId = "11111111-1111-4111-8111-111111111111";
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    receivedVotes.push({ method: req.method, path: req.url, body });
+    recordedVotes.set(req.url, body.choice);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ choice: body.choice, replayed: false }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const apiOrigin = `http://127.0.0.1:${server.address().port}`;
+  const api = SocialApi.create({
+    apiOrigin,
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: async (url, init) => {
+      requests.push({ url, init });
+      const response = await fetch(url, init);
+      // The synthetic server has already recorded the vote and sent its receipt.
+      await response.arrayBuffer();
+      throw new TypeError("lost acknowledgement after server commit");
+    }
+  });
+
+  await assert.rejects(api.castVote(battleId, "A"),
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "VOTE_OUTCOME_UNKNOWN" && e.status === 0);
+  assert.equal(receivedVotes.length, 1, "the synthetic server records exactly one vote before losing the receipt");
+  assert.equal(recordedVotes.get(`/v1/battles/${battleId}/votes`), "A");
+  assert.equal(requests.length, 1, "an uncertain vote must not be posted again");
+  assert.equal(requests[0].init.method, "POST");
+  assert.equal(requests[0].url, `${apiOrigin}/v1/battles/${battleId}/votes`);
+  assert.equal(signer.calls.length, 1, "the vote is signed only once");
+});
+
+test("dispose: spectator vote sends no request after the API is disposed", async () => {
+  const signer = await makeSigner();
+  let requests = 0;
+  const api = SocialApi.create({
+    apiOrigin: "https://api.invalid",
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: async () => { requests++; throw new TypeError("must not be called"); }
+  });
+  api.dispose();
+  await assert.rejects(api.castVote("11111111-1111-4111-8111-111111111111", "A"),
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "DISPOSED");
+  assert.equal(requests, 0);
+});
+
+test("client: vote with delivered 2xx headers but unreadable body is explicitly unknown", async (t) => {
+  const signer = await makeSigner();
+  const battleId = "22222222-2222-4222-8222-222222222222";
+  const recordedVotes = [];
+  let headersDelivered = false;
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    recordedVotes.push({ path: req.url, choice: body.choice });
+    res.writeHead(200, { "Content-Type": "application/json", "Content-Length": "64" });
+    res.flushHeaders();
+    res.write('{"choice":"A"');
+    setTimeout(() => res.destroy(), 25);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const apiOrigin = `http://127.0.0.1:${server.address().port}`;
+  let requests = 0;
+  const api = SocialApi.create({
+    apiOrigin,
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: async (url, init) => {
+      requests++;
+      const response = await fetch(url, init);
+      headersDelivered = response.ok;
+      return response;
+    }
+  });
+
+  await assert.rejects(api.castVote(battleId, "A"),
+    (e) => e instanceof SocialApi.SocialApiError && e.code === "VOTE_OUTCOME_UNKNOWN" && e.status === 0);
+  assert.equal(headersDelivered, true, "the client received successful response headers before the body failed");
+  assert.deepEqual(recordedVotes, [{ path: `/v1/battles/${battleId}/votes`, choice: "A" }]);
+  assert.equal(requests, 1, "an unreadable vote receipt must not trigger another POST");
+  assert.equal(signer.calls.length, 1);
+});
+
+test("dispose after vote dispatch but before response headers is explicitly unknown", async (t) => {
+  const signer = await makeSigner();
+  const battleId = "33333333-3333-4333-8333-333333333333";
+  const recordedVotes = [];
+  let storedResolve;
+  const voteStored = new Promise(resolve => { storedResolve = resolve; });
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    recordedVotes.push({ path: req.url, choice: body.choice });
+    storedResolve();
+    // Hold the response open without sending headers; disposing the client aborts it.
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => {
+    server.close(() => resolve());
+    server.closeAllConnections();
+  }));
+  const api = SocialApi.create({
+    apiOrigin: `http://127.0.0.1:${server.address().port}`,
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: fetch
+  });
+
+  const pending = api.castVote(battleId, "A");
+  await voteStored;
+  api.dispose();
+  await assert.rejects(pending,
+    e => e instanceof SocialApi.SocialApiError && e.code === "VOTE_OUTCOME_UNKNOWN" && e.status === 0);
+  assert.deepEqual(recordedVotes, [{ path: `/v1/battles/${battleId}/votes`, choice: "A" }]);
+  assert.equal(signer.calls.length, 1);
+});
+
+test("dispose after vote headers while JSON is pending cannot return an old-session receipt", async () => {
+  const signer = await makeSigner();
+  const battleId = "44444444-4444-4444-8444-444444444444";
+  const recordedVotes = [];
+  let bodyStartedResolve;
+  let bodyResolve;
+  const bodyStarted = new Promise(resolve => { bodyStartedResolve = resolve; });
+  const body = new Promise(resolve => { bodyResolve = resolve; });
+  let headersDelivered = false;
+  const api = SocialApi.create({
+    apiOrigin: "https://api.invalid",
+    sessionId: "synthetic-session",
+    session: signer,
+    fetchImpl: async (_url, init) => {
+      recordedVotes.push(JSON.parse(init.body));
+      headersDelivered = true;
+      return { ok: true, status: 200, json: async () => { bodyStartedResolve(); return body; } };
+    }
+  });
+
+  const pending = api.castVote(battleId, "A");
+  await bodyStarted;
+  api.dispose();
+  bodyResolve({ choice: "A", replayed: false });
+  await assert.rejects(pending,
+    e => e instanceof SocialApi.SocialApiError && e.code === "VOTE_OUTCOME_UNKNOWN" && e.status === 0);
+  assert.equal(headersDelivered, true);
+  assert.deepEqual(recordedVotes, [{ choice: "A" }]);
+  assert.equal(signer.calls.length, 1);
+});
+
+test("dispose after vote dispatch remains unknown when AbortController is unavailable", async () => {
+  const signer = await makeSigner();
+  const originalAbortController = globalThis.AbortController;
+  const battleId = "55555555-5555-4555-8555-555555555555";
+  const recordedVotes = [];
+  let dispatchResolve;
+  let responseResolve;
+  const dispatched = new Promise(resolve => { dispatchResolve = resolve; });
+  const response = new Promise(resolve => { responseResolve = resolve; });
+  let requests = 0;
+  try {
+    globalThis.AbortController = undefined;
+    const api = SocialApi.create({
+      apiOrigin: "https://api.invalid",
+      sessionId: "synthetic-session",
+      session: signer,
+      fetchImpl: async (_url, init) => {
+        requests++;
+        recordedVotes.push(JSON.parse(init.body));
+        dispatchResolve();
+        return response;
+      }
+    });
+    const pending = api.castVote(battleId, "A");
+    await dispatched;
+    api.dispose();
+    responseResolve({ ok: true, status: 200, json: async () => ({ choice: "A", replayed: false }) });
+    await assert.rejects(pending,
+      e => e instanceof SocialApi.SocialApiError && e.code === "VOTE_OUTCOME_UNKNOWN" && e.status === 0);
+  } finally {
+    globalThis.AbortController = originalAbortController;
+  }
+  assert.equal(requests, 1);
+  assert.deepEqual(recordedVotes, [{ choice: "A" }]);
+  assert.equal(signer.calls.length, 1);
 });
 
 test("privacy and schema: every mock response matches the wire schema", async (t) => {

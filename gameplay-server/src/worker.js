@@ -6,6 +6,7 @@
 
 import "../../AsyncScene/Web/conflict/tactical-resolver.js";
 import "../../AsyncScene/Web/conflict/tactical-lifecycle.js";
+import { createSignedSpectatorVoteHandler } from "../production/signed-spectator-ballot-store.mjs";
 import { deriveSocialVoteId, canonicalWordSignature, TEXT_NORMALIZATION_VERSION } from "./social-vote-contract.mjs";
 
 const lifecycle = globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
@@ -334,6 +335,20 @@ async function participantView(db, state, participantId) {
   }])) };
 }
 
+// Only an explicitly configured server-side reader may project a persisted
+// terminal result. The view never derives a winner from ballot counts.
+async function applySavedParticipantOutcome(view, readFinalOutcome) {
+  if (!readFinalOutcome || view.phase !== "revealed" || view.socialOutcome !== "PENDING") return view;
+  const result = await readFinalOutcome({
+    battleId: view.battleId, version: view.version,
+  });
+  if (!result || result.battleId !== view.battleId || result.version !== view.version ||
+      result.phase !== "final" || !["A_WIN", "B_WIN", "DRAW"].includes(result.recognizedOutcome) ||
+      !["NONE", "A_SUPPORT", "B_SUPPORT"].includes(result.socialOutcome)) return view;
+  return { ...view, phase: "final", recognizedOutcome: result.recognizedOutcome,
+    socialOutcome: result.socialOutcome };
+}
+
 async function load(db, id) {
   const row = await db.prepare(
     "SELECT version,state_json FROM gameplay_battles WHERE battle_id=?"
@@ -554,6 +569,158 @@ async function readBallot(db, voteId, personId) {
   ).bind(voteId, personId).first();
 }
 
+function socialVotePolicy(env) {
+  const quorum = Number(env.SOCIAL_VOTE_QUORUM);
+  const durationMs = Number(env.SOCIAL_VOTE_DURATION_MS);
+  if (!Number.isSafeInteger(quorum) || quorum < 3 || quorum > 101 || quorum % 2 !== 1 ||
+      !Number.isSafeInteger(durationMs) || durationMs < 1 || durationMs > 604800000) {
+    throw Error("SOCIAL_VOTE_POLICY_MISSING_OR_INVALID");
+  }
+  return { quorum, durationMs };
+}
+
+async function ensureSocialVoteDeadline(db, voteId, policy) {
+  let row = await db.prepare(
+    `SELECT vote_id,opened_at_ms,duration_ms,deadline_at_ms,quorum,status,closed_at_ms,
+            human_count,npc_count,count_a,count_b,final_choice
+     FROM gameplay_social_vote_deadlines WHERE vote_id=?`
+  ).bind(voteId).first();
+  if (!row) return { error: "SOCIAL_VOTE_NOT_FOUND", status: 404 };
+  if (row.status === "unconfigured") {
+    const ballots = await db.prepare(
+      "SELECT COUNT(*) AS count FROM gameplay_social_ballots WHERE vote_id=?"
+    ).bind(voteId).first();
+    if (Number(ballots?.count) > policy.quorum) {
+      return { error: "LEGACY_BALLOTS_EXCEED_CONFIGURED_QUORUM", status: 503 };
+    }
+    const deadlineAtMs = row.opened_at_ms + policy.durationMs;
+    if (!Number.isSafeInteger(deadlineAtMs)) return { error: "SOCIAL_VOTE_DEADLINE_OVERFLOW", status: 503 };
+    await db.prepare(
+      `UPDATE gameplay_social_vote_deadlines
+       SET duration_ms=?,deadline_at_ms=?,quorum=?,status='open'
+       WHERE vote_id=? AND status='unconfigured'`
+    ).bind(policy.durationMs, deadlineAtMs, policy.quorum, voteId).run();
+    row = await db.prepare(
+      `SELECT vote_id,opened_at_ms,duration_ms,deadline_at_ms,quorum,status,closed_at_ms,
+              human_count,npc_count,count_a,count_b,final_choice
+       FROM gameplay_social_vote_deadlines WHERE vote_id=?`
+    ).bind(voteId).first();
+  }
+  if (row.status === "legacy_closed") return { error: "LEGACY_CLOSED_VOTE_HAS_NO_CHAT05B_RESULT", status: 503 };
+  return row;
+}
+
+async function socialVoteCounts(db, voteId) {
+  return db.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM gameplay_social_ballots WHERE vote_id=?) AS human_count,
+       (SELECT COUNT(*) FROM gameplay_social_npc_ballots WHERE vote_id=?) AS npc_count,
+       (SELECT COUNT(*) FROM gameplay_social_ballots WHERE vote_id=? AND choice='A')+
+       (SELECT COUNT(*) FROM gameplay_social_npc_ballots WHERE vote_id=? AND choice='A') AS count_a,
+       (SELECT COUNT(*) FROM gameplay_social_ballots WHERE vote_id=? AND choice='B')+
+       (SELECT COUNT(*) FROM gameplay_social_npc_ballots WHERE vote_id=? AND choice='B') AS count_b`
+  ).bind(voteId, voteId, voteId, voteId, voteId, voteId).first();
+}
+
+async function deterministicFixtureChoice(voteId, slot) {
+  const digest = await sha256hex("chat05b-deterministic-fixture-v1:" + voteId + ":" + slot);
+  return (parseInt(digest.slice(0, 2), 16) & 1) === 0 ? "A" : "B";
+}
+
+async function closedVoteResult(db, voteId) {
+  const row = await db.prepare(
+    `SELECT vote_id,opened_at_ms,deadline_at_ms,quorum,status,closed_at_ms,
+            human_count,npc_count,count_a,count_b,final_choice
+     FROM gameplay_social_vote_deadlines WHERE vote_id=?`
+  ).bind(voteId).first();
+  if (!row) return { error: "SOCIAL_VOTE_NOT_FOUND", status: 404 };
+  const counts = await socialVoteCounts(db, voteId);
+  return {
+    voteId: row.vote_id, voteStatus: row.status, openedAtMs: row.opened_at_ms,
+    deadlineAtMs: row.deadline_at_ms, quorum: row.quorum,
+    humanVotes: Number(counts.human_count), npcVotes: Number(counts.npc_count),
+    countA: Number(counts.count_a), countB: Number(counts.count_b),
+    finalChoice: row.final_choice, closedAtMs: row.closed_at_ms,
+  };
+}
+
+async function closeSocialVoteIfDue(db, voteId, now, policy) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const session = await ensureSocialVoteDeadline(db, voteId, policy);
+    if (session.error) return session;
+    if (session.status === "closed") return closedVoteResult(db, voteId);
+    if (now < session.deadline_at_ms) return { error: "VOTE_NOT_DUE", status: 409 };
+
+    const counts = await socialVoteCounts(db, voteId);
+    const humanCount = Number(counts.human_count), priorNpcCount = Number(counts.npc_count);
+    const quorum = Number(session.quorum);
+    if (humanCount + priorNpcCount > quorum) {
+      const latest = await ensureSocialVoteDeadline(db, voteId, policy);
+      if (!latest.error && latest.status === "closed") return closedVoteResult(db, voteId);
+      return { error: "SOCIAL_VOTE_QUORUM_INVARIANT_BROKEN", status: 503 };
+    }
+    const existingSlots = await db.prepare(
+      "SELECT fixture_slot FROM gameplay_social_npc_ballots WHERE vote_id=?"
+    ).bind(voteId).all();
+    const used = new Set((existingSlots.results || []).map(row => Number(row.fixture_slot)));
+    const missing = quorum - humanCount - priorNpcCount;
+    const fixtureRows = [];
+    for (let slot = 1; fixtureRows.length < missing && slot <= quorum; slot++) {
+      if (used.has(slot)) continue;
+      fixtureRows.push({ slot, choice: await deterministicFixtureChoice(voteId, slot) });
+    }
+    const allChoices = fixtureRows.map(row => row.choice);
+    const a = Number(counts.count_a) + allChoices.filter(choice => choice === "A").length;
+    const b = Number(counts.count_b) + allChoices.filter(choice => choice === "B").length;
+    const winner = a > b ? "A" : b > a ? "B" : null;
+    if (!winner || humanCount + priorNpcCount + fixtureRows.length !== quorum) {
+      // A concurrent closer may have committed between our tally read and NPC
+      // roster read. Return its durable result instead of a stale-snapshot FAIL.
+      const latest = await ensureSocialVoteDeadline(db, voteId, policy);
+      if (!latest.error && latest.status === "closed") return closedVoteResult(db, voteId);
+      continue;
+    }
+    const inserts = fixtureRows.map(row => db.prepare(
+      `INSERT INTO gameplay_social_npc_ballots (vote_id,fixture_slot,fixture_version,choice,cast_at_ms)
+       SELECT ?,?,?,?,? WHERE EXISTS (
+         SELECT 1 FROM gameplay_social_vote_deadlines d
+         WHERE d.vote_id=? AND d.status='open' AND d.deadline_at_ms<=?
+       )`
+    ).bind(voteId, row.slot, "chat05b-deterministic-fixture-v1", row.choice, now, voteId, now));
+    const close = db.prepare(
+      `UPDATE gameplay_social_vote_deadlines
+       SET status='closed',closed_at_ms=?,human_count=?,npc_count=?,count_a=?,count_b=?,final_choice=?
+       WHERE vote_id=? AND status='open' AND deadline_at_ms<=?`
+    ).bind(now, humanCount, priorNpcCount + fixtureRows.length, a, b, winner, voteId, now);
+    try {
+      await db.batch([...inserts, close]);
+    } catch (_) {
+      // Another closer may have committed first; return its immutable result.
+      // Otherwise a racing human write or injected failure is retried from a
+      // fresh snapshot after D1 has rolled the entire batch back.
+      const latest = await ensureSocialVoteDeadline(db, voteId, policy);
+      if (!latest.error && latest.status === "closed") return closedVoteResult(db, voteId);
+      continue;
+    }
+    const result = await closedVoteResult(db, voteId);
+    if (result.voteStatus === "closed") return result;
+  }
+  return { error: "SOCIAL_VOTE_CLOSE_RETRY_REQUIRED", status: 503 };
+}
+
+async function recoverExpiredSocialVotes(db, now, policy, limit = 100) {
+  const rows = await db.prepare(
+    `SELECT vote_id FROM gameplay_social_vote_deadlines
+     WHERE status IN ('open','unconfigured') AND opened_at_ms+COALESCE(duration_ms,?)<=?
+       AND (status='open' OR (SELECT COUNT(*) FROM gameplay_social_ballots b
+                              WHERE b.vote_id=gameplay_social_vote_deadlines.vote_id)<=?)
+     ORDER BY opened_at_ms,vote_id LIMIT ?`
+  ).bind(policy.durationMs, now, policy.quorum, limit).all();
+  for (const row of rows.results || []) {
+    await closeSocialVoteIfDue(db, row.vote_id, now, policy);
+  }
+}
+
 async function castSocialBallot(db, battleId, auth, token, choice) {
   const existing = await readBallot(db, auth.vote_id, auth.person_id);
   if (existing) return existing.choice === choice
@@ -769,7 +936,7 @@ async function mutateCapability(db, battleId, side, operation, expectedGeneratio
     : { generation: expectedGeneration + 1, status: 200 };
 }
 
-async function applySystem(db, id, type) {
+async function applySystem(db, id, type, readVotePolicy = null) {
   const commandId = "system:" + type + ":" + id;
   const fingerprint = canonical({ actor: "system", type });
   for (let attempt = 0; attempt < MAX_COMMAND_RETRIES; attempt++) {
@@ -814,14 +981,25 @@ async function applySystem(db, id, type) {
         : null;
       if (type === "reveal" && socialVoteTrigger !== "NONE" && bindingCount?.count === 2) {
         const voteId = await deriveSocialVoteId(id);
-        await db.batch([
+        const writes = [
           transitionStatement(db, state, result, commandId, fingerprint, now),
           db.prepare(
             `INSERT INTO gameplay_social_votes
              (vote_id,battle_id,trigger_reason,status,created_at_ms)
              VALUES (?,?,?,'open',?)`
           ).bind(voteId, id, socialVoteTrigger, now),
-        ]);
+        ];
+        if (readVotePolicy) {
+          const { durationMs, quorum } = readVotePolicy();
+          const deadlineAt = now + durationMs;
+          if (!Number.isSafeInteger(deadlineAt)) throw Error("SOCIAL_VOTE_DEADLINE_OVERFLOW");
+          writes.push(db.prepare(
+            `INSERT INTO gameplay_social_vote_deadlines
+             (vote_id,opened_at_ms,duration_ms,deadline_at_ms,quorum,status)
+             VALUES (?,?,?,?,?,'open')`
+          ).bind(voteId, now, durationMs, deadlineAt, quorum));
+        }
+        await db.batch(writes);
       } else {
         // Reveal remains valid for legacy unbound battles; no person identity
         // is inferred from a participant capability or browser payload.
@@ -834,7 +1012,7 @@ async function applySystem(db, id, type) {
   }
   return false;
 }
-async function commit(db, id, authorized, body) {
+async function commit(db, id, authorized, body, readVotePolicy = null) {
   if (!exactKeys(body, ["commandId", "selection", "textIntent"]) ||
       typeof body.commandId !== "string" || !/^[A-Za-z0-9:_-]{4,100}$/.test(body.commandId) ||
       !body.selection || typeof body.selection !== "object" || Array.isArray(body.selection)) {
@@ -900,7 +1078,7 @@ async function commit(db, id, authorized, body) {
       // Disclosure requires both commits; automatically reveal without trusting
       // client/system credentials. Cron also retries if interrupted here.
       if (result.state.phase === "committed") {
-        try { await applySystem(db, id, "reveal"); } catch (_) { /* recover via cron */ }
+        try { await applySystem(db, id, "reveal", readVotePolicy); } catch (_) { /* recover via cron */ }
       }
       // The participant write fence already linearized this transition. Keep
       // its durable success response if revocation lands before HTTP delivery;
@@ -922,8 +1100,14 @@ async function commit(db, id, authorized, body) {
   return { error: "CONFLICT_RETRY_EXHAUSTED", status: 409 };
 }
 
-async function api(request, env) {
-  const pathname = new URL(request.url).pathname;
+const INVITED_ENTRY_PATHS = new Set(["/v1/invited/registration/start", "/v1/invited/registration", "/v1/invited/login"]);
+
+const SIGNED_VOTE_HEADERS = ["session-id", "signature", "signature-nonce", "signature-timestamp"];
+const VOTE_PATH = /^\/v1\/battles\/[a-f0-9-]{36}\/votes$/;
+
+async function api(request, env, invitedEntry, signedVote, readFinalOutcome, voteClosure) {
+  const url = new URL(request.url);
+  const { pathname } = url;
   const capabilityStatusMatch = /^\/v1\/admin\/battles\/([^/]+)\/capabilities\/([^/]+)\/status$/.exec(pathname);
   if (capabilityStatusMatch) {
     // Status readback is a separate server-to-server, read-only credential.
@@ -947,6 +1131,18 @@ async function api(request, env) {
     return encodeJSON({ generation: capability.generation, status: capability.status });
   }
 
+  // The configured invitation adapter owns verification and session issuance.
+  // These three exact paths use the same DB and browser origin, not legacy admin credentials.
+  if (invitedEntry !== null && INVITED_ENTRY_PATHS.has(pathname)) {
+    if (!env.DB || typeof env.ALLOWED_ORIGIN !== "string" || !env.ALLOWED_ORIGIN) {
+      return encodeJSON({ error: "INVITED_ENTRY_CONFIGURATION_UNAVAILABLE" }, 503);
+    }
+    const entryOrigin = request.headers.get("origin");
+    if (entryOrigin && entryOrigin !== env.ALLOWED_ORIGIN) {
+      return encodeJSON({ error: "ORIGIN_FORBIDDEN" }, 403);
+    }
+    return await invitedEntry(request, env);
+  }
   config(env);
   const textOffersMatch = /^\/v1\/admin\/battles\/([a-f0-9-]{36})\/text-offers$/.exec(pathname);
   if (textOffersMatch) {
@@ -1027,6 +1223,36 @@ async function api(request, env) {
     const { status, ...payload } = result;
     return encodeJSON(payload, status, null);
   }
+  const signedSpectatorRead = (pathname === "/v1/battles" && url.search === "?scope=public")
+    || /^\/v1\/battles\/[a-f0-9-]{36}$/u.test(pathname);
+  if (signedVote !== null && (VOTE_PATH.test(pathname) || signedSpectatorRead)) {
+    const requestedMethod = request.headers.get("Access-Control-Request-Method");
+    if (request.method === "OPTIONS" && origin &&
+        (requestedMethod === "GET" || (requestedMethod === "POST" && VOTE_PATH.test(pathname)))) {
+      const requested = (request.headers.get("Access-Control-Request-Headers") ?? "")
+        .toLowerCase().split(",").map(name => name.trim());
+      if (requested.some(name => SIGNED_VOTE_HEADERS.includes(name))) {
+        if (!requested.every(name => name === "content-type" || SIGNED_VOTE_HEADERS.includes(name))) {
+          return encodeJSON({ error: "ORIGIN_FORBIDDEN" }, 403, origin);
+        }
+        return new Response(null, { status: 204, headers: {
+          "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": requestedMethod,
+          "Access-Control-Allow-Headers": ["Content-Type", ...SIGNED_VOTE_HEADERS].join(", "),
+          "Cache-Control": "no-store", "Vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+        } });
+      }
+    }
+    if ((request.method === "GET" || (request.method === "POST" && VOTE_PATH.test(pathname)))
+        && SIGNED_VOTE_HEADERS.some(name => request.headers.has(name))) {
+      const result = await signedVote(request, env);
+      if (!(result instanceof Response)) return encodeJSON({ error: "COMMIT_REJECTED" }, 503, origin);
+      if (!origin) return result;
+      const headers = new Headers(result.headers);
+      headers.set("Access-Control-Allow-Origin", origin);
+      headers.append("Vary", "Origin");
+      return new Response(result.body, { status: result.status, headers });
+    }
+  }
   if (request.method === "OPTIONS") return encodeJSON({ ok: true }, 200, origin);
   if (pathname === "/v1/admin/battles" && request.method === "POST") {
     if (!adminAuthorized(request, env)) return encodeJSON({ error: "UNAUTHORIZED" }, 401, origin);
@@ -1056,51 +1282,121 @@ async function api(request, env) {
   const auth = await authorizePlayer(env.DB, id, bearer(request));
   if (!auth) return encodeJSON({ error: "UNAUTHORIZED" }, 401, origin);
   if (match[2] === "commit" && request.method === "POST") {
-    const result = await commit(env.DB, id, auth, await parseBody(request));
+    const result = await commit(env.DB, id, auth, await parseBody(request),
+      voteClosure?.db === env.DB ? () => socialVotePolicy(env) : null);
     const { status, ...payload } = result;
     return encodeJSON(payload, status || 200, origin);
   }
   if (!match[2] && request.method === "GET") {
     const state = await loadAuthorized(env.DB, id, auth);
-    return state ? encodeJSON(await participantView(env.DB, state, auth.participant_id), 200, origin)
-      : encodeJSON({ error: "UNAUTHORIZED" }, 401, origin);
+    if (!state) return encodeJSON({ error: "UNAUTHORIZED" }, 401, origin);
+    const view = await participantView(env.DB, state, auth.participant_id);
+    const readOutcome = readFinalOutcome ?? (voteClosure?.db === env.DB
+      ? ({ battleId, version }) => env.DB.prepare(
+        `SELECT battle_id AS battleId,battle_version AS version,'final' AS phase,
+                recognized_outcome AS recognizedOutcome,social_outcome AS socialOutcome
+         FROM gameplay_closed_draw_recognition WHERE battle_id=? AND battle_version=?`
+      ).bind(battleId, version).first()
+      : null);
+    return encodeJSON(await applySavedParticipantOutcome(view, readOutcome), 200, origin);
   }
   return encodeJSON({ error: "METHOD_NOT_ALLOWED" }, 405, origin);
 }
 
-export default {
-  async fetch(request, env) {
-    try {
-      return await api(request, env);
-    } catch (error) {
-      const message = String(error?.message || "");
-      const input = message.includes("BODY_TOO_LARGE") ? 413
-        : message.includes("INVALID_BODY") || error instanceof SyntaxError ? 400 : 500;
-      // No stack, SQL, secret or internal private state in client responses.
-      return encodeJSON({ error: input === 500 ? "SERVER_ERROR" : "BAD_REQUEST" }, input);
-    }
-  },
-  async scheduled(_event, env) {
-    try {
-      config(env);
-      const rows = await env.DB.prepare(
-        `SELECT battle_id,phase,state_json
-         FROM gameplay_battles
-         WHERE phase = 'committed'
-            OR (phase IN ('created','waiting')
-                AND json_extract(state_json,'$.deadlineAt') <= ?)
-         ORDER BY CASE WHEN phase = 'committed' THEN 0 ELSE 1 END,
-                  updated_at_ms
-         LIMIT 100`
-      ).bind(Date.now()).all();
-      for (const row of rows.results || []) {
-        try {
-          if (row.phase === "committed") await applySystem(env.DB, row.battle_id, "reveal");
-          else if (JSON.parse(row.state_json).deadlineAt <= Date.now()) {
-            await applySystem(env.DB, row.battle_id, "expire");
-          }
-        } catch (_) { /* next cron pass retries; no secret logging */ }
+// Only a trusted server composition may opt in; the default Worker stays off.
+export function createGameplayWorker({ invitedEntry = null, signedVote = null, readFinalOutcome = null, voteClosure = null } = {}) {
+  if (voteClosure !== null && (!voteClosure.db || typeof voteClosure.now !== "function")) {
+    throw new TypeError("Vote closure needs the trusted gameplay binding and clock");
+  }
+  if (readFinalOutcome !== null && typeof readFinalOutcome !== "function") {
+    throw new TypeError("Final outcome must have a trusted server-side reader");
+  }
+  if (invitedEntry !== null && typeof invitedEntry !== "function") {
+    throw new TypeError("Invited entry must be a trusted request handler");
+  }
+  if (signedVote !== null && typeof signedVote !== "function") {
+    throw new TypeError("Signed vote must be a trusted request handler");
+  }
+  return {
+    async fetch(request, env) {
+      try {
+        return await api(request, env, invitedEntry, signedVote, readFinalOutcome, voteClosure);
+      } catch (error) {
+        const message = String(error?.message || "");
+        const input = message.includes("BODY_TOO_LARGE") ? 413
+          : message.includes("INVALID_BODY") || error instanceof SyntaxError ? 400 : 500;
+        // No stack, SQL, secret or internal private state in client responses.
+        return encodeJSON({ error: input === 500 ? "SERVER_ERROR" : "BAD_REQUEST" }, input);
       }
-    } catch (_) { /* fail closed; do not expose game state */ }
-  },
-};
+    },
+    async scheduled(_event, env) {
+      try {
+        config(env);
+        const rows = await env.DB.prepare(
+          `SELECT battle_id,phase,state_json
+           FROM gameplay_battles
+           WHERE phase = 'committed'
+              OR (phase IN ('created','waiting')
+                  AND json_extract(state_json,'$.deadlineAt') <= ?)
+           ORDER BY CASE WHEN phase = 'committed' THEN 0 ELSE 1 END,
+                    updated_at_ms
+           LIMIT 100`
+        ).bind(Date.now()).all();
+        for (const row of rows.results || []) {
+          try {
+            if (row.phase === "committed") await applySystem(env.DB, row.battle_id, "reveal",
+              voteClosure?.db === env.DB ? () => socialVotePolicy(env) : null);
+            else if (JSON.parse(row.state_json).deadlineAt <= Date.now()) {
+              await applySystem(env.DB, row.battle_id, "expire");
+            }
+          } catch (_) { /* next cron pass retries; no secret logging */ }
+        }
+      } catch (_) { /* fail closed; do not expose game state */ }
+      if (voteClosure !== null && env.DB === voteClosure.db) {
+        try {
+          const now = voteClosure.now();
+          if (!Number.isSafeInteger(now) || now < 0) return;
+          await recoverExpiredSocialVotes(env.DB, now, socialVotePolicy(env));
+        } catch (_) { /* no fallback policy; next approved run may retry */ }
+      }
+    },
+  };
+}
+
+// This is the same default Worker entry. Existing installations remain
+// unchanged until the trusted runtime explicitly enables signed votes and
+// supplies the already-authorized gameplay database and signing policy.
+export function createConfiguredGameplayWorker(now = () => Date.now(), invitedEntry = null) {
+  const unchanged = createGameplayWorker({ invitedEntry });
+  function select(env) {
+    if (env?.SIGNED_SPECTATOR_VOTES !== "enabled") return unchanged;
+    socialVotePolicy(env);
+    const signedVote = createSignedSpectatorVoteHandler({
+      db: env.DB,
+      expectedDestinationOrigin: env.SIGNED_VOTE_API_ORIGIN,
+      approvedSettings: {
+        maxClockSkewMs: Number(env.SIGNED_VOTE_MAX_CLOCK_SKEW_MS),
+        maxBodyBytes: Number(env.SIGNED_VOTE_MAX_BODY_BYTES),
+      },
+      requireVoteWindow: true,
+      now,
+    });
+    return createGameplayWorker({ invitedEntry, signedVote, voteClosure: { db: env.DB, now } });
+  }
+  return {
+    async fetch(request, env) {
+      let worker;
+      try { worker = select(env); }
+      catch { return encodeJSON({ error: "VOTE_CONFIGURATION_UNAVAILABLE" }, 503); }
+      return worker.fetch(request, env);
+    },
+    async scheduled(event, env) {
+      let worker;
+      try { worker = select(env); }
+      catch { return; }
+      await worker.scheduled(event, env);
+    },
+  };
+}
+
+export default createConfiguredGameplayWorker();

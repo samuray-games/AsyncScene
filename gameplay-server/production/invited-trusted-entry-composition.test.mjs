@@ -133,6 +133,65 @@ test("accepts supported byte forms at the bound and rejects unsupported or overs
   assert.equal(calls.length, 2);
 });
 
+test("passes only the bounded first-login ceremony supplied by the trusted registration authority", async () => {
+  const suppliedCeremony = {
+    ceremonyId: "ceremony_000000000001",
+    challenge: "A".repeat(43),
+    ceremonyDigest: "c".repeat(64),
+    expiresAtMs: 1_900_000_300_000,
+  };
+  const entry = createTrustedInvitedEntryComposition({
+    registrationAuthority: authority(async () =>
+      Object.freeze({ outcome: "registered", loginCeremony: suppliedCeremony })),
+    loginComposition: login(async () => Object.freeze({ outcome: "rejected" })),
+  });
+
+  const result = await entry.registerInvitedViewer(registrationInput);
+  assert.deepEqual(result, { outcome: "registered", loginCeremony: {
+    ceremonyId: suppliedCeremony.ceremonyId,
+    challenge: suppliedCeremony.challenge,
+    ceremonyDigest: suppliedCeremony.ceremonyDigest,
+    expiresAtMs: suppliedCeremony.expiresAtMs,
+  } });
+  assert.notEqual(result.loginCeremony, suppliedCeremony);
+  assert.ok(Object.isFrozen(result));
+  assert.ok(Object.isFrozen(result.loginCeremony));
+  assert.deepEqual(Object.keys(result.loginCeremony).sort(),
+    ["ceremonyDigest", "ceremonyId", "challenge", "expiresAtMs"]);
+  assert.equal(Object.hasOwn(result.loginCeremony, "credentialId"), false);
+
+  suppliedCeremony.challenge = "B".repeat(43);
+  assert.equal(result.loginCeremony.challenge, "A".repeat(43));
+});
+
+test("rejects malformed, expanded, or retry ceremony handoff results", async () => {
+  const valid = {
+    ceremonyId: "ceremony_000000000001",
+    challenge: "A".repeat(43),
+    ceremonyDigest: "c".repeat(64),
+    expiresAtMs: 1_900_000_300_000,
+  };
+  const malformedResults = [
+    { outcome: "registered", loginCeremony: { ...valid, credentialId: "credential_0000000001" } },
+    { outcome: "registered", loginCeremony: { ...valid, challenge: "not-canonical" } },
+    { outcome: "registered", loginCeremony: { ...valid, ceremonyDigest: "z".repeat(64) } },
+    { outcome: "registered", loginCeremony: { ...valid, expiresAtMs: Number.MAX_SAFE_INTEGER + 1 } },
+    { outcome: "already_registered", loginCeremony: valid },
+  ];
+  for (const authorityResult of malformedResults) {
+    const entry = createTrustedInvitedEntryComposition({
+      registrationAuthority: authority(async () => Object.freeze(authorityResult)),
+      loginComposition: login(async () => Object.freeze({ outcome: "rejected" })),
+    });
+    assert.deepEqual(await entry.registerInvitedViewer(registrationInput), { outcome: "unavailable" });
+  }
+  const unchangedDefault = createTrustedInvitedEntryComposition({
+    registrationAuthority: authority(async () => Object.freeze({ outcome: "registered" })),
+    loginComposition: login(async () => Object.freeze({ outcome: "rejected" })),
+  });
+  assert.deepEqual(await unchangedDefault.registerInvitedViewer(registrationInput), { outcome: "registered" });
+});
+
 test("copies the exact trusted login ceremony and exposes only the session result", async () => {
   let received;
   const entry = createTrustedInvitedEntryComposition({

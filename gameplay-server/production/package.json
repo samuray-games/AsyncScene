@@ -1,0 +1,17 @@
+{
+  "name": "@asynchronia/invited-login-proof-verifier",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "test": "node --test ./invited-registration-webauthn-adapter.test.mjs"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "14.0.3"
+  },
+  "devDependencies": {
+    "cbor": "10.0.12"
+  }
+}

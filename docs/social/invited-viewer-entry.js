@@ -1,0 +1,168 @@
+// First viewer entry. A server-issued one-time link is the only starting point.
+// No route is called until the existing game config has an approved HTTPS API.
+(function (root) {
+  "use strict";
+  const ID = /^[A-Za-z0-9_-]{16,128}$/u;
+  const DIGEST = /^[a-f0-9]{64}$/u;
+  const LOCKED = "Вход не завершён. Если приглашение уже использовано, попросите новое.";
+
+  function inviteToken(hash) {
+    const matched = /^#invite=([A-Za-z0-9_-]{43})$/u.exec(hash);
+    return matched ? matched[1] : null;
+  }
+  function encode(value) {
+    let binary = "";
+    for (const byte of new Uint8Array(value)) binary += String.fromCharCode(byte);
+    return root.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/u, "");
+  }
+  function bytes(value) {
+    if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,2048}$/u.test(value)) throw Error("INVALID_CHALLENGE");
+    const data = Uint8Array.from(root.atob(value.replace(/-/g, "+").replace(/_/g, "/")), ch => ch.charCodeAt(0));
+    if (encode(data) !== value) throw Error("INVALID_CHALLENGE");
+    return data;
+  }
+  function credentialJSON(credential, registering) {
+    if (credential?.type !== "public-key" || !credential.response) throw Error("PASSKEY_REQUIRED");
+    const data = credential.response;
+    const response = { clientDataJSON: encode(data.clientDataJSON) };
+    if (registering) {
+      response.attestationObject = encode(data.attestationObject);
+    } else {
+      response.authenticatorData = encode(data.authenticatorData);
+      response.signature = encode(data.signature);
+      if (data.userHandle) response.userHandle = encode(data.userHandle);
+    }
+    return { id: credential.id, rawId: encode(credential.rawId), type: credential.type,
+      clientExtensionResults: {}, response };
+  }
+  function currentApi() {
+    const config = root.Game?.SocialConfig?.read();
+    if (config?.enabled !== true || typeof config.apiOrigin !== "string") return null;
+    try {
+      const url = new URL(config.apiOrigin);
+      return url.protocol === "https:" && config.apiOrigin === url.origin ? url.origin : null;
+    } catch (_) { return null; }
+  }
+  async function post(origin, path, body) {
+    const response = await root.fetch(origin + "/v1/invited/" + path, {
+      method: "POST", mode: "cors", credentials: "omit", redirect: "error", cache: "no-store",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    if (!response.ok) throw Error("INVITED_ENTRY_NOT_ACCEPTED");
+    return response.json();
+  }
+  function validCeremony(value) {
+    return value && typeof value.ceremonyId === "string" && ID.test(value.ceremonyId)
+      && Number.isSafeInteger(value.expiresAtMs) && value.expiresAtMs > Date.now();
+  }
+  function boot() {
+    const game = root.Game;
+    const doc = root.document;
+    const hash = root.location.hash;
+    const token = inviteToken(hash);
+    const origin = currentApi();
+    const mount = doc.getElementById("battlesBlock");
+    const session = game?.SocialSession;
+    const keys = root.navigator?.credentials;
+    if (!token || !origin || !mount || !session || typeof keys?.create !== "function"
+        || typeof keys?.get !== "function" || doc.getElementById("invitedViewerEntry")) return;
+
+    const panel = doc.createElement("section");
+    panel.id = "invitedViewerEntry";
+    const message = doc.createElement("p");
+    message.setAttribute("role", "status");
+    const action = doc.createElement("button");
+    action.type = "button";
+    panel.append(message, action);
+    mount.parentNode.insertBefore(panel, mount);
+    let stage = 0, busy = false, active = true;
+    let revision, jwk, started, pending;
+    const isCurrent = () => active && root.location.hash === hash && currentApi() === origin;
+    const cancel = () => { active = false; panel.remove(); };
+    root.addEventListener("hashchange", cancel, { once: true });
+    root.addEventListener("pagehide", cancel, { once: true });
+    function label(value, detail) { action.textContent = value; message.textContent = detail; }
+    function finish(detail) {
+      active = false;
+      root.removeEventListener("hashchange", cancel);
+      root.removeEventListener("pagehide", cancel);
+      action.remove();
+      message.textContent = detail;
+    }
+    label("Начать вход", "Вход зрителя по приглашению");
+    action.addEventListener("click", async () => {
+      if (busy || !isCurrent()) return;
+      busy = true;
+      action.disabled = true;
+      try {
+        if (stage === 0) {
+          revision = await session.firstInvitedSessionRevision();
+          if (revision === null) {
+            finish("Сессия уже открыта. Текущий вход не изменён.");
+            return;
+          }
+          ({ publicJwk: jwk } = await session.ensureDeviceKey());
+          if (!isCurrent()) return;
+          started = await post(origin, "registration/start", {
+            version: "INVITED-REGISTRATION-BEGIN-V1", inviteToken: token, devicePublicJwk: jwk,
+          });
+          if (!isCurrent()) return;
+          if (started?.outcome !== "pending" || !validCeremony(started)
+              || !DIGEST.test(started.devicePublicKeySha256)) throw Error("INVALID_REGISTRATION");
+          stage = 1;
+          label("Создать ключ входа", "Подтвердите создание ключа на этом устройстве.");
+        } else if (stage === 1) {
+          const options = started.publicKey;
+          const credential = await keys.create({ publicKey: { ...options,
+            challenge: bytes(options.challenge), user: { ...options.user, id: bytes(options.user.id) } } });
+          if (!isCurrent()) return;
+          const sig = await session.signInvitedDeviceChallenge(bytes(started.deviceKeyChallenge), jwk);
+          if (!isCurrent()) return;
+          const registration = await post(origin, "registration", {
+            version: "INVITED-PASSKEY-ENROLLMENT-V1", inviteToken: token,
+            ceremonyId: started.ceremonyId, devicePublicJwk: jwk,
+            deviceProofSignatureBase64url: sig, credentialEnvelope: credentialJSON(credential, true),
+          });
+          if (!isCurrent()) return;
+          pending = registration?.loginCeremony;
+          if (registration?.outcome !== "registered" || !validCeremony(pending)
+              || !DIGEST.test(pending.ceremonyDigest)) throw Error("INVALID_LOGIN_CEREMONY");
+          stage = 2;
+          label("Войти зрителем", "Ключ сохранён. Подтвердите вход.");
+        } else {
+          if (!validCeremony(pending)) throw Error("INVITED_LOGIN_EXPIRED");
+          const credential = await keys.get({ publicKey: {
+            challenge: bytes(pending.challenge), rpId: started.publicKey.rp.id, userVerification: "required",
+          } });
+          if (!isCurrent()) return;
+          const result = await post(origin, "login", {
+            ceremonyId: pending.ceremonyId, ceremonyDigest: pending.ceremonyDigest,
+            devicePublicKeySha256: started.devicePublicKeySha256,
+            assertionBytesBase64url: encode(new TextEncoder().encode(JSON.stringify(credentialJSON(credential, false)))),
+          });
+          if (!isCurrent()) return;
+          if (result?.outcome !== "committed" || !await session.storeFirstInvitedSession({
+            sessionId: result.sessionId, apiOrigin: origin, expectedRevision: revision,
+            expectedDevice: jwk, isCurrent,
+          })) throw Error("INVITED_SESSION_NOT_STORED");
+          if (!isCurrent()) return;
+          root.Game?.SocialConfig?.confirmInvitedEntry?.(origin);
+          finish("Вы вошли зрителем.");
+          root.history.replaceState(root.history.state, "", root.location.pathname + root.location.search);
+        }
+      } catch (error) {
+        if (!isCurrent()) return;
+        if (error?.name === "NotAllowedError" && stage > 0) {
+          message.textContent = "Вход не подтверждён. Можно попробовать ещё раз.";
+        } else {
+          finish(LOCKED);
+        }
+      } finally {
+        busy = false;
+        if (active) action.disabled = false;
+      }
+    });
+  }
+  if (root.document.readyState === "loading") root.document.addEventListener("DOMContentLoaded", boot, { once: true });
+  else boot();
+})(window);

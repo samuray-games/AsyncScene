@@ -1,6 +1,7 @@
 import { createTrustedInvitedEntryComposition } from "./invited-trusted-entry-composition.mjs";
 
 const REGISTRATION_PATH = "/v1/invited/registration";
+const REGISTRATION_START_PATH = "/v1/invited/registration/start";
 const LOGIN_PATH = "/v1/invited/login";
 const PREFLIGHT_HEADERS = new Set(["content-type"]);
 const MAX_BODY_BYTES = 262_144;
@@ -9,6 +10,9 @@ const BASE64URL = /^[A-Za-z0-9_-]+$/u;
 const OPAQUE_ID = /^[A-Za-z0-9_-]{16,128}$/u;
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
 const REGISTRATION_FIELDS = Object.freeze(["proofEnvelope", "credentialEnrollmentEnvelope"]);
+const REGISTRATION_FINISH_FIELDS = Object.freeze(["version", "inviteToken", "ceremonyId", "devicePublicJwk",
+  "deviceProofSignatureBase64url", "credentialEnvelope"]);
+const REGISTRATION_BEGIN_FIELDS = Object.freeze(["version", "inviteToken", "devicePublicJwk"]);
 const LOGIN_FIELDS = Object.freeze([
   "ceremonyId", "ceremonyDigest", "devicePublicKeySha256", "assertionBytesBase64url",
 ]);
@@ -47,14 +51,24 @@ function preflightResponse(pageOrigin) {
   });
 }
 
-function outcomeResponse(result, kind, pageOrigin = null) {
+function outcomeResponse(result, kind, pageOrigin = null, { requireLoginCeremony = false } = {}) {
   if (!isRecord(result) || typeof result.outcome !== "string") {
     return jsonResponse({ outcome: "unavailable" }, 503, pageOrigin);
   }
   if (kind === "registration") {
-    if (result.outcome === "registered" || result.outcome === "already_registered") {
-      return jsonResponse({ outcome: result.outcome }, 200, pageOrigin);
+    if (result.outcome === "registered") {
+      if (!requireLoginCeremony) return jsonResponse({ outcome: "registered" }, 200, pageOrigin);
+      const ceremony = result.loginCeremony;
+      if (!isRecord(ceremony) || Object.keys(ceremony).length !== 4
+          || typeof ceremony.ceremonyId !== "string" || !OPAQUE_ID.test(ceremony.ceremonyId)
+          || typeof ceremony.challenge !== "string" || !BASE64URL.test(ceremony.challenge)
+          || typeof ceremony.ceremonyDigest !== "string" || !SHA256_HEX.test(ceremony.ceremonyDigest)
+          || !Number.isSafeInteger(ceremony.expiresAtMs) || ceremony.expiresAtMs <= 0) {
+        return jsonResponse({ outcome: "unavailable" }, 503, pageOrigin);
+      }
+      return jsonResponse({ outcome: "registered", loginCeremony: ceremony }, 200, pageOrigin);
     }
+    if (result.outcome === "already_registered") return jsonResponse({ outcome: "already_registered" }, 200, pageOrigin);
     if (result.outcome === "rejected") return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
     return jsonResponse({ outcome: "unavailable" }, 503, pageOrigin);
   }
@@ -162,6 +176,7 @@ function canonicalHttpsOrigin(value) {
  */
 export function createInvitedEntryHttpAdapter({
   registrationAuthority,
+  beginRegistration = null,
   loginComposition,
   gameKey,
   expectedDestinationOrigin,
@@ -191,9 +206,10 @@ export function createInvitedEntryHttpAdapter({
     try { url = new URL(request.url); } catch {
       return jsonResponse({ outcome: "rejected" }, 404);
     }
+    const isRegistrationStart = url.pathname === REGISTRATION_START_PATH;
     const isRegistration = url.pathname === REGISTRATION_PATH;
     const isLogin = url.pathname === LOGIN_PATH;
-    if (!isRegistration && !isLogin) return null;
+    if (!isRegistrationStart && !isRegistration && !isLogin) return null;
     const requestOrigin = request.headers.get("Origin");
     const pageOrigin = requestOrigin !== null && allowedOrigins.has(requestOrigin)
       ? requestOrigin : null;
@@ -220,28 +236,73 @@ export function createInvitedEntryHttpAdapter({
       return jsonResponse({ outcome: "rejected" }, 405, pageOrigin);
     }
     if (request.headers.has("Cookie")) return jsonResponse({ outcome: "rejected" }, 401, pageOrigin);
+    if (isRegistrationStart && (pageOrigin === null || typeof beginRegistration !== "function")) {
+      return jsonResponse({ outcome: "rejected" }, 403, pageOrigin);
+    }
 
     const body = await readJson(request);
     if (!body) return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
 
+    if (isRegistrationStart) {
+      if (!exactFields(body, REGISTRATION_BEGIN_FIELDS, REGISTRATION_BEGIN_FIELDS)
+          || body.version !== "INVITED-REGISTRATION-BEGIN-V1"
+          || typeof body.inviteToken !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(body.inviteToken)
+          || !isRecord(body.devicePublicJwk)) return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
+      let result;
+      try { result = await beginRegistration(body); } catch { result = { outcome: "unavailable" }; }
+      if (!isRecord(result) || result.outcome !== "pending" || !isRecord(result.publicKey)
+          || typeof result.ceremonyId !== "string" || !OPAQUE_ID.test(result.ceremonyId)
+          || typeof result.devicePublicKeySha256 !== "string" || !SHA256_HEX.test(result.devicePublicKeySha256)
+          || typeof result.deviceKeyChallenge !== "string" || !BASE64URL.test(result.deviceKeyChallenge)
+          || !Number.isSafeInteger(result.expiresAtMs) || result.expiresAtMs <= 0) {
+        return jsonResponse({ outcome: result?.outcome === "rejected" ? "rejected" : "unavailable" },
+          result?.outcome === "rejected" ? 400 : 503, pageOrigin);
+      }
+      return jsonResponse({ outcome: "pending", contractVersion: "INVITED-REGISTRATION-LINK-V1",
+        ceremonyId: result.ceremonyId, devicePublicKeySha256: result.devicePublicKeySha256,
+        deviceKeyChallenge: result.deviceKeyChallenge, expiresAtMs: result.expiresAtMs,
+        publicKey: result.publicKey }, 200, pageOrigin);
+    }
+
     if (isRegistration) {
-      const required = ["proofEnvelope"];
-      if (!exactFields(body, REGISTRATION_FIELDS, required)
-          || !isRecord(body.proofEnvelope)
-          || Object.hasOwn(body, "credentialEnrollmentEnvelope")
-            && !isRecord(body.credentialEnrollmentEnvelope)) {
-        return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
+      let registrationInput;
+      if (typeof beginRegistration === "function") {
+        if (!exactFields(body, REGISTRATION_FINISH_FIELDS, REGISTRATION_FINISH_FIELDS)
+            || body.version !== "INVITED-PASSKEY-ENROLLMENT-V1"
+            || typeof body.inviteToken !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(body.inviteToken)
+            || typeof body.ceremonyId !== "string" || !OPAQUE_ID.test(body.ceremonyId)
+            || !isRecord(body.devicePublicJwk) || !isRecord(body.credentialEnvelope)
+            || typeof body.deviceProofSignatureBase64url !== "string"
+            || !/^[A-Za-z0-9_-]{86}$/u.test(body.deviceProofSignatureBase64url)) {
+          return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
+        }
+        const proofEnvelope = Object.freeze({
+          version: "INVITED-REGISTRATION-PROOF-V1", inviteToken: body.inviteToken,
+          ceremonyId: body.ceremonyId, devicePublicJwk: body.devicePublicJwk,
+          deviceProofSignatureBase64url: body.deviceProofSignatureBase64url,
+        });
+        const credentialEnrollmentEnvelope = Object.freeze({
+          proofEnvelope, ceremonyId: body.ceremonyId, credentialEnvelope: body.credentialEnvelope,
+          votingKeyProofEnvelope: Object.freeze({ version: "INVITED-DEVICE-PROOF-V1",
+            signatureBase64url: body.deviceProofSignatureBase64url }),
+        });
+        registrationInput = { proofEnvelope, credentialEnrollmentEnvelope, gameKey };
+      } else {
+        if (!exactFields(body, REGISTRATION_FIELDS, ["proofEnvelope"])
+            || !isRecord(body.proofEnvelope)
+            || Object.hasOwn(body, "credentialEnrollmentEnvelope")
+              && !isRecord(body.credentialEnrollmentEnvelope)) {
+          return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
+        }
+        registrationInput = { ...body, gameKey };
       }
       let result;
       try {
-        result = await trustedEntry.registerInvitedViewer({
-          ...body,
-          gameKey,
-        });
+        result = await trustedEntry.registerInvitedViewer(registrationInput);
       } catch {
         result = { outcome: "unavailable" };
       }
-      return outcomeResponse(result, "registration", pageOrigin);
+      return outcomeResponse(result, "registration", pageOrigin, { requireLoginCeremony: typeof beginRegistration === "function" });
     }
 
     if (!exactFields(body, LOGIN_FIELDS, LOGIN_FIELDS)) {
@@ -268,3 +329,4 @@ export function createInvitedEntryHttpAdapter({
     return outcomeResponse(result, "login", pageOrigin);
   };
 }
+

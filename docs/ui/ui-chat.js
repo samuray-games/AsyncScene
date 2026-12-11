@@ -973,6 +973,7 @@ window.Game = window.Game || {};
       };
       box.appendChild(notice);
     }
+    Game.SocialSpectator?.reattachChatCard?.(box);
     if (autoScroll) {
       box.scrollTop = box.scrollHeight;
     } else {

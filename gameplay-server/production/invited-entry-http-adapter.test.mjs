@@ -104,6 +104,28 @@ test("registers through the existing authority with only server-owned gameKey", 
   assertNoStore(response);
 });
 
+test("private first-login ceremony remains redacted from the HTTP registration response", async () => {
+  const ceremony = Object.freeze({
+    ceremonyId: CEREMONY_ID,
+    challenge: "A".repeat(43),
+    ceremonyDigest: DIGEST,
+    expiresAtMs: 1_900_000_300_000,
+  });
+  const handle = adapter({
+    register: async () => Object.freeze({ outcome: "registered", loginCeremony: ceremony }),
+  });
+  const response = await handle(request(REGISTRATION_PATH, {
+    proofEnvelope: { proof: "synthetic-proof" },
+  }));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body, { outcome: "registered" });
+  assert.equal(Object.hasOwn(body, "loginCeremony"), false);
+  assert.equal(JSON.stringify(body).includes(ceremony.challenge), false);
+  assert.equal(JSON.stringify(body).includes(ceremony.ceremonyDigest), false);
+  assertNoStore(response);
+});
+
 test("registration exposes only bounded registered/already/rejected/unavailable outcomes", async () => {
   const body = { proofEnvelope: { proof: "synthetic-proof" } };
   for (const [outcome, status] of [

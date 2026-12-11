@@ -38,7 +38,7 @@
     DRAW: "ничья"
   })[key] || key;
 
-  function renderCard(proj) {
+  function renderCard(proj, voteUi = {}) {
     const names = proj.participantNames || { A: "?", B: "?" };
     const card = el("article", "sp-card");
     card.setAttribute("data-battle-id", proj.battleId);
@@ -94,18 +94,39 @@
       card.append(el("p", "sp-mechanical", "Механически: " + OUTCOME_LABEL(proj.mechanicalOutcome, names)));
     }
 
-    // Vote line.
+    // Vote line. Eligibility and open state are always server-provided.
     const v = proj.vote;
     if (v) {
-      if (v.status === "open" && v.myBallot) {
+      const receipt = voteUi.receipt;
+      if (receipt && (receipt.choice === "A" || receipt.choice === "B")) {
+        const voter = receipt.choice === "A" ? names.A : names.B;
+        card.append(el("p", "sp-vote sp-vote-confirmed", "Твой голос учтён: за " + voter));
+      } else if (v.status === "open" && v.myBallot) {
         const voter = v.myBallot === "A" ? names.A : names.B;
         card.append(el("p", "sp-vote", "Твой голос учтён: за " + voter));
+      } else if (v.status === "open" && voteUi.unknown) {
+        card.append(el("p", "sp-vote sp-vote-unknown", "Не удалось подтвердить отправку. Обнови карточку позже."));
+      } else if (v.status === "open" && voteUi.pendingChoice) {
+        card.append(el("p", "sp-vote sp-vote-pending", "Отправляем голос…"));
       } else if (v.status === "open") {
         card.append(el("p", "sp-vote", "Толпа решает"));
       } else if (v.status === "closed" && !proj.socialOutcome) {
         card.append(el("p", "sp-vote", "Голосование закрыто. Итог подводится."));
       } else if (v.status === "none" && proj.phase === "revealed" && !proj.recognizedOutcome) {
         card.append(el("p", "sp-vote sp-vote-awaiting", "Результат ожидается."));
+      }
+
+      if (proj.phase === "revealed" && v.status === "open" && v.eligible === true && !v.myBallot && !voteUi.receipt) {
+        for (const [choice, name] of [["A", names.A], ["B", names.B]]) {
+          const button = el("button", "sp-vote-button", "Голосовать за " + name);
+          button.type = "button";
+          button.setAttribute("data-vote-choice", choice);
+          button.disabled = Boolean(voteUi.pendingChoice || voteUi.unknown);
+          button.addEventListener("click", () => {
+            if (typeof voteUi.onVote === "function") voteUi.onVote(choice);
+          });
+          card.append(button);
+        }
       }
     }
 
@@ -130,6 +151,48 @@
     let timer = null;
     let expandedId = null;
     let pollGen = 0; // incremented to invalidate in-flight polls on click or dispose
+    const pendingVotes = new Map();
+    const confirmedVotes = new Map();
+    const unknownVotes = new Set();
+    const shownCards = new Map();
+
+    function repaintCard(battleId, proj, slot) {
+      if (disposed || !slot.isConnected) return;
+      shownCards.set(battleId, { proj, slot });
+      slot.replaceChildren(renderCard(proj, {
+        pendingChoice: pendingVotes.get(battleId) || null,
+        receipt: confirmedVotes.get(battleId) || null,
+        unknown: unknownVotes.has(battleId),
+        onVote: choice => submitVote(battleId, proj, choice, slot)
+      }));
+    }
+
+    async function submitVote(battleId, proj, choice, slot) {
+      const vote = proj.vote;
+      if (disposed || !slot.isConnected || proj.phase !== "revealed" ||
+          pendingVotes.has(battleId) || confirmedVotes.has(battleId) || unknownVotes.has(battleId)) return;
+      if (!vote || vote.status !== "open" || vote.eligible !== true || vote.myBallot) return;
+      if (choice !== "A" && choice !== "B") return;
+
+      pendingVotes.set(battleId, choice);
+      repaintCard(battleId, proj, slot);
+      try {
+        if (typeof api.castVote !== "function") throw new Error("castVote unavailable");
+        const receipt = await api.castVote(battleId, choice);
+        if (!receipt || receipt.choice !== choice || typeof receipt.replayed !== "boolean") {
+          throw new Error("invalid vote receipt");
+        }
+        if (disposed) return;
+        confirmedVotes.set(battleId, receipt);
+        unknownVotes.delete(battleId);
+      } catch (_) {
+        if (!disposed) unknownVotes.add(battleId);
+      } finally {
+        pendingVotes.delete(battleId);
+        const shown = shownCards.get(battleId);
+        if (shown) repaintCard(battleId, shown.proj, shown.slot);
+      }
+    }
 
     function dispose() {
       disposed = true;
@@ -144,12 +207,27 @@
       try {
         const result = await api.listPublicBattles();
         if (disposed || pollGen !== gen) return; // stale: a newer poll was started
-        render(result.battles || []);
+        if (mount.inline) renderChatBattle(result.battles || []);
+        else render(result.battles || []);
       } catch (_) {}
       if (!disposed && pollGen === gen) timer = setTimeout(poll, POLL_MS);
     }
 
+    function renderChatBattle(list) {
+      const ids = [...new Set(list.filter(item => item?.phase === "revealed"
+        && typeof item.battleId === "string"
+        && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(item.battleId))
+        .map(item => item.battleId))];
+      shownCards.clear();
+      mount.body.replaceChildren();
+      if (ids.length !== 1) return;
+      const slot = el("div", "sp-card-slot");
+      mount.body.append(slot);
+      loadCard(ids[0], slot);
+    }
+
     function render(list) {
+      shownCards.clear();
       mount.body.replaceChildren();
       if (!list.length) {
         mount.body.append(el("p", "sp-empty", "Публичных боёв пока нет."));
@@ -175,7 +253,8 @@
     async function loadCard(battleId, slot) {
       try {
         const proj = await api.getBattle(battleId);
-        if (!disposed && slot.isConnected) slot.replaceChildren(renderCard(proj));
+        if (!proj || proj.battleId !== battleId) return;
+        if (!disposed && slot.isConnected) repaintCard(battleId, proj, slot);
       } catch (_) {
         if (slot.isConnected) slot.replaceChildren(el("p", "sp-error", "Не удалось загрузить бой."));
       }
@@ -184,7 +263,22 @@
     return { dispose, start: poll };
   }
 
+  let chatVoteHost = null;
+
+  function reattachChatCard(chat) {
+    if (chatVoteHost && chat && chatVoteHost.parentNode !== chat) chat.append(chatVoteHost);
+  }
+
   function ensureMount() {
+    const chat = doc.getElementById("chatLog");
+    if (chat) {
+      if (!chatVoteHost) {
+        chatVoteHost = el("div", "sp-chat-vote");
+        chatVoteHost.id = "socialSpectatorRoot";
+      }
+      reattachChatCard(chat);
+      return { body: chatVoteHost, inline: true };
+    }
     let block = doc.getElementById("socialSpectatorBlock");
     if (block) return { block, body: block.querySelector(".sp-root") };
     const anchor = doc.getElementById("socialBattlesBlock") || doc.getElementById("battlesBlock");
@@ -235,7 +329,7 @@
   }
 
   root.Game = root.Game || {};
-  root.Game.SocialSpectator = { boot, getActive: () => active };
+  root.Game.SocialSpectator = { boot, reattachChatCard, getActive: () => active };
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", () => { boot(); });
   else boot();
 })(window);
