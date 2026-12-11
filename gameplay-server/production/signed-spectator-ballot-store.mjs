@@ -5,17 +5,7 @@ import { createCastVoteRoute } from "./cast-vote-route.mjs";
 const BATTLE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const MAX_SAFE_MS = Number.MAX_SAFE_INTEGER;
 
-const INSERT_CANONICAL_BALLOT_SQL = `
-INSERT INTO gameplay_social_ballots
-  (vote_id, person_id, choice, capability_token_sha256, capability_generation, cast_at_ms)
-SELECT
-  v.vote_id,
-  c.person_id,
-  ?,
-  c.token_sha256,
-  c.generation,
-  ?
-FROM gameplay_social_votes AS v
+const ELIGIBLE_VOTE_FROM = `FROM gameplay_social_votes AS v
 JOIN gameplay_battles AS b
   ON b.battle_id = v.battle_id
 JOIN gameplay_battle_spectator_capabilities AS c
@@ -40,6 +30,18 @@ WHERE v.battle_id = ?
       AND existing.person_id = c.person_id
   )
 `;
+
+const INSERT_CANONICAL_BALLOT_SQL = `
+INSERT INTO gameplay_social_ballots
+  (vote_id, person_id, choice, capability_token_sha256, capability_generation, cast_at_ms)
+SELECT
+  v.vote_id,
+  c.person_id,
+  ?,
+  c.token_sha256,
+  c.generation,
+  ?
+${ELIGIBLE_VOTE_FROM}`;
 
 const PROOF_FIELDS = Object.freeze([
   "scheme",
@@ -90,6 +92,16 @@ function matchesVerifiedRequest(routeProof, transactionProof, path, origin) {
 
 function rejected() {
   return Object.freeze({ outcome: "rejected", code: "COMMIT_REJECTED" });
+}
+
+/** Read-only hint for an already verified server-side identity. The write rechecks it atomically. */
+export async function readSpectatorVoteEligibility(db, { battleId, actorId, nowMs } = {}) {
+  if (typeof battleId !== "string" || !BATTLE_ID_RE.test(battleId)
+      || typeof actorId !== "string" || actorId.length < 1 || actorId.length > 64
+      || !Number.isSafeInteger(nowMs) || nowMs < 0) return false;
+  const row = await db.prepare(`SELECT 1 AS eligible ${ELIGIBLE_VOTE_FROM} LIMIT 1`)
+    .bind(battleId, nowMs, actorId).first();
+  return row?.eligible === 1;
 }
 
 /**
