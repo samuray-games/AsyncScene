@@ -143,6 +143,37 @@
     return stored;
   }
 
+  async function returningInvitedSessionSnapshot(apiOrigin) {
+    return await kv("readonly", async store => {
+      const [session, revision, key] = await Promise.all([
+        readInStore(store, "session"), readInStore(store, "sessionRevision"), readInStore(store, "deviceKey"),
+      ]);
+      if (session?.apiOrigin !== apiOrigin || typeof session.sessionId !== "string"
+          || !key?.privateKey || !key.publicJwk) return null;
+      return { previousSessionId: session.sessionId, revision: sessionRevision(revision), publicJwk: key.publicJwk };
+    });
+  }
+
+  async function storeReturningInvitedSession({ sessionId, apiOrigin, snapshot, isCurrent }) {
+    if (typeof sessionId !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(sessionId)
+        || !snapshot || sessionId === snapshot.previousSessionId
+        || typeof apiOrigin !== "string" || !apiOrigin.startsWith("https://")
+        || typeof isCurrent !== "function" || !isCurrent()) return false;
+    const stored = await kv("readwrite", async store => {
+      const [session, revision, key] = await Promise.all([
+        readInStore(store, "session"), readInStore(store, "sessionRevision"), readInStore(store, "deviceKey"),
+      ]);
+      if (session?.apiOrigin !== apiOrigin || session.sessionId !== snapshot.previousSessionId
+          || sessionRevision(revision) !== snapshot.revision || !sameDevice(key?.publicJwk, snapshot.publicJwk)
+          || !isCurrent()) return false;
+      bumpRevision(store, revision);
+      store.put({ sessionId, apiOrigin }, "session");
+      return true;
+    });
+    if (stored) { dropAllDrafts(); announce(); }
+    return stored;
+  }
+
   async function getSession(apiOrigin) {
     const session = await getValue("session");
     if (!session || session.apiOrigin !== apiOrigin) return null;
@@ -197,6 +228,7 @@
   root.Game = root.Game || {};
   root.Game.SocialSession = Object.freeze({
     SIGNATURE_SCHEME, SESSION_EVENT, canonicalString, ensureDeviceKey, setSession, getSession, clearSession, signRequest,
-    firstInvitedSessionRevision, signInvitedDeviceChallenge, storeFirstInvitedSession
+    firstInvitedSessionRevision, signInvitedDeviceChallenge, storeFirstInvitedSession,
+    returningInvitedSessionSnapshot, storeReturningInvitedSession
   });
 })(typeof window === "object" ? window : globalThis);
