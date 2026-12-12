@@ -74,6 +74,12 @@
   #blocks[data-active-tab="dm"] > #battlesBlock,#blocks[data-active-tab="dm"] > #eventsBlock,
   #blocks[data-active-tab="battles"] > #dmBlock,#blocks[data-active-tab="battles"] > #eventsBlock,
   #blocks[data-active-tab="events"] > #dmBlock,#blocks[data-active-tab="events"] > #battlesBlock{display:none!important}
+  /* The human battle panel is mounted after the ordinary disputes panel. */
+  #blocks[data-active-tab="battles"]{flex-direction:column;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:contain;touch-action:pan-y}
+  #blocks[data-active-tab="battles"] > :is(#battlesBlock,#socialBattlesBlock){flex:0 0 auto;height:auto;max-height:none}
+  #blocks[data-active-tab="battles"] > #socialBattlesBlock:not(.hidden){display:flex;flex-direction:column}
+  #blocks[data-active-tab="battles"] :is(#battlesBody,#socialBattlesRoot){flex:0 0 auto;height:auto;max-height:none;overflow:visible}
+  #blocks:not([data-active-tab="battles"]) > #socialBattlesBlock{display:none}
   #dmBlock,#battlesBlock,#eventsBlock{flex-direction:column}
   #dmBlockHeader,#battlesHeader,#eventsHeader{display:none!important}
   #dmBlock .panelHeader,#battlesBlock .panelHeader,#eventsBlock .panelHeader{flex:0 0 auto}
