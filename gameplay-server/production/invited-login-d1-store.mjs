@@ -173,6 +173,11 @@ function validTime(value) { return Number.isSafeInteger(value) && value >= 0; }
 function toBytes(value) {
   if (value instanceof Uint8Array && value.buffer instanceof ArrayBuffer && value.byteLength > 0) return new Uint8Array(value);
   if (value instanceof ArrayBuffer && value.byteLength > 0) return new Uint8Array(value.slice(0));
+  // D1 returns BLOB columns as arrays of bytes.
+  if (Array.isArray(value) && value.length > 0 && value.length <= 8192
+      && Array.from(value).every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+    return Uint8Array.from(value);
+  }
   return null;
 }
 

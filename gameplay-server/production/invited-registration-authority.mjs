@@ -298,10 +298,12 @@ function matchesRegistrationReceipt(snapshot, digest) {
     && digest === snapshot.inviteRow.invite_digest_sha256;
 }
 
-function validBatchReceipt(results, expectedLength = 6) {
+function validBatchReceipt(results, expectedLength = 6, hasEnrollmentGuard = false) {
   return Array.isArray(results) && results.length === expectedLength
-    && results.every(result => result?.success === true
-      && result.meta?.changes === 1);
+    // D1 includes the guard's trigger deletion; SQLite fixtures report only its insert.
+    && results.every((result, index) => result?.success === true
+      && (result.meta?.changes === 1
+        || (hasEnrollmentGuard && index === expectedLength - 1 && result.meta?.changes === 2)));
 }
 
 /**
@@ -526,7 +528,7 @@ export function createInvitedRegistrationAuthority({
       return Object.freeze({ outcome: "unavailable" });
     }
 
-    if (!validBatchReceipt(results, statementCount)) return Object.freeze({ outcome: "unavailable" });
+    if (!validBatchReceipt(results, statementCount, Boolean(enrollmentPlan))) return Object.freeze({ outcome: "unavailable" });
 
     const after = await confirmCommitted(db, verified, decisionProof, deviceId);
     if (!after || after.inviteRow.consumed_person_id !== personId) {
