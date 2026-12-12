@@ -16,7 +16,7 @@ function make({ hash = "#invite=" + token, enabled = true, existing = false,
       remove() {}, setAttribute() {}, addEventListener(name, cb) { this[name] = cb; } };
   }
   const mount = { parentNode: { insertBefore(node) { mount.panel = node; } } };
-  const jwk = { kty: "EC", crv: "P-256", x: "example-x", y: "example-y" };
+  const jwk = { kty: "EC", crv: "P-256", x: "example-x", y: "example-y", ext: true, key_ops: ["verify"] };
   const id = "AA";
   const challenge = "AQID";
   const key = (create) => ({
@@ -75,6 +75,9 @@ test("the ordinary page hands the server ceremony to login and stores only its c
   assert.deepEqual(h.sent, []);
   await h.click(); await h.click(); await h.click();
   assert.deepEqual(h.sent.map(([p]) => p), ["/v1/invited/registration/start", "/v1/invited/registration", "/v1/invited/login"]);
+  for (const [, payload] of h.sent.slice(0, 2)) {
+    assert.deepEqual(Object.keys(payload.devicePublicJwk).sort(), ["crv", "kty", "x", "y"]);
+  }
   assert.deepEqual(h.ceremonies, [["create", [1,2,3]], ["get", [1,2,3]]]);
   assert.equal(h.sent[2][1].ceremonyDigest, "b".repeat(64));
   assert.equal(h.sent[2][1].devicePublicKeySha256, "a".repeat(64));
