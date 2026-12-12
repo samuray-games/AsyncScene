@@ -1,4 +1,4 @@
-import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 const CONTRACT = "INVITED-RETURNING-START-V1";
 const ID = /^[A-Za-z0-9_-]{16,128}$/u;
@@ -63,9 +63,13 @@ export function createReturningInvitedLoginStart({ db, issuer, apiOrigin, rpId, 
     try {
       const bytes=Buffer.from(deviceSignature,"base64url");
       if (bytes.length!==64 || bytes.toString("base64url")!==deviceSignature) return REJECT;
-      const pub=createPublicKey({key:JSON.parse(row.public_key_jwk_json),format:"jwk"});
+      const pub=await globalThis.crypto.subtle.importKey(
+        "jwk",JSON.parse(row.public_key_jwk_json),{name:"ECDSA",namedCurve:"P-256"},false,["verify"],
+      );
       const input=[CONTRACT,apiOrigin,previousSessionId,String(issuedAtMs)].join("\n");
-      if (!verify("sha256",Buffer.from(input),{key:pub,dsaEncoding:"ieee-p1363"},bytes)) return REJECT;
+      if (!await globalThis.crypto.subtle.verify(
+        {name:"ECDSA",hash:"SHA-256"},pub,bytes,new TextEncoder().encode(input),
+      )) return REJECT;
     } catch { return REJECT; }
     const args=[row.issuer,row.actor_id,row.device_id,row.credential_id,
       row.session_epoch,row.actor_epoch,row.device_key_epoch,at];
