@@ -76,7 +76,7 @@
     panel.append(message, action);
     mount.parentNode.insertBefore(panel, mount);
     let stage = 0, busy = false, active = true;
-    let revision, jwk, started, pending;
+    let revision, jwk, wireJwk, started, pending;
     const isCurrent = () => active && root.location.hash === hash && currentApi() === origin;
     const cancel = () => { active = false; panel.remove(); };
     root.addEventListener("hashchange", cancel, { once: true });
@@ -102,9 +102,11 @@
             return;
           }
           ({ publicJwk: jwk } = await session.ensureDeviceKey());
+          const { kty, crv, x, y } = jwk;
+          wireJwk = { kty, crv, x, y };
           if (!isCurrent()) return;
           started = await post(origin, "registration/start", {
-            version: "INVITED-REGISTRATION-BEGIN-V1", inviteToken: token, devicePublicJwk: jwk,
+            version: "INVITED-REGISTRATION-BEGIN-V1", inviteToken: token, devicePublicJwk: wireJwk,
           });
           if (!isCurrent()) return;
           if (started?.outcome !== "pending" || !validCeremony(started)
@@ -120,7 +122,7 @@
           if (!isCurrent()) return;
           const registration = await post(origin, "registration", {
             version: "INVITED-PASSKEY-ENROLLMENT-V1", inviteToken: token,
-            ceremonyId: started.ceremonyId, devicePublicJwk: jwk,
+            ceremonyId: started.ceremonyId, devicePublicJwk: wireJwk,
             deviceProofSignatureBase64url: sig, credentialEnvelope: credentialJSON(credential, true),
           });
           if (!isCurrent()) return;
