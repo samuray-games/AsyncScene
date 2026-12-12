@@ -1114,7 +1114,7 @@ async function commit(db, id, authorized, body, readVotePolicy = null) {
   return { error: "CONFLICT_RETRY_EXHAUSTED", status: 409 };
 }
 
-const INVITED_ENTRY_PATHS = new Set(["/v1/invited/registration/start", "/v1/invited/registration", "/v1/invited/login"]);
+const INVITED_ENTRY_PATHS = new Set(["/v1/invited/registration/start", "/v1/invited/registration", "/v1/invited/login", "/v1/invited/login/start"]);
 
 const SIGNED_VOTE_HEADERS = ["session-id", "signature", "signature-nonce", "signature-timestamp"];
 const VOTE_PATH = /^\/v1\/battles\/[a-f0-9-]{36}\/votes$/;
