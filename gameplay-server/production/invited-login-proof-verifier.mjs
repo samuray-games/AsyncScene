@@ -323,7 +323,7 @@ export function createInvitedLoginProofVerifier({
       return UNAVAILABLE;
     }
     if (!Number.isSafeInteger(issuedAtMs) || issuedAtMs <= 0
-        || issuedAtMs > nowMs || !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= issuedAtMs) return UNAVAILABLE;
+        || issuedAtMs < nowMs || issuedAtMs >= ceremony.expiresAtMs || !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= issuedAtMs) return UNAVAILABLE;
 
     const proof = Object.freeze({
       version: VERSION,

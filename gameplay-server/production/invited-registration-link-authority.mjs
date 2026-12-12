@@ -1,4 +1,4 @@
-import { createHash, createPublicKey, randomBytes, verify as verifySignature } from "node:crypto";
+import { createHash, createPublicKey, randomBytes } from "node:crypto";
 import { createInvitedCredentialCanonicalStore } from "./invited-credential-canonical-store.mjs";
 import { createInvitedRegistrationAuthority } from "./invited-registration-authority.mjs";
 import { issueInvitedGameKeyChallenge, verifyInvitedGameKeyChallenge } from "./invited-game-key-challenge.mjs";
@@ -230,8 +230,12 @@ export function createInvitedRegistrationLinkAuthority(options = {}) {
         || pending.expiresAtMs > invite.expiresAtMs) return null;
     let signatureValid = false;
     try {
-      signatureValid = verifySignature("sha256", Buffer.from(pending.deviceKeyChallengeBytes),
-        { key: key.key, dsaEncoding: "ieee-p1363" }, signature);
+      const verificationKey = await globalThis.crypto.subtle.importKey(
+        "jwk", key.jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"],
+      );
+      signatureValid = await globalThis.crypto.subtle.verify(
+        { name: "ECDSA", hash: "SHA-256" }, verificationKey, signature, pending.deviceKeyChallengeBytes,
+      );
     } catch { return null; }
     if (!signatureValid) return null;
     const binding = await verifyInvitedGameKeyChallenge({
