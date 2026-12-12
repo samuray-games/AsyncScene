@@ -150,11 +150,11 @@ function sqliteD1() {
   return { raw, db };
 }
 
-function signedAssertion(fixture, challenge) {
+function signedAssertion(fixture, challenge, counter = 1) {
   const authData = Buffer.alloc(37);
   createHash("sha256").update(RP_ID).digest().copy(authData);
   authData[32] = 0x05; // user present and verified
-  authData.writeUInt32BE(1, 33);
+  authData.writeUInt32BE(counter, 33);
   const clientDataJSON = Buffer.from(JSON.stringify({
     type: "webauthn.get", challenge, origin: ORIGIN,
   }));
@@ -169,12 +169,14 @@ function signedAssertion(fixture, challenge) {
   })));
 }
 
-test("one invite registers a real fixture passkey and issues exactly one stored viewer session", async t => {
+test("one invite registers once; the same keys can regain an expired session", async t => {
   const { raw, db } = sqliteD1();
   t.after(() => raw.close());
-  const now = 1_900_000_000_000;
+  let now = 1_900_000_000_000;
   const gameKey = "fixture-game-key";
   const sessionId = "session_000000000000001";
+  const returnedId = "session_000000000000002";
+  let sessionCount=0;
   const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const devicePublicJwk = publicKey.export({ format: "jwk" });
   let nextId = 0;
@@ -191,7 +193,7 @@ test("one invite registers a real fixture passkey and issues exactly one stored 
       publicKeyJwk: devicePublicJwk,
     }),
     allocateId: async kind => kind.replaceAll("-", "_") + "_" + String(++nextId).padStart(16, "0"),
-    allocateSessionId: async () => sessionId,
+    allocateSessionId: async () => (++sessionCount===1 ? sessionId : returnedId),
     now: () => now,
   });
   async function post(path, body) {
@@ -240,4 +242,37 @@ test("one invite registers a real fixture passkey and issues exactly one stored 
   assert.deepEqual(raw.prepare("SELECT session_id FROM gameplay_identity_sessions").all().map(r => r.session_id),
     [sessionId]);
   assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM gameplay_identity_login_proof_receipts").get().n, 1);
+  const start = "/v1/invited/login/start";
+  function deviceProof(issuedAtMs, signer=privateKey, previousSessionId=sessionId) {
+    const input=["INVITED-RETURNING-START-V1",ORIGIN,previousSessionId,String(issuedAtMs)].join("\n");
+    return {previousSessionId, issuedAtMs,
+      deviceSignature:b64url(sign("sha256",Buffer.from(input),{key:signer,dsaEncoding:"ieee-p1363"}))};
+  }
+  const loginRowsBefore=raw.prepare("SELECT COUNT(*) AS n FROM gameplay_identity_login_ceremonies").get().n;
+  assert.equal((await post(start,deviceProof(now))).status,400);
+  now+=60001;
+  assert.equal((await post(start,deviceProof(now-2000))).status,400);
+  assert.equal((await post(start,deviceProof(now,fixture.privateKey))).status,400);
+  assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM gameplay_identity_login_ceremonies").get().n,loginRowsBefore);
+  const proof=deviceProof(now);
+  const regained=await post(start,proof);
+  assert.equal(regained.status,200,JSON.stringify(regained));
+  assert.equal(regained.body.rpId,RP_ID);
+  assert.deepEqual(await post(start,proof),regained);
+  assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM gameplay_identity_sessions").get().n,1);
+  const restored={
+    ceremonyId:regained.body.ceremonyId, ceremonyDigest:regained.body.ceremonyDigest,
+    devicePublicKeySha256:regained.body.devicePublicKeySha256,
+    assertionBytesBase64url:signedAssertion(fixture,regained.body.challenge,2),
+  };
+  assert.deepEqual(await post("/v1/invited/login",restored),{
+    status:200,body:{outcome:"committed",sessionId:returnedId},
+  });
+  assert.equal((await post(start,proof)).status,400);
+  const sessions=raw.prepare("SELECT session_id,person_id,device_id,expires_at_ms FROM gameplay_identity_sessions ORDER BY expires_at_ms").all();
+  assert.deepEqual(sessions.map(x=>x.session_id),[sessionId,returnedId]);
+  assert.equal(sessions[0].person_id,sessions[1].person_id);
+  assert.equal(sessions[0].device_id,sessions[1].device_id);
+  assert.ok(sessions[0].expires_at_ms<now && sessions[1].expires_at_ms>now);
+  assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM gameplay_persons").get().n,1);
 });
