@@ -22,13 +22,16 @@ test('the server uses exactly the battle lines already shipped in the game',()=>
     for(const i of [0,1,2]) assert.equal(playerLine(channel,i,incoming),fromGame(channel,i,incoming));
 });
 
-test('normal signed call creates the real game record and retry returns it',async()=>{
+for (const replayPilot of [false,true]) test(replayPilot
+  ? 'one explicitly permitted replay preserves the old battle and cannot create a third'
+  : 'normal signed call creates the real game record and retry returns it',async()=>{
   const engine=new DatabaseSync(':memory:');
   const migrations=new URL('../migrations/',import.meta.url);
   for(const file of readdirSync(migrations).filter(f=>/^00(0[1-9]|1[0-3])_/.test(f)).sort()) engine.exec(readFileSync(new URL(file,migrations),'utf8'));
   for(const file of ['identity-session-schema.sql','owner-battle-pair-schema.sql',
      'chat-battle-create-effect.sql','chat-battle-active-guard.sql','chat-battle-commit-effect.sql'])
     engine.exec(readFileSync(new URL('../production/'+file,import.meta.url),'utf8'));
+  if(replayPilot) engine.exec(readFileSync(new URL('../production/rankless-one-time-replay.sql',import.meta.url),'utf8'));
   const db={
     prepare(sql) {
       const stmt=engine.prepare(sql);
@@ -142,8 +145,9 @@ test('normal signed call creates the real game record and retry returns it',asyn
     assert.deepEqual(attack,{channel:'attack',offerId:'attack_N',text:playerLine('attack',0,self==='fighter-two'),tacticType:'N'});
   }
   for (const [role,signer,sessionId] of [['cop',keys,session],['neutral',otherKeys,otherSession]]) {
+    const defenseType=replayPilot&&role==='neutral'?'C':'S';
     const chosen={commandId:'same-local-command',selection:{attackColor:'y',defenseColor:'y',
-      attackType:'N',defenseType:'S',role},textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_S'}}};
+      attackType:'N',defenseType,role},textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_'+defenseType}}};
     if(role==='cop'){
       const notBase={...chosen,selection:{...chosen.selection,attackColor:'o'}};
       const declined=await signedRequest('POST',path+'/'+created.battleId+'/commit',JSON.stringify(notBase),signer,sessionId);
@@ -165,12 +169,40 @@ test('normal signed call creates the real game record and retry returns it',asyn
     assert.equal(receipt.replayed,false);
     const readback=await signedRequest('GET',path+'/'+created.battleId,'',signer,sessionId);
     const view=await readback.json();
-    if(role==='cop') assert.equal(view.committedTexts,undefined);
-    else assert.ok(view.committedTexts);
+    if(role==='cop'){
+      assert.equal(view.committedTexts,undefined);
+      if(replayPilot) {
+        engine.prepare('INSERT INTO gameplay_rankless_replay_permit VALUES (1,?)').run(created.battleId);
+        assert.deepEqual((await (await signedRequest('GET','/v1/players?scope=challengeable','')).json()).players,[]);
+        const attempt=await signedRequest('POST',path,JSON.stringify({opponentActorId:'fighter-two',clientOperationId:'too-early'}));
+        assert.ok(attempt.status>=400);
+      }
+    } else assert.ok(view.committedTexts);
   }
   assert.deepEqual(engine.prepare('SELECT side,attack_offer_id FROM gameplay_battle_text_commits ORDER BY side').all()
     .map(r=>[r.side,r.attack_offer_id]),[['A','attack_N'],['B','attack_N']]);
   assert.equal(engine.prepare('SELECT count(*) AS n FROM gameplay_chat_commit_effect').get().n,0);
+  if(replayPilot){
+    const old=engine.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(created.battleId).state_json;
+    assert.equal(JSON.parse(old).mechanicalOutcome,'A_WIN');
+    assert.deepEqual((await (await signedRequest('GET','/v1/battles?scope=mine','')).json()).battles,[]);
+    assert.deepEqual((await (await signedRequest('GET','/v1/players?scope=challengeable','')).json()).players,[{actorId:'fighter-two',displayName:'Player B'}]);
+    timestamp+=100;
+    const retryBody=JSON.stringify({opponentActorId:'fighter-two',clientOperationId:'one-pilot-replay'});
+    const replay=await signedRequest('POST',path,retryBody);
+    assert.equal(replay.status,201,await replay.clone().text());
+    const next=(await replay.json()).battleId;
+    assert.notEqual(next,created.battleId);
+    assert.deepEqual(await (await signedRequest('POST',path,retryBody)).json(),{battleId:next,replayed:true});
+    assert.equal(engine.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(created.battleId).state_json,old);
+    assert.deepEqual((await (await signedRequest('GET','/v1/players?scope=challengeable','')).json()).players,[]);
+    assert.equal((await (await signedRequest('GET','/v1/battles?scope=mine','')).json()).battles[0].battleId,next);
+    const third=await signedRequest('POST',path,JSON.stringify({opponentActorId:'fighter-one',clientOperationId:'third-attempt'}),otherKeys,otherSession);
+    assert.ok(third.status>=400);
+    assert.equal(engine.prepare('SELECT COUNT(*) AS n FROM gameplay_battles').get().n,2);
+    engine.close();
+    return;
+  }
   assert.equal(JSON.parse(engine.prepare('SELECT state_json FROM gameplay_battles').get().state_json).mechanicalOutcome,'DRAW');
   const window=engine.prepare('SELECT opened_at_ms,deadline_at_ms,quorum FROM gameplay_social_vote_deadlines').get();
   assert.equal(window.quorum,7);
