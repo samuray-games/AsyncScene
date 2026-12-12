@@ -123,7 +123,9 @@ function sqliteD1() {
   }
   const db = {
     prepare(sql) {
-      return { sql, values: [], bind(...values) { return { sql, values,
+      assert.equal(typeof sql, "string");
+      // D1 prepared statements do not expose .sql or .values.
+      return { bind(...values) { return { statement: sql, params: values,
         async first() { return raw.prepare(sql).get(...values) ?? null; },
         async all() { return { success: true, results: raw.prepare(sql).all(...values) }; },
         async run() { const result = raw.prepare(sql).run(...values);
@@ -134,10 +136,10 @@ function sqliteD1() {
       raw.exec("BEGIN IMMEDIATE");
       try {
         const results = statements.map(statement => {
-          if (/^\s*SELECT\b/iu.test(statement.sql)) {
-            return { success: true, results: raw.prepare(statement.sql).all(...statement.values), meta: { changes: 0 } };
+          if (/^\s*SELECT\b/iu.test(statement.statement)) {
+            return { success: true, results: raw.prepare(statement.statement).all(...statement.params), meta: { changes: 0 } };
           }
-          const result = raw.prepare(statement.sql).run(...statement.values);
+          const result = raw.prepare(statement.statement).run(...statement.params);
           return { success: true, results: [], meta: { changes: Number(result.changes) } };
         });
         raw.exec("COMMIT");

@@ -515,17 +515,18 @@ export function createInvitedRegistrationAuthority({
       nowMs: writeNowMs,
       verifiedAtMs: verified.verifiedAtMs,
     });
-    if (enrollmentPlan) statements.push(...enrollmentPlan.statements);
-
     let results;
+    const statementCount = statements.length + (enrollmentPlan?.statements.length ?? 0);
     try {
-      results = await db.batch(statements.map(statement =>
-        db.prepare(statement.sql).bind(...statement.values)));
+      const batch = statements.map(statement => db.prepare(statement.sql).bind(...statement.values));
+      // Enrollment statements are already bound D1 statements. Do not re-prepare them.
+      if (enrollmentPlan) batch.push(...enrollmentPlan.statements);
+      results = await db.batch(batch);
     } catch {
       return Object.freeze({ outcome: "unavailable" });
     }
 
-    if (!validBatchReceipt(results, statements.length)) return Object.freeze({ outcome: "unavailable" });
+    if (!validBatchReceipt(results, statementCount)) return Object.freeze({ outcome: "unavailable" });
 
     const after = await confirmCommitted(db, verified, decisionProof, deviceId);
     if (!after || after.inviteRow.consumed_person_id !== personId) {
