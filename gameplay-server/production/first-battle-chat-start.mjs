@@ -7,13 +7,27 @@ export function prepareRanklessFirstBattleStart({db,expectedDestinationOrigin,ap
     if(!pair) return null;
     if(scope==='me') return {actorId:identity.actorId,displayName:pair.selfName,role:pair.selfRole,
       allowedColors:['y'],ranklessFirstBattle:true};
-    if(scope==='challengeable') {
-      const prior=await db.prepare(`
-        SELECT 1 AS used FROM gameplay_chat_battle_creates
-        WHERE (actor_id=? AND opponent_id=?) OR (actor_id=? AND opponent_id=?) LIMIT 1
-      `).bind(identity.actorId,pair.opponentId,pair.opponentId,identity.actorId).first();
-      return {players:prior?[]:[{actorId:pair.opponentId,displayName:pair.opponentName}]};
+    const peers=[identity.actorId,pair.opponentId,pair.opponentId,identity.actorId];
+    const prior=await db.prepare(`
+      SELECT COUNT(*) AS used FROM gameplay_chat_battle_creates
+      WHERE (actor_id=? AND opponent_id=?) OR (actor_id=? AND opponent_id=?)
+    `).bind(...peers).first();
+    const used=Number(prior?.used);
+    let replay=false;
+    if(used===1 && await db.prepare(
+      "SELECT 1 AS present FROM sqlite_schema WHERE type='view' AND name='gameplay_rankless_replay_ready'"
+    ).first()) {
+      replay=Boolean(await db.prepare(`
+        SELECT 1 AS allowed FROM gameplay_rankless_replay_ready
+        WHERE (actor_id=? AND opponent_id=?) OR (actor_id=? AND opponent_id=?)
+      `).bind(...peers).first());
     }
+    if(scope==='challengeable') return {
+      players:used===0||replay?[{actorId:pair.opponentId,displayName:pair.opponentName}]:[],
+    };
+    // Only while the one-time replay is available, show a clean card list.
+    // The previous battle and its direct participant reads remain intact.
+    if(replay) return {battles:[],awaitingMyAction:0};
     const rows=await db.prepare(`
       SELECT b.battle_id AS battleId,b.version,
         CASE WHEN recognition.battle_id IS NOT NULL THEN 'final' ELSE b.phase END AS phase,
