@@ -3,6 +3,8 @@ import { createTrustedInvitedEntryComposition } from "./invited-trusted-entry-co
 const REGISTRATION_PATH = "/v1/invited/registration";
 const REGISTRATION_START_PATH = "/v1/invited/registration/start";
 const LOGIN_PATH = "/v1/invited/login";
+const RETURNING_LOGIN_PATH = "/v1/invited/login/start";
+const RETURNING_FIELDS = ["previousSessionId", "issuedAtMs", "deviceSignature"];
 const PREFLIGHT_HEADERS = new Set(["content-type"]);
 const MAX_BODY_BYTES = 262_144;
 const MAX_ASSERTION_BYTES = 65_536;
@@ -177,6 +179,7 @@ function canonicalHttpsOrigin(value) {
 export function createInvitedEntryHttpAdapter({
   registrationAuthority,
   beginRegistration = null,
+  beginReturningLogin = null,
   loginComposition,
   gameKey,
   expectedDestinationOrigin,
@@ -209,7 +212,8 @@ export function createInvitedEntryHttpAdapter({
     const isRegistrationStart = url.pathname === REGISTRATION_START_PATH;
     const isRegistration = url.pathname === REGISTRATION_PATH;
     const isLogin = url.pathname === LOGIN_PATH;
-    if (!isRegistrationStart && !isRegistration && !isLogin) return null;
+    const isReturningStart = url.pathname === RETURNING_LOGIN_PATH;
+    if (!isRegistrationStart && !isRegistration && !isLogin && !isReturningStart) return null;
     const requestOrigin = request.headers.get("Origin");
     const pageOrigin = requestOrigin !== null && allowedOrigins.has(requestOrigin)
       ? requestOrigin : null;
@@ -236,12 +240,29 @@ export function createInvitedEntryHttpAdapter({
       return jsonResponse({ outcome: "rejected" }, 405, pageOrigin);
     }
     if (request.headers.has("Cookie")) return jsonResponse({ outcome: "rejected" }, 401, pageOrigin);
-    if (isRegistrationStart && (pageOrigin === null || typeof beginRegistration !== "function")) {
+    if ((isRegistrationStart && (pageOrigin === null || typeof beginRegistration !== "function"))
+        || (isReturningStart && (pageOrigin === null || typeof beginReturningLogin !== "function"
+          || request.headers.has("Authorization")))) {
       return jsonResponse({ outcome: "rejected" }, 403, pageOrigin);
     }
 
     const body = await readJson(request);
     if (!body) return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
+
+    if (isReturningStart) {
+      if (!exactFields(body, RETURNING_FIELDS, RETURNING_FIELDS)
+          || typeof body.previousSessionId !== "string" || !OPAQUE_ID.test(body.previousSessionId)
+          || !Number.isSafeInteger(body.issuedAtMs)
+          || typeof body.deviceSignature !== "string" || !/^[A-Za-z0-9_-]{86}$/u.test(body.deviceSignature)) {
+        return jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
+      }
+      let result;
+      try { result = await beginReturningLogin(body); }
+      catch { return jsonResponse({ outcome: "unavailable" }, 503, pageOrigin); }
+      return result?.outcome === "pending"
+        ? jsonResponse(result, 200, pageOrigin)
+        : jsonResponse({ outcome: "rejected" }, 400, pageOrigin);
+    }
 
     if (isRegistrationStart) {
       if (!exactFields(body, REGISTRATION_BEGIN_FIELDS, REGISTRATION_BEGIN_FIELDS)

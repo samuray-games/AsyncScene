@@ -13,6 +13,7 @@ const INVITED_PATHS = new Set([
   "/v1/invited/registration/start",
   "/v1/invited/registration",
   "/v1/invited/login",
+  "/v1/invited/login/start",
 ]);
 
 export default {

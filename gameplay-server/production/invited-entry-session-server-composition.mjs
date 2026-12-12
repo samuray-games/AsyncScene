@@ -1,3 +1,4 @@
+import { createReturningInvitedLoginStart } from "./invited-returning-login-start.mjs";
 import { createInvitedEntryHttpAdapter } from "./invited-entry-http-adapter.mjs";
 import { createInvitedRegistrationLinkAuthorityWithSimpleWebAuthn } from "./invited-registration-webauthn-adapter.mjs";
 import { createInvitedLoginPrivateComposition } from "./invited-login-private-composition.mjs";
@@ -135,6 +136,8 @@ export function createInvitedEntrySessionServerComposition(options) {
   const handleRequest = createInvitedEntryHttpAdapter({
     registrationAuthority: registration.registrationAuthority,
     beginRegistration: registration.beginRegistration,
+    beginReturningLogin: createReturningInvitedLoginStart({ db: identityDb, issuer, apiOrigin,
+      rpId: expectedRPID, maxClockSkewMs, now }),
     loginComposition: login,
     gameKey,
     expectedDestinationOrigin,
