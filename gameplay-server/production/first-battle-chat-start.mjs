@@ -22,6 +22,14 @@ export function prepareRanklessFirstBattleStart({db,expectedDestinationOrigin,ap
         WHERE (actor_id=? AND opponent_id=?) OR (actor_id=? AND opponent_id=?)
       `).bind(...peers).first());
     }
+    if(used===2 && await db.prepare(
+      "SELECT 1 AS present FROM sqlite_schema WHERE type='view' AND name='gameplay_rankless_vote_retry_ready'"
+    ).first()) {
+      replay=Boolean(await db.prepare(`
+        SELECT 1 AS allowed FROM gameplay_rankless_vote_retry_ready
+        WHERE deadline_at_ms<=? AND ((actor_id=? AND opponent_id=?) OR (actor_id=? AND opponent_id=?))
+      `).bind(now(), ...peers).first());
+    }
     if(scope==='challengeable') return {
       players:used===0||replay?[{actorId:pair.opponentId,displayName:pair.opponentName}]:[],
     };
