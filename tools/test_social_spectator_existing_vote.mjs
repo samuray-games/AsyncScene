@@ -77,7 +77,7 @@ class FakeElement {
   }
 }
 
-function makeHarness({ enabled = true, projection, votePromise, inChat = false, summaryId = 'battle-1', serverEligible = false, published = false, invited = true, signedIn = true } = {}) {
+function makeHarness({ enabled = true, projection, votePromise, inChat = false, summaryId = 'battle-1', serverEligible = false, published = false, invited = true, signedIn = true, chatResult = null } = {}) {
   const document = {
     readyState: "loading",
     addEventListener() {},
@@ -96,7 +96,7 @@ function makeHarness({ enabled = true, projection, votePromise, inChat = false, 
   let disposed = false;
   const api = {
     async listPublicBattles() {
-      return { battles: [{ battleId: summaryId, phase: "revealed", participantNames: { A: "Красный", B: "Синий" } }] };
+      return chatResult ? { battles: [], chatResult } : { battles: [{ battleId: summaryId, phase: "revealed", participantNames: { A: "Красный", B: "Синий" } }] };
     },
     async getBattle() { return projection; },
     async getVoteEligibility(id) { assert.equal(id, summaryId); return serverEligible; },
@@ -289,5 +289,19 @@ test("published invited chat renders an authorized ballot without any spectator 
     assert.equal(buttons(chat).length, expected);
     assert.equal(h.document.root.querySelector(".sp-block"), null);
     assert.equal(h.castCalls, 0);
+  }
+});
+
+test("saved result survives a fresh ordinary chat without showing another vote button", async () => {
+  const chatResult = { battleId: "a12b34cd-1234-4abc-8def-0123456789ab",
+    winnerName: "Игрок 2", winnerVotes: 4, otherVotes: 3 };
+  for (let i = 0; i < 2; i++) {
+    const h = makeHarness({ enabled: false, inChat: true, published: true, chatResult });
+    await h.root.Game.SocialSpectator.boot();
+    await flush();
+    const chat = h.document.getElementById("chatLog");
+    assert.ok(hasText(chat, "Игрок 2 победил · 4:3"));
+    assert.ok(hasText(chat, "Голосование завершено"));
+    assert.equal(buttons(chat).length, 0);
   }
 });

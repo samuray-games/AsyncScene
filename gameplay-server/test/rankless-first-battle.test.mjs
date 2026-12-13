@@ -280,6 +280,32 @@ for (const replayPilot of [false,true,'expired-retry']) test(replayPilot==='expi
   const two=await (await signedRequest('GET',path+'/'+created.battleId,'',otherKeys,otherSession)).json();
   assert.equal(one.phase,'final');
   assert.equal(two.phase,'final');
+  const publicPath=path+'?scope=public';
+  const outcomes=[];
+  for(const [signer,sid] of [[keys,session],[otherKeys,otherSession],[viewerKeys,viewerSession]]){
+    const res=await signedRequest('GET',publicPath,'',signer,sid);
+    assert.equal(res.status,200,await res.clone().text());
+    const received=await res.json();
+    assert.deepEqual(received.battles,[]);
+    assert.deepEqual(Object.keys(received.chatResult).sort(),['battleId','otherVotes','winnerName','winnerVotes']);
+    assert.equal(received.chatResult.battleId,created.battleId);
+    assert.equal(received.chatResult.winnerVotes+received.chatResult.otherVotes,7);
+    assert.equal(received.chatResult.winnerName,one.recognizedOutcome==='A_WIN'?'Player A':'Player B');
+    outcomes.push(received.chatResult);
+  }
+  assert.deepEqual(outcomes[0],outcomes[1]);
+  assert.deepEqual(outcomes[0],outcomes[2]);
+  const outside='outside-viewer', outsideDevice='outside-device-key', outsideSession='outside-session-key';
+  const outsideKeys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+  engine.prepare('INSERT INTO gameplay_persons VALUES (?,?)').run(outside,timestamp-20);
+  engine.prepare('INSERT INTO gameplay_identity_actor_security VALUES (?,0,0,NULL,?)').run(outside,timestamp-20);
+  engine.prepare('INSERT INTO gameplay_identity_devices VALUES (?,?,0,?,NULL,?)')
+    .run(outsideDevice,outside,JSON.stringify(await crypto.subtle.exportKey('jwk',outsideKeys.publicKey)),timestamp-20);
+  engine.prepare('INSERT INTO gameplay_identity_sessions VALUES (?,?,?,?,0,0,0,?,?,NULL)')
+    .run(outsideSession,outside,outsideDevice,api,timestamp-20,timestamp+3600000);
+  const outsideRead=await signedRequest('GET',publicPath,'',outsideKeys,outsideSession);
+  assert.equal(outsideRead.status,200);
+  assert.deepEqual(await outsideRead.json(),{battles:[]});
   assert.equal(one.recognizedOutcome,two.recognizedOutcome);
   assert.notEqual(one.socialOutcome,'PENDING');
   assert.equal(one.socialOutcome,two.socialOutcome);
