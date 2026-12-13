@@ -1,5 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { bindBattlePairFromOwnerPanel, issueInviteFromOwnerPanel, listBattlePairRolesFromOwnerPanel } from "./invited-owner-service.mjs";
+import { bindBattlePairFromOwnerPanel, issueInviteFromOwnerPanel, listBattlePairRolesFromOwnerPanel, replaySpectatorFromOwnerPanel } from "./invited-owner-service.mjs";
 
 import gameplayWorker, { prepareRanklessFirstBattleWorker } from "../src/worker.js";
 import { selectRanklessBattleWorker } from "./rankless-worker-selector.mjs";
@@ -49,6 +49,9 @@ export class OwnerInviteEntrypoint extends WorkerEntrypoint {
   }
   listBattlePairRoles(serviceCredential) {
     return listBattlePairRolesFromOwnerPanel(this.env, serviceCredential);
+  }
+  replaySpectator(serviceCredential, issuedAtMs) {
+    return replaySpectatorFromOwnerPanel(this.env, serviceCredential, issuedAtMs);
   }
   issueOwnerInvite(serviceCredential, expiresInMs) {
     return issueInviteFromOwnerPanel(this.env, serviceCredential, expiresInMs);

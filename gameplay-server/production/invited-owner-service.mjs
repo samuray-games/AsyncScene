@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import { createInvitedOwnerLinkIssuer } from "./invited-registration-link-authority.mjs";
 
+import { allowReplaySpectator, readReplaySpectatorOptions } from "./owner-replay-spectator.mjs";
+
 const REJECTED = Object.freeze({ outcome: "rejected" });
 const UNAVAILABLE = Object.freeze({ outcome: "unavailable" });
 const SERVICE_PROOF = /^[A-Za-z0-9_-]{43}$/u;
@@ -57,6 +59,15 @@ function ownerCredentialMatches(env, credential) {
 export function listBattlePairRolesFromOwnerPanel(env, credential) {
   return ownerCredentialMatches(env, credential) ? { outcome: "ok", roles: PAIR_ROLES } : REJECTED;
 }
+export async function replaySpectatorFromOwnerPanel(env, credential, issuedAtMs, now = Date.now) {
+  if (!ownerCredentialMatches(env, credential)) return REJECTED;
+  try {
+    return issuedAtMs === undefined
+      ? await readReplaySpectatorOptions(env.DB, now())
+      : await allowReplaySpectator(env.DB, issuedAtMs, now());
+  } catch { return UNAVAILABLE; }
+}
+
 const PERSON = /^[A-Za-z0-9_-]{1,64}$/u;
 
 // This does not override the rules for roles or the existing mafia gate.
