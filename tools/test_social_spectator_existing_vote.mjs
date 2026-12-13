@@ -5,6 +5,9 @@ import test from "node:test";
 
 const source = fs.readFileSync(new URL("../AsyncScene/Web/social/social-spectator-ui.js", import.meta.url), "utf8");
 
+const configSource = fs.readFileSync(new URL("../AsyncScene/Web/social/social-config.js", import.meta.url), "utf8");
+const GAME_API = "https://polemia-gameplay-prod.raykhalit.workers.dev";
+
 class FakeElement {
   constructor(tag, document) {
     this.tagName = tag.toUpperCase();
@@ -74,7 +77,7 @@ class FakeElement {
   }
 }
 
-function makeHarness({ enabled = true, projection, votePromise, inChat = false, summaryId = 'battle-1', serverEligible = false } = {}) {
+function makeHarness({ enabled = true, projection, votePromise, inChat = false, summaryId = 'battle-1', serverEligible = false, published = false, invited = true, signedIn = true } = {}) {
   const document = {
     readyState: "loading",
     addEventListener() {},
@@ -109,14 +112,19 @@ function makeHarness({ enabled = true, projection, votePromise, inChat = false, 
   if (enabled) storage.set("asynchronia.spectator.v1", JSON.stringify({ enabled: true }));
   const root = {
     document,
-    localStorage: { getItem(key) { return storage.get(key) ?? null; } },
+    location: published ? new URL("https://samuray-games.github.io/AsyncScene/") : undefined,
+    localStorage: { getItem(key) { return storage.get(key) ?? null; }, setItem(key, value) { storage.set(key, value); } },
     Game: {
       SocialConfig: { read: () => ({ enabled: true, apiOrigin: "https://example.invalid" }) },
-      SocialSession: { getSession: async () => ({ sessionId: "synthetic-session" }), SESSION_EVENT: "session" },
+      SocialSession: { getSession: async () => signedIn ? { sessionId: "synthetic-session" } : null, SESSION_EVENT: "session" },
       SocialApi: { create: () => api }
     },
     addEventListener() {}
   };
+  if (published) {
+    vm.runInNewContext(configSource, { window: root }, { filename: "social-config.js" });
+    if (invited) root.Game.SocialConfig.confirmInvitedEntry(GAME_API);
+  }
   vm.runInNewContext(source, { window: root, clearTimeout() {}, setTimeout() { return 1; } }, { filename: "social-spectator-ui.js" });
   return {
     async openCard() {
@@ -261,4 +269,25 @@ test("ordinary chat hides a mismatched server projection", async () => {
   await flush();
   assert.equal(buttons(h.document.getElementById("chatLog")).length, 0);
   assert.equal(h.castCalls, 0);
+});
+
+test("published invited chat renders an authorized ballot without any spectator flag", async () => {
+  const id = "a12b34cd-1234-4abc-8def-0123456789ab";
+  for (const [invited, signedIn, eligible, expected] of [
+    [true, true, true, 2],
+    [true, true, false, 0],
+    [true, false, true, 0],
+    [false, true, true, 0]
+  ]) {
+    const h = makeHarness({ enabled: false, inChat: true, published: true, invited, signedIn,
+      summaryId: id, serverEligible: eligible,
+      projection: { battleId: id, phase: "revealed", vote: { status: "open", eligible } }
+    });
+    await h.root.Game.SocialSpectator.boot();
+    await flush();
+    const chat = h.document.getElementById("chatLog");
+    assert.equal(buttons(chat).length, expected);
+    assert.equal(h.document.root.querySelector(".sp-block"), null);
+    assert.equal(h.castCalls, 0);
+  }
 });
