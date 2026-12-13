@@ -8,7 +8,6 @@ import {createSignedChatStart} from '../production/signed-chat-start.mjs';
 import {bindBattlePairFromOwnerPanel,issueInviteFromOwnerPanel,listBattlePairRolesFromOwnerPanel} from '../production/invited-owner-service.mjs';
 import {playerLine} from '../production/first-battle-existing-lines.mjs';
 import {createGameplayWorker,prepareRanklessFirstBattleWorker} from '../src/worker.js';
-let timestamp=Date.now();
 const browserOrigin='https://chat.example', api='https://game.example';
 const path='/v1/battles', session='synthetic-session-0001', device='synthetic-device-0001';
 
@@ -22,14 +21,17 @@ test('the server uses exactly the battle lines already shipped in the game',()=>
     for(const i of [0,1,2]) assert.equal(playerLine(channel,i,incoming),fromGame(channel,i,incoming));
 });
 
-for (const scenario of [false,true,'expired-retry','recovery']) test(scenario==='recovery'
+for (const scenario of [false,true,'expired-retry','final-repeat','recovery']) test(scenario==='recovery'
   ? 'scheduled recovery reveals an already accepted second move exactly once'
+  : scenario==='final-repeat'
+  ? 'one finalized-draw repeat is owner-gated and preserves all previous battles'
   : scenario==='expired-retry'
   ? 'one owner-authorized retry of an expired zero-ballot pilot retains both earlier battles'
   : scenario
   ? 'one explicitly permitted replay preserves the old battle and cannot create a third'
   : 'normal signed call creates the real game record and retry returns it',async()=>{
-  const replayPilot=scenario==='recovery'?false:scenario;
+  let timestamp=Date.now();
+  const replayPilot=scenario==='recovery'?false:scenario==='final-repeat'?'expired-retry':scenario;
   let failReveal=false;
   const engine=new DatabaseSync(':memory:');
   const migrations=new URL('../migrations/',import.meta.url);
@@ -39,6 +41,7 @@ for (const scenario of [false,true,'expired-retry','recovery']) test(scenario===
     engine.exec(readFileSync(new URL('../production/'+file,import.meta.url),'utf8'));
   if(replayPilot) engine.exec(readFileSync(new URL('../production/rankless-one-time-replay.sql',import.meta.url),'utf8'));
   if(replayPilot==='expired-retry') engine.exec(readFileSync(new URL('../production/rankless-expired-vote-retry.sql',import.meta.url),'utf8'));
+  if(scenario==='final-repeat') engine.exec(readFileSync(new URL('../production/rankless-final-one-time-repeat.sql',import.meta.url),'utf8'));
   const db={
     prepare(sql) {
       const stmt=engine.prepare(sql);
@@ -259,6 +262,48 @@ for (const scenario of [false,true,'expired-retry','recovery']) test(scenario===
       const fourth=await signedRequest('POST',path,JSON.stringify({opponentActorId:'fighter-one',clientOperationId:'no-fourth'}),otherKeys,otherSession);
       assert.ok(fourth.status>=400);
       assert.equal(engine.prepare('SELECT count(*) n FROM gameplay_battles').get().n,3);
+      if(scenario==='final-repeat'){
+        const permit=engine.prepare('INSERT INTO gameplay_rankless_final_repeat_permit VALUES (1,?)');
+        assert.throws(()=>permit.run(thirdId),/RANKLESS_FINAL_REPEAT_NOT_READY/);
+        timestamp+=10;
+        for(const [role,signer,sessionId] of [['cop',keys,session],['neutral',otherKeys,otherSession]]){
+          const body=JSON.stringify({commandId:'third-draw',selection:{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'S',role},
+            textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_S'}}});
+          const move=await signedRequest('POST',path+'/'+thirdId+'/commit',body,signer,sessionId);
+          assert.equal(move.status,200,await move.clone().text());
+        }
+        const viewer='synthetic-fourth-viewer', vs='fourth-viewer-session', vd='fourth-viewer-device';
+        const vk=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+        engine.prepare('INSERT INTO gameplay_persons VALUES (?,?)').run(viewer,timestamp-20);
+        engine.prepare('INSERT INTO gameplay_identity_actor_security VALUES (?,0,0,NULL,?)').run(viewer,timestamp-20);
+        engine.prepare('INSERT INTO gameplay_identity_devices VALUES (?,?,0,?,NULL,?)')
+          .run(vd,viewer,JSON.stringify(await crypto.subtle.exportKey('jwk',vk.publicKey)),timestamp-20);
+        engine.prepare('INSERT INTO gameplay_identity_sessions VALUES (?,?,?,?,0,0,0,?,?,NULL)')
+          .run(vs,viewer,vd,api,timestamp-20,timestamp+3600000);
+        engine.prepare("INSERT INTO gameplay_battle_spectator_capabilities VALUES (?,?,?,?,'active',1)")
+          .run(thirdId,viewer,randomBytes(32).toString('hex'),timestamp);
+        assert.equal((await signedRequest('POST',path+'/'+thirdId+'/votes',JSON.stringify({choice:'A'}),vk,vs)).status,200);
+        timestamp+=60001;
+        await server.scheduled({},env);
+        const prior=()=>engine.prepare('SELECT * FROM gameplay_closed_draw_recognition WHERE battle_id=?').get(thirdId);
+        const saved=prior();
+        assert.ok(saved);
+        assert.throws(()=>permit.run(next),/RANKLESS_FINAL_REPEAT_NOT_READY/);
+        assert.deepEqual(await challenge(),[]);
+        permit.run(thirdId);
+        assert.deepEqual(await challenge(),[{actorId:'fighter-two',displayName:'Player B'}]);
+        const b={opponentActorId:'fighter-two',clientOperationId:'one-authorized-fourth'};
+        const accepted=await signedRequest('POST',path,JSON.stringify(b));
+        assert.equal(accepted.status,201,await accepted.clone().text());
+        const nextId=(await accepted.json()).battleId;
+        assert.equal(engine.prepare('SELECT sealed FROM gameplay_battle_text_catalogs WHERE battle_id=?').get(nextId).sealed,1);
+        assert.equal(engine.prepare('SELECT count(*) n FROM gameplay_battle_text_offers WHERE battle_id=?').get(nextId).n,12);
+        assert.deepEqual(await (await signedRequest('POST',path,JSON.stringify(b))).json(),{battleId:nextId,replayed:true});
+        assert.deepEqual(await challenge(),[]);
+        assert.ok((await signedRequest('POST',path,JSON.stringify({...b,clientOperationId:'no-fifth'}))).status>=400);
+        assert.equal(engine.prepare('SELECT count(*) n FROM gameplay_battles').get().n,4);
+        assert.deepEqual(prior(),saved);
+      }
     }
     engine.close();
     return;
