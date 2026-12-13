@@ -1,6 +1,6 @@
 // K2 read-only spectator client (contracts/social-battle-spectator-v1.md, §7, §10).
-// Renders public battles for observers. No ballot submission, no economy changes.
-// Feature flag OFF by default: localStorage key "asynchronia.spectator.v1".
+// Renders the server-authorized spectator ballot in the ordinary game.
+// Non-published environments retain their separate local opt-in.
 (function (root) {
   "use strict";
 
@@ -8,10 +8,11 @@
   const STORAGE_KEY = "asynchronia.spectator.v1";
   const POLL_MS = 10000;
 
-  // Reuse K1 config for loopback/approved-origin check; require its own flag.
+  // Reuse the already approved gameplay origin. Production needs no second opt-in.
   function readConfig() {
     const k1 = root.Game && root.Game.SocialConfig ? root.Game.SocialConfig.read() : { enabled: false };
     if (!k1.enabled) return { enabled: false };
+    if (root.Game.SocialConfig.isPublishedGame?.()) return { enabled: true, apiOrigin: k1.apiOrigin };
     let raw = null;
     try { raw = JSON.parse(root.localStorage.getItem(STORAGE_KEY) || "null"); } catch (_) { raw = null; }
     if (!raw || raw.enabled !== true) return { enabled: false };

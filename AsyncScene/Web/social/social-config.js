@@ -57,5 +57,5 @@
   }
 
   root.Game = root.Game || {};
-  root.Game.SocialConfig = Object.freeze({ STORAGE_KEY, read, confirmInvitedEntry });
+  root.Game.SocialConfig = Object.freeze({ STORAGE_KEY, read, confirmInvitedEntry, isPublishedGame });
 })(typeof window === "object" ? window : globalThis);
