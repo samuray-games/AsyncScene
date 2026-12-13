@@ -208,19 +208,32 @@
       try {
         const result = await api.listPublicBattles();
         if (disposed || pollGen !== gen) return; // stale: a newer poll was started
-        if (mount.inline) renderChatBattle(result.battles || []);
+        if (mount.inline) renderChatBattle(result.battles || [], result.chatResult);
         else render(result.battles || []);
       } catch (_) {}
       if (!disposed && pollGen === gen) timer = setTimeout(poll, POLL_MS);
     }
 
-    function renderChatBattle(list) {
+    function renderChatBattle(list, finalResult) {
       const ids = [...new Set(list.filter(item => item?.phase === "revealed"
         && typeof item.battleId === "string"
         && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(item.battleId))
         .map(item => item.battleId))];
       shownCards.clear();
       mount.body.replaceChildren();
+      if (ids.length === 0) {
+        const r = finalResult;
+        if (r && typeof r.winnerName === "string" && r.winnerName.trim() &&
+            Number.isSafeInteger(r.winnerVotes) && Number.isSafeInteger(r.otherVotes) &&
+            r.winnerVotes > r.otherVotes && r.otherVotes >= 0) {
+          const card = el("article", "sp-card");
+          card.append(el("p", "sp-recognized",
+            r.winnerName + " победил · " + r.winnerVotes + ":" + r.otherVotes));
+          card.append(el("p", "sp-status", "Голосование завершено"));
+          mount.body.append(card);
+        }
+        return;
+      }
       if (ids.length !== 1) return;
       const slot = el("div", "sp-card-slot");
       mount.body.append(slot);

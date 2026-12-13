@@ -5,6 +5,38 @@ import { createCastVoteRoute } from "./cast-vote-route.mjs";
 const BATTLE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const MAX_SAFE_MS = Number.MAX_SAFE_INTEGER;
 
+// Same saved pilot result for each fighter and the admitted viewer who voted.
+async function readChatResult(db, actorId) {
+  // This read-only projection belongs to the bound-pair pilot. Other deployments
+  // may not have the pair table and keep the existing directory response.
+  const pilot = await db.prepare(
+    "SELECT COUNT(*) AS present FROM sqlite_schema WHERE type='table' AND name IN ('gameplay_owner_battle_pair','gameplay_chat_battle_creates')"
+  ).bind().first();
+  if (pilot?.present !== 2) return null;
+  return await db.prepare(`
+    SELECT b.battle_id AS battleId,
+      CASE winner.person_id WHEN owner.a_person THEN owner.a_display_name ELSE owner.b_display_name END AS winnerName,
+      CASE d.final_choice WHEN 'A' THEN d.count_a ELSE d.count_b END AS winnerVotes,
+      CASE d.final_choice WHEN 'A' THEN d.count_b ELSE d.count_a END AS otherVotes
+    FROM gameplay_closed_draw_recognition r
+    JOIN gameplay_battles b ON b.battle_id=r.battle_id AND b.version=r.battle_version
+    JOIN gameplay_chat_battle_creates chat ON chat.battle_id=b.battle_id
+    JOIN gameplay_social_vote_deadlines d ON d.vote_id=r.vote_id AND d.status='closed'
+    JOIN gameplay_battle_persons a ON a.battle_id=b.battle_id AND a.side='A'
+    JOIN gameplay_battle_persons z ON z.battle_id=b.battle_id AND z.side='B'
+    JOIN gameplay_battle_persons winner ON winner.battle_id=b.battle_id AND winner.side=d.final_choice
+    JOIN gameplay_owner_battle_pair owner ON owner.singleton=1 AND
+      ((owner.a_person=a.person_id AND owner.b_person=z.person_id) OR
+       (owner.a_person=z.person_id AND owner.b_person=a.person_id))
+    WHERE (?1 IN (a.person_id,z.person_id) OR EXISTS (
+      SELECT 1 FROM gameplay_battle_spectator_capabilities c
+      JOIN gameplay_social_ballots ballot ON ballot.vote_id=r.vote_id AND ballot.person_id=c.person_id
+      WHERE c.battle_id=b.battle_id AND c.person_id=?1 AND c.status='active'
+    ))
+    ORDER BY d.closed_at_ms DESC,b.battle_id DESC LIMIT 1
+  `).bind(actorId).first();
+}
+
 const openSpectatorVoteFrom = requireVoteWindow => `FROM gameplay_social_votes AS v
 ${requireVoteWindow ? "JOIN gameplay_social_vote_deadlines AS d ON d.vote_id = v.vote_id" : ""}
 JOIN gameplay_battles AS b
@@ -254,7 +286,9 @@ export function createSignedSpectatorVoteHandler(options) {
       // Only pre-authorized spectator battles. Never enumerate the general battle table.
       const found = await db.prepare(`SELECT v.battle_id AS battleId ${openSpectatorVoteFrom(requireVoteWindow)}
         ORDER BY v.battle_id LIMIT 2`).bind(nowMs, actorId).all();
-      return Response.json({ battles: found.results.map(row => ({ battleId: row.battleId, phase: "revealed" })) }, { headers });
+      const battles = found.results.map(row => ({ battleId: row.battleId, phase: "revealed" }));
+      const chatResult = requireVoteWindow && !battles.length ? await readChatResult(db, actorId) : null;
+      return Response.json(chatResult ? { battles, chatResult } : { battles }, { headers });
     }
     const eligible = await readSpectatorVoteEligibility(db, { battleId, actorId, nowMs, requireVoteWindow });
     if (battlePath[2]) return Response.json({ eligible }, { headers });
