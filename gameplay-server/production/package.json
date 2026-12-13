@@ -6,7 +6,7 @@
     "node": ">=22.5"
   },
   "scripts": {
-    "test": "node --test ./invited-registration-webauthn-adapter.test.mjs"
+    "test": "node --test ./invited-registration-webauthn-adapter.test.mjs ./owner-replay-spectator.test.mjs"
   },
   "dependencies": {
     "@simplewebauthn/server": "14.0.3"
