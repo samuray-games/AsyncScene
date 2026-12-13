@@ -22,11 +22,15 @@ test('the server uses exactly the battle lines already shipped in the game',()=>
     for(const i of [0,1,2]) assert.equal(playerLine(channel,i,incoming),fromGame(channel,i,incoming));
 });
 
-for (const replayPilot of [false,true,'expired-retry']) test(replayPilot==='expired-retry'
+for (const scenario of [false,true,'expired-retry','recovery']) test(scenario==='recovery'
+  ? 'scheduled recovery reveals an already accepted second move exactly once'
+  : scenario==='expired-retry'
   ? 'one owner-authorized retry of an expired zero-ballot pilot retains both earlier battles'
-  : replayPilot
+  : scenario
   ? 'one explicitly permitted replay preserves the old battle and cannot create a third'
   : 'normal signed call creates the real game record and retry returns it',async()=>{
+  const replayPilot=scenario==='recovery'?false:scenario;
+  let failReveal=false;
   const engine=new DatabaseSync(':memory:');
   const migrations=new URL('../migrations/',import.meta.url);
   for(const file of readdirSync(migrations).filter(f=>/^00(0[1-9]|1[0-3])_/.test(f)).sort()) engine.exec(readFileSync(new URL(file,migrations),'utf8'));
@@ -39,8 +43,12 @@ for (const replayPilot of [false,true,'expired-retry']) test(replayPilot==='expi
     prepare(sql) {
       const stmt=engine.prepare(sql);
       function bind(...args){
-        return {bind,
-          run:()=>({success:true,meta:{changes:stmt.run(...args).changes}}),
+        return {bind,sql,
+          run:()=>{
+            const before=engine.prepare('SELECT total_changes() n').get().n;
+            stmt.run(...args);
+            return {success:true,meta:{changes:engine.prepare('SELECT total_changes() n').get().n-before}};
+          },
           first:()=>stmt.get(...args)??null,
           all:()=>({results:stmt.all(...args)}),
         };
@@ -48,6 +56,10 @@ for (const replayPilot of [false,true,'expired-retry']) test(replayPilot==='expi
       return bind();
     },
     async batch(statements) {
+      if(failReveal && statements.some(s=>s.sql.includes('INSERT INTO gameplay_social_votes'))) {
+        failReveal=false;
+        throw Error('synthetic temporary write failure');
+      }
       engine.exec('BEGIN');
       try {
         const rows=statements.map(s=>s.run());
@@ -157,6 +169,7 @@ for (const replayPilot of [false,true,'expired-retry']) test(replayPilot==='expi
       assert.equal(declined.status,409);
       assert.equal(engine.prepare('SELECT count(*) AS n FROM gameplay_battle_text_commits').get().n,0);
     }
+    if(scenario==='recovery'&&role==='neutral') failReveal=true;
     const move=await signedRequest('POST',path+'/'+created.battleId+'/commit',JSON.stringify(chosen),signer,sessionId);
     assert.equal(move.status,200,await move.clone().text());
     if(role==='cop'){
@@ -180,6 +193,13 @@ for (const replayPilot of [false,true,'expired-retry']) test(replayPilot==='expi
         const attempt=await signedRequest('POST',path,JSON.stringify({opponentActorId:'fighter-two',clientOperationId:'too-early'}));
         assert.ok(attempt.status>=400);
       }
+    } else if(scenario==='recovery') {
+      assert.equal(view.committedTexts,undefined);
+      assert.equal(engine.prepare('SELECT phase FROM gameplay_battles').get().phase,'committed');
+      await server.scheduled({},env);
+      await server.scheduled({},env);
+      assert.equal(engine.prepare('SELECT phase FROM gameplay_battles').get().phase,'revealed');
+      assert.equal(engine.prepare('SELECT COUNT(*) n FROM gameplay_social_votes').get().n,1);
     } else assert.ok(view.committedTexts);
   }
   assert.deepEqual(engine.prepare('SELECT side,attack_offer_id FROM gameplay_battle_text_commits ORDER BY side').all()
@@ -227,6 +247,7 @@ for (const replayPilot of [false,true,'expired-retry']) test(replayPilot==='expi
       const retry=await signedRequest('POST',path,finalBody);
       assert.equal(retry.status,201,await retry.clone().text());
       const thirdId=(await retry.json()).battleId;
+      await server.scheduled({},env);
       assert.notEqual(thirdId,next);
       assert.equal(engine.prepare('SELECT sealed FROM gameplay_battle_text_catalogs WHERE battle_id=?').get(thirdId).sealed,1);
       assert.equal(engine.prepare('SELECT count(*) n FROM gameplay_battle_text_offers WHERE battle_id=?').get(thirdId).n,12);
@@ -274,8 +295,13 @@ for (const replayPilot of [false,true,'expired-retry']) test(replayPilot==='expi
   const blocked=await another();
   assert.ok(blocked.status>=400);
   assert.equal(engine.prepare('SELECT count(*) AS n FROM gameplay_battles').get().n,1);
+  timestamp=window.deadline_at_ms-1;
+  await server.scheduled({},env);
+  assert.equal(engine.prepare('SELECT status FROM gameplay_social_vote_deadlines').get().status,'open');
   timestamp=window.deadline_at_ms+1;
   await server.scheduled({},env);
+  await server.scheduled({},env);
+  assert.equal(engine.prepare('SELECT COUNT(*) n FROM gameplay_closed_draw_recognition').get().n,1);
   const one=await (await signedRequest('GET',path+'/'+created.battleId,'',keys,session)).json();
   const two=await (await signedRequest('GET',path+'/'+created.battleId,'',otherKeys,otherSession)).json();
   assert.equal(one.phase,'final');

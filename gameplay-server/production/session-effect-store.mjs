@@ -323,7 +323,9 @@ export function createSessionEffectStore({
       if (!Array.isArray(results)
           || results.length !== 4
           || results.some(result => !result || result.success !== true)
-          || results[1].meta?.changes !== 1
+          // D1 counts trigger writes here; the SQL guard enforces one direct change.
+          || !Number.isSafeInteger(results[1].meta?.changes)
+          || results[1].meta.changes < 1
           || results[2].meta?.changes !== 1
           || results[3].meta?.changes !== 1) {
         return unavailable();

@@ -735,6 +735,31 @@ async function recoverExpiredSocialVotes(db, now, policy, limit = 100) {
   }
 }
 
+// Recovery for the current signed pilot only. Older replays (including a
+// previous zero-ballot draw) and unrelated battles retain their stored state.
+async function recoverCurrentSignedBattle(db, now, policy) {
+  const current = await db.prepare(
+    `SELECT b.battle_id AS battleId,b.phase
+     FROM gameplay_owner_battle_pair p
+     JOIN gameplay_chat_battle_creates c ON
+       (c.actor_id=p.a_person AND c.opponent_id=p.b_person) OR
+       (c.actor_id=p.b_person AND c.opponent_id=p.a_person)
+     JOIN gameplay_battles b ON b.battle_id=c.battle_id
+     WHERE p.singleton=1
+     ORDER BY c.created_at_ms DESC,c.battle_id DESC LIMIT 1`
+  ).first();
+  if (!current) return;
+  if (current.phase === "committed") {
+    await applySystem(db, current.battleId, "reveal", () => policy);
+  }
+  const due = await db.prepare(
+    `SELECT d.vote_id AS voteId FROM gameplay_social_votes v
+     JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id
+     WHERE v.battle_id=? AND d.status='open' AND d.deadline_at_ms<=?`
+  ).bind(current.battleId, now).first();
+  if (due) await closeSocialVoteIfDue(db, due.voteId, now, policy);
+}
+
 async function castSocialBallot(db, battleId, auth, token, choice) {
   const existing = await readBallot(db, auth.vote_id, auth.person_id);
   if (existing) return existing.choice === choice
@@ -1377,6 +1402,16 @@ export function createGameplayWorker({ invitedEntry = null, signedVote = null, r
       }
     },
     async scheduled(_event, env) {
+      if (voteClosure?.pilotOnly === true) {
+        if (env.DB !== voteClosure.db) return;
+        try {
+          const now = voteClosure.now();
+          if (Number.isSafeInteger(now) && now >= 0) {
+            await recoverCurrentSignedBattle(env.DB, now, socialVotePolicy(env));
+          }
+        } catch (_) { /* next approved run may retry */ }
+        return;
+      }
       try {
         config(env);
         const rows = await env.DB.prepare(
@@ -1567,7 +1602,7 @@ export function prepareRanklessFirstBattleWorker(env,playerLine,now=()=>Date.now
     signedChatBattle:prepareSignedChatBattleForWorker(env,now,playerLine),
     readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,now),
     signedChatCommit:prepareSignedChatCommitForWorker(env,now,usePolicy),
-    voteClosure:{db:env.DB,now},
+    voteClosure:{db:env.DB,now,pilotOnly:true},
   });
 }
 
