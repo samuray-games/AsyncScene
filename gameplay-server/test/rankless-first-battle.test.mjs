@@ -22,7 +22,9 @@ test('the server uses exactly the battle lines already shipped in the game',()=>
     for(const i of [0,1,2]) assert.equal(playerLine(channel,i,incoming),fromGame(channel,i,incoming));
 });
 
-for (const replayPilot of [false,true]) test(replayPilot
+for (const replayPilot of [false,true,'expired-retry']) test(replayPilot==='expired-retry'
+  ? 'one owner-authorized retry of an expired zero-ballot pilot retains both earlier battles'
+  : replayPilot
   ? 'one explicitly permitted replay preserves the old battle and cannot create a third'
   : 'normal signed call creates the real game record and retry returns it',async()=>{
   const engine=new DatabaseSync(':memory:');
@@ -32,6 +34,7 @@ for (const replayPilot of [false,true]) test(replayPilot
      'chat-battle-create-effect.sql','chat-battle-active-guard.sql','chat-battle-commit-effect.sql'])
     engine.exec(readFileSync(new URL('../production/'+file,import.meta.url),'utf8'));
   if(replayPilot) engine.exec(readFileSync(new URL('../production/rankless-one-time-replay.sql',import.meta.url),'utf8'));
+  if(replayPilot==='expired-retry') engine.exec(readFileSync(new URL('../production/rankless-expired-vote-retry.sql',import.meta.url),'utf8'));
   const db={
     prepare(sql) {
       const stmt=engine.prepare(sql);
@@ -200,6 +203,42 @@ for (const replayPilot of [false,true]) test(replayPilot
     const third=await signedRequest('POST',path,JSON.stringify({opponentActorId:'fighter-one',clientOperationId:'third-attempt'}),otherKeys,otherSession);
     assert.ok(third.status>=400);
     assert.equal(engine.prepare('SELECT COUNT(*) AS n FROM gameplay_battles').get().n,2);
+    if(replayPilot==='expired-retry'){
+      for(const [role,signer,sessionId] of [['cop',keys,session],['neutral',otherKeys,otherSession]]){
+        const body=JSON.stringify({commandId:'repeat-draw',selection:{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'S',role},
+          textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_S'}}});
+        const move=await signedRequest('POST',path+'/'+next+'/commit',body,signer,sessionId);
+        assert.equal(move.status,200,await move.clone().text());
+      }
+      const previous=engine.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(next).state_json;
+      assert.equal(JSON.parse(previous).mechanicalOutcome,'DRAW');
+      const voteWindow=engine.prepare('SELECT d.deadline_at_ms,d.status FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d USING(vote_id) WHERE v.battle_id=?').get(next);
+      assert.equal(voteWindow.status,'open');
+      const challenge=async()=> (await (await signedRequest('GET','/v1/players?scope=challengeable','')).json()).players;
+      engine.prepare('INSERT INTO gameplay_rankless_vote_retry_permit VALUES (1,?)').run(next);
+      timestamp=voteWindow.deadline_at_ms-1;
+      assert.deepEqual(await challenge(),[]);
+      const early=await signedRequest('POST',path,JSON.stringify({opponentActorId:'fighter-two',clientOperationId:'too-early-third'}));
+      assert.ok(early.status>=400);
+      assert.equal(engine.prepare('SELECT count(*) n FROM gameplay_battles').get().n,2);
+      timestamp=voteWindow.deadline_at_ms+1;
+      assert.deepEqual(await challenge(),[{actorId:'fighter-two',displayName:'Player B'}]);
+      const finalBody=JSON.stringify({opponentActorId:'fighter-two',clientOperationId:'one-authorized-third'});
+      const retry=await signedRequest('POST',path,finalBody);
+      assert.equal(retry.status,201,await retry.clone().text());
+      const thirdId=(await retry.json()).battleId;
+      assert.notEqual(thirdId,next);
+      assert.equal(engine.prepare('SELECT sealed FROM gameplay_battle_text_catalogs WHERE battle_id=?').get(thirdId).sealed,1);
+      assert.equal(engine.prepare('SELECT count(*) n FROM gameplay_battle_text_offers WHERE battle_id=?').get(thirdId).n,12);
+      assert.deepEqual(await (await signedRequest('POST',path,finalBody)).json(),{battleId:thirdId,replayed:true});
+      assert.equal(engine.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(created.battleId).state_json,old);
+      assert.equal(engine.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(next).state_json,previous);
+      assert.equal(engine.prepare('SELECT d.status FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d USING(vote_id) WHERE v.battle_id=?').get(next).status,'open');
+      assert.deepEqual(await challenge(),[]);
+      const fourth=await signedRequest('POST',path,JSON.stringify({opponentActorId:'fighter-one',clientOperationId:'no-fourth'}),otherKeys,otherSession);
+      assert.ok(fourth.status>=400);
+      assert.equal(engine.prepare('SELECT count(*) n FROM gameplay_battles').get().n,3);
+    }
     engine.close();
     return;
   }
