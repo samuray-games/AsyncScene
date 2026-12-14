@@ -11,7 +11,7 @@ import { createConfiguredGameplayWorker, createGameplayWorker } from "../src/wor
 
 const DESTINATION = "https://vote.example";
 const BATTLE_ID = "a12b34cd-1234-4abc-8def-0123456789ab";
-const NOW_MS = 1_800_000_000_000;
+const NOW_MS = Date.now();
 const SESSION_ID = "synthetic_session_id_01";
 const SETTINGS = Object.freeze({ maxClockSkewMs: 60_000, maxBodyBytes: 1_024 });
 const MIGRATIONS = Object.freeze([
@@ -670,6 +670,166 @@ test("the existing server closer preserves a single winner on repeat runs", asyn
     assert.equal(b.recognizedOutcome, a.recognizedOutcome);
     assert.equal(b.socialOutcome, a.socialOutcome);
     assert.equal(a.version, b.version);
+  } finally {
+    database.close();
+  }
+});
+
+test("a signed ordinary viewer can vote on a draw without manual spectator admission and read the single closed result", async () => {
+  const database = openDatabase();
+  try {
+    const db = new SyntheticD1(database);
+    for (const migration of ["0011_chat05b_vote_deadlines_and_fill.sql", "0012_chat05b_npc_ballot_no_replace.sql",
+      "0013_chat05c_closed_draw_recognition.sql"]) {
+      database.exec(readFileSync(new URL("../migrations/" + migration, import.meta.url), "utf8"));
+    }
+
+    const lifecycle = globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
+    const participants = { A: { id: "fighter-a", role: "citizen" }, B: { id: "fighter-b", role: "citizen" } };
+    const selection = { attackColor: "y", defenseColor: "y", attackType: "N", defenseType: "S", role: "citizen" };
+    let state = lifecycle.createBattle({ battleId: BATTLE_ID, participants, createdAt: NOW_MS, deadlineAt: NOW_MS + 60_000 }).state;
+    for (const { id } of Object.values(participants)) {
+      const next = lifecycle.execute(state, { type: "commit", commandId: id + "-command",
+        actorId: id, participantId: id, selection, expectedVersion: state.version }, NOW_MS + 1);
+      assert.equal(next.ok, true, JSON.stringify(next));
+      state = next.state;
+      insertPerson(database, id);
+    }
+    assert.equal(state.phase, "committed");
+    database.prepare("INSERT INTO gameplay_battles VALUES (?, ?, 'tactical_v1', 'committed', ?, ?, ?)")
+      .run(BATTLE_ID, state.version, JSON.stringify(state), NOW_MS, NOW_MS);
+    for (const side of ["A", "B"]) database.prepare("INSERT INTO gameplay_battle_persons VALUES (?,?,?)")
+      .run(BATTLE_ID, side, participants[side].id);
+
+    const fighterTokens = { A: "synthetic_fighter_a".padEnd(32, "_"), B: "synthetic_fighter_b".padEnd(32, "_") };
+    for (const side of ["A", "B"]) {
+      const key = Buffer.from(await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(fighterTokens[side]))).toString("hex");
+      database.prepare("INSERT INTO gameplay_battle_capabilities(battle_id, side, participant_id, token_sha256, created_at_ms) VALUES (?,?,?,?,?)")
+        .run(BATTLE_ID, side, participants[side].id, key, NOW_MS);
+    }
+    database.exec(`
+      CREATE TABLE gameplay_owner_battle_pair (
+        singleton INTEGER PRIMARY KEY, a_person TEXT NOT NULL, a_display_name TEXT NOT NULL,
+        b_person TEXT NOT NULL, b_display_name TEXT NOT NULL
+      );
+      CREATE TABLE gameplay_chat_battle_creates (
+        battle_id TEXT PRIMARY KEY, actor_id TEXT NOT NULL, opponent_id TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL DEFAULT 0
+      );
+    `);
+    database.prepare("INSERT INTO gameplay_owner_battle_pair VALUES (1,?,?,?,?)")
+      .run(participants.A.id, "Файтер А", participants.B.id, "Файтер Б");
+    database.prepare("INSERT INTO gameplay_chat_battle_creates(battle_id,actor_id,opponent_id) VALUES (?,?,?)")
+      .run(BATTLE_ID, participants.A.id, participants.B.id);
+
+    const viewer = await insertIdentity(database, "signed-viewer", SESSION_ID);
+    const fighterSession = await insertIdentity(database, participants.A.id, "synthetic_fighter_session_01");
+    let clock = NOW_MS;
+    const worker = createConfiguredGameplayWorker(() => clock);
+    const origin = "https://game.example";
+    const env = { DB: db, ALLOWED_ORIGIN: origin, ADMIN_CONTROL_TOKEN: "fixture-token".padEnd(32, "_"),
+      COMMIT_WINDOW_MS: "60000", SOCIAL_VOTE_QUORUM: "7", SOCIAL_VOTE_DURATION_MS: "60000",
+      SIGNED_SPECTATOR_VOTES: "enabled", SIGNED_VOTE_API_ORIGIN: DESTINATION,
+      SIGNED_VOTE_MAX_CLOCK_SKEW_MS: "180000", SIGNED_VOTE_MAX_BODY_BYTES: "1024" };
+    await worker.scheduled({}, env);
+    const vote = database.prepare(`SELECT v.vote_id,v.trigger_reason,v.status,d.opened_at_ms,
+      d.status AS windowStatus,
+      d.duration_ms,d.deadline_at_ms,d.quorum FROM gameplay_social_votes v
+      JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?`).get(BATTLE_ID);
+    assert.equal(vote.trigger_reason, "DRAW");
+    assert.equal(vote.status, "open");
+    assert.equal(vote.windowStatus, "open");
+    assert.equal(vote.duration_ms, 60_000);
+    assert.equal(vote.deadline_at_ms, vote.opened_at_ms + 60_000);
+    assert.equal(vote.quorum, 7);
+    clock = vote.opened_at_ms;
+
+    let nonceCounter = 0;
+    const session = { async signRequest({ method, path, bodyText, sessionId }) {
+      assert.equal(sessionId, SESSION_ID);
+      const nonce = "synthetic_e2e_nonce_" + String(++nonceCounter).padStart(4, "0");
+      const signed = await signedRequest(viewer, BATTLE_ID, nonce,
+        bodyText ? JSON.parse(bodyText).choice : "A", method, path);
+      return Object.fromEntries([...signed.headers].filter(([name]) => name !== "content-type"));
+    } };
+    const context = { Game: {}, AbortController };
+    runInNewContext(readFileSync(new URL("../../docs/social/social-api.js", import.meta.url), "utf8"), context);
+    const api = context.Game.SocialApi.create({
+      apiOrigin: DESTINATION,
+      sessionId: SESSION_ID,
+      session,
+      async fetchImpl(url, options) {
+        const headers = new Headers(options.headers);
+        headers.set("Origin", origin);
+        const response = await worker.fetch(new Request(url, { ...options, headers }), env);
+        assert.equal(response.headers.get("Access-Control-Allow-Origin"), origin);
+        return response;
+      },
+    });
+
+    assert.equal(rowCount(database, "gameplay_battle_spectator_capabilities"), 0,
+      "no per-battle spectator admission is pre-seeded");
+    const listing = await api.listPublicBattles();
+    assert.deepEqual(listing.battles, [{ battleId: BATTLE_ID, phase: "revealed" }]);
+    assert.equal(rowCount(database, "gameplay_battle_spectator_capabilities", " WHERE person_id=?", [viewer.personId]), 1,
+      "the server grants one private capability only after the signed session asks for public draw cards");
+    const card = await api.getBattle(BATTLE_ID);
+    assert.equal(card.phase, "revealed");
+    assert.equal(card.vote.eligible, true);
+    assert.deepEqual(await api.getVoteEligibility(BATTLE_ID), true);
+
+    const participantListing = await worker.fetch(await signedRequest(fighterSession, BATTLE_ID,
+      "synthetic_participant_directory_01", "A", "GET", "/v1/battles?scope=public"), env);
+    assert.deepEqual((await participantListing.json()).battles, []);
+    assert.equal(rowCount(database, "gameplay_battle_spectator_capabilities", " WHERE person_id=?", [participants.A.id]), 0,
+      "a fighter never receives a spectator capability");
+    const participantAttempt = await worker.fetch(await signedRequest(fighterSession, BATTLE_ID,
+      "synthetic_participant_vote_001", "A"), env);
+    assert.equal(participantAttempt.status, 503);
+    assert.equal(rowCount(database, "gameplay_social_ballots"), 0);
+
+    const first = await api.castVote(BATTLE_ID, "A");
+    assert.equal(first.choice, "A");
+    assert.equal(first.replayed, false);
+    const repeat = await worker.fetch(await signedRequest(viewer, BATTLE_ID,
+      "synthetic_e2e_repeat_vote", "B"), env);
+    assert.equal(repeat.status, 503);
+    assert.equal(database.prepare("SELECT choice FROM gameplay_social_ballots WHERE vote_id=? AND person_id=?")
+      .get(vote.vote_id, viewer.personId).choice, "A");
+    assert.equal(rowCount(database, "gameplay_social_ballots"), 1);
+
+    await worker.scheduled({}, env);
+    assert.equal(database.prepare("SELECT status FROM gameplay_social_vote_deadlines WHERE vote_id=?").get(vote.vote_id).status, "open");
+    clock = vote.deadline_at_ms;
+    await worker.scheduled({}, env);
+    const closed = database.prepare("SELECT status,human_count,npc_count,count_a,count_b,final_choice FROM gameplay_social_vote_deadlines WHERE vote_id=?")
+      .get(vote.vote_id);
+    assert.equal(closed.status, "closed");
+    assert.equal(closed.human_count, 1);
+    assert.equal(closed.npc_count, 6);
+    assert.equal(closed.count_a + closed.count_b, 7);
+    assert.equal(rowCount(database, "gameplay_closed_draw_recognition", " WHERE battle_id=?", [BATTLE_ID]), 1);
+
+    const [fighterA, fighterB, viewerResult] = await Promise.all([
+      (async () => (await worker.fetch(new Request(DESTINATION + "/v1/battles/" + BATTLE_ID,
+        { headers: { Authorization: "Bearer " + fighterTokens.A } }), env)).json())(),
+      (async () => (await worker.fetch(new Request(DESTINATION + "/v1/battles/" + BATTLE_ID,
+        { headers: { Authorization: "Bearer " + fighterTokens.B } }), env)).json())(),
+      api.listPublicBattles(),
+    ]);
+    assert.equal(fighterA.phase, "final");
+    assert.equal(fighterB.phase, "final");
+    assert.equal(fighterA.recognizedOutcome, closed.final_choice + "_WIN");
+    assert.equal(fighterB.recognizedOutcome, fighterA.recognizedOutcome);
+    assert.equal(fighterB.socialOutcome, fighterA.socialOutcome);
+    assert.deepEqual(viewerResult.battles, []);
+    assert.deepEqual(viewerResult.chatResult, {
+      battleId: BATTLE_ID,
+      winnerName: closed.final_choice === "A" ? "Файтер А" : "Файтер Б",
+      winnerVotes: Math.max(closed.count_a, closed.count_b),
+      otherVotes: Math.min(closed.count_a, closed.count_b),
+    });
+    assert.equal(rowCount(database, "gameplay_social_ballots"), 1);
   } finally {
     database.close();
   }
