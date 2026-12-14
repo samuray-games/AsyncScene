@@ -29,7 +29,7 @@ for (const scenario of [false,true,'expired-retry','final-repeat','recovery']) t
   ? 'one owner-authorized retry of an expired zero-ballot pilot retains both earlier battles'
   : scenario
   ? 'one explicitly permitted replay preserves the old battle and cannot create a third'
-  : 'normal signed call creates the real game record and retry returns it',async()=>{
+  : 'normal signed call creates the real game record and retry returns it',async(t)=>{
   let timestamp=Date.now();
   const replayPilot=scenario==='recovery'?false:scenario==='final-repeat'?'expired-retry':scenario;
   let failReveal=false;
@@ -41,7 +41,10 @@ for (const scenario of [false,true,'expired-retry','final-repeat','recovery']) t
     engine.exec(readFileSync(new URL('../production/'+file,import.meta.url),'utf8'));
   if(replayPilot) engine.exec(readFileSync(new URL('../production/rankless-one-time-replay.sql',import.meta.url),'utf8'));
   if(replayPilot==='expired-retry') engine.exec(readFileSync(new URL('../production/rankless-expired-vote-retry.sql',import.meta.url),'utf8'));
-  if(scenario==='final-repeat') engine.exec(readFileSync(new URL('../production/rankless-final-one-time-repeat.sql',import.meta.url),'utf8'));
+  if(scenario==='final-repeat') {
+    engine.exec(readFileSync(new URL('../production/rankless-final-one-time-repeat.sql',import.meta.url),'utf8'));
+    engine.exec(readFileSync(new URL('../production/rankless-vote-confirmation-one-shot.sql',import.meta.url),'utf8'));
+  }
   const db={
     prepare(sql) {
       const stmt=engine.prepare(sql);
@@ -303,6 +306,83 @@ for (const scenario of [false,true,'expired-retry','final-repeat','recovery']) t
         assert.ok((await signedRequest('POST',path,JSON.stringify({...b,clientOperationId:'no-fifth'}))).status>=400);
         assert.equal(engine.prepare('SELECT count(*) n FROM gameplay_battles').get().n,4);
         assert.deepEqual(prior(),saved);
+        const fifthPermit=engine.prepare('INSERT INTO gameplay_rankless_vote_confirmation_permit VALUES (1,?)');
+        assert.throws(()=>fifthPermit.run(nextId),/RANKLESS_VOTE_CONFIRMATION_NOT_READY/);
+        for(const [role,signer,sessionId] of [['cop',keys,session],['neutral',otherKeys,otherSession]]){
+          const body=JSON.stringify({commandId:'fourth-draw',selection:{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'S',role},
+            textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_S'}}});
+          const move=await signedRequest('POST',path+'/'+nextId+'/commit',body,signer,sessionId);
+          assert.equal(move.status,200,await move.clone().text());
+        }
+        timestamp+=60001;
+        await server.scheduled({},env);
+        const history=()=>engine.prepare('SELECT * FROM gameplay_closed_draw_recognition WHERE battle_id IN (?,?) ORDER BY battle_id').all(thirdId,nextId);
+        const closedBefore=history();
+        assert.equal(closedBefore.length,2);
+        assert.throws(()=>fifthPermit.run(thirdId),/RANKLESS_VOTE_CONFIRMATION_NOT_READY/);
+        assert.deepEqual(await challenge(),[]);
+        fifthPermit.run(nextId);
+        assert.throws(()=>engine.prepare('UPDATE gameplay_rankless_vote_confirmation_permit SET prior_battle_id=?').run(thirdId),/IMMUTABLE/);
+        assert.throws(()=>engine.prepare('DELETE FROM gameplay_rankless_vote_confirmation_permit').run(),/IMMUTABLE/);
+        assert.deepEqual(await challenge(),[{actorId:'fighter-two',displayName:'Player B'}]);
+        const body=JSON.stringify({opponentActorId:'fighter-two',clientOperationId:'single-vote-confirmation-fifth'});
+        const fifth=await signedRequest('POST',path,body);
+        assert.equal(fifth.status,201,await fifth.clone().text());
+        const fifthId=(await fifth.json()).battleId;
+        assert.equal(engine.prepare('SELECT count(*) n FROM gameplay_battle_text_offers WHERE battle_id=?').get(fifthId).n,12);
+        assert.equal(engine.prepare('SELECT sealed FROM gameplay_battle_text_catalogs WHERE battle_id=?').get(fifthId).sealed,1);
+        assert.deepEqual(await (await signedRequest('POST',path,body)).json(),{battleId:fifthId,replayed:true});
+        assert.deepEqual(await challenge(),[]);
+        const noSixth=await signedRequest('POST',path,JSON.stringify({opponentActorId:'fighter-one',clientOperationId:'no-sixth'}),otherKeys,otherSession);
+        assert.ok(noSixth.status>=400);
+        assert.equal(engine.prepare('SELECT count(*) n FROM gameplay_battles').get().n,5);
+        assert.deepEqual(history(),closedBefore);
+        // Synchronize the runtime's vote-opening clock with the synthetic request clock.
+        const voteClock=t.mock.method(Date,'now',()=>timestamp);
+        try {
+          for(const [role,signer,sessionId] of [['cop',keys,session],['neutral',otherKeys,otherSession]]){
+            const body=JSON.stringify({commandId:'fifth-draw',selection:{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'S',role},
+              textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_S'}}});
+            const move=await signedRequest('POST',path+'/'+fifthId+'/commit',body,signer,sessionId);
+            assert.equal(move.status,200,await move.clone().text());
+          }
+        } finally {
+          voteClock.mock.restore();
+        }
+        const lookup=path+'/'+fifthId+'/votes';
+        const newWindow=engine.prepare('SELECT d.* FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d USING(vote_id) WHERE v.battle_id=?').get(fifthId);
+        assert.equal(newWindow.quorum,7);
+        assert.equal(newWindow.deadline_at_ms-newWindow.opened_at_ms,60000);
+        timestamp=newWindow.opened_at_ms+10;
+        // The fifth viewer starts from an ordinary signed session without a manual permit.
+        const fifthViewer='synthetic-confirmation-viewer', fs='fifth-viewer-session', fd='fifth-viewer-device';
+        const fk=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+        engine.prepare('INSERT INTO gameplay_persons VALUES (?,?)').run(fifthViewer,timestamp-20);
+        engine.prepare('INSERT INTO gameplay_identity_actor_security VALUES (?,0,0,NULL,?)').run(fifthViewer,timestamp-20);
+        engine.prepare('INSERT INTO gameplay_identity_devices VALUES (?,?,0,?,NULL,?)')
+          .run(fd,fifthViewer,JSON.stringify(await crypto.subtle.exportKey('jwk',fk.publicKey)),timestamp-20);
+        engine.prepare('INSERT INTO gameplay_identity_sessions VALUES (?,?,?,?,0,0,0,?,?,NULL)')
+          .run(fs,fifthViewer,fd,api,timestamp-20,timestamp+3600000);
+        assert.equal(engine.prepare('SELECT count(*) n FROM gameplay_battle_spectator_capabilities WHERE battle_id=?').get(fifthId).n,0);
+        assert.equal((await (await signedRequest('GET',lookup,'',fk,fs)).json()).eligible,true);
+        assert.equal((await signedRequest('POST',lookup,JSON.stringify({choice:'B'}),fk,fs)).status,200);
+        assert.ok((await signedRequest('POST',lookup,JSON.stringify({choice:'B'}),fk,fs)).status>=400);
+        timestamp=newWindow.deadline_at_ms+1;
+        await server.scheduled({},env);
+        const ballot=engine.prepare('SELECT human_count,npc_count FROM gameplay_social_vote_deadlines WHERE vote_id=?').get(newWindow.vote_id);
+        assert.equal(ballot.human_count,1);
+        assert.equal(ballot.npc_count,6);
+        const finalCards=[];
+        for(const [signer,sid] of [[keys,session],[otherKeys,otherSession],[fk,fs]]){
+          const reply=await signedRequest('GET',path+'?scope=public','',signer,sid);
+          assert.equal(reply.status,200);
+          finalCards.push((await reply.json()).chatResult);
+        }
+        assert.equal(finalCards[0].battleId,fifthId);
+        assert.equal(finalCards[0].winnerVotes+finalCards[0].otherVotes,7);
+        assert.deepEqual(finalCards[0],finalCards[1]);
+        assert.deepEqual(finalCards[0],finalCards[2]);
+        assert.deepEqual(history(),closedBefore);
       }
     }
     engine.close();
