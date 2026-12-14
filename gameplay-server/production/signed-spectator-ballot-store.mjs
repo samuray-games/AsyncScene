@@ -67,6 +67,69 @@ const eligibleVoteFrom = requireVoteWindow => `${openSpectatorVoteFrom(requireVo
   )
 `;
 
+const drawViewerGrantFrom = `FROM gameplay_social_votes AS v
+JOIN gameplay_social_vote_deadlines AS d ON d.vote_id = v.vote_id
+JOIN gameplay_battles AS b ON b.battle_id = v.battle_id
+WHERE v.status = 'open'
+  AND v.trigger_reason = 'DRAW'
+  AND b.phase = 'revealed'
+  AND d.status = 'open'
+  AND d.deadline_at_ms > ?
+  AND NOT EXISTS (
+    SELECT 1 FROM gameplay_battle_persons AS participant
+    WHERE participant.battle_id = v.battle_id
+      AND participant.person_id = ?
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM gameplay_battle_spectator_capabilities AS existing
+    WHERE existing.battle_id = v.battle_id
+      AND existing.person_id = ?
+  )
+`;
+
+function toHex(bytes) {
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** Grant the verified viewer a private, battle-scoped spectator capability for an open draw. */
+async function admitSignedDrawViewer(db, { actorId, nowMs, battleId = null, cryptoProvider }) {
+  if (typeof actorId !== "string" || !Number.isSafeInteger(nowMs) || nowMs < 0
+      || !cryptoProvider?.subtle || typeof cryptoProvider.getRandomValues !== "function") return;
+
+  const onlyBattle = battleId === null ? "" : " AND v.battle_id = ?";
+  const limit = battleId === null ? " LIMIT 2" : " LIMIT 1";
+  const bindings = battleId === null ? [nowMs, actorId, actorId] : [nowMs, actorId, actorId, battleId];
+  const candidates = await db.prepare(`SELECT v.battle_id AS battleId ${drawViewerGrantFrom}${onlyBattle}
+    ORDER BY v.battle_id${limit}`).bind(...bindings).all();
+
+  for (const candidate of candidates.results || []) {
+    const secret = cryptoProvider.getRandomValues(new Uint8Array(32));
+    const digest = new Uint8Array(await cryptoProvider.subtle.digest("SHA-256", secret));
+    const tokenHash = toHex(digest);
+    await db.prepare(`
+      INSERT OR IGNORE INTO gameplay_battle_spectator_capabilities
+        (battle_id,person_id,token_sha256,created_at_ms,status,generation)
+      SELECT ?,?,?,?,'active',1
+      WHERE EXISTS (
+        SELECT 1 FROM gameplay_social_votes AS v
+        JOIN gameplay_social_vote_deadlines AS d ON d.vote_id = v.vote_id
+        JOIN gameplay_battles AS b ON b.battle_id = v.battle_id
+        WHERE v.battle_id = ? AND v.status = 'open' AND v.trigger_reason = 'DRAW'
+          AND b.phase = 'revealed' AND d.status = 'open' AND d.deadline_at_ms > ?
+      )
+        AND NOT EXISTS (
+          SELECT 1 FROM gameplay_battle_persons AS participant
+          WHERE participant.battle_id = ? AND participant.person_id = ?
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM gameplay_battle_spectator_capabilities AS existing
+          WHERE existing.battle_id = ? AND existing.person_id = ?
+        )
+    `).bind(candidate.battleId, actorId, tokenHash, nowMs,
+      candidate.battleId, nowMs, candidate.battleId, actorId, candidate.battleId, actorId).run();
+  }
+}
+
 const insertCanonicalBallotSql = requireVoteWindow => `
 INSERT INTO gameplay_social_ballots
   (vote_id, person_id, choice, capability_token_sha256, capability_generation, cast_at_ms)
@@ -282,8 +345,12 @@ export function createSignedSpectatorVoteHandler(options) {
     const actorId = verification.verifiedRequest.actorId;
     const nowMs = now();
     if (!Number.isSafeInteger(nowMs) || nowMs < 0) return new Response(null, { status: 503, headers });
+    if (requireVoteWindow) {
+      await admitSignedDrawViewer(db, { actorId, nowMs, battleId: directory ? null : battleId, cryptoProvider });
+    }
     if (directory) {
-      // Only pre-authorized spectator battles. Never enumerate the general battle table.
+      // Only open draw ballots for this verified viewer and existing authorized spectators.
+      // Never enumerate the general battle table.
       const found = await db.prepare(`SELECT v.battle_id AS battleId ${openSpectatorVoteFrom(requireVoteWindow)}
         ORDER BY v.battle_id LIMIT 2`).bind(nowMs, actorId).all();
       const battles = found.results.map(row => ({ battleId: row.battleId, phase: "revealed" }));

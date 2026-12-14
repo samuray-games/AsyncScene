@@ -325,11 +325,9 @@ for (const scenario of [false,true,'expired-retry','final-repeat','recovery']) t
   const viewersMe=await signedRequest('GET','/v1/me','',viewerKeys,viewerSession);
   assert.equal(viewersMe.status,503);
   assert.equal((await viewersMe.json()).error,'PLAYER_PROFILE_UNAVAILABLE');
+  assert.equal(engine.prepare('SELECT count(*) AS n FROM gameplay_battle_spectator_capabilities WHERE battle_id=? AND person_id=?').get(created.battleId,viewer).n,0);
   const viewBefore=await signedRequest('GET',votes,'',viewerKeys,viewerSession);
-  assert.equal((await viewBefore.json()).eligible,false);
-  // Fixture of an owner-granted viewer, not a production or implicit grant.
-  engine.prepare("INSERT INTO gameplay_battle_spectator_capabilities VALUES (?,?,?,?,'active',1)")
-    .run(created.battleId,viewer,randomBytes(32).toString('hex'),timestamp);
+  assert.equal((await viewBefore.json()).eligible,true);
   const vote=await signedRequest('POST',votes,JSON.stringify({choice:'A'}),viewerKeys,viewerSession);
   assert.equal(vote.status,200,await vote.clone().text());
   const repeat=await signedRequest('POST',votes,JSON.stringify({choice:'B'}),viewerKeys,viewerSession);
