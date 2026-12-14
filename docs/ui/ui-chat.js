@@ -915,6 +915,47 @@ window.Game = window.Game || {};
     return el;
   };
 
+  UI.focusSignedChatCard = (card, selector) => {
+    if (!card?.isConnected) return;
+    if (UI.isMobilePanelMode?.() && !$("app")?.hasAttribute("data-chat-focus")) {
+      $("chatFocusToggle")?.click();
+    }
+    window.requestAnimationFrame(() => {
+      if (!card.isConnected) return;
+      card.scrollIntoView({ block: "start" });
+      const target = card.querySelector(selector) || card;
+      target.focus({ preventScroll: true });
+    });
+  };
+
+  // Keep live controls connected to the document, even while ordinary bubbles are
+  // rebuilt. New messages go below the dispute. Never copy signed data into S.chat.
+  function prepareChatRows(box, messages) {
+    if (!box.children.length || !Array.from(box.children).some(row =>
+      row.id === "socialBattlesBlock" || row.id === "socialSpectatorRoot")) {
+      box.innerHTML = "";
+      return node => box.appendChild(node);
+    }
+    const positions = new Map(messages.map((m, i) => [chatRowKey(m.id, m.speakerId), i + 1]));
+    const pinned = [];
+    let after = 0;
+    for (const row of Array.from(box.children)) {
+      if (row.id === "socialBattlesBlock" || row.id === "socialSpectatorRoot") {
+        pinned.push({ row, after });
+      } else {
+        if (row.classList.contains("bubble")) {
+          after = positions.get(chatRowKey(row.dataset.msgId, row.dataset.speakerId)) || 0;
+        }
+        row.remove();
+      }
+    }
+    let next = 0;
+    return (node, index) => {
+      while (next < pinned.length && pinned[next].after <= index) next++;
+      box.insertBefore(node, pinned[next]?.row || null);
+    };
+  }
+
   UI.renderChatSmart = () => {
     const box = $("chatLog");
     if (!box) return;
@@ -934,7 +975,9 @@ window.Game = window.Game || {};
     const nearBottom = (box.scrollHeight - (box.scrollTop + box.clientHeight)) < 40;
     if (nearBottom) autoScroll = true;
 
-    box.innerHTML = "";
+    const focused = document.activeElement?.closest?.("#socialBattlesBlock, #socialSpectatorRoot");
+    const offset = focused?.getBoundingClientRect().top;
+    const insertRow = prepareChatRows(box, S.chat);
     const presentBattleIds = new Set((S.battles || []).map(b => String(b.id)));
     for (const [id, item] of chatDuels) {
       if (!presentBattleIds.has(id)) {
@@ -943,14 +986,14 @@ window.Game = window.Game || {};
       }
       // If the original bubble has aged out, keep the dispute above newer messages.
       if (!S.chat.some(row => row && String(row.id) === item.messageId && String(row.speakerId) === item.targetId)) {
-        box.appendChild(item.host);
+        insertRow(item.host, 0);
       }
     }
-    S.chat.forEach(m => {
+    S.chat.forEach((m, index) => {
       const el = createChatBubbleElement(m, box);
-      box.appendChild(el);
+      insertRow(el, index);
       for (const item of chatDuels.values()) {
-        if (String(m.id) === item.messageId && String(m.speakerId) === item.targetId) box.appendChild(item.host);
+        if (String(m.id) === item.messageId && String(m.speakerId) === item.targetId) insertRow(item.host, index);
       }
     });
 
@@ -973,8 +1016,11 @@ window.Game = window.Game || {};
       };
       box.appendChild(notice);
     }
+    Game.SocialBattles?.reattachChatCard?.(box);
     Game.SocialSpectator?.reattachChatCard?.(box);
-    if (autoScroll) {
+    if (focused && box.contains(focused)) {
+      box.scrollTop += focused.getBoundingClientRect().top - offset;
+    } else if (autoScroll) {
       box.scrollTop = box.scrollHeight;
     } else {
       const newScrollHeight = box.scrollHeight;

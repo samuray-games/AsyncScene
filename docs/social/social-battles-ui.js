@@ -1,6 +1,5 @@
-// Social battles UI (K1 contract). Temporary home: its own panel next to «баттл»;
-// the final unified feed (Chat04.1/04.7) will reuse these cards.
-// Renders only server projections. Never computes outcomes, never stores opponent data.
+// K1 participant views live in the ordinary chat. Other panels only link here.
+// Outcomes and identity come exclusively from the server.
 // All player/server text is written with textContent.
 (function (root) {
   "use strict";
@@ -12,7 +11,7 @@
   const DRAFT_PREFIX = "asynchronia.socialBattles.draft.";
 
   const ATTACK_TYPES = [["N", "Наезд"], ["P", "Предъява"], ["T", "Подкол"]];
-  const DEFENSE_TYPES = [["S", "Спокойная защита"], ["C", "Контратака"], ["G", "Агрессия"]];
+  const DEFENSE_TYPES = [["S", "Спокойная защита"], ["C", "Обычная защита"], ["G", "Агрессивная защита"]];
   const TYPE_LABEL = Object.fromEntries([...ATTACK_TYPES, ...DEFENSE_TYPES]);
   const COLOR_LABEL = { y: "Жёлтый", o: "Оранжевый", r: "Красный", k: "Чёрный" };
   const ERROR_TEXT = {
@@ -51,12 +50,12 @@
   }
   const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
-  function isCompleteFinalProjection(view, battleId) {
+  function isCompleteReveal(view, battleId) {
     if (!isRecord(view) || view.battleId !== battleId || !Number.isInteger(view.version) ||
         view.version < 0 || view.schemaVersion !== 1 || view.rulesVersion !== "tactical_v1" ||
-        !Number.isInteger(view.deadlineAt) || view.phase !== "final" || view.revealed !== true ||
+        !Number.isInteger(view.deadlineAt) || !["revealed", "final"].includes(view.phase) || view.revealed !== true ||
         !["A", "B"].includes(view.selfSide) ||
-        typeof view.selfCommitted !== "boolean" || typeof view.opponentCommitted !== "boolean" ||
+        view.selfCommitted !== true || view.opponentCommitted !== true ||
         Object.prototype.hasOwnProperty.call(view, "readyTextOffers")) return false;
     if (!isRecord(view.participants) || typeof view.participants.self !== "string" ||
         typeof view.participants.opponent !== "string" ||
@@ -65,7 +64,12 @@
         !isRecord(view.selections) || !isRecord(view.selections.A) || !isRecord(view.selections.B) ||
         !isRecord(view.committedTexts) || !isRecord(view.resolution)) return false;
     for (const side of ["A", "B"]) {
-      if (!isRecord(view.committedTexts[side])) return false;
+      const choice = view.selections[side];
+      if (!isRecord(view.committedTexts[side]) ||
+          !ATTACK_TYPES.some(([type]) => type === choice.attackType) ||
+          !DEFENSE_TYPES.some(([type]) => type === choice.defenseType) ||
+          !Object.hasOwn(COLOR_LABEL, choice.attackColor) || !Object.hasOwn(COLOR_LABEL, choice.defenseColor) ||
+          typeof view.resolution["hit" + side] !== "boolean") return false;
       for (const channel of ["attack", "defense"]) {
         const text = view.committedTexts[side][channel];
         if (!isRecord(text) || typeof text.text !== "string") return false;
@@ -76,8 +80,20 @@
       ["A_SUPPORT", "B_SUPPORT", "PENDING", "NONE"].includes(view.socialOutcome) &&
       ["A_WIN", "B_WIN", "DRAW", "PENDING"].includes(view.recognizedOutcome) &&
       ["NONE", "DRAW", "AUTHORED_TEXT", "BOTH"].includes(view.socialVoteTrigger) &&
-      (!noVote || view.recognizedOutcome === view.mechanicalOutcome);
+      (view.phase !== "final" || !noVote || view.recognizedOutcome === view.mechanicalOutcome);
   }
+  function isParticipantView(view, id, actor) {
+    if (!isRecord(view) || view.battleId !== id || !Number.isSafeInteger(view.version) ||
+        view.version < 0 || !["A", "B"].includes(view.selfSide) ||
+        !actor || view.participants?.self !== actor || !view.participants.opponent ||
+        view.participants.opponent === actor) return false;
+    if (view.phase === "revealed" || view.phase === "final") return isCompleteReveal(view, id);
+    return ["created", "waiting", "committed", "expired"].includes(view.phase) &&
+      view.revealed === false && typeof view.selfCommitted === "boolean" &&
+      typeof view.opponentCommitted === "boolean" && !view.committedTexts && !view.selections &&
+      !view.resolution && !view.mechanicalOutcome;
+  }
+
   const uuid = () => (root.crypto && root.crypto.randomUUID) ? root.crypto.randomUUID()
     : Array.from(root.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -155,7 +171,10 @@
       plate.removeAttribute("contenteditable");
       plate.classList.remove("is-editing");
       if (cancelBtn) { cancelBtn.remove(); cancelBtn = null; }
-      if (save && value && value.length <= MAX_TEXT && value !== original) onSave(value);
+      if (save && value && value.length <= MAX_TEXT && value !== original) {
+        plate.textContent = value;
+        onSave(value);
+      }
       else plate.textContent = original; // empty, too long or cancelled → previous text
       onEditingChange(false);
     };
@@ -164,14 +183,16 @@
       finish(true);
     };
     plate.addEventListener("click", () => {
-      if (editing) return;
+      if (editing || !plate.isConnected) return;
       editing = true;
       original = getText();
-      onEditingChange(true);
+      onEditingChange(true, () => finish(false));
       plate.setAttribute("contenteditable", "plaintext-only");
       if (plate.contentEditable !== "plaintext-only") plate.setAttribute("contenteditable", "true");
       plate.classList.add("is-editing");
       cancelBtn = button("✕", (e) => { e.stopPropagation(); finish(false); }, "sb-cancel-edit");
+      // WebKit can blur the plate with a null relatedTarget before a button click.
+      cancelBtn.addEventListener("pointerdown", event => event.preventDefault());
       cancelBtn.setAttribute("aria-label", "Отменить правку");
       plate.after(cancelBtn);
       doc.addEventListener("pointerdown", outside, true);
@@ -184,9 +205,17 @@
       sel.addRange(range);
     });
     plate.addEventListener("keydown", (event) => {
+      if (!editing && (event.key === "Enter" || event.key === " ")) {
+        event.preventDefault();
+        plate.click();
+        return;
+      }
       if (!editing) return;
       if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); finish(true); }
       else if (event.key === "Escape") { event.preventDefault(); finish(false); }
+    });
+    plate.addEventListener("focusout", event => {
+      if (event.relatedTarget !== cancelBtn) finish(true);
     });
     plate.addEventListener("paste", (event) => {
       if (!editing) return;
@@ -203,9 +232,8 @@
   const DISPOSED = Object.freeze({ code: "DISPOSED" });
   const ACCESS_REVOKED = Object.freeze({ code: "ACCESS_REVOKED" });
 
-  function createController({ api: rawApi, mount, apiOrigin }) {
-    // After dispose() nothing of this controller may touch the DOM, drafts or the network result:
-    // late responses of the previous session are dropped here.
+  function createController({ api: rawApi, mount, apiOrigin, sessionId }) {
+    // After dispose() ignore late responses and never write a previous account's drafts.
     let disposed = false;
     let accessRevoked = false;
     const api = Object.fromEntries(Object.keys(rawApi).filter((name) => name !== "dispose").map((name) => [name, (...args) => {
@@ -222,19 +250,48 @@
     const state = {
       me: null, players: [], battles: [], awaiting: 0,
       views: new Map(), expanded: null, error: null, editing: 0, busy: new Set(), pendingCreate: null,
-      selectedOpponent: null
+      selectedOpponent: null, creating: false
     };
     let pollTimer = null;
     let listTimer = null;
     const scope = () => ({ apiOrigin, actorId: state.me.actorId });
-    const load = (view) => loadDraft(scope(), view.selfSide, view.battleId);
-    const save = (view, draft) => { if (!disposed) saveDraft(scope(), view.selfSide, view.battleId, draft); };
+    let listGeneration = 0;
+    let initialOpen = true;
+    let lastPaint = null;
+    let lastView = null;
+    let lastCard = null;
+    let cancelEdit = null;
+    let starting = false;
+    const requests = new Map();
+    const drafts = new Map(); // Safari may deny sessionStorage. Never fall back to shared storage.
+    const load = (view) => drafts.get(view.battleId) || loadDraft(scope(), view.selfSide, view.battleId);
+    const save = (view, draft) => {
+      const current = state.views.get(view.battleId);
+      if (disposed || accessRevoked || !current || current.selfCommitted || current.revealed ||
+          current.phase === "expired" || current.selfSide !== view.selfSide ||
+          (current !== view && drafts.get(view.battleId) !== draft)) return;
+      drafts.set(view.battleId, draft);
+      saveDraft(scope(), view.selfSide, view.battleId, draft);
+    };
+    function forgetDraft(view) {
+      drafts.delete(view.battleId);
+      dropDraft(scope(), view.selfSide, view.battleId);
+    }
     // Any change to the draft starts a new command: the previous commandId may only be retried
     // with exactly the payload it was first sent with (K1 §4.2).
-    const touch = (view, draft) => { delete draft.commandId; save(view, draft); };
+    const touch = (view, draft) => {
+      if (disposed || accessRevoked || state.busy.has(view.battleId)) return;
+      delete draft.commandId;
+      save(view, draft);
+    };
 
     const clearProtectedState = () => {
       accessRevoked = true;
+      requests.clear();
+      drafts.clear();
+      cancelEdit?.();
+      cancelEdit = null;
+      lastView = lastCard = lastPaint = null;
       state.me = null;
       state.players = [];
       state.battles = [];
@@ -254,71 +311,111 @@
     };
 
     const setError = (error) => {
-      if (error === DISPOSED || error === ACCESS_REVOKED) return;
-      if (error && error.code === "UNAUTHORIZED") clearProtectedState();
-      state.error = error ? (ERROR_TEXT[error.code] || "Ошибка: " + (error.code || "UNKNOWN")) : null;
+      if (disposed || accessRevoked || error === DISPOSED || error === ACCESS_REVOKED) return;
+      if (error && (error.code === "UNAUTHORIZED" || error.status === 401 || error.status === 403)) clearProtectedState();
+      state.error = error ? (ERROR_TEXT[error.code] || "Не удалось обновить спор. Попробуй ещё раз.") : null;
     };
 
     async function refreshList() {
+      const generation = ++listGeneration;
       const data = await api.listBattles();
-      if (disposed) throw DISPOSED;
-      if (accessRevoked) throw ACCESS_REVOKED;
-      state.battles = Array.isArray(data.battles) ? data.battles : [];
-      state.awaiting = Number(data.awaitingMyAction) || 0;
-      if (!state.expanded) {
-        const pending = state.battles.find((b) => b.awaitingMyAction) || state.battles[0];
-        state.expanded = pending ? pending.battleId : null;
+      if (generation !== listGeneration || disposed || accessRevoked) return false;
+      if (!Array.isArray(data?.battles)) throw { code: "INVALID_PROJECTION" };
+      const items = new Map();
+      for (const item of data.battles) {
+        if (typeof item?.battleId === "string" && item.battleId && !items.has(item.battleId)) {
+          items.set(item.battleId, item);
+        }
       }
+      for (const { battleId } of state.battles) {
+        if (items.has(battleId)) continue;
+        const old = state.views.get(battleId);
+        if (old) forgetDraft(old);
+        if (state.expanded === battleId) cancelEdit?.();
+        state.views.delete(battleId);
+        requests.delete(battleId);
+      }
+      state.battles = Array.from(items.values());
+      state.awaiting = Number(data.awaitingMyAction) || 0;
+      if (state.expanded && !items.has(state.expanded)) {
+        state.expanded = null;
+        initialOpen = true;
+      }
+      if (initialOpen && items.size) {
+        const first = state.battles.find((b) => b.awaitingMyAction) || state.battles[0];
+        state.expanded = first.battleId;
+        initialOpen = false;
+      }
+      return true;
     }
 
     async function refreshBattle(battleId) {
+      const request = {};
+      requests.set(battleId, request);
       let view;
       try {
         view = await api.getBattle(battleId);
       } catch (error) {
-        if (error && error.code === "NOT_FOUND") {
+        if (error?.code === "NOT_FOUND" && requests.get(battleId) === request) {
+          const old = state.views.get(battleId);
+          if (old) forgetDraft(old);
+          if (state.expanded === battleId) cancelEdit?.();
           state.views.delete(battleId);
           state.battles = state.battles.filter((summary) => summary.battleId !== battleId);
           if (state.expanded === battleId) state.expanded = null;
         }
         throw error;
       }
-      if (disposed) throw DISPOSED;
-      if (accessRevoked) throw ACCESS_REVOKED;
+      if (disposed || accessRevoked || requests.get(battleId) !== request) return null;
+      requests.delete(battleId);
+      return applyView(battleId, view);
+    }
+
+    function applyView(battleId, view) {
       const previous = state.views.get(battleId);
-      const previousIsFinal = isCompleteFinalProjection(previous, battleId);
-      if (!isRecord(view) || view.battleId !== battleId || !Number.isInteger(view.version) || view.version < 0) {
-        if (previousIsFinal) return previous;
+      // Recognition is a separate record. Its arrival does not increment the battle version.
+      // Once recognized, a completed result is immutable.
+      if (!isParticipantView(view, battleId, state.me.actorId)) {
+        if (previous?.phase === "final" && view?.battleId === battleId &&
+            view?.participants?.self === state.me.actorId) return previous;
+        if (state.expanded === battleId) cancelEdit?.();
         state.views.delete(battleId);
         throw { code: "INVALID_PROJECTION" };
       }
-      if (previous && Number.isInteger(previous.version) && view.version < previous.version) return previous;
-      if (previousIsFinal && (!isCompleteFinalProjection(view, battleId) || view.version <= previous.version)) {
-        return previous;
+      if (previous && (view.version < previous.version || previous.phase === "expired")) return previous;
+      if (previous?.selfCommitted && !view.selfCommitted) return previous;
+      if (previous?.phase === "final" && (view.phase !== "final" || previous.socialOutcome !== "PENDING")) return previous;
+      if (previous?.revealed && (!view.revealed || previous.mechanicalOutcome !== view.mechanicalOutcome)) return previous;
+      if (view.selfCommitted || view.phase === "expired") {
+        if (state.expanded === battleId) cancelEdit?.();
+        forgetDraft(view);
       }
-      if (view.phase === "final" && !isCompleteFinalProjection(view, battleId)) {
-        state.views.delete(battleId);
-        throw { code: "INVALID_PROJECTION" };
-      }
-      // Keep one complete API snapshot; never merge a final label with another response's details.
+      if (previous && previous.version === view.version && previous.phase === view.phase &&
+          previous.socialOutcome === view.socialOutcome && previous.recognizedOutcome === view.recognizedOutcome &&
+          previous.readyTextOffers?.catalogVersion === view.readyTextOffers?.catalogVersion) return previous;
       state.views.set(battleId, view);
       return view;
     }
 
-    async function refreshAll() {
+    async function refreshAll(actionError = null) {
+      const before = state.expanded;
       try {
-        await refreshList();
+        if (!await refreshList()) return;
         if (state.expanded) await refreshBattle(state.expanded);
         if (disposed) return;
         if (accessRevoked) throw ACCESS_REVOKED;
-        setError(null);
+        setError(actionError);
       } catch (error) {
         setError(error);
       }
-      render();
+      render(before !== state.expanded);
     }
 
     async function start() {
+      if (disposed || accessRevoked || starting) return;
+      starting = true;
+      root.clearInterval(listTimer);
+      root.clearInterval(pollTimer);
       try {
         const me = await api.me();
         if (disposed || accessRevoked) return;
@@ -328,32 +425,43 @@
         if (disposed || accessRevoked) return;
         state.players = Array.isArray(players.players) ? players.players : [];
       } catch (error) {
+        // A signed spectator may have no fighter profile. K2 has its own admission.
+        if (error?.code === "PLAYER_PROFILE_UNAVAILABLE" && !state.me) return;
         setError(error);
         render();
+        if (!disposed && !accessRevoked) {
+          listTimer = root.setInterval(() => { if (!doc.hidden) start(); }, LIST_POLL_MS);
+        }
         return;
+      } finally {
+        starting = false;
       }
       await refreshAll();
-      if (disposed) return;
+      if (disposed || accessRevoked) return;
       pollTimer = root.setInterval(pollExpanded, POLL_MS);
       listTimer = root.setInterval(() => { if (!state.editing && !doc.hidden) refreshAll(); }, LIST_POLL_MS);
     }
 
     async function pollExpanded() {
-      if (state.editing || doc.hidden || !state.expanded) return;
+      if (doc.hidden || !state.expanded || state.busy.has(state.expanded)) return;
       const view = state.views.get(state.expanded);
-      if (view && (view.phase === "final" || view.phase === "expired")) return;
+      if (view?.phase === "expired" || (view?.phase === "final" && view.socialOutcome !== "PENDING")) return;
       try {
-        const before = view ? view.version : null;
         const next = await refreshBattle(state.expanded);
-        if (next.version !== before) { await refreshList(); render(); }
+        if (next && next !== view) {
+          render();
+          if (await refreshList()) render();
+        }
       } catch (error) {
-        if (error && error.code === "UNAUTHORIZED") { setError(error); render(); }
+        if (error?.code !== "NETWORK_ERROR") { setError(error); render(); }
         /* Other transient errors retry on the next tick. */
       }
     }
 
     async function challenge(opponentActorId) {
-      if (!opponentActorId) return;
+      if (disposed || accessRevoked || !opponentActorId || state.creating) return;
+      state.creating = true;
+      render();
       if (!state.pendingCreate || state.pendingCreate.opponentActorId !== opponentActorId) {
         state.pendingCreate = { opponentActorId, clientOperationId: uuid() };
       }
@@ -361,9 +469,14 @@
         const res = await api.createBattle(opponentActorId, state.pendingCreate.clientOperationId);
         if (disposed || accessRevoked) return;
         state.pendingCreate = null;
+        state.creating = false;
+        if (state.me.ranklessFirstBattle) state.players = [];
+        initialOpen = false;
         state.expanded = res.battleId;
         await refreshAll();
+        focusCard();
       } catch (error) {
+        state.creating = false;
         if (error && error.code === "IDEMPOTENCY_CONFLICT") state.pendingCreate = null;
         setError(error);
         render();
@@ -373,7 +486,8 @@
     async function commit(battleId) {
       const view = state.views.get(battleId);
       const draft = view ? load(view) : null;
-      if (!view || !validDraft(draft, view, state.me) || state.busy.has(battleId)) return;
+      if (!view || view.selfCommitted || view.revealed || view.phase === "expired" ||
+          !validDraft(draft, view, state.me) || state.busy.has(battleId)) return;
       state.busy.add(battleId);
       render();
       const commandId = draft.commandId || uuid();
@@ -390,40 +504,108 @@
         attackColor: draft.attack.color, defenseColor: draft.defense.color,
         attackType: draft.attack.type, defenseType: draft.defense.type, role: state.me.role
       };
+      let failure = null;
       try {
-        await api.commit(battleId, commandId, selection, textIntent);
+        const receipt = await api.commit(battleId, commandId, selection, textIntent);
         if (disposed || accessRevoked) return;
-        dropDraft(scope(), view.selfSide, battleId);
-        setError(null);
+        // The commit response is a participant view too. A subsequent list read can
+        // fail or arrive late. Never reopen the editor for an acknowledged move.
+        const next = receipt?.view;
+        if (typeof receipt?.replayed !== "boolean" || !isParticipantView(next, battleId, state.me.actorId) ||
+            next.selfSide !== view.selfSide || next.participants.opponent !== view.participants.opponent ||
+            !(receipt.code === "TIMED_OUT" && next.phase === "expired" ||
+              ["COMMITTED", "ALREADY_COMMITTED"].includes(receipt.code) && next.selfCommitted)) {
+          throw { code: "INVALID_PROJECTION" };
+        }
+        if (state.views.has(battleId)) {
+          requests.delete(battleId);
+          applyView(battleId, next);
+          setError(null);
+          render();
+        }
       } catch (error) {
+        failure = error;
         setError(error);
       }
       state.busy.delete(battleId);
-      await refreshAll();
+      if (!disposed && !accessRevoked) await refreshAll(failure);
+      else render();
     }
 
     // ---------- rendering ----------
-    function render() {
-      if (disposed) return;
-      if (state.editing) return; // never replace DOM under an open inline editor
+    function render(moveToEnd = false, force = false) {
+      if (disposed || state.editing) return;
+      const expandedView = state.views.get(state.expanded);
+      const paint = JSON.stringify([state.battles, state.awaiting, state.expanded, state.error,
+        state.creating, [...state.busy], state.players]);
+      // Background polling must not close a select, steal focus or collapse the analysis.
+      if (!force && lastPaint === paint && lastView === expandedView) return;
+      // On a narrow screen the four lines can fill the chat. Follow a new
+      // result only if the reader was at the end before the card grew.
+      const chat = mount.chat;
+      const followResult = chat && expandedView?.revealed && expandedView !== lastView &&
+        (moveToEnd || lastView?.battleId === expandedView.battleId) &&
+        chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
+      lastView = expandedView;
+      lastPaint = paint;
+      lastCard = null;
       mount.body.replaceChildren();
-      mount.count.textContent = String(state.awaiting);
-      if (state.error) mount.body.append(el("p", "sb-error", state.error));
-      if (!state.me) return;
-      mount.body.append(renderChallenge());
-      if (!state.battles.length) mount.body.append(el("p", "sb-empty", "Боёв с людьми пока нет. Вызови кого-нибудь."));
-      for (const summary of state.battles) mount.body.append(renderCard(summary));
+      mount.links?.replaceChildren();
+      mount.links?.setAttribute("aria-label", "Споры в чате. Ждут хода: " + state.awaiting);
+      if (state.error) {
+        const error = el("p", "sb-error", state.error);
+        error.setAttribute("role", "alert");
+        mount.body.append(error);
+      }
+      if (state.me) {
+        if (state.players.length || !state.battles.length) mount.body.append(renderChallenge());
+        for (const summary of state.battles) {
+          const card = renderCard(summary);
+          if (state.expanded === summary.battleId) lastCard = card;
+          mount.body.append(card);
+          if (mount.links) {
+            const link = button("Показать в чате", () => openCard(summary.battleId, true), "sb-jump");
+            const phase = state.views.get(summary.battleId)?.phase || summary.phase;
+            const row = el("div", ["final", "expired"].includes(phase) ? "sb-link" : "sb-link sb-active");
+            row.append(el("span", "", (summary.opponentName || "Соперник") + " · " + statusOf(summary)), link);
+            mount.links.append(row);
+          }
+        }
+      }
+      if (moveToEnd && mount.chat && state.battles.length) mount.chat.append(mount.block);
+      root.Game.UI?.updateMobileCounters?.();
+      root.Game.SocialSpectator?.syncResult?.();
+      if (followResult) chat.scrollTop = chat.scrollHeight;
+    }
+
+    function focusCard() {
+      if (!lastCard || !mount.chat || disposed) return;
+      root.Game.UI?.focusSignedChatCard?.(lastCard, ".sb-card-head");
+    }
+
+    async function openCard(id, jump) {
+      if (disposed || accessRevoked || !state.battles.some(item => item.battleId === id)) return;
+      const expand = jump || state.expanded !== id;
+      state.expanded = expand ? id : null;
+      initialOpen = false;
+      render();
+      if (expand) {
+        try { await refreshBattle(id); } catch (error) { setError(error); }
+        render();
+        if (jump && state.expanded === id) focusCard();
+      }
     }
 
     function renderChallenge() {
       const row = el("div", "sb-challenge");
       const select = el("select", "sb-opponent");
       select.setAttribute("aria-label", "Соперник");
-      select.append(new Option("Кого вызвать?", ""));
+      select.append(new Option(state.players.length ? "Кого вызвать?" : "Пока нет соперников", ""));
       for (const p of state.players) select.append(new Option(p.displayName, p.actorId));
       select.value = state.selectedOpponent || "";
       select.addEventListener("change", () => { state.selectedOpponent = select.value; });
-      const go = button("Вызвать", () => challenge(select.value), "sb-challenge-btn");
+      const go = button(state.creating ? "Вызываем…" : "Вызвать", () => challenge(select.value), "sb-challenge-btn");
+      select.disabled = go.disabled = state.creating || !state.players.length;
       row.append(select, go);
       return row;
     }
@@ -434,21 +616,26 @@
       return "Ожидается";
     }
 
+    function statusOf(summary) {
+      const view = state.views.get(summary.battleId);
+      if (view?.phase === "final" || view?.phase === "expired") return phaseText(view.phase);
+      if (view?.socialOutcome === "PENDING") return "Голосование";
+      if (view?.selfCommitted && !view.revealed) return "Ход принят";
+      return summary.awaitingMyAction ? "Твой ход" : phaseText(summary.phase);
+    }
+
     function renderCard(summary) {
       const id = summary.battleId;
       const view = state.views.get(id);
       const card = el("article", "sb-card");
       card.dataset.battleId = id;
       const expanded = state.expanded === id;
-      const status = summary.awaitingMyAction ? "Твой ход" : (summary.statusText || phaseText(summary.phase));
-      const head = button((expanded ? "▾ " : "▸ ") + "Бой: " + (summary.opponentName || "соперник") + " · " + status, async () => {
-        state.expanded = expanded ? null : id;
-        if (!expanded) { try { await refreshBattle(id); } catch (e) { setError(e); } }
-        render();
-      }, "sb-card-head");
+      const status = statusOf(summary);
+      const head = button((expanded ? "▾ " : "▸ ") + "Спор · " + (summary.opponentName || "Соперник") + " · " + status,
+        () => openCard(id, false), "sb-card-head");
       head.setAttribute("aria-expanded", String(expanded));
       card.append(head);
-      if (!expanded || !view) return card;
+      if (!expanded || !view) return card; // collapsed or waiting for the signed projection
       card.append(renderBattleBody(view));
       return card;
     }
@@ -476,16 +663,17 @@
       const grid = el("div", "sb-dialogue");
       const slots = [[self, "attack", "left"], [rival, "defense", "right"], [rival, "attack", "right"], [self, "defense", "left"]];
       for (const [side, channel, dir] of slots) {
-        const who = side === self ? "Ты" : (names.opponent || "Соперник");
+        const who = side === self ? (names.self || "Ты") : (names.opponent || "Соперник");
         grid.append(renderSlot(view, side === self, channel, dir, who, draft, side));
       }
       body.append(grid);
       if (view.revealed) body.append(renderResult(view, names));
-      else if (view.selfCommitted) body.append(el("p", "sb-status", "Твой ход подтверждён. Ждём ход соперника."));
+      else if (view.selfCommitted) body.append(el("p", "sb-status", view.opponentCommitted
+        ? "Оба хода подтверждены. Ждём результат." : "Твой ход подтверждён. Ждём ход соперника."));
       else {
         const busy = state.busy.has(view.battleId);
         const ready = button(busy ? "Отправляем…" : "Готово", () => commit(view.battleId), "sb-commit");
-        ready.disabled = busy;
+        ready.disabled = busy || !validDraft(draft, view, state.me);
         body.append(ready);
       }
       return body;
@@ -493,14 +681,11 @@
 
     function renderSlot(view, isSelf, channel, dir, who, draft, side) {
       const slot = el("div", "sb-slot sb-" + dir);
-      slot.append(el("div", "sb-slot-title", who + " · " + (channel === "attack" ? "Атака" : "Защита")));
+      slot.append(el("div", "sb-slot-title", view.revealed ? who : who + " · " + (channel === "attack" ? "Атака" : "Защита")));
       if (view.revealed) {
-        const sel = view.selections && view.selections[side];
-        const texts = view.committedTexts && view.committedTexts[side];
-        const color = sel ? sel[channel + "Color"] : null;
-        const type = sel ? sel[channel + "Type"] : null;
-        slot.append(el("span", "sb-type", TYPE_LABEL[type] || ""));
-        slot.append(el("div", "sb-plate sb-c-" + (color || "hidden"), texts && texts[channel] ? texts[channel].text : ""));
+        // A selected tactic colour is not a verified fighter level. The current
+        // rankless pilot deliberately supplies no level for either participant.
+        slot.append(el("div", "sb-plate", view.committedTexts[side][channel].text));
         return slot;
       }
       if (!isSelf) {
@@ -519,113 +704,183 @@
       typeSelect.value = d.type;
       typeSelect.addEventListener("change", () => {
         draft[channel] = freshSlot(view, channel, typeSelect.value, d.color);
-        touch(view, draft); render();
+        touch(view, draft); render(false, true);
       });
       const colorSelect = el("select", "sb-color-select");
       colorSelect.setAttribute("aria-label", "Цвет реплики");
       for (const c of state.me.allowedColors || []) colorSelect.append(new Option(COLOR_LABEL[c] || c, c));
       colorSelect.value = d.color;
-      colorSelect.addEventListener("change", () => { d.color = colorSelect.value; touch(view, draft); render(); });
+      colorSelect.addEventListener("change", () => { d.color = colorSelect.value; touch(view, draft); render(false, true); });
       const rotate = button("↻", () => {
         const options = offersFor(view, channel, d.type);
         if (!options.length) return;
         const at = options.findIndex((o) => o.offerId === d.offerId);
         const next = options[(at + 1) % options.length];
         d.offerId = next.offerId; d.text = next.text;
-        touch(view, draft); render();
+        touch(view, draft); render(false, true);
       }, "sb-rotate");
       rotate.setAttribute("aria-label", "Другая готовая фраза");
-      tools.append(typeSelect, colorSelect, rotate);
+      typeSelect.disabled = colorSelect.disabled = rotate.disabled = state.busy.has(view.battleId);
+      tools.append(typeSelect);
+      if (!state.me.ranklessFirstBattle) tools.append(colorSelect);
+      if (offersFor(view, channel, d.type).length > 1) tools.append(rotate);
       slot.append(tools);
       const plateRow = el("div", "sb-plate-row");
-      const plate = el("div", "sb-plate sb-own sb-c-" + d.color, d.text);
-      makeEditablePlate(plate, () => d.text, (value) => { d.text = value; touch(view, draft); },
+      const plate = el("div", "sb-plate sb-own", d.text);
+      if (!state.busy.has(view.battleId)) makeEditablePlate(plate, () => d.text, (value) => { d.text = value; touch(view, draft); },
         // No re-render when editing ends: the plate already shows the saved text, and replacing
         // the DOM here would swallow the click that closed the editor (e.g. on «Готово»).
-        (on) => { if (!disposed) state.editing += on ? 1 : -1; });
+        (on, cancel) => {
+          cancelEdit = on ? cancel : null;
+          if (!disposed && !accessRevoked) state.editing += on ? 1 : -1;
+        });
       plateRow.append(plate);
       slot.append(plateRow);
       return slot;
     }
 
+    // Explore a single different choice only after the server has revealed both
+    // sides. This read-only explanation never supplies a result, vote or command.
+    function alternative(view) {
+      const resolver = root.Game.TacticalCombatV1;
+      const self = view.selfSide;
+      const win = self + "_WIN";
+      if (!resolver || view.mechanicalOutcome === win) return "";
+      const choices = view.selections;
+      let draw = "";
+      for (const [field, types] of [["attackType", ATTACK_TYPES], ["defenseType", DEFENSE_TYPES]]) {
+        for (const [type, label] of types) {
+          if (type === choices[self][field]) continue;
+          const changed = { ...choices, [self]: { ...choices[self], [field]: type } };
+          const result = resolver.resolve(changed.A, changed.B, view.rulesVersion);
+          if (!result.ok) continue;
+          const change = "Если заменить «" + TYPE_LABEL[choices[self][field]] + "» на «" + label +
+            "» и оставить остальные решения прежними, ";
+          if (result.mechanicalOutcome === win) return change + "ты бы выиграл по ходам.";
+          if (view.mechanicalOutcome !== "DRAW" && result.mechanicalOutcome === "DRAW") {
+            draw = change + "по ходам была бы ничья.";
+          }
+        }
+      }
+      return draw;
+    }
+
     function renderResult(view, names) {
       const box = el("section", "sb-result");
-      box.append(el("p", "sb-outcome", "Механический итог: " + outcomeForMe(view.mechanicalOutcome, view.selfSide)));
+      const outcome = el("p", "sb-mechanical", "Механический итог: ");
+      outcome.append(el("strong", "sb-outcome", outcomeForMe(view.mechanicalOutcome, view.selfSide)));
+      box.append(outcome);
       const r = view.resolution || {};
       const self = view.selfSide;
       const rival = self === "A" ? "B" : "A";
-      const opp = names.opponent || "Соперник";
-      const myHit = r["hit" + self];
-      const theirHit = r["hit" + rival];
-      const lines = [];
-      lines.push(myHit ? "Твоя атака пробила защиту соперника." : "Твоя атака не пробила защиту соперника.");
-      lines.push(theirHit ? "Атака соперника пробила твою защиту." : "Атака соперника не пробила твою защиту.");
-      if (myHit && theirHit) {
-        const mine = r["pressure" + self];
-        const theirs = r["pressure" + rival];
-        lines.push(mine === theirs ? "Давление равное." : (mine > theirs ? "Твоё давление оказалось сильнее." : "Давление соперника оказалось сильнее."));
-      }
-      box.append(el("p", "sb-explain", lines.join(" ")));
       const details = el("div", "sb-details");
       details.hidden = true;
-      details.append(el("p", "", "Давление: ты " + r["pressure" + self] + ", " + opp + " " + r["pressure" + rival] + "."));
-      details.append(el("p", "", "Защита: ты " + r["defense" + self] + ", " + opp + " " + r["defense" + rival] + "."));
-      const why = button("Почему?", () => { details.hidden = !details.hidden; }, "sb-why");
-      box.append(why, details);
+      const special = {
+        BLACK_ATTACK_BREAKS_NON_BLACK_GUARD: "чёрная атака пробивает любую нечёрную защиту",
+        BLACK_GUARD_STOPS_NON_BLACK_ATTACK: "чёрная защита держит любую нечёрную атаку",
+        COLOR_GAP_STOPS_ATTACK: "защита выше на два уровня"
+      };
+      for (const [side, target, author] of [[self, rival, names.self || "Ты"], [rival, self, names.opponent || "Соперник"]]) {
+        const attack = TYPE_LABEL[view.selections[side].attackType];
+        const defense = TYPE_LABEL[view.selections[target].defenseType];
+        const hit = r["hit" + side];
+        const pressure = r["pressure" + side];
+        const guard = r["defense" + target];
+        let why = special[r.explanation?.["hitReason" + side]];
+        if (!why && Number.isFinite(pressure) && Number.isFinite(guard)) {
+          why = "давление " + pressure + (hit ? " выше защиты " : " не выше защиты ") + guard;
+        }
+        details.append(el("p", "", author + " · " + attack + " против «" + defense + "». " +
+          (hit ? "Пробитие" : "Защита устояла") + (why ? " - " + why : "") + "."));
+      }
+      if (r.hitA && r.hitB) details.append(el("p", "", "При двух пробитиях решает давление. Если оно равно, выходит ничья."));
+      details.append(el("p", "", "Наезд даёт +1 к давлению и -1 к своей защите. Предъява без поправок. " +
+        "Подкол даёт -1 к давлению и ещё +3 против агрессивной защиты."));
+      details.append(el("p", "", "Спокойная защита даёт +2 к защите и -1 к давлению. Обычная без поправок. " +
+        "Агрессивная даёт -2 к защите и +1 к давлению."));
+      const suggestion = alternative(view);
+      if (suggestion) details.append(el("p", "sb-alternative", suggestion));
+      const why = button("Разбор спора", () => {
+        details.hidden = !details.hidden;
+        why.setAttribute("aria-expanded", String(!details.hidden));
+      }, "sb-why");
+      why.setAttribute("aria-expanded", "false");
       const recognizedLabel = recognizedOutcomeLabel(view, names);
       if (recognizedLabel) {
+        if (view.socialOutcome === "A_SUPPORT" || view.socialOutcome === "B_SUPPORT") {
+          const supported = view.socialOutcome[0] === self ? names.self : names.opponent;
+          box.append(el("p", "sb-support", "Голосование поддержало: " + supported));
+        } else if (view.socialOutcome === "NONE" && view.socialVoteTrigger === "NONE") {
+          box.append(el("p", "sb-support", "Голосования не было."));
+        }
         box.append(el("h3", "sb-recognized-outcome", recognizedLabel));
       } else if (view.socialOutcome === "PENDING" || ["DRAW", "AUTHORED_TEXT", "BOTH"].includes(view.socialVoteTrigger)) {
         box.append(el("p", "sb-social", "Толпа решает. Признанный итог появится после голосования."));
       }
+      box.append(why, details);
       return box;
+    }
+
+    // The public feed also sends the participants the saved tally. Join by
+    // session and battle only. A public tally never supplies a participant outcome.
+    function showChatResult(result, sourceSession) {
+      if (disposed || accessRevoked || sourceSession !== sessionId) return false;
+      mount.body.querySelector(".sb-score")?.remove();
+      if (!result) return false;
+      const card = Array.from(mount.body.querySelectorAll(".sb-card"))
+        .find(node => node.dataset.battleId === result.battleId);
+      if (!card) return false;
+      const view = state.views.get(result.battleId);
+      if (!view || view.phase !== "final" || view.socialOutcome === "PENDING") return true;
+      const winner = view.recognizedOutcome;
+      if (!["A_WIN", "B_WIN"].includes(winner) ||
+          view.participantNames[winner[0] === view.selfSide ? "self" : "opponent"] !== result.winnerName) return true;
+      const label = card.querySelector(".sb-recognized-outcome");
+      const score = result.winnerVotes + ":" + result.otherVotes;
+      if (label) label.append(el("span", "sb-score", " · " + score));
+      else card.append(el("p", "sb-score", "Победитель: " + result.winnerName + " · " + score));
+      return true;
     }
 
     function dispose() {
       disposed = true;
-      accessRevoked = true;
-      root.clearInterval(pollTimer);
-      root.clearInterval(listTimer);
-      state.me = null;
-      state.players = [];
-      state.battles = [];
-      state.awaiting = 0;
-      state.views.clear();
-      state.expanded = null;
-      state.selectedOpponent = null;
-      state.error = null;
-      state.editing = 0;
-      state.busy.clear();
-      state.pendingCreate = null;
-      purgeForeignDrafts(null);
+      clearProtectedState();
       if (typeof rawApi.dispose === "function") rawApi.dispose();
     }
 
-    return { start, render, refresh: refreshAll, state, dispose, get disposed() { return disposed; } };
+    return { start, render, refresh: refreshAll, state, showChatResult, dispose, get disposed() { return disposed; } };
+  }
+
+  let mounted = null;
+
+  function reattachChatCard(chat) {
+    if (chat && mounted?.chat === chat && mounted.block.parentNode !== chat) chat.append(mounted.block);
   }
 
   function ensureMount() {
-    let block = doc.getElementById("socialBattlesBlock");
-    if (block) return { block, body: block.querySelector(".sb-root"), count: block.querySelector("[data-social-count]") };
+    if (mounted) return mounted;
     const anchor = doc.getElementById("battlesBlock");
-    if (!anchor || !anchor.parentNode) return null;
-    block = el("div", "block panel sb-block");
+    const chat = doc.getElementById("chatLog");
+    if (!chat && !anchor?.parentNode) return null;
+    const block = el("div", "sb-chat");
     block.id = "socialBattlesBlock";
-    const header = el("div", "blockHeader panelHeader");
-    const title = el("div", "");
-    title.append(el("span", "battleTitleText", "Бои с людьми"));
-    const turn = el("span", "sb-turn");
-    turn.append(doc.createTextNode(" · Твой ход: "));
-    const count = el("span", "", "0");
-    count.setAttribute("data-social-count", "");
-    turn.append(count);
-    title.append(turn);
-    header.append(title);
-    const body = el("div", "blockBody panelBody scroll sb-root");
+    const body = el("div", "sb-root");
     body.id = "socialBattlesRoot";
-    block.append(header, body);
-    anchor.parentNode.insertBefore(block, anchor.nextSibling);
-    return { block, body, count };
+    block.append(body);
+    let links = null;
+    if (chat) {
+      chat.append(block);
+      if (anchor) {
+        links = el("nav", "sb-links");
+        links.id = "socialBattleLinks";
+        links.setAttribute("aria-label", "Споры в чате");
+        anchor.insertBefore(links, doc.getElementById("battlesBody"));
+      }
+    } else {
+      anchor.parentNode.insertBefore(block, anchor.nextSibling);
+    }
+    mounted = { block, body, chat, links };
+    return mounted;
   }
 
   // One live controller per page. A session change (login as someone else, logout, another tab)
@@ -637,12 +892,20 @@
   function teardown(mount) {
     if (active) { active.dispose(); active = null; }
     root.Game.SocialBattles.controller = null;
-    if (mount) { mount.body.replaceChildren(); mount.count.textContent = "0"; }
+    if (mount) {
+      mount.body.replaceChildren();
+      mount.links?.replaceChildren();
+      root.Game.UI?.updateMobileCounters?.();
+    }
   }
 
   async function boot() {
     const config = root.Game && root.Game.SocialConfig ? root.Game.SocialConfig.read() : { enabled: false };
-    if (!config.enabled) return null; // flag off: no DOM, no network
+    if (!config.enabled) {
+      ++bootSeq;
+      teardown(mounted);
+      return null;
+    }
     const mount = ensureMount();
     if (!mount) return null;
     if (!listening && root.Game.SocialSession && root.Game.SocialSession.SESSION_EVENT) {
@@ -659,7 +922,7 @@
       return null;
     }
     const api = root.Game.SocialApi.create({ apiOrigin: config.apiOrigin, sessionId: session.sessionId });
-    const controller = createController({ api, mount, apiOrigin: config.apiOrigin });
+    const controller = createController({ api, mount, apiOrigin: config.apiOrigin, sessionId: session.sessionId });
     active = controller;
     root.Game.SocialBattles.controller = controller;
     await controller.start();
@@ -667,7 +930,7 @@
   }
 
   root.Game = root.Game || {};
-  root.Game.SocialBattles = { boot, controller: null, purgeForeignDrafts, recognizedOutcomeLabel };
+  root.Game.SocialBattles = { boot, controller: null, purgeForeignDrafts, recognizedOutcomeLabel, reattachChatCard };
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", () => { boot(); });
   else boot();
 })(window);

@@ -30,13 +30,17 @@ window.Game = window.Game || {};
 
   const isMobile = () => !!(window.matchMedia && window.matchMedia(QUERY).matches) || window.innerWidth <= 860;
   const textCount = (key) => {
+    // Signed entries are links to live chat cards. They never enter the local
+    // NPC battle/event arrays, so add just their active, authorized rows.
+    const signed = key === "battles" ? document.querySelectorAll("#socialBattleLinks .sb-active").length
+      : key === "events" ? document.querySelectorAll("#socialVoteLinks .sp-event").length : 0;
     for (const id of COUNTERS[key] || []) {
       const node = document.getElementById(id);
       if (!node) continue;
       const match = String(node.textContent || "").match(/-?\d+/);
-      if (match) return String(Math.max(0, Number.parseInt(match[0], 10) || 0));
+      if (match) return String(signed + Math.max(0, Number.parseInt(match[0], 10) || 0));
     }
-    return "0";
+    return String(signed);
   };
   const panelElement = (key) => document.getElementById(PANELS[key]);
   const buttonElement = (key) => document.getElementById(BUTTONS[key]);
@@ -528,6 +532,7 @@ window.Game = window.Game || {};
   }
 
   if (Game.UI) {
+    Game.UI.updateMobileCounters = updateCounters;
     Game.UI.selectMobilePanel = (key) => initialized && isMobile() && selectTab(key, false);
   }
 

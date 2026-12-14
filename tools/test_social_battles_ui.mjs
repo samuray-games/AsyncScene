@@ -146,6 +146,7 @@ test("social battles: flag off, two-player battle, privacy, drafts, reveal", asy
     await card(A.page).locator(".sb-type-select").first().selectOption("N");
     await card(A.page).locator(".sb-color-select").first().selectOption("o");
     // inline edit: Escape cancels
+    assert.equal(await A.page.locator("#chatLog .sb-card").count(), 1);
     const plate = card(A.page).locator(".sb-plate.sb-own").first();
     const before = await plate.innerText();
     await plate.click();
@@ -155,6 +156,10 @@ test("social battles: flag off, two-player battle, privacy, drafts, reveal", asy
     // inline edit: ✕ is shown while editing; outside click saves
     await plate.click();
     assert.equal(await card(A.page).locator(".sb-cancel-edit").count(), 1);
+    assert.equal(await plate.evaluate((node) => {
+      window.Game.UI.renderChatSmart();
+      return node.isConnected && document.activeElement === node && node.isContentEditable;
+    }), true, "chat repaint keeps the editor and caret connected");
     await A.page.keyboard.press(process.platform === "darwin" ? "Meta+A" : "Control+A");
     await A.page.keyboard.type(SECRET);
     await A.page.mouse.click(5, 5);
@@ -215,7 +220,7 @@ test("social battles: flag off, two-player battle, privacy, drafts, reveal", asy
     await D.page.locator("#socialBattlesBlock .sb-challenge").waitFor();
     const text = await D.page.locator("#socialBattlesBlock").innerText();
     assert.ok(!text.includes("МАРКЕР-БОРИ"), "previous account's draft is gone from the DOM");
-    assert.ok(!text.includes("Бой: Аня"), "previous account's battle card is gone");
+    assert.doesNotMatch(text, /Бой: Аня|Спор · Аня/, "previous account's battle card is gone");
     assert.equal(await D.page.locator("#socialBattlesBlock .sb-card").count(), 0);
     assert.deepEqual(await draftKeys(D.page), []);
     await sleep(3500); // longer than the expanded-battle poll
@@ -269,13 +274,24 @@ test("social battles: flag off, two-player battle, privacy, drafts, reveal", asy
     assert.equal(outcomeB, mirror[outcomeA]);
   });
 
-  await t.test("mobile: panel lives in the battles tab without horizontal overflow", async () => {
+  await t.test("mobile: the battles tab jumps to the single chat card without horizontal overflow", async () => {
     const M = await newPlayer(browser, { pageOrigin: site.origin, apiOrigin: mock.origin, viewport: { width: 393, height: 852 } });
     await login(M, mock, "actor-a");
-    assert.equal(await M.page.locator("#socialBattlesBlock").isVisible(), false, "hidden outside the battles tab");
+    const links = M.page.locator("#battlesBlock #socialBattleLinks");
+    const inline = M.page.locator("#chatLog #socialBattlesBlock .sb-card");
+    await inline.locator(".sb-result").waitFor();
+    assert.equal(await links.isVisible(), false, "navigation hidden outside the battles tab");
+    const id = await inline.getAttribute("data-battle-id");
+    await inline.locator(".sb-card-head").click();
+    assert.equal(await inline.locator(".sb-result").count(), 0);
     await M.page.click("#mobileTabBattles");
-    await M.page.locator("#socialBattlesBlock .sb-card").first().waitFor();
-    assert.equal(await M.page.locator("#socialBattlesBlock").isVisible(), true);
+    await links.getByText("Показать в чате").click();
+    await inline.locator(".sb-result").waitFor();
+    await M.page.waitForFunction(() => document.activeElement?.classList.contains("sb-card-head"));
+    assert.equal(await inline.getAttribute("data-battle-id"), id);
+    assert.equal(await M.page.locator(".sb-card").count(), 1);
+    assert.equal(await M.page.locator("#blocks .sb-card").count(), 0);
+    assert.ok(await inline.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
     const overflow = await M.page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     assert.equal(overflow, false);
     await M.context.close();

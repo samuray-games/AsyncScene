@@ -305,3 +305,95 @@ test("saved result survives a fresh ordinary chat without showing another vote b
     assert.equal(buttons(chat).length, 0);
   }
 });
+test("chat keeps distinct ballots, collapses duplicate IDs and rejects a participant view", async () => {
+  const a = "a12b34cd-1234-4abc-8def-0123456789ab";
+  const b = "b12b34cd-1234-4abc-8def-0123456789ab";
+  const c = "c12b34cd-1234-4abc-8def-0123456789ab";
+  const h = makeHarness({ inChat: true, summaryId: a, votePromise: async () => ({ choice: "B", replayed: false }) });
+  const reads = [];
+  h.api.listPublicBattles = async () => ({
+    battles: [a, b, a, "bad-id", c].map(battleId => ({ battleId, phase: "revealed" }))
+  });
+  h.api.getBattle = async battleId => {
+    reads.push(battleId);
+    return { battleId, phase: "revealed", vote: { status: "open", eligible: true },
+      ...(battleId === c ? { selfSide: "A", readyTextOffers: { text: "PRIVATE" } } : {}) };
+  };
+  await h.root.Game.SocialSpectator.boot();
+  await flush();
+  const chat = h.document.getElementById("chatLog");
+  assert.deepEqual(reads, [a, b, c]);
+  assert.equal(chat.querySelectorAll(".sp-card").length, 2);
+  assert.equal(buttons(chat).length, 4);
+  assert.ok(!hasText(chat, "PRIVATE"));
+  buttons(chat)[1].click();
+  await flush();
+  assert.equal(h.castCalls, 1);
+  assert.equal(buttons(chat).length, 2);
+  assert.equal(chat.querySelectorAll(".sp-card").length, 2);
+});
+
+test("invalid ballots, private fields and early final scores never enter the chat", async () => {
+  const battleId = "a12b34cd-1234-4abc-8def-0123456789ab";
+  const h = makeHarness({ inChat: true, summaryId: battleId });
+  const vote = { status: "open", eligible: false };
+  const score = { A: 4, B: 3, total: 7 };
+  const final = { phase: "final", vote: { status: "closed", eligible: false },
+    socialOutcome: "A_SUPPORT", recognizedOutcome: "A_WIN", finalScore: score };
+  const chat = h.document.getElementById("chatLog");
+  for (const fields of [
+    { vote: { ...vote, myBallot: "unknown" } },
+    { vote: { ...vote, eligible: true, myBallot: "B" } },
+    { vote: { ...vote, eligible: "false" } },
+    { selfCommitted: false },
+    { resolution: { private: "PRIVATE" } },
+    { finalScore: score },
+    { ...final, finalScore: { ...score, total: 9 } }
+  ]) {
+    h.api.getBattle = async () => ({ battleId, phase: "revealed", vote, ...fields });
+    await h.root.Game.SocialSpectator.boot();
+    await flush();
+    assert.equal(chat.textContent, "");
+    assert.equal(h.castCalls, 0);
+  }
+  h.api.getBattle = async () => ({ battleId, ...final });
+  await h.root.Game.SocialSpectator.boot();
+  await flush();
+  assert.ok(hasText(chat, "4:3"));
+  assert.equal(chat.querySelectorAll(".sp-recognized").length, 1);
+  h.api.getBattle = async () => { throw { status: 403 }; };
+  await h.root.Game.SocialSpectator.getActive().start();
+  await flush();
+  assert.equal(chat.textContent, "");
+  assert.equal(h.disposed, true);
+});
+
+test("unknown ballot reconciles only through myBallot, then a revoked session clears all views", async () => {
+  const id = "a12b34cd-1234-4abc-8def-0123456789ab";
+  const h = makeHarness({ inChat: true, summaryId: id,
+    projection: { battleId: id, phase: "revealed", vote: { status: "open", eligible: true } },
+    votePromise: async () => { throw { code: "VOTE_OUTCOME_UNKNOWN" }; }
+  });
+  await h.root.Game.SocialSpectator.boot();
+  await flush();
+  const ctrl = h.root.Game.SocialSpectator.getActive();
+  const chat = h.document.getElementById("chatLog");
+  const first = buttons(chat)[0];
+  first.click();
+  await flush();
+  first.click();
+  assert.equal(h.castCalls, 1);
+  assert.ok(hasText(chat, "Не удалось подтвердить"));
+  h.api.getBattle = async () => ({ battleId: id, phase: "revealed",
+    vote: { status: "open", eligible: false, myBallot: "A" } });
+  await ctrl.start();
+  await flush();
+  assert.ok(hasText(chat, "Твой голос учтён"));
+  assert.equal(buttons(chat).length, 0);
+  h.api.listPublicBattles = async () => { throw { status: 401 }; };
+  await ctrl.start();
+  assert.equal(h.disposed, true);
+  assert.equal(chat.textContent, "");
+  first.click();
+  assert.equal(h.castCalls, 1);
+});

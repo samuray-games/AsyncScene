@@ -268,6 +268,7 @@ test("controller rejects mismatched no-vote outcome and accepts matching no-vote
 test("stale battle response cannot replace a complete newer final snapshot", async () => {
   const current = projection({ version: 2, mechanicalOutcome: "DRAW", recognizedOutcome: "DRAW" });
   const stale = projection({ version: 1, recognizedOutcome: "B_WIN" });
+  const changed = projection({ version: 99, mechanicalOutcome: "DRAW", recognizedOutcome: "B_WIN" });
   let calls = 0;
   const harness = await createControllerHarness({
     initialView: current,
@@ -275,12 +276,23 @@ test("stale battle response cannot replace a complete newer final snapshot", asy
       me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
       players: async () => ({ players: [] }),
       listBattles: async () => ({ battles: [{ battleId: current.battleId, phase: "final" }] }),
-      getBattle: async () => (++calls === 1 ? current : stale)
+      getBattle: async () => [current, stale, changed][calls++]
     })
   });
   await harness.controller.refresh();
   assert.equal(harness.controller.state.views.get(current.battleId), current);
+  await harness.controller.refresh();
+  assert.equal(harness.controller.state.views.get(current.battleId), current, "even a higher version cannot replace a saved result");
   assert.match(harness.document.getElementById("socialBattlesBlock").innerText, /Признанный итог: ничья/);
+  harness.controller.dispose();
+});
+
+test("a signed list does not authorize another actor's projection", async () => {
+  const foreign = projection({ participants: { self: "other", opponent: "viewer" } });
+  const harness = await createControllerHarness({ initialView: foreign });
+  assert.equal(harness.controller.state.views.size, 0);
+  assert.match(harness.controller.state.error, /Ответ боя неполный/);
+  assert.doesNotMatch(harness.document.getElementById("socialBattlesBlock").innerText, /Аня|Боря/);
   harness.controller.dispose();
 });
 
@@ -314,9 +326,9 @@ test("UNAUTHORIZED clears cached projections", async () => {
 });
 
 test("session change discards a delayed response from the prior controller", async () => {
-  const firstView = projection({ participantNames: { self: "first", opponent: "Opponent" } });
+  const firstView = projection({ participants: { self: "first", opponent: "other" }, participantNames: { self: "first", opponent: "Opponent" } });
   const secondView = projection({
-    version: 2, participantNames: { self: "second", opponent: "Opponent" }
+    version: 2, participants: { self: "second", opponent: "other" }, participantNames: { self: "second", opponent: "Opponent" }
   });
   let oldGetCalls = 0;
   let resolveOld;

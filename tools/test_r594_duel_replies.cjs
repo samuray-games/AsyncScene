@@ -5,7 +5,12 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const root = path.resolve(__dirname, "..");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const model = require(path.join(root, "docs/conflict/local-draft-duel.js"));
+// The package is ESM. Read the browser export just as the shipped page does.
+const localWindow = { Game: {} };
+const duelPath = path.join(root, "docs/conflict/local-draft-duel.js");
+require("node:vm").runInNewContext(require("node:fs").readFileSync(duelPath, "utf8"),
+  { window: localWindow }, { filename: duelPath });
+const model = localWindow.Game.LocalDraftDuel;
 (async () => {
   for (const incoming of [false, true]) {
     for (const kind of ["attack", "defense"]) for (let index = 0; index < 3; index++) {

@@ -1,4 +1,4 @@
-// K2 read-only spectator client (contracts/social-battle-spectator-v1.md, §7, §10).
+// K2 spectator views and the signed ballot in the same chat.
 // Renders the server-authorized spectator ballot in the ordinary game.
 // Non-published environments retain their separate local opt-in.
 (function (root) {
@@ -37,15 +37,47 @@
     A_WIN: "победа " + names.A,
     B_WIN: "победа " + names.B,
     DRAW: "ничья"
-  })[key] || key;
+  })[key] || "итог уточняется";
+
+  const voteTarget = name => /^Сторона [АБ]$/.test(name) ? "сторону " + name.at(-1) : name;
+  const winnerText = name => /^Игрок [0-9]+$/.test(name) ? name + " победил" : "Победитель: " + name;
+
+  function spectatorView(proj, battleId) {
+    // The signed pilot supplies a minimal ballot. The full directory adds a
+    // public dialogue. Neither may carry side-specific K1 fields.
+    if (!proj || proj.battleId !== battleId || !Object.hasOwn(PHASE_LABEL, proj.phase) ||
+        ["selfSide", "participants", "selections", "committedTexts", "readyTextOffers",
+          "selfCommitted", "opponentCommitted", "resolution"].some(key => Object.hasOwn(proj, key))) return false;
+    const vote = proj.vote;
+    if (!vote || !["none", "open", "closed"].includes(vote.status) || typeof vote.eligible !== "boolean" ||
+        (vote.status === "open" && proj.phase !== "revealed") ||
+        (vote.eligible && vote.status !== "open") ||
+        (Object.hasOwn(vote, "myBallot") && (!["A", "B"].includes(vote.myBallot) || vote.eligible))) return false;
+    const names = proj.participantNames;
+    if (names && (typeof names.A !== "string" || typeof names.B !== "string")) return false;
+    if (proj.phase !== "final" &&
+        ["finalScore", "recognizedOutcome", "socialOutcome", "narrative"].some(key => Object.hasOwn(proj, key))) return false;
+    if (proj.phase === "waiting" || proj.phase === "expired") {
+      return vote.status === "none" && !proj.dialogue && !proj.mechanicalOutcome;
+    }
+    if (proj.phase !== "final") return true;
+    if (!["A_WIN", "B_WIN", "DRAW"].includes(proj.recognizedOutcome)) return false;
+    if (vote.status === "none") {
+      return proj.socialOutcome === "NONE" && !proj.finalScore && proj.recognizedOutcome === proj.mechanicalOutcome;
+    }
+    const score = proj.finalScore;
+    return ["A_SUPPORT", "B_SUPPORT"].includes(proj.socialOutcome) &&
+      Number.isSafeInteger(score?.A) && score.A >= 0 && Number.isSafeInteger(score.B) && score.B >= 0 &&
+      Number.isSafeInteger(score.total) && score.A + score.B === score.total;
+  }
 
   function renderCard(proj, voteUi = {}) {
-    const names = proj.participantNames || { A: "?", B: "?" };
+    const names = proj.participantNames || { A: "Сторона А", B: "Сторона Б" };
     const card = el("article", "sp-card");
     card.setAttribute("data-battle-id", proj.battleId);
 
     const head = el("div", "sp-card-head");
-    head.append(el("span", "sp-names", names.A + " vs " + names.B));
+    head.append(el("span", "sp-names", names.A + " и " + names.B));
     head.append(el("span", "sp-phase", PHASE_LABEL[proj.phase] || proj.phase));
     card.append(head);
 
@@ -55,19 +87,11 @@
     }
 
     if (proj.phase === "waiting") {
-      card.append(el("p", "sp-status sp-waiting", "Бой идёт. Реплики откроются после ходов обоих."));
-      const grid = el("div", "sp-dialogue");
-      for (const [name, channel] of [[names.A, "attack"], [names.B, "defense"], [names.B, "attack"], [names.A, "defense"]]) {
-        const slot = el("div", "sp-slot");
-        slot.append(el("span", "sp-slot-title", name + " · " + (channel === "attack" ? "Атака" : "Защита")));
-        slot.append(el("div", "sp-plate sp-c-hidden", ""));
-        grid.append(slot);
-      }
-      card.append(grid);
+      card.append(el("p", "sp-status sp-waiting", "Выбирают ход… Реплики откроются после ходов обоих."));
       return card;
     }
 
-    // Revealed or final: dialogue with real colors and texts.
+    // Only the approved spectator dialogue, without types or private explanations.
     if (proj.dialogue) {
       const grid = el("div", "sp-dialogue");
       // V5 chess order: A attack, B defense, B attack, A defense.
@@ -81,11 +105,8 @@
         const d = proj.dialogue[side];
         const entry = d && d[channel];
         const slot = el("div", "sp-slot");
-        slot.append(el("span", "sp-slot-title", name + " · " + (channel === "attack" ? "Атака" : "Защита")));
-        const rawColor = entry && entry.color;
-        const color = ["y", "o", "r", "k"].includes(rawColor) ? rawColor : "hidden";
-        const text = entry && entry.text;
-        slot.append(el("div", "sp-plate sp-c-" + color, text || ""));
+        slot.append(el("span", "sp-slot-title", name));
+        slot.append(el("div", "sp-plate", entry?.text || ""));
         grid.append(slot);
       }
       card.append(grid);
@@ -98,13 +119,13 @@
     // Vote line. Eligibility and open state are always server-provided.
     const v = proj.vote;
     if (v) {
-      const receipt = voteUi.receipt;
+      const receipt = v.status === "open" && proj.phase === "revealed" ? voteUi.receipt : null;
       if (receipt && (receipt.choice === "A" || receipt.choice === "B")) {
         const voter = receipt.choice === "A" ? names.A : names.B;
-        card.append(el("p", "sp-vote sp-vote-confirmed", "Твой голос учтён: за " + voter));
+        card.append(el("p", "sp-vote sp-vote-confirmed", "Твой голос учтён: за " + voteTarget(voter)));
       } else if (v.status === "open" && v.myBallot) {
         const voter = v.myBallot === "A" ? names.A : names.B;
-        card.append(el("p", "sp-vote", "Твой голос учтён: за " + voter));
+        card.append(el("p", "sp-vote", "Твой голос учтён: за " + voteTarget(voter)));
       } else if (v.status === "open" && voteUi.unknown) {
         card.append(el("p", "sp-vote sp-vote-unknown", "Не удалось подтвердить отправку. Обнови карточку позже."));
       } else if (v.status === "open" && voteUi.pendingChoice) {
@@ -119,7 +140,7 @@
 
       if (proj.phase === "revealed" && v.status === "open" && v.eligible === true && !v.myBallot && !voteUi.receipt) {
         for (const [choice, name] of [["A", names.A], ["B", names.B]]) {
-          const button = el("button", "sp-vote-button", "Голосовать за " + name);
+          const button = el("button", "sp-vote-button", "Голосовать за " + voteTarget(name));
           button.type = "button";
           button.setAttribute("data-vote-choice", choice);
           button.disabled = Boolean(voteUi.pendingChoice || voteUi.unknown);
@@ -147,7 +168,7 @@
     return card;
   }
 
-  function createController({ api, mount }) {
+  function createController({ api, mount, sessionId }) {
     let disposed = false;
     let timer = null;
     let expandedId = null;
@@ -156,6 +177,35 @@
     const confirmedVotes = new Map();
     const unknownVotes = new Set();
     const shownCards = new Map();
+
+    // Navigation only. Never put a second ballot in the legacy NPC events store.
+    function updateEvents() {
+      const nav = mount.events;
+      if (!nav) return;
+      nav.replaceChildren();
+      if (result) {
+        nav.append(el("p", "sp-event-final", winnerText(result.winnerName) + " · " +
+          result.winnerVotes + ":" + result.otherVotes));
+      }
+      for (const [id, { proj, slot }] of shownCards) {
+        if (!slot.isConnected || proj.phase !== "revealed" || proj.vote?.status !== "open" ||
+            (!proj.vote.eligible && !proj.vote.myBallot)) continue;
+        const names = proj.participantNames;
+        const row = el("div", "sp-event");
+        const voted = confirmedVotes.has(id) || proj.vote.myBallot;
+        const title = voted ? "Голос учтён" : "Голосование";
+        row.append(el("span", "", title + (names ? " · " + names.A + " и " + names.B : "")));
+        const button = el("button", "sp-jump", "Показать в чате");
+        button.type = "button";
+        button.addEventListener("click", () => {
+          if (disposed || shownCards.get(id)?.slot !== slot) return;
+          root.Game.UI?.focusSignedChatCard?.(slot, ".sp-vote-button:not(:disabled)");
+        });
+        row.append(button);
+        nav.append(row);
+      }
+      root.Game.UI?.updateMobileCounters?.();
+    }
 
     function repaintCard(battleId, proj, slot) {
       if (disposed || !slot.isConnected) return;
@@ -166,11 +216,12 @@
         unknown: unknownVotes.has(battleId),
         onVote: choice => submitVote(battleId, proj, choice, slot)
       }));
+      updateEvents();
     }
 
     async function submitVote(battleId, proj, choice, slot) {
       const vote = proj.vote;
-      if (disposed || !slot.isConnected || proj.phase !== "revealed" ||
+      if (disposed || !slot.isConnected || shownCards.get(battleId)?.proj !== proj || proj.phase !== "revealed" ||
           pendingVotes.has(battleId) || confirmedVotes.has(battleId) || unknownVotes.has(battleId)) return;
       if (!vote || vote.status !== "open" || vote.eligible !== true || vote.myBallot) return;
       if (choice !== "A" && choice !== "B") return;
@@ -186,7 +237,11 @@
         if (disposed) return;
         confirmedVotes.set(battleId, receipt);
         unknownVotes.delete(battleId);
-      } catch (_) {
+      } catch (error) {
+        if (error?.status === 401 || error?.status === 403 || error?.code === "UNAUTHORIZED") {
+          dispose();
+          return;
+        }
         if (!disposed) unknownVotes.add(battleId);
       } finally {
         pendingVotes.delete(battleId);
@@ -196,85 +251,155 @@
     }
 
     function dispose() {
+      if (disposed) return;
       disposed = true;
       pollGen++;
       if (timer) { clearTimeout(timer); timer = null; }
+      mount.body.replaceChildren();
+      mount.events?.replaceChildren();
+      root.Game.UI?.updateMobileCounters?.();
+      shownCards.clear();
+      slots.clear();
+      confirmedVotes.clear();
+      pendingVotes.clear();
+      unknownVotes.clear();
+      result = null;
+      resultSlot = null;
+      root.Game.SocialBattles?.controller?.showChatResult(null, sessionId);
       api.dispose();
     }
 
     async function poll() {
-      const gen = pollGen;
       if (disposed) return;
+      if (timer) { clearTimeout(timer); timer = null; }
+      const gen = ++pollGen;
       try {
         const result = await api.listPublicBattles();
         if (disposed || pollGen !== gen) return; // stale: a newer poll was started
-        if (mount.inline) renderChatBattle(result.battles || [], result.chatResult);
-        else render(result.battles || []);
-      } catch (_) {}
+        renderDirectory(Array.isArray(result?.battles) ? result.battles : [], result?.chatResult);
+      } catch (error) {
+        if (disposed || pollGen !== gen) return;
+        if (error?.status === 401 || error?.status === 403 || error?.code === "UNAUTHORIZED") return dispose();
+        renderDirectory([], null);
+        // A network failure must not reveal a previous list to a new session.
+      }
       if (!disposed && pollGen === gen) timer = setTimeout(poll, POLL_MS);
     }
 
-    function renderChatBattle(list, finalResult) {
-      const ids = [...new Set(list.filter(item => item?.phase === "revealed"
-        && typeof item.battleId === "string"
-        && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(item.battleId))
-        .map(item => item.battleId))];
-      shownCards.clear();
-      mount.body.replaceChildren();
-      if (ids.length === 0) {
-        const r = finalResult;
-        if (r && typeof r.winnerName === "string" && r.winnerName.trim() &&
-            Number.isSafeInteger(r.winnerVotes) && Number.isSafeInteger(r.otherVotes) &&
-            r.winnerVotes > r.otherVotes && r.otherVotes >= 0) {
-          const card = el("article", "sp-card");
-          card.append(el("p", "sp-recognized",
-            r.winnerName + " победил · " + r.winnerVotes + ":" + r.otherVotes));
-          card.append(el("p", "sp-status", "Голосование завершено"));
-          mount.body.append(card);
-        }
+    const isId = value => typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+    let result = null;
+    let resultSlot = null;
+    let lastList = "";
+    const slots = new Map();
+
+    function syncResult() {
+      if (disposed) return;
+      const joined = root.Game.SocialBattles?.controller?.showChatResult(result, sessionId);
+      if (!resultSlot || !result) return;
+      if (joined) {
+        resultSlot.replaceChildren();
         return;
       }
-      if (ids.length !== 1) return;
-      const slot = el("div", "sp-card-slot");
-      mount.body.append(slot);
-      loadCard(ids[0], slot);
+      if (resultSlot.querySelector(".sp-recognized")) return;
+      const card = el("article", "sp-card");
+      card.setAttribute("data-battle-id", result.battleId);
+      card.append(el("p", "sp-recognized", winnerText(result.winnerName) + " · " +
+        result.winnerVotes + ":" + result.otherVotes));
+      card.append(el("p", "sp-status", "Голосование завершено"));
+      resultSlot.append(card);
     }
 
-    function render(list) {
-      shownCards.clear();
-      mount.body.replaceChildren();
-      if (!list.length) {
-        mount.body.append(el("p", "sp-empty", "Публичных боёв пока нет."));
-        return;
+    function renderDirectory(list, saved) {
+      // The full K2 directory names public disputes. The signed pilot only
+      // returns IDs of open draws. Never discover additional IDs or infer eligibility.
+      const items = new Map();
+      for (const row of list) {
+        if (!row || !Object.hasOwn(PHASE_LABEL, row.phase) || items.has(row.battleId)) continue;
+        if (mount.inline && !isId(row.battleId)) continue;
+        const directory = typeof row.participantNames?.A === "string" &&
+          typeof row.participantNames?.B === "string" && typeof row.voteStatus === "string";
+        if (mount.inline && !directory && row.phase !== "revealed") continue;
+        items.set(row.battleId, { row, direct: mount.inline && !directory });
       }
-      for (const summary of list) {
-        const names = summary.participantNames || { A: "?", B: "?" };
-        const item = el("div", "sp-item");
-        item.setAttribute("data-battle-id", summary.battleId);
-        item.append(el("span", "sp-item-names", names.A + " vs " + names.B));
-        item.append(el("span", "sp-item-phase", PHASE_LABEL[summary.phase] || summary.phase));
-        item.addEventListener("click", () => { expandedId = expandedId === summary.battleId ? null : summary.battleId; pollGen++; if (timer) { clearTimeout(timer); timer = null; } poll(); });
-        mount.body.append(item);
-        if (expandedId === summary.battleId) {
-          const slot = el("div", "sp-card-slot");
-          slot.setAttribute("data-for-battle-id", summary.battleId);
-          mount.body.append(slot);
-          loadCard(summary.battleId, slot);
+      if (!items.has(expandedId)) expandedId = null;
+      result = !items.size && isId(saved?.battleId) &&
+        typeof saved.winnerName === "string" && saved.winnerName.trim() &&
+        Number.isSafeInteger(saved.winnerVotes) && Number.isSafeInteger(saved.otherVotes) &&
+        saved.winnerVotes > saved.otherVotes && saved.otherVotes >= 0 ? saved : null;
+
+      const key = JSON.stringify([[...items.values()], expandedId, result]);
+      if (key !== lastList) {
+        lastList = key;
+        shownCards.clear();
+        slots.clear();
+        resultSlot = null;
+        mount.body.replaceChildren();
+        const container = el("div", "sp-root");
+        if (mount.inline) container.id = "socialSpectatorBlock";
+        if (items.size || result || !mount.inline) mount.body.append(container);
+        if (!items.size && !mount.inline) container.append(el("p", "sp-empty", "Публичных боёв пока нет."));
+        for (const [id, { row, direct }] of items) {
+          if (!direct) {
+            const item = el("button", "sp-item");
+            item.type = "button";
+            item.setAttribute("data-battle-id", id);
+            item.setAttribute("aria-expanded", String(expandedId === id));
+            const names = row.participantNames;
+            item.append(el("span", "sp-item-names", names.A + " и " + names.B));
+            item.append(el("span", "sp-item-phase", PHASE_LABEL[row.phase]));
+            item.append(el("span", "sp-watch", expandedId === id ? "Свернуть" : "Смотреть"));
+            item.addEventListener("click", () => {
+              if (disposed || !item.isConnected) return;
+              expandedId = expandedId === id ? null : id;
+              poll();
+            });
+            container.append(item);
+          }
+          if (direct || expandedId === id) {
+            const slot = el("div", "sp-card-slot");
+            slot.setAttribute("data-for-battle-id", id);
+            slot.tabIndex = -1;
+            container.append(slot);
+            slots.set(id, slot);
+          }
         }
+        if (result) {
+          resultSlot = el("div", "sp-saved");
+          container.append(resultSlot);
+        }
+        updateEvents();
       }
+      syncResult();
+      for (const [id, slot] of slots) loadCard(id, slot, pollGen);
     }
 
-    async function loadCard(battleId, slot) {
+    async function loadCard(battleId, slot, generation) {
       try {
         const proj = await api.getBattle(battleId);
-        if (!proj || proj.battleId !== battleId) return;
-        if (!disposed && slot.isConnected) repaintCard(battleId, proj, slot);
-      } catch (_) {
-        if (slot.isConnected) slot.replaceChildren(el("p", "sp-error", "Не удалось загрузить бой."));
+        if (disposed || pollGen !== generation || !slot.isConnected) return;
+        if (!spectatorView(proj, battleId)) {
+          shownCards.delete(battleId);
+          updateEvents();
+          slot.replaceChildren();
+          return;
+        }
+        if (proj.vote.myBallot === "A" || proj.vote.myBallot === "B") {
+          unknownVotes.delete(battleId);
+          confirmedVotes.set(battleId, { choice: proj.vote.myBallot });
+        }
+        const shown = shownCards.get(battleId);
+        if (shown && JSON.stringify(shown.proj) === JSON.stringify(proj)) return;
+        repaintCard(battleId, proj, slot);
+      } catch (error) {
+        if (disposed || generation !== pollGen || !slot.isConnected) return;
+        if (error?.status === 401 || error?.status === 403 || error?.code === "UNAUTHORIZED") return dispose();
+        shownCards.delete(battleId);
+        updateEvents();
+        slot.replaceChildren(el("p", "sp-error", "Не удалось загрузить спор."));
       }
     }
 
-    return { dispose, start: poll };
+    return { dispose, start: poll, syncResult };
   }
 
   let chatVoteHost = null;
@@ -291,7 +416,15 @@
         chatVoteHost.id = "socialSpectatorRoot";
       }
       reattachChatCard(chat);
-      return { body: chatVoteHost, inline: true };
+      const panel = doc.getElementById("eventsBlock");
+      let events = doc.getElementById("socialVoteLinks");
+      if (panel && !events) {
+        events = el("nav", "sp-links");
+        events.id = "socialVoteLinks";
+        events.setAttribute("aria-label", "Голосования в чате");
+        panel.insertBefore(events, doc.getElementById("eventsBody"));
+      }
+      return { body: chatVoteHost, inline: true, events };
     }
     let block = doc.getElementById("socialSpectatorBlock");
     if (block) return { block, body: block.querySelector(".sp-root") };
@@ -333,17 +466,17 @@
     const session = await root.Game.SocialSession.getSession(config.apiOrigin).catch(() => null);
     if (seq !== bootSeq) return;
     if (!session) {
-      mount.body.replaceChildren(el("p", "sp-empty", "Бои в городе доступны после входа по приглашению."));
+      if (!mount.inline) mount.body.replaceChildren(el("p", "sp-empty", "Споры доступны после входа по приглашению."));
       return;
     }
     const api = root.Game.SocialApi.create({ apiOrigin: config.apiOrigin, sessionId: session.sessionId });
-    const ctrl = createController({ api, mount });
+    const ctrl = createController({ api, mount, sessionId: session.sessionId });
     active = ctrl;
     await ctrl.start();
   }
 
   root.Game = root.Game || {};
-  root.Game.SocialSpectator = { boot, reattachChatCard, getActive: () => active };
+  root.Game.SocialSpectator = { boot, reattachChatCard, getActive: () => active, syncResult: () => active?.syncResult() };
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", () => { boot(); });
   else boot();
 })(window);
