@@ -24,7 +24,9 @@
   }, true);
   document.addEventListener("pointerup", deferRelease, true);
   document.addEventListener("pointercancel", releasePointer, true);
-  UI.isLocalDuelPointerHeld = () => pointerHeld || document.activeElement?.classList.contains("localDraftPhraseEditor") === true;
+  UI.isLocalDuelPointerHeld = () => pointerHeld
+    || document.activeElement?.classList.contains("localDraftPhraseEditor") === true
+    || document.activeElement?.classList.contains("localDraftEditCancel") === true;
 
   const el = (tag, text, className) => {
     const node = document.createElement(tag);
@@ -219,6 +221,7 @@
         editor.value = choice[key].text;
         editor.addEventListener("click", event => event.stopPropagation());
         cancel = control("✕", () => finishEdit(false, true));
+        cancel.classList.add("localDraftEditCancel");
         cancel.setAttribute("aria-label", "Отменить редактирование реплики: " + label);
         // Keep pointer activation from blurring and saving the draft before click.
         const keepEditorFocus = event => event.preventDefault();

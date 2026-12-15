@@ -239,8 +239,14 @@ function runEditorExit(mode) {
   } else if (mode === "tab-cancel" || mode === "tab-away") {
     editor.dispatch("blur", {relatedTarget: cancel});
     assert.ok(editor.parentNode, "Tab to Cancel must not save yet");
+    cancel.focus();
+    assert.equal(Game.UI.isLocalDuelPointerHeld(), true, "chat refresh must preserve keyboard focus on Cancel");
     if (mode === "tab-cancel") cancel.click();
-    else cancel.dispatch("blur", {relatedTarget: null});
+    else {
+      document.createElement("button").focus();
+      cancel.dispatch("blur", {relatedTarget: null});
+    }
+    assert.equal(Game.UI.isLocalDuelPointerHeld(), false, "closing the editor must release the chat refresh guard");
   } else if (mode === "outside") {
     editor.dispatch("blur", {relatedTarget: null});
   } else {
