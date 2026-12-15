@@ -64,6 +64,8 @@
         || doc.getElementById("returningInvitedEntry")) return;
     const panel = doc.createElement("div");
     panel.id = "returningInvitedEntry";
+    // The surrounding chat header toggles the location menu on bubbling clicks.
+    panel.addEventListener("click", event => event.stopPropagation());
     const message = doc.createElement("p");
     message.setAttribute("role", "status");
     message.hidden = true;

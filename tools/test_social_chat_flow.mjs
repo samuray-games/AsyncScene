@@ -279,6 +279,37 @@ test("ordinary signed chat: retry, reload, hidden choices, viewer vote, one dura
     assert.equal(await chat(p).locator(".sp-vote-button,.sb-social").count(), 0);
     assert.ok(await chat(p).evaluate(node => node.scrollWidth <= node.clientWidth + 1));
   }
+  // A returning player's controls share a header with the location picker.
+  // This Worker has no login route. Even a rejected attempt must leave the
+  // original chat, its saved result and the location picker intact.
+  const login = v.locator("#returningInvitedEntry");
+  if (!await v.evaluate(() => typeof navigator.credentials?.get === "function")) {
+    assert.equal(await login.count(), 0, "do not offer passkey login on unsupported browsers");
+    assert.ok(await v.evaluate(async origin =>
+      !!await Game.SocialSession.returningInvitedSessionSnapshot(origin), api));
+    // Some headless WebKit builds lack WebAuthn. Exercise only the panel's
+    // event routing there. No credential can be created or returned.
+    console.log("WebAuthn unavailable. Testing the returning panel with a rejecting credential stub.");
+    await v.addInitScript(() => Object.defineProperty(navigator, "credentials", {
+      value: { get: async () => { throw new Error("No test passkey"); } }
+    }));
+    await reload(v);
+    await chat(v).locator(".sp-recognized").filter({ hasText: score }).waitFor();
+  }
+  const locations = v.locator("#locDropdown");
+  const press = locator => mobile ? locator.tap() : locator.click();
+  await press(login.getByRole("button", { name: "Войти снова" }));
+  await login.getByRole("status").filter({ hasText: "Вход не обновлён" }).waitFor();
+  assert.equal(requests.filter(r => r.path === "/v1/invited/login/start" && r.method === "POST").length, 1);
+  await capture(v, "return");
+  assert.equal(await locations.isVisible(), false);
+  await press(login.getByRole("status"));
+  assert.equal(await locations.isVisible(), false);
+  await press(v.locator("#locPill"));
+  await locations.waitFor({ state: "visible" });
+  await press(v.locator("#locPill"));
+  await locations.waitFor({ state: "hidden" });
+  assert.equal(await chat(v).locator(".sp-recognized").filter({ hasText: score }).count(), 1);
   assert.deepEqual(saved(), beforeReload);
   assert.equal(db.prepare("SELECT count(*) n FROM gameplay_social_ballots").get().n, 1);
   assert.deepEqual(errors, []);
