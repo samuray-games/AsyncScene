@@ -399,6 +399,133 @@ test("the rankless client checks the whole UTF-8 commit before signing and retai
   }
 });
 
+test("simultaneous confirmations retry one identical pilot move only after an authorized opponent commit", async () => {
+  for (const scenario of ["race", "second rejection", "unrelated", "withdrawn", "different offer", "different opponent",
+    "changed deadline", "already mine", "stale version", "unauthorized", "immutable", "non-pilot"]) {
+    const original = {
+      battleId: "parallel", version: 0, phase: "created", selfSide: "B", revealed: false, deadlineAt: 100,
+      participants: { self: "viewer", opponent: "other" }, selfCommitted: false, opponentCommitted: false,
+      readyTextOffers: { offers: [
+        { channel: "attack", offerId: "n", tacticType: "N", text: "Начало" },
+        { channel: "defense", offerId: "s", tacticType: "S", text: "Ответ" }
+      ] }
+    };
+    const commandId = "existing-choice";
+    let next = original;
+    const moves = [];
+    const { controller, document } = await createControllerHarness({
+      initialView: original,
+      draft: { battleId: original.battleId, actorId: "viewer", apiOrigin: "http://synthetic.invalid", side: "B", commandId,
+        attack: { type: "N", color: "y", offerId: "n", text: "Начало" },
+        defense: { type: "S", color: "y", offerId: "s", text: "Ответ" } },
+      createApi: () => ({
+        me: async () => ({ actorId: "viewer", role: "neutral", allowedColors: ["y"], ranklessFirstBattle: scenario !== "non-pilot" }),
+        players: async () => ({ players: [] }),
+        listBattles: async () => ({ battles: [{ battleId: next.battleId, phase: next.phase, version: next.version,
+          awaitingMyAction: next === original || scenario !== "withdrawn" && !next.selfCommitted }] }),
+        getBattle: async () => next,
+        async commit(...args) {
+          moves.push(JSON.stringify(args));
+          if (moves.length === 1) {
+            next = { ...original, version: 1, phase: "waiting", opponentCommitted: true };
+            if (scenario === "unrelated") next = original;
+            if (scenario === "different offer") next.readyTextOffers = { offers: original.readyTextOffers.offers
+              .map(line => ({ ...line, text: "Замена" })) };
+            if (scenario === "different opponent") next.participants = { self: "viewer", opponent: "stranger" };
+            if (scenario === "changed deadline") next.deadlineAt++;
+            if (scenario === "already mine") { next.selfCommitted = true; next.opponentCommitted = false; }
+            if (scenario === "stale version") next.version = 2;
+            if (scenario === "unauthorized") throw { code: "UNAUTHORIZED", status: 401 };
+            if (scenario === "immutable") throw { code: "COMMIT_IMMUTABLE", status: 409 };
+            throw { code: "COMMIT_REJECTED", status: 409 };
+          }
+          if (scenario === "second rejection") throw { code: "COMMIT_REJECTED", status: 409 };
+          next = { ...next, phase: "committed", version: 2, selfCommitted: true };
+          return { code: "COMMITTED", replayed: false, view: next };
+        }
+      })
+    });
+    const block = document.getElementById("socialBattlesBlock");
+    await block.querySelector(".sb-commit").listeners.click[0]();
+    const race = ["race", "second rejection"].includes(scenario);
+    assert.equal(moves.length, race ? 2 : 1, scenario);
+    if (race) assert.equal(moves[1], moves[0], "same battle, idempotency key, tactics and text");
+    if (scenario === "race") assert.equal(block.querySelector(".sb-commit"), null);
+    if (scenario === "second rejection") assert.match(block.innerText, /Сервер не принял ход/);
+    controller.dispose();
+  }
+});
+
+test("a signed withdrawn turn disables stale controls without declaring expiry or discarding a draft", async () => {
+  const view = {
+    battleId: "deadline", version: 1, phase: "waiting", selfSide: "A", revealed: false,
+    participants: { self: "viewer", opponent: "other" }, selfCommitted: false, opponentCommitted: true,
+    readyTextOffers: { offers: [
+      { channel: "attack", offerId: "p", tacticType: "P", text: "Начало" },
+      { channel: "attack", offerId: "n", tacticType: "N", text: "Сохранённый выбор" },
+      { channel: "defense", offerId: "s", tacticType: "S", text: "Ответ" }
+    ] }
+  };
+  let allowed = true;
+  let commits = 0;
+  let current = view;
+  const { controller, document } = await createControllerHarness({
+    initialView: view,
+    createApi: () => ({
+      me: async () => ({ actorId: "viewer", allowedColors: ["y"], ranklessFirstBattle: true }),
+      players: async () => ({ players: [] }),
+      listBattles: async () => ({ battles: [{ battleId: view.battleId, phase: current.phase,
+        version: current.version, awaitingMyAction: allowed }], awaitingMyAction: Number(allowed) }),
+      getBattle: async () => current,
+      commit: async () => { commits++; }
+    })
+  });
+  const block = document.getElementById("socialBattlesBlock");
+  const select = block.querySelector(".sb-type-select");
+  select.value = "N";
+  select.listeners.change[0]();
+  const stale = block.querySelector(".sb-commit");
+  allowed = false;
+  await controller.refresh();
+  assert.equal(block.querySelector(".sb-commit"), null);
+  assert.equal(block.querySelector(".sb-type-select"), null);
+  assert.match(block.innerText, /Ход недоступен/);
+  assert.doesNotMatch(block.innerText, /Время на ход вышло/);
+  await stale.listeners.click[0]();
+  assert.equal(commits, 0);
+  allowed = true;
+  await controller.refresh();
+  assert.equal(block.querySelector(".sb-own").textContent, "Сохранённый выбор");
+  current = { ...view, phase: "expired", version: 2 };
+  allowed = false;
+  await controller.refresh();
+  assert.match(block.innerText, /Время на ход вышло/);
+  assert.equal(block.querySelector(".sb-commit"), null);
+  controller.dispose();
+});
+
+test("the signed client separates an unrecognized direct win from a saved final", async () => {
+  let view = projection({ phase: "revealed", socialVoteTrigger: "NONE", socialOutcome: "NONE", recognizedOutcome: "PENDING" });
+  const { controller, document } = await createControllerHarness({
+    initialView: view,
+    createApi: () => ({
+      me: async () => ({ actorId: "viewer", allowedColors: ["y"], ranklessFirstBattle: true }),
+      players: async () => ({ players: [] }),
+      listBattles: async () => ({ battles: [{ battleId: view.battleId, phase: view.phase }] }),
+      getBattle: async () => view
+    })
+  });
+  const block = document.getElementById("socialBattlesBlock");
+  assert.match(block.innerText, /Голосование не требуется. Итог ещё не подтверждён/);
+  assert.equal(block.querySelector(".sb-recognized-outcome"), null);
+  assert.equal(block.querySelector(".sb-social"), null);
+  view = { ...view, phase: "final", version: 2, recognizedOutcome: "A_WIN" };
+  await controller.refresh();
+  assert.doesNotMatch(block.innerText, /ещё не подтверждён/);
+  assert.match(block.querySelector(".sb-recognized-outcome").textContent, /Признанный победитель: Аня/);
+  controller.dispose();
+});
+
 test("a legacy pilot reveal with edited words never promises a vote or invents a winner", async () => {
   for (const trigger of ["AUTHORED_TEXT", "BOTH"]) {
     const view = projection({ phase: "revealed", socialVoteTrigger: trigger, socialOutcome: "PENDING",

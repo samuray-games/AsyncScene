@@ -21,6 +21,7 @@
     NETWORK_ERROR: "Нет связи с сервером. Попробуй ещё раз.",
     COLOR_NOT_ALLOWED: "Этот цвет тебе пока недоступен.",
     COMMIT_IMMUTABLE: "Ход уже подтверждён.",
+    COMMIT_REJECTED: "Сервер не принял ход. Проверь статус спора.",
     BATTLE_EXPIRED: "Время на ход вышло.",
     MOVE_TOO_LARGE: "Ход не отправлен. Выбери другие готовые реплики.",
     NOT_FOUND: "Бой не найден.",
@@ -470,6 +471,14 @@
         ["AUTHORED_TEXT", "BOTH"].includes(view.socialVoteTrigger);
     }
 
+    // The signed directory can withdraw a turn before the stored battle
+    // reaches expired. Keep the draft until an authoritative terminal view.
+    function turnUnavailable(view) {
+      return state.me?.ranklessFirstBattle && view && !view.selfCommitted &&
+        ["created", "waiting"].includes(view.phase) && state.battles.some(item =>
+          item.battleId === view.battleId && item.awaitingMyAction === false);
+    }
+
     async function pollExpanded() {
       if (doc.hidden || !state.expanded || state.busy.has(state.expanded) || requests.has(state.expanded)) return;
       const view = state.views.get(state.expanded);
@@ -512,10 +521,27 @@
       }
     }
 
+    // Two simultaneous confirmations can race on the same battle version.
+    // Retry only the original command, once, after a signed opponent-only transition.
+    async function canRetryMove(error, view, draft, commandId) {
+      if (error?.code !== "COMMIT_REJECTED" || error.status !== 409 || !state.me?.ranklessFirstBattle ||
+          view.phase !== "created" || view.opponentCommitted || !await refreshList()) return false;
+      const id = view.battleId;
+      if (!state.battles.some(b => b.battleId === id && b.awaitingMyAction === true)) return false;
+      const next = await refreshBattle(id);
+      if (!next || disposed || accessRevoked || state.views.get(id) !== next ||
+          next.version !== view.version + 1 || next.phase !== "waiting" ||
+          next.selfCommitted || !next.opponentCommitted || next.selfSide !== view.selfSide ||
+          next.participants.opponent !== view.participants.opponent || next.deadlineAt !== view.deadlineAt ||
+          !state.battles.some(b => b.battleId === id && b.version === next.version && b.awaitingMyAction === true) ||
+          load(next) !== draft || draft.commandId !== commandId || !validDraft(draft, next, state.me)) return false;
+      return ["attack", "defense"].every(key => selectedOffer(next, key, draft[key]).text === draft[key].text);
+    }
+
     async function commit(battleId) {
       const view = state.views.get(battleId);
       const draft = view ? load(view) : null;
-      if (!view || view.selfCommitted || view.revealed || view.phase === "expired" ||
+      if (!view || view.selfCommitted || view.revealed || view.phase === "expired" || turnUnavailable(view) ||
           !validDraft(draft, view, state.me) || state.busy.has(battleId)) return;
       const commandId = draft.commandId || uuid();
       const textIntent = {};
@@ -547,7 +573,13 @@
       render();
       let failure = null;
       try {
-        const receipt = await api.commit(battleId, commandId, selection, textIntent);
+        const send = () => api.commit(battleId, commandId, selection, textIntent);
+        let receipt;
+        try { receipt = await send(); }
+        catch (error) {
+          if (!await canRetryMove(error, view, draft, commandId)) throw error;
+          receipt = await send();
+        }
         if (disposed || accessRevoked) return;
         // The commit response is a participant view too. A subsequent list read can
         // fail or arrive late. Never reopen the editor for an acknowledged move.
@@ -660,6 +692,7 @@
     function statusOf(summary) {
       const view = state.views.get(summary.battleId);
       if (unavailablePilotVote(view)) return "Голосование недоступно";
+      if (turnUnavailable(view)) return "Ход недоступен";
       if (view?.phase === "final" || view?.phase === "expired") return phaseText(view.phase);
       if (view?.socialOutcome === "PENDING") return "Голосование";
       if (view?.selfCommitted && !view.revealed) return "Ход принят";
@@ -696,6 +729,10 @@
         body.append(el("p", "sb-status", "Время на ход вышло. Бой не состоялся."));
         return body;
       }
+      if (turnUnavailable(view)) {
+        body.append(el("p", "sb-status", "Сервер не принимает ход. Ждём обновления статуса спора."));
+        return body;
+      }
       const draftable = !view.revealed && !view.selfCommitted;
       let draft = null;
       let restore = null;
@@ -707,7 +744,7 @@
             ["attack", "defense"].some(key => selectedOffer(view, key, draft[key]).text !== draft[key].text))) {
           // Never silently replace or submit an author's previous draft.
           restore = button("Вернуть готовые реплики", () => {
-            if (disposed || accessRevoked || state.busy.has(view.battleId) ||
+            if (disposed || accessRevoked || turnUnavailable(view) || state.busy.has(view.battleId) ||
                 state.views.get(view.battleId) !== view || load(view) !== draft) return;
             if (valid) {
               draft.attack.text = selectedOffer(view, "attack", draft.attack).text;
@@ -883,6 +920,9 @@
           box.append(el("p", "sb-support", "Голосования не было."));
         }
         box.append(el("h3", "sb-recognized-outcome", recognizedLabel));
+      } else if (state.me.ranklessFirstBattle && view.socialOutcome === "NONE" &&
+                 view.socialVoteTrigger === "NONE" && view.recognizedOutcome === "PENDING") {
+        box.append(el("p", "sb-support", "Голосование не требуется. Итог ещё не подтверждён."));
       } else if (unavailablePilotVote(view)) {
         box.append(el("p", "sb-social", "Итог голосования по изменённым репликам пока недоступен."));
       } else if (view.socialOutcome === "PENDING" || ["DRAW", "AUTHORED_TEXT", "BOTH"].includes(view.socialVoteTrigger)) {

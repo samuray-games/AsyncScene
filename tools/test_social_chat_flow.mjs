@@ -88,6 +88,7 @@ test("ordinary signed chat: retry, reload, hidden choices, viewer vote, one dura
   };
   const errors = [];
   const requests = [];
+  const inFlight = new WeakMap();
   let loseCommit = true;
   let loseReadback = false;
   let interrupted = 0;
@@ -97,7 +98,12 @@ test("ordinary signed chat: retry, reload, hidden choices, viewer vote, one dura
         : { viewport: { width: 1280, height: 900 } }) });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
-    page.on("pageerror", error => errors.push(error.message));
+    page.on("pageerror", error => errors.push(person + " " + error.message));
+    const pending = new Set();
+    inFlight.set(page, pending);
+    page.on("request", r => { if (new URL(r.url()).origin === api) pending.add(r); });
+    page.on("requestfinished", r => pending.delete(r));
+    page.on("requestfailed", r => pending.delete(r));
     await context.route("**/*", async route => {
       const request = route.request();
       const url = new URL(request.url());
@@ -158,7 +164,13 @@ test("ordinary signed chat: retry, reload, hidden choices, viewer vote, one dura
   await Promise.all(clients.map(client => client.signIn()));
   const chat = page => page.locator("#chatLog");
   const card = page => chat(page).locator(".sb-card");
-  const reload = async page => { await page.reload(); await enter(page); };
+  const reload = async page => {
+    // Finish already dispatched reads before unloading the WebKit document.
+    // The commit and readback interruptions above are still injected in full.
+    await Promise.all([...inFlight.get(page)].map(async r => (await r.response())?.finished()));
+    await page.reload();
+    await enter(page);
+  };
   await chat(a).locator(".sb-opponent").selectOption("fighter-two");
   await chat(a).locator(".sb-challenge-btn").click();
   await card(a).locator(".sb-type-select").first().selectOption("N");
@@ -345,5 +357,7 @@ test("ordinary signed chat: retry, reload, hidden choices, viewer vote, one dura
   assert.equal(await chat(v).locator(".sp-recognized").filter({ hasText: score }).count(), 1);
   assert.deepEqual(saved(), beforeReload);
   assert.equal(db.prepare("SELECT count(*) n FROM gameplay_social_ballots").get().n, 1);
+  assert.deepEqual(requests.filter(r => r.path.startsWith("/v1/battles") && r.status >= 500)
+    .map(r => [r.person, r.method, r.status]), []);
   assert.deepEqual(errors, []);
 });
