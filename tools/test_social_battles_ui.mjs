@@ -9,7 +9,7 @@ import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { startMockServer } from "./mock_social_battle_server.mjs";
 import { validate } from "./social_wire_schema.mjs";
 
@@ -37,7 +37,7 @@ async function startStatic() {
 const blocked = [];
 const wire = []; // every K1 response seen by any browser, checked against the wire schema
 async function newPlayer(browser, { pageOrigin, apiOrigin, flag = true, viewport = { width: 1280, height: 900 } }) {
-  const context = await browser.newContext({ viewport });
+  const context = await browser.newContext({ viewport, hasTouch: viewport.width < 500 });
   await context.route("**/*", (route) => {
     const host = new URL(route.request().url()).hostname;
     if (host === "127.0.0.1") return route.continue();
@@ -80,13 +80,21 @@ async function reloadGame(page) {
   await enterGame(page);
 }
 
-async function login(player, mock, actorId) {
+async function issueSession(player, mock, actorId) {
   const { publicJwk } = await player.page.evaluate(() => window.Game.SocialSession.ensureDeviceKey());
   const res = await fetch(mock.origin + "/__test__/sessions", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ actorId, publicJwk })
   });
   const { sessionId } = await res.json();
+  return sessionId;
+}
+
+async function login(player, mock, actorId) {
+  const sessionId = await issueSession(player, mock, actorId);
   await player.page.evaluate(([sid, api]) => window.Game.SocialSession.setSession(sid, api), [sessionId, mock.origin]);
+  // Do not unload WebKit while its first signed /me request is in flight.
+  await player.page.waitForFunction(id => Game.SocialBattles.controller?.state.me?.actorId === id, actorId);
+  await player.page.locator("#socialBattlesBlock .sb-challenge").waitFor({ state: "attached" });
   await reloadGame(player.page);
   await player.page.locator("#socialBattlesBlock .sb-challenge").waitFor({ state: "attached" });
 }
@@ -94,26 +102,34 @@ async function login(player, mock, actorId) {
 const card = (page) => page.locator("#socialBattlesBlock .sb-card").first();
 
 // Session change on a mounted page, WITHOUT reload (the UI must react on its own).
-async function switchSession(player, mock, actorId) {
-  const { publicJwk } = await player.page.evaluate(() => window.Game.SocialSession.ensureDeviceKey());
-  const res = await fetch(mock.origin + "/__test__/sessions", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ actorId, publicJwk })
-  });
-  const { sessionId } = await res.json();
-  await player.page.evaluate(([sid, api]) => window.Game.SocialSession.setSession(sid, api), [sessionId, mock.origin]);
-  return sessionId;
+async function switchSession(player, mock, sessionId) {
+  const cleared = await player.page.evaluate(async ([sid, api]) => {
+    const previous = Game.SocialBattles.controller;
+    let synchronous = false;
+    window.addEventListener(Game.SocialSession.SESSION_EVENT, () => {
+      synchronous = previous.disposed && previous.state.me === null && previous.state.views.size === 0 &&
+        !document.querySelector("#socialBattlesBlock .sb-card") &&
+        !Object.keys(sessionStorage).some(key => key.startsWith("asynchronia.socialBattles.draft."));
+    }, { once: true });
+    await Game.SocialSession.setSession(sid, api);
+    return synchronous;
+  }, [sessionId, mock.origin]);
+  assert.equal(cleared, true, "the session event synchronously clears the old controller, cards and drafts");
 }
 const draftKeys = (page) => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith("asynchronia.socialBattles.draft.")));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 test("social battles: flag off, two-player battle, privacy, drafts, reveal", async (t) => {
   const site = await startStatic();
+  t.after(() => site.close());
   const mock = await startMockServer({ pageOrigin: site.origin });
+  t.after(() => mock.close());
   await mock.seedActor({ actorId: "actor-a", displayName: "Аня", allowedColors: ["y", "o"] });
   await mock.seedActor({ actorId: "actor-b", displayName: "Боря", allowedColors: ["y"] });
   await mock.seedActor({ actorId: "actor-c", displayName: "Вика", allowedColors: ["y"] });
-  const browser = await chromium.launch();
-  t.after(async () => { await browser.close(); await mock.close(); await site.close(); });
+  const browser = await (process.env.SOCIAL_CHAT_BROWSER === "webkit"
+    ? webkit.launch({ executablePath: webkit.executablePath() }) : chromium.launch());
+  t.after(() => browser.close());
 
   await t.test("flag off renders nothing and calls no social API", async () => {
     const before = mock.log.length;
@@ -136,6 +152,7 @@ test("social battles: flag off, two-player battle, privacy, drafts, reveal", asy
   await login(B, mock, "actor-b");
 
   const SECRET = "Ты сегодня явно не в форме, Боря";
+  const RESTORED_REPLY = "Мой ответ после перезагрузки";
   await t.test("A challenges B, edits a plate inline and commits", async () => {
     await A.page.selectOption("#socialBattlesBlock .sb-opponent", "actor-b");
     await A.page.click("#socialBattlesBlock .sb-challenge-btn");
@@ -168,9 +185,26 @@ test("social battles: flag off, two-player battle, privacy, drafts, reveal", asy
     await reloadGame(A.page);
     await card(A.page).locator(".sb-commit").waitFor();
     assert.equal(await card(A.page).locator(".sb-plate.sb-own").first().innerText(), SECRET);
+    // B is editing a rehydrated draft when A confirms a choice. An updated
+    // participant view must not detach the editor from the draft to be sent.
+    await B.page.evaluate(() => Game.SocialBattles.controller.refresh());
+    await card(B.page).locator(".sb-commit").waitFor();
+    await reloadGame(B.page);
+    const reply = card(B.page).locator(".sb-own").first();
+    await reply.click();
+    await reply.fill(RESTORED_REPLY);
     await card(A.page).locator(".sb-commit").click();
     await card(A.page).locator(".sb-status").waitFor();
     assert.match(await card(A.page).innerText(), /Ждём ход соперника/);
+    await B.page.evaluate(() => Game.SocialBattles.controller.refresh());
+    await B.page.waitForFunction(() => {
+      const state = Game.SocialBattles.controller.state;
+      return state.views.get(state.expanded)?.opponentCommitted;
+    });
+    assert.equal(await reply.evaluate(node => node.isContentEditable), true);
+    await reply.press("Enter");
+    assert.equal(await reply.innerText(), RESTORED_REPLY);
+    assert.ok(A.responses.every(body => !body.includes(RESTORED_REPLY)));
   });
 
   await t.test("B sees the battle but none of A's hidden choices", async () => {
@@ -178,16 +212,22 @@ test("social battles: flag off, two-player battle, privacy, drafts, reveal", asy
     await card(B.page).locator(".sb-commit").waitFor();
     const text = await B.page.locator("#socialBattlesBlock").innerText();
     assert.ok(!text.includes(SECRET), "A's text must not be rendered before reveal");
+    assert.equal(await card(B.page).locator(".sb-own").first().innerText(), RESTORED_REPLY);
     assert.equal(await card(B.page).locator(".sb-c-hidden").count(), 2);
     assert.ok(B.responses.every((body) => !body.includes(SECRET)), "A's text must not reach B before reveal");
     assert.ok(B.responses.every((body) => !body.includes('"attackColor":"o"')), "A's color must not reach B before reveal");
   });
 
   await t.test("drafts are scoped to the account: switching actor in one tab drops them", async () => {
-    const D = await newPlayer(browser, { pageOrigin: site.origin, apiOrigin: mock.origin });
+    const D = await newPlayer(browser, { pageOrigin: site.origin, apiOrigin: mock.origin, viewport: { width: 393, height: 852 } });
     await login(D, mock, "actor-b");
     await card(D.page).locator(".sb-commit").waitFor();
     const plate = card(D.page).locator(".sb-plate.sb-own").first();
+    const phrase = await plate.innerText();
+    await plate.tap();
+    await plate.fill("Эту правку нужно отменить");
+    await card(D.page).locator(".sb-cancel-edit").tap();
+    assert.equal(await plate.innerText(), phrase);
     await plate.click();
     await D.page.keyboard.type(" черновик Бори");
     await D.page.mouse.click(5, 5);
@@ -205,6 +245,11 @@ test("social battles: flag off, two-player battle, privacy, drafts, reveal", asy
     const D = await newPlayer(browser, { pageOrigin: site.origin, apiOrigin: mock.origin });
     await login(D, mock, "actor-b"); // setup only; everything below happens without reload
     await card(D.page).locator(".sb-commit").waitFor();
+    // Provision the next sessions before measuring network traffic at switch.
+    // During key lookup and server setup the original account is still active.
+    const cSession = await issueSession(D, mock, "actor-c");
+    const bSession = await issueSession(D, mock, "actor-b");
+    const nextC = await issueSession(D, mock, "actor-c");
     const plate = card(D.page).locator(".sb-plate.sb-own").first();
     await plate.click();
     await D.page.keyboard.type(" МАРКЕР-БОРИ");
@@ -212,9 +257,16 @@ test("social battles: flag off, two-player battle, privacy, drafts, reveal", asy
     assert.match(await D.page.locator("#socialBattlesBlock").innerText(), /МАРКЕР-БОРИ/);
     const oldSession = (await D.page.evaluate((api) => window.Game.SocialSession.getSession(api), mock.origin)).sessionId;
 
-    // 1) switch to another account while B's draft is on screen
+    // 1) Establish that B really polls this card and finish that request.
+    // A request already signed before the switch may reach the mock later.
+    // The late-response case is exercised separately below.
+    const oldPoll = await D.page.waitForResponse(res => res.request().headers()["session-id"] === oldSession &&
+      res.request().method() === "GET" && new URL(res.url()).pathname.startsWith("/v1/battles/"));
+    assert.equal(oldPoll.status(), 200);
+    await oldPoll.finished();
+    assert.match(await card(D.page).innerText(), /МАРКЕР-БОРИ/);
     const switchedAt = mock.log.length;
-    const cSession = await switchSession(D, mock, "actor-c");
+    await switchSession(D, mock, cSession);
     await D.page.waitForFunction(() => window.Game.SocialBattles.controller &&
       window.Game.SocialBattles.controller.state.me && window.Game.SocialBattles.controller.state.me.actorId === "actor-c");
     await D.page.locator("#socialBattlesBlock .sb-challenge").waitFor();
@@ -227,15 +279,17 @@ test("social battles: flag off, two-player battle, privacy, drafts, reveal", asy
     assert.equal(mock.log.slice(switchedAt).filter((e) => e.sessionId === oldSession).length, 0, "old controller stopped polling");
 
     // 2) a late reply of the previous session must not repaint the old account
-    const bSession = await switchSession(D, mock, "actor-b");
+    await switchSession(D, mock, bSession);
     await card(D.page).locator(".sb-commit").waitFor();
     await D.page.route(mock.origin + "/**", async (route) => {
       if (route.request().headers()["session-id"] === bSession) await sleep(1500);
       return route.fallback();
     });
-    const refreshing = D.page.evaluate(() => { window.Game.SocialBattles.controller.refresh(); });
-    await refreshing;
-    await switchSession(D, mock, "actor-c");
+    const requested = D.page.waitForRequest(req => req.headers()["session-id"] === bSession &&
+      req.url().endsWith("/v1/battles?scope=mine"));
+    await D.page.evaluate(() => { window.Game.SocialBattles.controller.refresh(); });
+    await requested;
+    await switchSession(D, mock, nextC);
     await sleep(2500); // the delayed reply for actor-b arrives after the switch
     assert.equal(await D.page.evaluate(() => window.Game.SocialBattles.controller.state.me.actorId), "actor-c");
     assert.equal(await D.page.locator("#socialBattlesBlock .sb-card").count(), 0, "late reply ignored");
@@ -244,6 +298,7 @@ test("social battles: flag off, two-player battle, privacy, drafts, reveal", asy
     // 3) logout without reload
     const loggedOutAt = mock.log.length;
     const currentC = (await D.page.evaluate((api) => window.Game.SocialSession.getSession(api), mock.origin)).sessionId;
+    assert.equal(currentC, nextC);
     await D.page.evaluate(() => window.Game.SocialSession.clearSession());
     await D.page.locator("#socialBattlesBlock .sb-empty", { hasText: "входа по приглашению" }).waitFor();
     assert.equal(await D.page.evaluate(() => window.Game.SocialBattles.controller), null);
@@ -256,13 +311,16 @@ test("social battles: flag off, two-player battle, privacy, drafts, reveal", asy
   });
 
   await t.test("B commits; both see one-step reveal with result and crowd status", async () => {
+    const posted = B.page.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/commit"));
     await card(B.page).locator(".sb-commit").click();
+    assert.equal((await posted).postDataJSON().textIntent.attack.finalText, RESTORED_REPLY);
     await card(B.page).locator(".sb-result").waitFor();
     await reloadGame(A.page);
     await card(A.page).locator(".sb-result").waitFor();
     for (const P of [A, B]) {
       const body = await card(P.page).innerText();
       assert.ok(body.includes(SECRET), "revealed text visible to both");
+      assert.ok(body.includes(RESTORED_REPLY), "both see exactly the restored, edited reply");
       assert.equal(await card(P.page).locator(".sb-plate").count(), 4);
       assert.equal(await card(P.page).locator(".sb-c-hidden").count(), 0);
       assert.match(body, /Победа|Поражение|Ничья/);

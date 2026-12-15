@@ -108,14 +108,14 @@ function projection(overrides = {}) {
   };
 }
 
-async function createControllerHarness({ initialView, createApi, sessionId = "synthetic" }) {
+async function createControllerHarness({ initialView, createApi, sessionId = "synthetic", draft = null }) {
   const document = new FakeDocument();
   let currentSession = sessionId;
   const listeners = {};
   const window = {
     document, setInterval: () => 1, clearInterval() {},
     addEventListener(type, listener) { (listeners[type] ||= []).push(listener); },
-    sessionStorage: { length: 0, key: () => null, getItem: () => null, setItem() {}, removeItem() {} },
+    sessionStorage: { length: 0, key: () => null, getItem: () => JSON.stringify(draft), setItem() {}, removeItem() {} },
     Game: {
       SocialConfig: { read: () => ({ enabled: true, apiOrigin: "http://synthetic.invalid" }) },
       SocialSession: {
@@ -136,7 +136,7 @@ async function createControllerHarness({ initialView, createApi, sessionId = "sy
     constructor(text, value) { super("option", text); this.value = value; }
   }
   const source = await fs.readFile(UI_FILE, "utf8");
-  vm.runInNewContext(source, { window, document, Option });
+  vm.runInNewContext(source, { window, document, Option, TextEncoder });
   const controller = await window.Game.SocialBattles.boot();
   return {
     controller, document, window, listeners,
@@ -285,6 +285,140 @@ test("stale battle response cannot replace a complete newer final snapshot", asy
   assert.equal(harness.controller.state.views.get(current.battleId), current, "even a higher version cannot replace a saved result");
   assert.match(harness.document.getElementById("socialBattlesBlock").innerText, /Признанный итог: ничья/);
   harness.controller.dispose();
+});
+
+test("overlapping participant refreshes share a slow read and use the resulting version", async () => {
+  const current = projection({ phase: "revealed", socialOutcome: "PENDING", recognizedOutcome: "PENDING" });
+  const next = projection({ version: 2 });
+  const held = Promise.withResolvers();
+  let calls = 0;
+  const { controller } = await createControllerHarness({
+    initialView: current,
+    createApi: () => ({
+      me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
+      players: async () => ({ players: [] }),
+      listBattles: async () => ({ battles: [{ battleId: current.battleId, phase: "revealed" }] }),
+      getBattle: async () => ++calls === 1 ? current : held.promise
+    })
+  });
+  const first = controller.refresh();
+  await new Promise(resolve => setImmediate(resolve));
+  const second = controller.refresh();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 2, "initial read plus one in-flight read");
+  held.resolve(next);
+  await Promise.all([first, second]);
+  assert.equal(controller.state.views.get(current.battleId), next);
+  controller.dispose();
+});
+
+test("switching between two simultaneous battles preserves separate tactics across a list reorder", async () => {
+  const views = new Map(["one", "two"].map(id => [id, {
+    battleId: id, version: 0, selfSide: "A", phase: "created", revealed: false,
+    participants: { self: "viewer", opponent: "other-" + id }, selfCommitted: false, opponentCommitted: false,
+    readyTextOffers: { offers: [
+      { offerId: "p-" + id, tacticType: "P", channel: "attack", text: "P " + id },
+      { offerId: "n-" + id, tacticType: "N", channel: "attack", text: "N " + id },
+      { offerId: "s-" + id, tacticType: "S", channel: "defense", text: "S " + id }
+    ] }
+  }]));
+  const battles = [...views.keys()].map(battleId => ({ battleId, phase: "created", awaitingMyAction: true }));
+  const { controller, document } = await createControllerHarness({
+    initialView: views.get("one"),
+    createApi: () => ({
+      me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
+      players: async () => ({ players: [] }),
+      listBattles: async () => ({ battles, awaitingMyAction: 2 }),
+      getBattle: async id => views.get(id)
+    })
+  });
+  const block = document.getElementById("socialBattlesBlock");
+  const select = block.querySelector(".sb-type-select");
+  select.value = "N";
+  select.listeners.change[0]();
+  const open = async (id, expected) => {
+    const card = block.querySelectorAll(".sb-card").find(node => node.dataset.battleId === id);
+    await card.querySelector(".sb-card-head").listeners.click[0]();
+    assert.equal(block.querySelectorAll(".sb-body").length, 1);
+    assert.equal(block.querySelector(".sb-own").textContent, expected);
+    assert.equal(block.querySelectorAll(".sb-c-hidden").length, 2);
+    assert.equal(controller.state.expanded, id);
+  };
+  await open("two", "P two");
+  battles.reverse();
+  await controller.refresh();
+  assert.equal(controller.state.awaiting, 2);
+  assert.equal(block.querySelectorAll(".sb-card").length, 2);
+  await open("one", "N one");
+  await open("two", "P two");
+  controller.dispose();
+});
+
+test("the rankless client checks the whole UTF-8 commit before signing and retains an oversized draft", async () => {
+  const commandId = "00000000-0000-4000-8000-000000000001";
+  const selection = { attackColor: "y", defenseColor: "y", attackType: "N", defenseType: "S", role: "cop" };
+  const view = {
+    battleId: "size-budget", version: 0, selfSide: "A", phase: "created", revealed: false,
+    participants: { self: "viewer", opponent: "other" }, selfCommitted: false, opponentCommitted: false,
+    readyTextOffers: { offers: [
+      { offerId: "a", tacticType: "N", channel: "attack", text: "Начало" },
+      { offerId: "d", tacticType: "S", channel: "defense", text: "Ответ" }
+    ] }
+  };
+  // Use a long synthetic catalog ID. A pilot move never carries custom text.
+  const length = offerId => Buffer.byteLength(JSON.stringify({ commandId, selection,
+    textIntent: { attack: { offerId }, defense: { offerId: "d" } } }));
+  const prefix = 'Он сказал "да" ' + "я".repeat(110);
+  for (const size of [512, 513]) {
+    const offerId = prefix + "x".repeat(size - length(prefix));
+    view.readyTextOffers.offers[0].offerId = offerId;
+    const sent = [];
+    const { controller, document } = await createControllerHarness({
+      initialView: view,
+      draft: { commandId, battleId: view.battleId, actorId: "viewer", apiOrigin: "http://synthetic.invalid", side: "A",
+        attack: { type: "N", color: "y", offerId, text: "Начало" },
+        defense: { type: "S", color: "y", offerId: "d", text: "Ответ" } },
+      createApi: () => ({
+        me: async () => ({ actorId: "viewer", role: "cop", allowedColors: ["y"], ranklessFirstBattle: true }),
+        players: async () => ({ players: [] }),
+        listBattles: async () => ({ battles: [{ battleId: view.battleId, phase: "created" }] }),
+        getBattle: async () => view,
+        async commit(id, commandId, selection, textIntent) {
+          sent.push(Buffer.byteLength(JSON.stringify({ commandId, selection, textIntent })));
+          throw { code: "INVALID_INPUT" }; // stop at the client boundary
+        }
+      })
+    });
+    const block = document.getElementById("socialBattlesBlock");
+    await block.querySelector(".sb-commit").listeners.click[0]();
+    assert.deepEqual(sent, size === 512 ? [512] : []);
+    assert.equal(block.querySelector(".sb-own").textContent, "Начало");
+    assert.equal(controller.state.me.actorId, "viewer");
+    if (size === 513) assert.match(block.innerText, /Ход не отправлен/);
+    controller.dispose();
+  }
+});
+
+test("a legacy pilot reveal with edited words never promises a vote or invents a winner", async () => {
+  for (const trigger of ["AUTHORED_TEXT", "BOTH"]) {
+    const view = projection({ phase: "revealed", socialVoteTrigger: trigger, socialOutcome: "PENDING",
+      mechanicalOutcome: trigger === "BOTH" ? "DRAW" : "A_WIN", recognizedOutcome: "PENDING" });
+    const { controller, document } = await createControllerHarness({
+      initialView: view,
+      createApi: () => ({
+        me: async () => ({ actorId: "viewer", allowedColors: ["y"], ranklessFirstBattle: true }),
+        players: async () => ({ players: [] }),
+        listBattles: async () => ({ battles: [{ battleId: view.battleId, phase: view.phase }] }),
+        getBattle: async () => view
+      })
+    });
+    const block = document.getElementById("socialBattlesBlock");
+    assert.match(block.querySelector(".sb-card-head").textContent, /Голосование недоступно/);
+    assert.match(block.querySelector(".sb-social").textContent, /пока недоступен/);
+    assert.equal(block.querySelector(".sb-recognized-outcome"), null);
+    assert.equal(block.querySelector(".sb-outcome").textContent, trigger === "BOTH" ? "Ничья" : "Победа");
+    controller.dispose();
+  }
 });
 
 test("a signed list does not authorize another actor's projection", async () => {

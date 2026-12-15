@@ -291,6 +291,7 @@
     let resultSlot = null;
     let lastList = "";
     const slots = new Map();
+    const loading = new WeakSet();
 
     function syncResult() {
       if (disposed) return;
@@ -370,13 +371,18 @@
         updateEvents();
       }
       syncResult();
-      for (const [id, slot] of slots) loadCard(id, slot, pollGen);
+      for (const [id, slot] of slots) loadCard(id, slot);
     }
 
-    async function loadCard(battleId, slot, generation) {
+    async function loadCard(battleId, slot) {
+      // An unchanged directory keeps its slots, even when a card is slower
+      // than the next directory poll. A replaced slot must never be reused.
+      if (loading.has(slot)) return;
+      loading.add(slot);
+      const current = () => !disposed && slots.get(battleId) === slot && slot.isConnected;
       try {
         const proj = await api.getBattle(battleId);
-        if (disposed || pollGen !== generation || !slot.isConnected) return;
+        if (!current()) return;
         if (!spectatorView(proj, battleId)) {
           shownCards.delete(battleId);
           updateEvents();
@@ -391,11 +397,13 @@
         if (shown && JSON.stringify(shown.proj) === JSON.stringify(proj)) return;
         repaintCard(battleId, proj, slot);
       } catch (error) {
-        if (disposed || generation !== pollGen || !slot.isConnected) return;
+        if (!current()) return;
         if (error?.status === 401 || error?.status === 403 || error?.code === "UNAUTHORIZED") return dispose();
         shownCards.delete(battleId);
         updateEvents();
         slot.replaceChildren(el("p", "sp-error", "Не удалось загрузить спор."));
+      } finally {
+        loading.delete(slot);
       }
     }
 

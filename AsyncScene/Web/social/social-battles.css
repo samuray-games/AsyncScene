@@ -42,7 +42,8 @@
   min-width: 0; border: 1px solid var(--chipNeutralBorder); border-radius: 14px; padding: 10px 12px;
   background: var(--chipNeutralBg); color: var(--text); overflow-wrap: anywhere; line-height: 1.4;
 }
-#socialBattlesBlock .sb-own { cursor: text; flex: 1; font-size: 16px; min-height: 44px; }
+#socialBattlesBlock .sb-own { flex: 1; font-size: 16px; min-height: 44px; }
+#socialBattlesBlock .sb-editable { cursor: text; }
 #socialBattlesBlock .sb-plate.is-editing, #socialBattlesBlock :focus-visible, #socialBattleLinks :focus-visible {
   outline: 2px solid var(--text); outline-offset: 2px;
 }

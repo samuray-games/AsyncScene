@@ -368,6 +368,41 @@ test("invalid ballots, private fields and early final scores never enter the cha
   assert.equal(h.disposed, true);
 });
 
+test("a directory poll keeps a slow card alive and discards it when its slot is removed", async () => {
+  const id = "a12b34cd-1234-4abc-8def-0123456789ab";
+  const h = makeHarness({ inChat: true, summaryId: id });
+  const projection = { battleId: id, phase: "revealed", vote: { status: "open", eligible: true } };
+  const first = Promise.withResolvers();
+  let reads = 0;
+  h.api.getBattle = () => { reads++; return first.promise; };
+  await h.root.Game.SocialSpectator.boot();
+  const ctrl = h.root.Game.SocialSpectator.getActive();
+  const chat = h.document.getElementById("chatLog");
+  await ctrl.start();
+  await ctrl.start();
+  assert.equal(reads, 1);
+  first.resolve(projection);
+  await flush();
+  assert.equal(buttons(chat).length, 2, "a later poll must not invalidate the unchanged card");
+
+  const late = Promise.withResolvers();
+  h.api.getBattle = () => late.promise;
+  await ctrl.start();
+  const originalList = h.api.listPublicBattles;
+  h.api.listPublicBattles = async () => ({ battles: [] });
+  await ctrl.start();
+  assert.equal(chat.textContent, "");
+  h.api.listPublicBattles = originalList;
+  h.api.getBattle = async () => ({ ...projection, vote: { status: "open", eligible: false, myBallot: "B" } });
+  await ctrl.start();
+  await flush();
+  late.resolve(projection);
+  await flush();
+  assert.ok(hasText(chat, "Твой голос учтён"));
+  assert.equal(buttons(chat).length, 0, "an old slot cannot reopen voting for the same ID");
+  ctrl.dispose();
+});
+
 test("unknown ballot reconciles only through myBallot, then a revoked session clears all views", async () => {
   const id = "a12b34cd-1234-4abc-8def-0123456789ab";
   const h = makeHarness({ inChat: true, summaryId: id,

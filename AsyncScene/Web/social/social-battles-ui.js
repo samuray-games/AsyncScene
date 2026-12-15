@@ -8,6 +8,9 @@
   const POLL_MS = 3000;
   const LIST_POLL_MS = 10000;
   const MAX_TEXT = 280;
+  // Smallest signed request budget supported by the rankless pilot.
+  // Include both choices, IDs, JSON escaping and UTF-8 expansion.
+  const MAX_PILOT_COMMIT_BYTES = 512;
   const DRAFT_PREFIX = "asynchronia.socialBattles.draft.";
 
   const ATTACK_TYPES = [["N", "Наезд"], ["P", "Предъява"], ["T", "Подкол"]];
@@ -19,6 +22,7 @@
     COLOR_NOT_ALLOWED: "Этот цвет тебе пока недоступен.",
     COMMIT_IMMUTABLE: "Ход уже подтверждён.",
     BATTLE_EXPIRED: "Время на ход вышло.",
+    MOVE_TOO_LARGE: "Ход не отправлен. Выбери другие готовые реплики.",
     NOT_FOUND: "Бой не найден.",
     INVALID_INPUT: "Ход не принят: проверь выбор.",
     IDEMPOTENCY_CONFLICT: "Этот запрос уже был отправлен с другими данными. Попробуй ещё раз.",
@@ -146,13 +150,17 @@
     return { attack: freshSlot(view, "attack", "P", color), defense: freshSlot(view, "defense", "S", color) };
   }
 
+  function selectedOffer(view, channel, slot) {
+    return offersFor(view, channel, slot.type).find(o => o.offerId === slot.offerId);
+  }
+
   function validDraft(draft, view, me) {
     if (!draft || !draft.attack || !draft.defense) return false;
     for (const [channel, types] of [["attack", ATTACK_TYPES], ["defense", DEFENSE_TYPES]]) {
       const slot = draft[channel];
       if (!types.some(([id]) => id === slot.type)) return false;
       if (!(me.allowedColors || []).includes(slot.color)) return false;
-      if (!offersFor(view, channel, slot.type).some((o) => o.offerId === slot.offerId)) return false;
+      if (!selectedOffer(view, channel, slot)) return false;
       if (typeof slot.text !== "string" || !slot.text.trim() || slot.text.length > MAX_TEXT) return false;
     }
     return true;
@@ -262,9 +270,18 @@
     let lastCard = null;
     let cancelEdit = null;
     let starting = false;
+    let pollingList = false;
     const requests = new Map();
     const drafts = new Map(); // Safari may deny sessionStorage. Never fall back to shared storage.
-    const load = (view) => drafts.get(view.battleId) || loadDraft(scope(), view.selfSide, view.battleId);
+    const load = (view) => {
+      // An open editor can outlive its view when the other player commits.
+      // Keep the restored object shared by the editor, save and commit.
+      if (!drafts.has(view.battleId)) {
+        const stored = loadDraft(scope(), view.selfSide, view.battleId);
+        if (stored) drafts.set(view.battleId, stored);
+      }
+      return drafts.get(view.battleId);
+    };
     const save = (view, draft) => {
       const current = state.views.get(view.battleId);
       if (disposed || accessRevoked || !current || current.selfCommitted || current.revealed ||
@@ -349,13 +366,14 @@
       return true;
     }
 
-    async function refreshBattle(battleId) {
-      const request = {};
-      requests.set(battleId, request);
-      let view;
-      try {
-        view = await api.getBattle(battleId);
-      } catch (error) {
+    function refreshBattle(battleId) {
+      // Slow connections may span multiple ticks. Share one read until a
+      // commit, removal or change of session invalidates this specific card.
+      if (requests.has(battleId)) return requests.get(battleId);
+      const request = api.getBattle(battleId).then(view => {
+        if (disposed || accessRevoked || requests.get(battleId) !== request) return null;
+        return applyView(battleId, view);
+      }, error => {
         if (error?.code === "NOT_FOUND" && requests.get(battleId) === request) {
           const old = state.views.get(battleId);
           if (old) forgetDraft(old);
@@ -365,10 +383,11 @@
           if (state.expanded === battleId) state.expanded = null;
         }
         throw error;
-      }
-      if (disposed || accessRevoked || requests.get(battleId) !== request) return null;
-      requests.delete(battleId);
-      return applyView(battleId, view);
+      }).finally(() => {
+        if (requests.get(battleId) === request) requests.delete(battleId);
+      });
+      requests.set(battleId, request);
+      return request;
     }
 
     function applyView(battleId, view) {
@@ -439,13 +458,23 @@
       await refreshAll();
       if (disposed || accessRevoked) return;
       pollTimer = root.setInterval(pollExpanded, POLL_MS);
-      listTimer = root.setInterval(() => { if (!state.editing && !doc.hidden) refreshAll(); }, LIST_POLL_MS);
+      listTimer = root.setInterval(async () => {
+        if (pollingList || state.editing || doc.hidden) return;
+        pollingList = true;
+        try { await refreshAll(); } finally { pollingList = false; }
+      }, LIST_POLL_MS);
+    }
+
+    function unavailablePilotVote(view) {
+      return state.me?.ranklessFirstBattle && view?.socialOutcome === "PENDING" &&
+        ["AUTHORED_TEXT", "BOTH"].includes(view.socialVoteTrigger);
     }
 
     async function pollExpanded() {
-      if (doc.hidden || !state.expanded || state.busy.has(state.expanded)) return;
+      if (doc.hidden || !state.expanded || state.busy.has(state.expanded) || requests.has(state.expanded)) return;
       const view = state.views.get(state.expanded);
-      if (view?.phase === "expired" || (view?.phase === "final" && view.socialOutcome !== "PENDING")) return;
+      if (view?.phase === "expired" || unavailablePilotVote(view) ||
+          (view?.phase === "final" && view.socialOutcome !== "PENDING")) return;
       try {
         const next = await refreshBattle(state.expanded);
         if (next && next !== view) {
@@ -488,22 +517,34 @@
       const draft = view ? load(view) : null;
       if (!view || view.selfCommitted || view.revealed || view.phase === "expired" ||
           !validDraft(draft, view, state.me) || state.busy.has(battleId)) return;
-      state.busy.add(battleId);
-      render();
       const commandId = draft.commandId || uuid();
-      draft.commandId = commandId;
-      save(view, draft);
       const textIntent = {};
       for (const channel of ["attack", "defense"]) {
         const slot = draft[channel];
-        const offer = offersFor(view, channel, slot.type).find((o) => o.offerId === slot.offerId);
+        const offer = selectedOffer(view, channel, slot);
         textIntent[channel] = { offerId: slot.offerId };
-        if (!offer || offer.text !== slot.text) textIntent[channel].finalText = slot.text;
+        if (offer.text !== slot.text) {
+          // The signed pilot currently admits and recognizes only DRAW ballots.
+          // Recheck even for restored drafts and stale buttons.
+          if (state.me.ranklessFirstBattle) return;
+          textIntent[channel].finalText = slot.text;
+        }
       }
       const selection = {
         attackColor: draft.attack.color, defenseColor: draft.defense.color,
         attackType: draft.attack.type, defenseType: draft.defense.type, role: state.me.role
       };
+      if (state.me.ranklessFirstBattle &&
+          new TextEncoder().encode(JSON.stringify({ commandId, selection, textIntent })).byteLength > MAX_PILOT_COMMIT_BYTES) {
+        setError({ code: "MOVE_TOO_LARGE" });
+        render();
+        mount.body.querySelector(".sb-error")?.scrollIntoView?.({ block: "nearest" });
+        return;
+      }
+      state.busy.add(battleId);
+      draft.commandId = commandId;
+      save(view, draft);
+      render();
       let failure = null;
       try {
         const receipt = await api.commit(battleId, commandId, selection, textIntent);
@@ -618,6 +659,7 @@
 
     function statusOf(summary) {
       const view = state.views.get(summary.battleId);
+      if (unavailablePilotVote(view)) return "Голосование недоступно";
       if (view?.phase === "final" || view?.phase === "expired") return phaseText(view.phase);
       if (view?.socialOutcome === "PENDING") return "Голосование";
       if (view?.selfCommitted && !view.revealed) return "Ход принят";
@@ -656,20 +698,42 @@
       }
       const draftable = !view.revealed && !view.selfCommitted;
       let draft = null;
+      let restore = null;
       if (draftable) {
         draft = load(view);
-        if (!validDraft(draft, view, state.me)) { draft = initialDraft(view, state.me); save(view, draft); }
+        const valid = validDraft(draft, view, state.me);
+        if (state.me.ranklessFirstBattle && typeof draft?.attack?.text === "string" &&
+            typeof draft?.defense?.text === "string" && (!valid ||
+            ["attack", "defense"].some(key => selectedOffer(view, key, draft[key]).text !== draft[key].text))) {
+          // Never silently replace or submit an author's previous draft.
+          restore = button("Вернуть готовые реплики", () => {
+            if (disposed || accessRevoked || state.busy.has(view.battleId) ||
+                state.views.get(view.battleId) !== view || load(view) !== draft) return;
+            if (valid) {
+              draft.attack.text = selectedOffer(view, "attack", draft.attack).text;
+              draft.defense.text = selectedOffer(view, "defense", draft.defense).text;
+            }
+            touch(view, valid ? draft : initialDraft(view, state.me));
+            render(false, true);
+          }, "sb-restore");
+        } else if (!valid) {
+          draft = initialDraft(view, state.me);
+          save(view, draft);
+        }
       }
       const grid = el("div", "sb-dialogue");
       const slots = [[self, "attack", "left"], [rival, "defense", "right"], [rival, "attack", "right"], [self, "defense", "left"]];
       for (const [side, channel, dir] of slots) {
         const who = side === self ? (names.self || "Ты") : (names.opponent || "Соперник");
-        grid.append(renderSlot(view, side === self, channel, dir, who, draft, side));
+        grid.append(renderSlot(view, side === self, channel, dir, who, draft, side, !!restore));
       }
       body.append(grid);
       if (view.revealed) body.append(renderResult(view, names));
       else if (view.selfCommitted) body.append(el("p", "sb-status", view.opponentCommitted
         ? "Оба хода подтверждены. Ждём результат." : "Твой ход подтверждён. Ждём ход соперника."));
+      else if (restore) {
+        body.append(el("p", "sb-status", "В черновике есть свои слова. В сетевом бою пока можно отправлять только готовые реплики."), restore);
+      }
       else {
         const busy = state.busy.has(view.battleId);
         const ready = button(busy ? "Отправляем…" : "Готово", () => commit(view.battleId), "sb-commit");
@@ -679,7 +743,7 @@
       return body;
     }
 
-    function renderSlot(view, isSelf, channel, dir, who, draft, side) {
+    function renderSlot(view, isSelf, channel, dir, who, draft, side, restoring) {
       const slot = el("div", "sb-slot sb-" + dir);
       slot.append(el("div", "sb-slot-title", view.revealed ? who : who + " · " + (channel === "attack" ? "Атака" : "Защита")));
       if (view.revealed) {
@@ -697,6 +761,10 @@
         return slot;
       }
       const d = draft[channel];
+      if (restoring) {
+        slot.append(el("div", "sb-plate", d.text));
+        return slot;
+      }
       const tools = el("div", "sb-tools");
       const typeSelect = el("select", "sb-type-select");
       typeSelect.setAttribute("aria-label", channel === "attack" ? "Тип атаки" : "Тип защиты");
@@ -726,8 +794,9 @@
       if (offersFor(view, channel, d.type).length > 1) tools.append(rotate);
       slot.append(tools);
       const plateRow = el("div", "sb-plate-row");
-      const plate = el("div", "sb-plate sb-own", d.text);
-      if (!state.busy.has(view.battleId)) makeEditablePlate(plate, () => d.text, (value) => { d.text = value; touch(view, draft); },
+      const editable = !state.me.ranklessFirstBattle && !state.busy.has(view.battleId);
+      const plate = el("div", editable ? "sb-plate sb-own sb-editable" : "sb-plate sb-own", d.text);
+      if (editable) makeEditablePlate(plate, () => d.text, (value) => { d.text = value; touch(view, draft); },
         // No re-render when editing ends: the plate already shows the saved text, and replacing
         // the DOM here would swallow the click that closed the editor (e.g. on «Готово»).
         (on, cancel) => {
@@ -814,6 +883,8 @@
           box.append(el("p", "sb-support", "Голосования не было."));
         }
         box.append(el("h3", "sb-recognized-outcome", recognizedLabel));
+      } else if (unavailablePilotVote(view)) {
+        box.append(el("p", "sb-social", "Итог голосования по изменённым репликам пока недоступен."));
       } else if (view.socialOutcome === "PENDING" || ["DRAW", "AUTHORED_TEXT", "BOTH"].includes(view.socialVoteTrigger)) {
         box.append(el("p", "sb-social", "Толпа решает. Признанный итог появится после голосования."));
       }

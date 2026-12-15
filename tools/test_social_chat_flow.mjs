@@ -107,7 +107,8 @@ test("ordinary signed chat: retry, reload, hidden choices, viewer vote, one dura
           ...(method === "POST" ? { body: request.postData() } : {}) });
         const res = await app.fetch(req, env);
         const body = await res.text();
-        requests.push({ person, path: url.pathname + url.search, method, body, status: res.status });
+        const move = method === "POST" && url.pathname.endsWith("/commit") ? request.postDataJSON() : null;
+        requests.push({ person, path: url.pathname + url.search, method, body, status: res.status, move });
         if (loseCommit && method === "POST" && url.pathname.endsWith("/commit") && res.ok) {
           loseCommit = false;
           return route.abort("connectionreset");
@@ -167,12 +168,37 @@ test("ordinary signed chat: retry, reload, hidden choices, viewer vote, one dura
   const phrase = await card(a).locator(".sb-own").first().innerText();
   assert.equal(phrase, playerLine("attack", 0, false));
   const plate = card(a).locator(".sb-own").first();
-  await plate.click();
-  await plate.fill("Эту правку нужно отменить");
-  const cancel = card(a).locator(".sb-cancel-edit");
-  if (mobile) await cancel.tap();
-  else await cancel.click();
+  for (const line of await card(a).locator(".sb-own").all()) {
+    if (mobile) await line.tap();
+    else await line.click();
+    assert.equal(await line.evaluate(node => node.isContentEditable), false);
+  }
+  assert.equal(await card(a).locator(".sb-cancel-edit,.sb-editable").count(), 0);
+  const defense = card(a).locator(".sb-type-select").last();
+  await defense.selectOption("G");
+  assert.equal(await card(a).locator(".sb-own").last().innerText(), playerLine("defense", 2, false));
+  await defense.selectOption("S");
+  // A valid draft from the editable client must never be silently replaced or sent.
+  const oldText = "Свои слова ".repeat(24).trim();
+  const oldCommand = "00000000-0000-4000-8000-000000000001";
+  await a.evaluate(([text, commandId]) => {
+    const key = Object.keys(sessionStorage).find(name => name.startsWith("asynchronia.socialBattles.draft."));
+    const draft = JSON.parse(sessionStorage.getItem(key));
+    draft.attack.text = text;
+    draft.defense.text = "Мой ответ";
+    sessionStorage.setItem(key, JSON.stringify({ ...draft, commandId }));
+  }, [oldText, oldCommand]);
+  await reload(a);
+  const restore = card(a).getByRole("button", { name: "Вернуть готовые реплики" });
+  await restore.waitFor();
+  assert.ok((await card(a).innerText()).includes(oldText));
+  assert.equal(await card(a).locator(".sb-commit,.sb-type-select,[contenteditable]").count(), 0);
+  assert.ok(!requests.some(r => r.move));
+  if (mobile) await restore.tap();
+  else await restore.click();
   assert.equal(await plate.innerText(), phrase);
+  assert.equal(await card(a).locator(".sb-own").last().innerText(), playerLine("defense", 0, false));
+  assert.ok(!requests.some(r => r.move));
   await reload(a);
   await card(a).locator(".sb-commit").waitFor();
   assert.equal(await card(a).locator(".sb-own").first().innerText(), phrase);
@@ -185,6 +211,9 @@ test("ordinary signed chat: retry, reload, hidden choices, viewer vote, one dura
   assert.equal(await chat(a).locator(".sb-error").count(), 0);
   const commits = requests.filter(r => r.method === "POST" && r.path.endsWith("/commit"));
   assert.deepEqual(commits.map(row => JSON.parse(row.body).replayed), [false, true]);
+  assert.notEqual(commits[0].move.commandId, oldCommand);
+  assert.deepEqual(commits[0].move, commits[1].move);
+  assert.deepEqual(commits[0].move.textIntent, { attack: { offerId: "attack_N" }, defense: { offerId: "defense_S" } });
   assert.equal(db.prepare("SELECT count(*) n FROM gameplay_battle_text_commits").get().n, 1);
   await reload(b);
   await card(b).locator(".sb-commit").waitFor();
@@ -197,6 +226,7 @@ test("ordinary signed chat: retry, reload, hidden choices, viewer vote, one dura
   await card(b).locator(".sb-commit").click();
   for (const p of [a, b]) {
     await card(p).locator(".sb-social").waitFor();
+    assert.ok(!(await card(p).innerText()).includes(oldText));
     assert.equal(await card(p).locator(".sb-outcome").innerText(), "Ничья");
     assert.equal(await card(p).locator(".sb-plate").count(), 4);
     assert.equal(await card(p).locator(".sb-slot-title").allTextContents().then(names => names.join(", ")),
@@ -204,6 +234,9 @@ test("ordinary signed chat: retry, reload, hidden choices, viewer vote, one dura
     assert.equal(await chat(p).locator(".sp-vote-button").count(), 0);
   }
   await card(b).locator(".sb-why").click();
+  assert.ok(requests.filter(r => r.move).every(r =>
+    Object.values(r.move.textIntent).every(slot => Object.keys(slot).join() === "offerId")));
+  assert.ok(requests.every(r => !r.body.includes(oldText)));
   await card(b).locator(".sb-details").waitFor();
   assert.match(await card(b).locator(".sb-details").innerText(), /Наезд против «Спокойная защита»/);
   assert.doesNotMatch(await card(b).locator(".sb-details").innerText(), /undefined|NaN/);
