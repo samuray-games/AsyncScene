@@ -196,11 +196,14 @@
         buttons.forEach((n, j) => n.setAttribute("aria-pressed", String(selected?.index === j)));
       };
       let editor;
+      let cancel;
       const finishEdit = (save, focus) => {
         if (!editor) return;
         const input = editor;
         editor = null;
         if (save && choice[key]) choice[key].text = Draft.cleanLine(input.value) || choice[key].text;
+        cancel.remove();
+        cancel = null;
         input.remove();
         mark();
         if (focus) phrase.focus({preventScroll: true});
@@ -215,7 +218,19 @@
         editor.maxLength = Draft.MAX_LINE_LENGTH;
         editor.value = choice[key].text;
         editor.addEventListener("click", event => event.stopPropagation());
-        editor.addEventListener("blur", () => finishEdit(true, false));
+        cancel = control("✕", () => finishEdit(false, true));
+        cancel.setAttribute("aria-label", "Отменить редактирование реплики: " + label);
+        // Keep pointer activation from blurring and saving the draft before click.
+        const keepEditorFocus = event => event.preventDefault();
+        cancel.addEventListener("pointerdown", keepEditorFocus);
+        cancel.addEventListener("mousedown", keepEditorFocus);
+        // Tab may move focus to Cancel without deciding whether to keep the edit.
+        editor.addEventListener("blur", event => {
+          if (event.relatedTarget !== cancel) finishEdit(true, false);
+        });
+        cancel.addEventListener("blur", event => {
+          if (event.relatedTarget !== editor) finishEdit(true, false);
+        });
         editor.addEventListener("keydown", event => {
           if (event.isComposing || (event.key !== "Escape" && (event.key !== "Enter" || event.shiftKey))) return;
           event.preventDefault();
@@ -223,6 +238,7 @@
           finishEdit(event.key === "Enter", true);
         });
         phrase.after(editor);
+        editor.after(cancel);
         phrase.hidden = true;
         editor.focus({preventScroll: true});
       });
