@@ -185,8 +185,7 @@ assert.deepEqual({
   verdict: null, ours: null, theirs: null
 }, "failed commit changed battle calculation or outcome");
 
-// Escape remains a cancel: the uncommitted text is discarded before Reveal.
-const escapeResult = (() => {
+function runEditorExit(mode) {
   const commits = [];
   const document = {
     activeElement: null,
@@ -224,11 +223,46 @@ const escapeResult = (() => {
   attackBox.children[1].click();
   const editor = descendants(attackBox).find(node => node.tagName === "TEXTAREA");
   editor.value = "cancel this line";
-  editor.dispatch("keydown", {key: "Escape"});
+  const cancel = descendants(attackBox).find(node =>
+    node.attributes["aria-label"] === "Отменить редактирование реплики: Я");
+  assert.ok(cancel, "mobile Cancel control is missing");
+  assert.equal(cancel.tagName, "BUTTON");
+  if (mode === "tap") {
+    // Model a pointer sequence: only move focus if the pointer defaults allow it.
+    for (const eventName of ["pointerdown", "mousedown"]) {
+      let defaultPrevented = false;
+      cancel.dispatch(eventName, {preventDefault() { defaultPrevented = true; }});
+      if (!defaultPrevented) editor.dispatch("blur", {relatedTarget: null});
+      assert.equal(defaultPrevented, true, eventName + " must not save the draft before click");
+    }
+    cancel.click();
+  } else if (mode === "tab-cancel" || mode === "tab-away") {
+    editor.dispatch("blur", {relatedTarget: cancel});
+    assert.ok(editor.parentNode, "Tab to Cancel must not save yet");
+    cancel.focus();
+    assert.equal(Game.UI.isLocalDuelPointerHeld(), true, "chat refresh must preserve keyboard focus on Cancel");
+    if (mode === "tab-cancel") cancel.click();
+    else {
+      document.createElement("button").focus();
+      cancel.dispatch("blur", {relatedTarget: null});
+    }
+    assert.equal(Game.UI.isLocalDuelPointerHeld(), false, "closing the editor must release the chat refresh guard");
+  } else if (mode === "outside") {
+    editor.dispatch("blur", {relatedTarget: null});
+  } else {
+    editor.dispatch("keydown", {key: mode === "escape" ? "Escape" : "Enter"});
+  }
+  assert.equal(editor.parentNode, null, "editor should close");
+  assert.equal(cancel.parentNode, null, "cancel should disappear with editor");
+  if (["tap", "tab-cancel", "escape", "enter"].includes(mode)) {
+    assert.equal(document.activeElement, attackBox.children[1], "focus must return to the phrase");
+  }
   nodes.find(node => node.classList.contains("localDraftReveal")).click();
   assert.equal(commits.length, 1);
-  assert.equal(commits[0].text.attack, "attack type 0", "Escape unexpectedly saved the draft");
+  const shouldSave = ["outside", "enter", "tab-away"].includes(mode);
+  assert.equal(commits[0].text.attack, shouldSave ? "cancel this line" : "attack type 0", mode);
   assert.equal(commits[0].text.defense, "defense type 0");
-})();
+}
 
-console.log("R669 reveal-current-edit synthetic regression: PASS (2 pre-fix reproductions, 2 fixed cases, failed-outcome preservation, Escape cancel, one commit per reveal, mirrors equal)");
+for (const mode of ["tap", "tab-cancel", "escape", "outside", "enter", "tab-away"]) runEditorExit(mode);
+console.log("Local duel edit regression: PASS (2 pre-fix reproductions, 2 reveal cases, failed-outcome preservation, 6 editor exit cases, one commit per reveal, mirrors equal)");
