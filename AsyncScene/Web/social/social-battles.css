@@ -1,47 +1,63 @@
-/* Social battles (K1). Scoped to #socialBattlesBlock. Colors reuse the game's chip variables. */
-#socialBattlesBlock .sb-turn { color: var(--muted); font-weight: 600; }
-#socialBattlesBlock .sb-root { display: flex; flex-direction: column; gap: 10px; padding: 10px; }
-#socialBattlesBlock .sb-error { color: var(--rcol); margin: 0; }
-#socialBattlesBlock .sb-empty, #socialBattlesBlock .sb-status { color: var(--muted); margin: 0; }
-#socialBattlesBlock .sb-challenge { display: flex; gap: 8px; flex-wrap: wrap; }
-#socialBattlesBlock select, #socialBattlesBlock button {
-  font: inherit; color: var(--text); background: var(--chipNeutralBg);
-  border: 1px solid var(--chipNeutralBorder); border-radius: 12px; padding: 8px 12px; min-height: 40px;
+/* Signed participant cards share the ordinary chat scroll and game theme. */
+#socialBattlesBlock { flex: none; min-width: 0; color: var(--text); }
+#socialBattlesBlock:has(.sb-root:empty), #socialBattleLinks:empty { display: none; }
+#socialBattlesBlock .sb-root, #socialBattlesBlock .sb-body, #socialBattlesBlock .sb-dialogue {
+  display: flex; flex-direction: column; gap: 10px; min-width: 0;
 }
-#socialBattlesBlock button { cursor: pointer; }
+#socialBattlesBlock .sb-error { color: var(--text); margin: 0; border-inline-start: 3px solid var(--rcol); padding: 6px 10px; }
+#socialBattlesBlock .sb-empty, #socialBattlesBlock .sb-status { color: var(--muted); margin: 0; line-height: 1.4; }
+#socialBattlesBlock .sb-challenge, #socialBattlesBlock .sb-tools, #socialBattleLinks .sb-link {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0;
+}
+#socialBattlesBlock select, #socialBattlesBlock button, #socialBattleLinks button {
+  font: inherit; color: var(--text); background: var(--chipNeutralBg);
+  border: 1px solid var(--chipNeutralBorder); border-radius: 12px; padding: 8px 12px;
+  min-height: 44px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; touch-action: manipulation;
+}
+#socialBattlesBlock option { color: var(--text); background: var(--bg); }
+#socialBattlesBlock select { font-size: 16px; text-overflow: ellipsis; }
+#socialBattlesBlock .sb-opponent, #socialBattlesBlock .sb-type-select { flex: 1 1 8rem; }
+#socialBattlesBlock button, #socialBattleLinks button { cursor: pointer; }
 #socialBattlesBlock button:disabled { opacity: .6; cursor: default; }
-#socialBattlesBlock .sb-card { border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
-#socialBattlesBlock .sb-card-head { width: 100%; text-align: left; border: 0; border-radius: 0; }
-#socialBattlesBlock .sb-body { display: flex; flex-direction: column; gap: 10px; padding: 10px; }
-/* Chess order: own replies left, opponent replies right (Tactical V1 §16 V5). */
-#socialBattlesBlock .sb-dialogue { display: flex; flex-direction: column; gap: 12px; }
-#socialBattlesBlock .sb-slot { max-width: 86%; display: flex; flex-direction: column; gap: 6px; }
+#socialBattlesBlock .sb-card {
+  padding: 4px 12px 12px; background: var(--chipHiddenBg);
+  overflow-wrap: anywhere; scroll-margin-top: 8px;
+}
+#socialBattlesBlock .sb-card-head {
+  width: 100%; text-align: left; font-size: 14px; font-weight: 700;
+  border: 0; background: transparent; padding-inline: 0;
+}
+#socialBattlesBlock .sb-card:has(.sb-card-head[aria-expanded="false"]) { padding-bottom: 4px; }
+#socialBattlesBlock .sb-slot {
+  display: flex; flex-direction: column; max-width: 88%; gap: 4px; min-width: 0;
+}
+#socialBattlesBlock .sb-dialogue:has(.sb-tools) .sb-left {
+  width: 96%; max-width: 100%; padding: 8px; background: var(--chipNeutralBg); border-radius: 14px;
+}
 #socialBattlesBlock .sb-left { align-self: flex-start; }
 #socialBattlesBlock .sb-right { align-self: flex-end; align-items: flex-end; }
-#socialBattlesBlock .sb-slot-title, #socialBattlesBlock .sb-type { font-size: 12px; color: var(--muted); }
-#socialBattlesBlock .sb-tools { display: flex; gap: 6px; flex-wrap: wrap; }
+#socialBattlesBlock .sb-slot-title { font-size: 12px; color: var(--muted); }
 #socialBattlesBlock .sb-plate-row { display: flex; align-items: center; gap: 6px; }
-/* Saturated fill, large dark text, thick rounded border (V8). */
 #socialBattlesBlock .sb-plate {
-  border: 3px solid var(--chipNeutralBorder); border-radius: 18px; padding: 10px 14px;
-  font-size: 17px; line-height: 1.35; color: #111; overflow-wrap: anywhere; outline: none;
+  min-width: 0; border: 1px solid var(--chipNeutralBorder); border-radius: 14px; padding: 10px 12px;
+  background: var(--chipNeutralBg); color: var(--text); overflow-wrap: anywhere; line-height: 1.4;
 }
-#socialBattlesBlock .sb-own { cursor: text; }
-#socialBattlesBlock .sb-plate.is-editing { box-shadow: 0 0 0 2px var(--text); }
-#socialBattlesBlock .sb-c-y { background: var(--y); border-color: var(--ybd); }
-#socialBattlesBlock .sb-c-o { background: var(--o); border-color: var(--obd); }
-#socialBattlesBlock .sb-c-r { background: var(--rcol); border-color: var(--rbd); }
-#socialBattlesBlock .sb-c-k { background: var(--kcol); border-color: var(--kbd); color: #fff; }
-#socialBattlesBlock .sb-c-hidden {
-  background: var(--chipHiddenBg); border-color: var(--chipHiddenBorder); color: var(--muted); font-size: 14px;
+#socialBattlesBlock .sb-own { flex: 1; font-size: 16px; min-height: 44px; }
+#socialBattlesBlock .sb-editable { cursor: text; }
+#socialBattlesBlock .sb-plate.is-editing, #socialBattlesBlock :focus-visible, #socialBattleLinks :focus-visible {
+  outline: 2px solid var(--text); outline-offset: 2px;
 }
-#socialBattlesBlock .sb-cancel-edit { min-height: 36px; padding: 4px 10px; }
-#socialBattlesBlock .sb-commit { align-self: stretch; font-weight: 700; }
-#socialBattlesBlock .sb-result { border-top: 1px solid var(--line); padding-top: 8px; }
-#socialBattlesBlock .sb-outcome { margin: 0 0 4px; font-size: 18px; }
-#socialBattlesBlock .sb-explain, #socialBattlesBlock .sb-social { margin: 4px 0; }
-#socialBattlesBlock .sb-details p { margin: 2px 0; color: var(--muted); }
-
-/* Mobile panel mode: show this panel only inside the «баттл» tab. */
-#blocks[data-active-tab] > #socialBattlesBlock { display: none !important; }
-#blocks[data-active-tab="battles"] > #socialBattlesBlock { display: flex !important; flex-direction: column; }
+#socialBattlesBlock .sb-c-hidden { background: transparent; border-style: dashed; color: var(--muted); font-size: 14px; }
+#socialBattlesBlock .sb-cancel-edit, #socialBattlesBlock .sb-rotate { min-width: 44px; padding: 6px; }
+#socialBattlesBlock .sb-commit, #socialBattlesBlock .sb-challenge-btn { font-weight: 700; background: rgba(100,160,225,.18); }
+#socialBattlesBlock .sb-result { padding-top: 8px; }
+#socialBattlesBlock .sb-result p, #socialBattlesBlock .sb-result h3 { margin: 4px 0; line-height: 1.4; }
+#socialBattlesBlock .sb-outcome, #socialBattlesBlock .sb-recognized-outcome { font-size: 17px; }
+#socialBattlesBlock .sb-details { font-size: 14px; }
+#socialBattlesBlock .sb-details p { padding-block: 3px; }
+#socialBattlesBlock .sb-why { font-size: 14px; margin-top: 6px; }
+#socialBattleLinks { flex: 0 0 auto; max-height: 12rem; overflow: auto; padding: 6px 12px; }
+#socialBattleLinks .sb-link { padding: 4px 0; font-size: 14px; }
+#socialBattleLinks span { flex: 1 1 8rem; overflow-wrap: anywhere; }
+#socialBattleLinks:not(:empty) + #battlesBody > .hint:only-child { display: none; }
+#socialBattlesBlock .sb-support { color: var(--text); }
