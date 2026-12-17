@@ -60,6 +60,9 @@ const CLOCK_SKEW_MS = 5 * 60 * 1000;
 const MEMORY_REV_RE = /^\d{4}-\d{2}-\d{2}-[A-Z0-9][A-Z0-9-]*-R\d+$/;
 const RUN_ID_RE = /^[A-Za-z0-9._-]{8,64}$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+const JST_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit",
+});
 const BEGIN = "CANON_EXCERPTS_BEGIN";
 const END = "CANON_EXCERPTS_END";
 const FIELDS = ["MEMORY_REV", "PAGE_LAST_EDITED_AT", "FETCHED_AT", "RUN_ID", "EXCERPTS_SHA256"];
@@ -121,7 +124,10 @@ export function checkCanonReceipt(prompt, now = Date.now()) {
   if (fetched > now + CLOCK_SKEW_MS) return "CANON_RECEIPT FETCHED_AT is in the future";
   if (now - fetched > CANON_MAX_AGE_MS) return "STALE_CANON_RECEIPT: fetch older than 60 minutes";
   if (edited > fetched) return "CANON_RECEIPT page edit time is after the fetch time";
-  if (values.MEMORY_REV.slice(0, 10) > values.FETCHED_AT.slice(0, 10)) return "CANON_RECEIPT MEMORY_REV date is after the fetch date";
+  const dateParts = JST_DATE_FORMATTER.formatToParts(fetched);
+  const part = (type) => dateParts.find((entry) => entry.type === type).value;
+  const fetchedDateJst = `${part("year")}-${part("month")}-${part("day")}`;
+  if (values.MEMORY_REV.slice(0, 10) > fetchedDateJst) return "CANON_RECEIPT MEMORY_REV date is after the fetch date";
   if (!/^[0-9a-f]{64}$/.test(values.EXCERPTS_SHA256)) return "CANON_RECEIPT EXCERPTS_SHA256 is malformed";
   if (sha256(body) !== values.EXCERPTS_SHA256) return "CANON_RECEIPT EXCERPTS_SHA256 does not match the delivered excerpts";
   return null;

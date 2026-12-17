@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 import subprocess
+import tempfile
 import time
 import unittest
 from datetime import datetime, timezone
@@ -275,6 +276,45 @@ class GuardNegativeTests(unittest.TestCase):
 
 
 class CanonReceiptTests(unittest.TestCase):
+    def test_jst_calendar_boundaries_with_fixed_test_process_clock(self) -> None:
+        cases = (
+            ("2026-12-31T14:59:59Z", "2026-12-31", 0, ""),
+            ("2026-12-31T14:59:59Z", "2027-01-01", 2, "MEMORY_REV date is after the fetch date"),
+            ("2026-12-31T15:00:00Z", "2027-01-01", 0, ""),
+            ("2026-12-31T23:59:59Z", "2027-01-01", 0, ""),
+            ("2027-01-01T00:00:00Z", "2027-01-01", 0, ""),
+            ("2027-01-01T00:00:00Z", "2027-01-02", 2, "MEMORY_REV date is after the fetch date"),
+            ("2027-01-01T00:00:00Z", "2027-01-01", 2, "STALE_CANON_RECEIPT"),
+        )
+        excerpts = "fixed calendar boundary test"
+        digest = hashlib.sha256(excerpts.encode("utf-8")).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            clock = Path(directory) / "test-clock.cjs"
+            for fetched_at, memory_date, code, reason in cases:
+                with self.subTest(fetched_at=fetched_at, memory_date=memory_date, reason=reason):
+                    fetched = datetime.fromisoformat(fetched_at.replace("Z", "+00:00")).timestamp()
+                    epoch_ms = int((fetched + (3661 if reason == "STALE_CANON_RECEIPT" else 0)) * 1000)
+                    clock.write_text(f"Date.now = () => {epoch_ms};", encoding="utf-8")
+                    prompt = "\n".join([
+                        "CANON_RECEIPT",
+                        f"MEMORY_REV: {memory_date}-TEST-REV-R1",
+                        f"PAGE_LAST_EDITED_AT: {iso(fetched - 1)}",
+                        f"FETCHED_AT: {fetched_at}",
+                        "RUN_ID: fixture-date-001",
+                        f"EXCERPTS_SHA256: {digest}",
+                        "CANON_EXCERPTS_BEGIN",
+                        excerpts,
+                        "CANON_EXCERPTS_END",
+                    ])
+                    result = subprocess.run(
+                        ["node", "--require", str(clock), str(GUARD)],
+                        input=json.dumps(dispatch("reviewer", prompt)),
+                        capture_output=True, text=True, timeout=20, check=False,
+                    )
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    if reason:
+                        self.assertIn(reason, result.stderr)
+
     assert_denied = GuardNegativeTests.assert_denied
     assert_allowed = GuardNegativeTests.assert_allowed
 
