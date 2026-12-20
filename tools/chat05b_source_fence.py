@@ -12,10 +12,13 @@ import json
 import re
 import subprocess
 import time
+from datetime import datetime
 from pathlib import Path
 
 SCOPE_ID = "chat05b"
 OWNER_LOGIN = "samuray-games"
+OWNER_GITHUB_ID = 254195349
+OWNER_CONTROLLED_LOGINS = frozenset({OWNER_LOGIN.casefold(), "raykhalit-sys"})
 MANIFEST_PATH = ".github/05b-source-fence.json"
 WRITE_PATHS = frozenset({
     "gameplay-server/CHAT05B_CONTRACT.md",
@@ -271,17 +274,68 @@ def validate_shape(manifest: dict) -> None:
                 raise FenceRejected("release approval must be distinct from the request decision")
 
 
-def require_owner_review(reviews: list[dict], *, author: str, head_sha: str,
+def _review_order(review: dict) -> tuple[datetime, int]:
+    submitted_at = review.get("submitted_at") or review.get("submittedAt")
+    review_id = review.get("id")
+    if (not isinstance(submitted_at, str) or not submitted_at.strip()
+            or not isinstance(review_id, int) or isinstance(review_id, bool) or review_id <= 0):
+        raise FenceRejected("owner review provenance/order is incomplete")
+    try:
+        submitted = datetime.fromisoformat(submitted_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise FenceRejected("owner review provenance/order is malformed") from exc
+    if submitted.tzinfo is None or submitted.utcoffset() is None:
+        raise FenceRejected("owner review timestamp must include a timezone")
+    return submitted, review_id
+
+
+def require_owner_review(reviews: list[dict], *, author: dict | None, head_sha: str,
                          markers: tuple[str, ...]) -> None:
-    if author == OWNER_LOGIN:
+    author_identity = _normalized_github_identity(author)
+    author_login = author_identity["login"]
+    if (author_login in OWNER_CONTROLLED_LOGINS
+            or author_identity["github_id"] == OWNER_GITHUB_ID):
         raise FenceRejected("owner cannot approve their own PR; use a distinct authorized author")
-    exact = [r for r in reviews if (r.get("user") or {}).get("login") == OWNER_LOGIN
-             and r.get("commit_id") == head_sha]
-    if not exact:
+    owner_decisions = []
+    seen_ids = set()
+    for review in reviews:
+        if not isinstance(review, dict):
+            raise FenceRejected("review response contains ambiguous provenance")
+        reviewer = _normalized_github_identity(review.get("user"))
+        is_owner_login = reviewer["login"] == OWNER_LOGIN.casefold()
+        is_owner_id = reviewer["github_id"] == OWNER_GITHUB_ID
+        if is_owner_login != is_owner_id:
+            raise FenceRejected("owner review GitHub identity does not match approved login and ID")
+        if not is_owner_login:
+            continue
+        state = review.get("state")
+        if state == "PENDING":
+            continue
+        if state not in {"APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"}:
+            raise FenceRejected("owner review has an unknown effective decision")
+        order = _review_order(review)
+        if order[1] in seen_ids:
+            raise FenceRejected("owner review order is ambiguous: duplicate review ID")
+        seen_ids.add(order[1])
+        owner_decisions.append((order[0], review))
+    if not owner_decisions:
         raise FenceRejected("missing authenticated owner approval on exact PR HEAD")
-    review = exact[-1]
-    if review.get("state") != "APPROVED" or review.get("dismissed_at"):
-        raise FenceRejected("latest exact-HEAD owner review is not active approval")
+    latest_timestamp = max(timestamp for timestamp, _ in owner_decisions)
+    latest_reviews = [review for timestamp, review in owner_decisions
+                      if timestamp == latest_timestamp]
+
+    def decision_signature(review: dict) -> tuple:
+        dismissed = bool(review.get("dismissed_at") or review.get("dismissedAt"))
+        body = review.get("body") or ""
+        markers_present = all(marker in body for marker in markers)
+        return (review.get("state"), review.get("commit_id"), dismissed, markers_present)
+
+    if len({decision_signature(review) for review in latest_reviews}) != 1:
+        raise FenceRejected("owner review decisions at the same timestamp conflict")
+    review = latest_reviews[0]
+    if (review.get("commit_id") != head_sha or review.get("state") != "APPROVED"
+            or review.get("dismissed_at") or review.get("dismissedAt")):
+        raise FenceRejected("newest owner review is not an active approval on exact PR HEAD")
     body = review.get("body") or ""
     if any(marker not in body for marker in markers):
         raise FenceRejected("owner review lacks the required task/checkpoint decision markers")
@@ -482,7 +536,7 @@ def validate_pull(repo: str | Path, *, event: dict, reviews: list[dict],
     pr = event.get("pull_request") or {}
     base_sha = (pr.get("base") or {}).get("sha")
     head_sha = (pr.get("head") or {}).get("sha")
-    author = (pr.get("user") or {}).get("login")
+    author = pr.get("user")
     pr_number = pr.get("number")
     body = pr.get("body") or ""
     if not all([base_sha, head_sha, author, pr_number]):
@@ -612,7 +666,9 @@ def normalize_reviews(payload) -> list[dict]:
     if not isinstance(payload, list):
         raise FenceRejected("review response is malformed")
     if payload and all(isinstance(x, list) for x in payload):
-        return [r for page in payload for r in page if isinstance(r, dict)]
+        if any(not isinstance(review, dict) for page in payload for review in page):
+            raise FenceRejected("review response contains ambiguous provenance")
+        return [review for page in payload for review in page]
     if all(isinstance(x, dict) for x in payload):
         return payload
     raise FenceRejected("review response is malformed")
