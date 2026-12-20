@@ -1715,6 +1715,10 @@
       const host = getInlineChatHostForBattle(id);
       if (!host) return;
       try { host.scrollIntoView({block:"center", behavior:"smooth"}); } catch (_) {}
+      try {
+        if (host.getAttribute("tabindex") !== "-1") host.setAttribute("tabindex", "-1");
+        try { host.focus({preventScroll:true}); } catch (_) { host.focus(); }
+      } catch (_) {}
     });
   }
 
