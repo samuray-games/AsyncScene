@@ -404,7 +404,17 @@
       }
       if (previous && (view.version < previous.version || previous.phase === "expired")) return previous;
       if (previous?.selfCommitted && !view.selfCommitted) return previous;
-      if (previous?.phase === "final" && (view.phase !== "final" || previous.socialOutcome !== "PENDING")) return previous;
+      const canResolvePendingFinal = previous?.phase === "final" &&
+        ["A_SUPPORT", "B_SUPPORT"].includes(previous.socialOutcome) &&
+        previous.recognizedOutcome === "PENDING" &&
+        view.phase === "final" && view.socialOutcome === previous.socialOutcome &&
+        view.recognizedOutcome !== "PENDING" &&
+        view.mechanicalOutcome === previous.mechanicalOutcome &&
+        view.selfSide === previous.selfSide &&
+        view.participants?.self === previous.participants?.self &&
+        view.participants?.opponent === previous.participants?.opponent;
+      if (previous?.phase === "final" &&
+          (view.phase !== "final" || (previous.socialOutcome !== "PENDING" && !canResolvePendingFinal))) return previous;
       if (previous?.revealed && (!view.revealed || previous.mechanicalOutcome !== view.mechanicalOutcome)) return previous;
       if (view.selfCommitted || view.phase === "expired") {
         if (state.expanded === battleId) cancelEdit?.();
@@ -483,7 +493,7 @@
       if (doc.hidden || !state.expanded || state.busy.has(state.expanded) || requests.has(state.expanded)) return;
       const view = state.views.get(state.expanded);
       if (view?.phase === "expired" || unavailablePilotVote(view) ||
-          (view?.phase === "final" && view.socialOutcome !== "PENDING")) return;
+          (view?.phase === "final" && view.socialOutcome !== "PENDING" && view.recognizedOutcome !== "PENDING")) return;
       try {
         const next = await refreshBattle(state.expanded);
         if (next && next !== view) {

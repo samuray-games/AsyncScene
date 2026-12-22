@@ -31,6 +31,12 @@ class FakeNode {
     }
   }
   appendChild(node) { this.append(node); return node; }
+  remove() {
+    if (!this.parentNode) return;
+    const index = this.parentNode.children.indexOf(this);
+    if (index >= 0) this.parentNode.children.splice(index, 1);
+    this.parentNode = null;
+  }
   replaceChildren(...nodes) { this.children = []; this._text = ""; this.append(...nodes); }
   addEventListener(type, listener) { (this.listeners[type] ||= []).push(listener); }
   setAttribute(name, value) { this.attributes[name] = String(value); }
@@ -112,8 +118,16 @@ async function createControllerHarness({ initialView, createApi, sessionId = "sy
   const document = new FakeDocument();
   let currentSession = sessionId;
   const listeners = {};
+  const intervals = new Map();
+  let nextIntervalId = 0;
   const window = {
-    document, setInterval: () => 1, clearInterval() {},
+    document,
+    setInterval(callback) {
+      const id = ++nextIntervalId;
+      intervals.set(id, callback);
+      return id;
+    },
+    clearInterval(id) { intervals.delete(id); },
     addEventListener(type, listener) { (listeners[type] ||= []).push(listener); },
     sessionStorage: { length: 0, key: () => null, getItem: () => JSON.stringify(draft), setItem() {}, removeItem() {} },
     Game: {
@@ -141,6 +155,10 @@ async function createControllerHarness({ initialView, createApi, sessionId = "sy
   return {
     controller, document, window, listeners,
     setSession(value) { currentSession = value; },
+    async pollExpanded() {
+      const poll = intervals.values().next().value;
+      if (poll) await poll();
+    },
     async emitSessionChange() {
       for (const listener of listeners["synthetic-session"] || []) listener();
       await new Promise((resolve) => setImmediate(resolve));
@@ -284,6 +302,84 @@ test("stale battle response cannot replace a complete newer final snapshot", asy
   await harness.controller.refresh();
   assert.equal(harness.controller.state.views.get(current.battleId), current, "even a higher version cannot replace a saved result");
   assert.match(harness.document.getElementById("socialBattlesBlock").innerText, /Признанный итог: ничья/);
+  harness.controller.dispose();
+});
+
+test("a saved recognized result resolves a final support PENDING projection at the same or newer version", async () => {
+  const cases = [
+    { support: "A_SUPPORT", outcome: "A_WIN", version: 1, winner: "Аня" },
+    { support: "B_SUPPORT", outcome: "B_WIN", version: 2, winner: "Боря" }
+  ];
+  for (const scenario of cases) {
+    let view = projection({
+      phase: "final", version: 1, mechanicalOutcome: "A_WIN",
+      recognizedOutcome: "PENDING", socialOutcome: scenario.support,
+      socialVoteTrigger: "AUTHORED_TEXT"
+    });
+    const harness = await createControllerHarness({
+      initialView: view,
+      createApi: () => ({
+        me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
+        players: async () => ({ players: [] }),
+        listBattles: async () => ({ battles: [{ battleId: view.battleId, phase: view.phase, awaitingMyAction: false }] }),
+        getBattle: async () => view
+      })
+    });
+    const block = harness.document.getElementById("socialBattlesBlock");
+    assert.match(block.innerText, /Толпа решает/);
+    assert.equal(block.querySelectorAll(".sb-recognized-outcome").length, 0);
+    const pending = harness.controller.state.views.get(view.battleId);
+    view = { ...pending, version: scenario.version, recognizedOutcome: scenario.outcome };
+    await harness.pollExpanded();
+    const saved = harness.controller.state.views.get(view.battleId);
+    assert.equal(saved, view);
+    assert.match(block.innerText, new RegExp("Признанный победитель: " + scenario.winner));
+    assert.equal(block.querySelectorAll(".sb-recognized-outcome").length, 1);
+    assert.equal(block.querySelectorAll(".sb-social").length, 0);
+    assert.equal(block.querySelectorAll(".sb-outcome").length, 1);
+    assert.equal(block.querySelectorAll(".sb-card").length, 1);
+
+    view = { ...pending, version: pending.version - 1, recognizedOutcome: "PENDING" };
+    await harness.controller.refresh();
+    assert.equal(harness.controller.state.views.get(view.battleId), saved, "an older response cannot replace the saved result");
+
+    view = { ...saved, version: saved.version + 1, mechanicalOutcome: "DRAW" };
+    await harness.controller.refresh();
+    assert.equal(harness.controller.state.views.get(view.battleId), saved, "a recognized result and mechanical outcome stay immutable");
+    harness.controller.dispose();
+  }
+});
+
+test("a saved public tally is shown once only after a recognized result and matching card", async () => {
+  let view = projection({
+    phase: "final", version: 1, recognizedOutcome: "PENDING",
+    socialOutcome: "PENDING", socialVoteTrigger: "AUTHORED_TEXT"
+  });
+  const harness = await createControllerHarness({
+    initialView: view,
+    createApi: () => ({
+      me: async () => ({ actorId: "viewer", allowedColors: ["y"] }),
+      players: async () => ({ players: [] }),
+      listBattles: async () => ({ battles: [{ battleId: view.battleId, phase: view.phase, awaitingMyAction: false }] }),
+      getBattle: async () => view
+    })
+  });
+  const block = harness.document.getElementById("socialBattlesBlock");
+  const tally = { battleId: view.battleId, winnerName: "Аня", winnerVotes: 5, otherVotes: 2 };
+  assert.match(block.innerText, /Толпа решает/);
+  assert.equal(harness.controller.showChatResult(tally, "synthetic"), true);
+  assert.equal(block.querySelectorAll(".sb-score").length, 0);
+  assert.equal(harness.controller.showChatResult({ ...tally, battleId: "missing-card" }, "synthetic"), false);
+  assert.equal(block.querySelectorAll(".sb-score").length, 0);
+
+  view = { ...view, version: 2, socialOutcome: "A_SUPPORT", recognizedOutcome: "A_WIN" };
+  await harness.controller.refresh();
+  assert.match(block.innerText, /Признанный победитель: Аня/);
+  assert.equal(harness.controller.showChatResult(tally, "synthetic"), true);
+  assert.equal(block.querySelectorAll(".sb-score").length, 1);
+  assert.match(block.querySelector(".sb-score").textContent, /5:2/);
+  assert.equal(harness.controller.showChatResult(tally, "synthetic"), true);
+  assert.equal(block.querySelectorAll(".sb-score").length, 1);
   harness.controller.dispose();
 });
 
