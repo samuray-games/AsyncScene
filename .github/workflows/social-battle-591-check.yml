@@ -1,0 +1,108 @@
+name: Social Battle 591 Focused Checks
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - reopened
+      - synchronize
+
+permissions:
+  contents: read
+
+jobs:
+  social-battle-591-check:
+    name: Social battle 591 isolated checks
+    if: >-
+      github.event_name == 'pull_request' &&
+      (github.event.action == 'opened' ||
+       github.event.action == 'reopened' ||
+       github.event.action == 'synchronize') &&
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.number == 591 &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'codex/polemia-04-4-network-chat-20261214'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact pull request head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: Verify exact checked out head
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          actual="$(git rev-parse HEAD)"
+          test "$actual" = "$EXPECTED_SHA"
+          printf 'Verified pull request head: %s\n' "$actual"
+
+      - name: Compare required web and docs mirrors
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmp --silent AsyncScene/Web/social/social-battles-ui.js docs/social/social-battles-ui.js
+          cmp --silent AsyncScene/Web/ui/ui-chat.js docs/ui/ui-chat.js
+          cmp --silent AsyncScene/Web/social/social-api.js docs/social/social-api.js
+          cmp --silent AsyncScene/Web/social/social-session.js docs/social/social-session.js
+          cmp --silent AsyncScene/Web/social/social-spectator-ui.js docs/social/social-spectator-ui.js
+          cmp --silent AsyncScene/Web/social/social-config.js docs/social/social-config.js
+          printf 'All six relevant mirror pairs match.\n'
+
+      - name: Run offline UI tests with network disabled
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node_bin="$(command -v node)"
+          sudo unshare --net /bin/bash --noprofile --norc -c '
+            set -euo pipefail
+            links="$(ip -o link show)"
+            test "$(printf "%s\n" "$links" | wc -l)" -eq 1
+            printf "%s\n" "$links" | grep -Eq "^[0-9]+: lo:"
+            uid="$1"; gid="$2"; shift 2
+            exec setpriv --reuid "$uid" --regid "$gid" --init-groups --no-new-privs -- "$@"
+          ' social-battle-591-offline "$(id -u)" "$(id -g)" \
+            /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp \
+            "$node_bin" --test \
+              tools/test_social_participant_outcome.mjs \
+              tools/test_chat_focused_message_append.mjs \
+              tools/test_social_spectator_existing_vote.mjs
+
+      - name: Run contract test with loopback only
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node_bin="$(command -v node)"
+          sudo unshare --net /bin/bash --noprofile --norc -c '
+            set -euo pipefail
+            links="$(ip -o link show)"
+            test "$(printf "%s\n" "$links" | wc -l)" -eq 1
+            printf "%s\n" "$links" | grep -Eq "^[0-9]+: lo:"
+            ip link set dev lo up
+            uid="$1"; gid="$2"; shift 2
+            exec setpriv --reuid "$uid" --regid "$gid" --init-groups --no-new-privs -- "$@"
+          ' social-battle-591-contract "$(id -u)" "$(id -g)" \
+            /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp \
+            "$node_bin" --test tools/test_social_contract.mjs
