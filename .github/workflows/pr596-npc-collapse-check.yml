@@ -1,0 +1,53 @@
+name: PR 596 NPC completed battle collapse
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  npc-collapse-596:
+    name: PR 596 exact-head NPC completed battle UI tests
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.number == 596 &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/npc-finished-collapse-20261223'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify exact reviewed files and syntax
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git hash-object docs/ui/ui-local-draft-duel.js)" = 04268988c7cf052967e22fc4cd68324c45f69f15
+          test "$(git hash-object AsyncScene/Web/ui/ui-local-draft-duel.js)" = 04268988c7cf052967e22fc4cd68324c45f69f15
+          test "$(git hash-object docs/ui/ui-local-draft-duel.css)" = 0142a604ae4c02b4b36ef649ffea2c01288539a5
+          test "$(git hash-object AsyncScene/Web/ui/ui-local-draft-duel.css)" = 0142a604ae4c02b4b36ef649ffea2c01288539a5
+          test "$(git hash-object tools/test_duel_reveal_current_edit.mjs)" = 5a54638771e001e0cadb97a0950e69d013f5e3f8
+          node --check docs/ui/ui-local-draft-duel.js
+          node --check AsyncScene/Web/ui/ui-local-draft-duel.js
+          cmp docs/ui/ui-local-draft-duel.js AsyncScene/Web/ui/ui-local-draft-duel.js
+          cmp docs/ui/ui-local-draft-duel.css AsyncScene/Web/ui/ui-local-draft-duel.css
+      - name: Normal local duel editing and completed result collapse
+        shell: bash
+        run: node tools/test_duel_reveal_current_edit.mjs
