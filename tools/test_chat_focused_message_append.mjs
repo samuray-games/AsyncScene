@@ -176,7 +176,7 @@ test("one ordinary append is idempotent and preserves editor, host, scroll, root
   assert.equal(editor.selectionStart, 3);
   assert.equal(editor.selectionEnd, 8);
   assert.equal(editor.selectionDirection, "backward");
-  assert.equal(root.scrollTop, root.scrollHeight, "follow the bottom only when already at the bottom");
+  assert.equal(root.scrollTop, 200, "keep the active inline duel still even at the bottom (#547)");
 
   const afterFirstAppend = root.children.slice();
   rig.UI.renderChatSmart();
@@ -188,6 +188,33 @@ test("one ordinary append is idempotent and preserves editor, host, scroll, root
     stopPropagation() {},
   });
   assert.deepEqual(rig.opened, ["player-1"]);
+});
+
+test("ordinary chat follows the bottom while signed controls stay above new messages", () => {
+  const rig = makeRig([makeMessage("old")]);
+  const root = rig.chatLog;
+  rig.UI.renderChatSmart();
+  const participant = new FakeElement("div");
+  const spectator = new FakeElement("div");
+  participant.id = "socialBattlesBlock";
+  spectator.id = "socialSpectatorRoot";
+  root.appendChild(participant);
+  root.appendChild(spectator);
+  root.scrollTop = root.scrollHeight - root.clientHeight;
+  rig.state.chat.push(makeMessage("new"));
+  for (let i = 0; i < 2; i++) {
+    rig.UI.renderChatSmart();
+    assert.equal(root.scrollTop, root.scrollHeight, "follow the bottom only when already at the bottom");
+    assert.deepEqual(bubbleIds(root), ["old", "new"]);
+    assert.equal(root.children[1], participant);
+    assert.equal(root.children[2], spectator);
+    assert.equal(rig.state.chat.length, 2);
+  }
+  rig.state.chat.shift();
+  rig.UI.renderChatSmart();
+  assert.equal(root.children[0], participant);
+  assert.equal(root.children[1], spectator);
+  assert.deepEqual(bubbleIds(root), ["new"]);
 });
 
 test("two missing messages append in state order without moving the user's scroll position", () => {

@@ -177,7 +177,7 @@ class MobileFirstInterfaceContract(unittest.TestCase):
 
     def test_09_mobile_module_is_wired_after_existing_renderers_and_mirrors_match(self):
         html = read(WEB / "index.html")
-        self.assertIn('src="ui/ui-mobile.js?v=mobile_first_interface_20261014a_empty_events_visible_surface_20261015a"', html)
+        self.assertIn('src="ui/ui-mobile.js?v=chat-disputes-20261214"', html)
         self.assertGreater(html.index('src="ui/ui-stage7-essence.js'), html.index('src="ui/ui-boot.js'))
         for relative in (
             Path("index.html"),
@@ -193,7 +193,7 @@ class MobileFirstInterfaceContract(unittest.TestCase):
 
     def test_10_mobile_assets_use_current_cache_versions_and_css_contract(self):
         main_css_version = "mobile_first_interface_20261014a"
-        expected_css_version = "mobile_first_issue434_20261016a"
+        expected_css_version = "human_battles_scroll_20261213"
         index_paths = (WEB / "index.html", DOCS / "index.html")
         html_by_path = {path: read(path) for path in index_paths}
         css_versions = {}
@@ -212,7 +212,13 @@ class MobileFirstInterfaceContract(unittest.TestCase):
 
         for html in html_by_path.values():
             self.assertRegex(html, r'ui/ui-events\.js\?v=[^" ]+first_event_mobile_empty_20261015a')
-            self.assertRegex(html, r'ui/ui-mobile\.js\?v=[^" ]+empty_events_visible_surface_20261015a')
+            self.assertRegex(html, r'ui/ui-mobile\.js\?v=chat-disputes-20261214"')
+            for asset in ("ui/ui-chat.js", "social/social-battles-ui.js", "social/social-spectator-ui.js",
+                          "social/social-battles.css", "social/social-spectator.css"):
+                self.assertEqual(html.count(f'"{asset}?v=chat-disputes-20261214"'), 1)
+                self.assertEqual((WEB / asset).read_bytes(), (DOCS / asset).read_bytes())
+            self.assertLess(html.index('src="conflict/tactical-resolver.js'),
+                            html.index('src="social/social-battles-ui.js'))
 
         for relative in (Path("index.html"), Path("ui/mobile-ui.css"), Path("ui/ui-events.js"), Path("ui/ui-mobile.js")):
             self.assertEqual((WEB / relative).read_bytes(), (DOCS / relative).read_bytes(), str(relative))
