@@ -43,12 +43,17 @@ jobs:
           test "$(git hash-object AsyncScene/Web/ui/ui-chat.js)" = 5cd3041a7f0a193e895016a0d0e57238e4c348be
           test "$(git hash-object tools/test_ordinary_npc_chat_restore.mjs)" = ec3c00c630e61989a576562081fa6c26b708be0f
           test "$(git hash-object tools/test_chat_focused_message_append.mjs)" = 733ea971fa15112eba9768cc26fd1a30aad11d50
+          test "$(git hash-object tools/test_ordinary_npc_chat_restore_browser.cjs)" = f9282e9f2e1ebecb0628fd6e2188829611095b77
+          test "$(git hash-object package.json)" = 5f039e31a08d27f60fc74b3c165d91c63f353473
+          test "$(git hash-object package-lock.json)" = 097a8718603ec576fcb62a7007593a20649a4526
           test "$(git hash-object docs/conflict/local-draft-duel.js)" = fcd39f33cf3c0b0510b3802d4eced2ba5d565c32
           test "$(git hash-object docs/ui/ui-local-draft-duel.js)" = 04268988c7cf052967e22fc4cd68324c45f69f15
+          test "$(git hash-object docs/ui/ui-local-draft-duel.css)" = 0142a604ae4c02b4b36ef649ffea2c01288539a5
           test "$(git hash-object docs/ui/ui-battles.js)" = d6344d8aa24bee4269bd6e64d50c508a2a08fc5b
           cmp docs/ui/ui-chat.js AsyncScene/Web/ui/ui-chat.js
           cmp docs/conflict/local-draft-duel.js AsyncScene/Web/conflict/local-draft-duel.js
           cmp docs/ui/ui-local-draft-duel.js AsyncScene/Web/ui/ui-local-draft-duel.js
+          cmp docs/ui/ui-local-draft-duel.css AsyncScene/Web/ui/ui-local-draft-duel.css
           cmp docs/ui/ui-battles.js AsyncScene/Web/ui/ui-battles.js
           node --check docs/ui/ui-chat.js
           node --check tools/test_ordinary_npc_chat_restore.mjs
@@ -74,3 +79,22 @@ jobs:
           grep -Fxq '# pass 9' "$log"
           grep -Fxq '# fail 0' "$log"
           grep -Fxq '# skipped 0' "$log"
+      - name: Ordinary NPC browser fixture on installed Chromium
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          node --check tools/test_ordinary_npc_chat_restore_browser.cjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/test_ordinary_npc_chat_restore_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            for width in 320 390 900; do
+              grep -Fxq "$tree ${width}px browser fixture PASS" "$log"
+            done
+          done
