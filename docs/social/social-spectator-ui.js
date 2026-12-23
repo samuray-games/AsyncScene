@@ -82,7 +82,7 @@
     card.append(head);
 
     if (proj.phase === "expired") {
-      card.append(el("p", "sp-status", "Время вышло. Бой не состоялся."));
+      card.append(el("p", "sp-status", "Время вышло. Бой завершён без победителя."));
       return card;
     }
 
