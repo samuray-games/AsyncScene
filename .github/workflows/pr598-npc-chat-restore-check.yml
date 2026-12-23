@@ -1,0 +1,76 @@
+name: PR 598 Ordinary NPC chat restore
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  npc-chat-restore-598:
+    name: PR 598 exact-head ordinary NPC chat restore tests
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.number == 598 &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/npc-chat-restore-r5-20261224'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify reviewed files and syntax
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git hash-object docs/ui/ui-chat.js)" = 5cd3041a7f0a193e895016a0d0e57238e4c348be
+          test "$(git hash-object AsyncScene/Web/ui/ui-chat.js)" = 5cd3041a7f0a193e895016a0d0e57238e4c348be
+          test "$(git hash-object tools/test_ordinary_npc_chat_restore.mjs)" = ec3c00c630e61989a576562081fa6c26b708be0f
+          test "$(git hash-object tools/test_chat_focused_message_append.mjs)" = 733ea971fa15112eba9768cc26fd1a30aad11d50
+          test "$(git hash-object docs/conflict/local-draft-duel.js)" = fcd39f33cf3c0b0510b3802d4eced2ba5d565c32
+          test "$(git hash-object docs/ui/ui-local-draft-duel.js)" = 04268988c7cf052967e22fc4cd68324c45f69f15
+          test "$(git hash-object docs/ui/ui-battles.js)" = d6344d8aa24bee4269bd6e64d50c508a2a08fc5b
+          cmp docs/ui/ui-chat.js AsyncScene/Web/ui/ui-chat.js
+          cmp docs/conflict/local-draft-duel.js AsyncScene/Web/conflict/local-draft-duel.js
+          cmp docs/ui/ui-local-draft-duel.js AsyncScene/Web/ui/ui-local-draft-duel.js
+          cmp docs/ui/ui-battles.js AsyncScene/Web/ui/ui-battles.js
+          node --check docs/ui/ui-chat.js
+          node --check tools/test_ordinary_npc_chat_restore.mjs
+      - name: Ordinary NPC chat restore tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap tools/test_ordinary_npc_chat_restore.mjs | tee "$log"
+          grep -Fxq '# tests 45' "$log"
+          grep -Fxq '# pass 45' "$log"
+          grep -Fxq '# fail 0' "$log"
+          grep -Fxq '# skipped 0' "$log"
+      - name: Existing focused chat regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap tools/test_chat_focused_message_append.mjs | tee "$log"
+          grep -Fxq '# tests 9' "$log"
+          grep -Fxq '# pass 9' "$log"
+          grep -Fxq '# fail 0' "$log"
+          grep -Fxq '# skipped 0' "$log"
