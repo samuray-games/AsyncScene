@@ -738,7 +738,7 @@
       const rival = self === "A" ? "B" : "A";
       const names = view.participantNames || {};
       if (view.phase === "expired") {
-        body.append(el("p", "sb-status", "Время на ход вышло. Бой не состоялся."));
+        body.append(el("p", "sb-status", "Время на ход вышло. Бой завершён без победителя."));
         return body;
       }
       if (turnUnavailable(view)) {
