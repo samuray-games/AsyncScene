@@ -266,3 +266,79 @@ function runEditorExit(mode) {
 
 for (const mode of ["tap", "tab-cancel", "escape", "outside", "enter", "tab-away"]) runEditorExit(mode);
 console.log("Local duel edit regression: PASS (2 pre-fix reproductions, 2 reveal cases, failed-outcome preservation, 6 editor exit cases, one commit per reveal, mirrors equal)");
+
+function testCompletedCollapse() {
+  const document = {
+    activeElement: null,
+    addEventListener() {},
+    createElement(tag) { return new FakeNode(tag, document); },
+    getElementById() { return null; }
+  };
+  const Game = {
+    UI: {requestRenderAll() { throw Error("toggle must not request a global render"); }},
+    __S: {me: {name:"Игрок"}},
+    LocalDraftDuel: {ATTACK:["a","b","c"]}
+  };
+  vm.runInNewContext(docsSource, {
+    window:{Game}, document, clearTimeout(){}, setTimeout(){return 1;}
+  });
+  const fixture = (id, verdict, incoming) => ({
+    id, fromThem:incoming, resolved:true, finished:true,
+    localDraftExchange:{
+      verdict, sequence:[["me","Атака","Мой выпад"],["npc","Защита","Ответ"]],
+      defense:0, npcDefense:0, attack:0, npcAttack:0,
+      ours:false,theirs:false,scene:"Итоговая сцена"
+    }
+  });
+  function mount(battle) {
+    const card=document.createElement("div");
+    assert.equal(Game.UI.renderLocalDraftDuel(card,battle,"NPC"),true);
+    const all=descendants(card);
+    const get=cls=>all.find(n=>n.classList.contains(cls));
+    return {card,toggle:get("localDraftCollapse"),turns:get("localDraftTurns"),
+      details:get("localDraftResultDetails"),result:get("localDraftResult"),
+      coach:get("localDraftCoach")};
+  }
+  function expectState(view,expanded,heading) {
+    assert.equal(view.toggle.textContent,expanded?"Свернуть бой":"Развернуть бой");
+    assert.equal(view.toggle.attributes["aria-expanded"],String(expanded));
+    assert.equal(view.toggle.attributes["aria-controls"],view.turns.id+" "+view.details.id);
+    assert.equal(view.turns.hidden,!expanded);
+    assert.equal(view.details.hidden,!expanded);
+    assert.equal(view.result.hidden,false);
+    assert.equal(view.result.children[0].tagName,"H3");
+    assert.equal(view.result.children[0].textContent,heading);
+    assert.equal(view.result.children[0].tabIndex,-1);
+  }
+  const cases=[
+    [fixture("npc-draw","draw",false),"Бой закончился вничью"],
+    [fixture("npc-win","win",true),"Победитель боя: Игрок"],
+    [fixture("npc-lose","lose",false),"Победитель боя: NPC"]
+  ];
+  for (const [battle,heading] of cases) {
+    const original=JSON.stringify(battle);
+    let view=mount(battle);
+    expectState(view,true,heading);
+    view.toggle.focus();
+    view.toggle.click();
+    expectState(view,false,heading);
+    assert.equal(document.activeElement,view.toggle);
+    const redraw=mount(battle);
+    expectState(redraw,false,heading);
+    assert.equal(redraw.result.id,Game.UI.localDraftDuelResultId(battle.id));
+    redraw.toggle.click();
+    expectState(redraw,true,heading);
+    assert.equal(redraw.turns.children.length,2);
+    assert.equal(redraw.details.children[0].textContent,"Итоговая сцена");
+    assert.ok(redraw.coach);
+    assert.equal(JSON.stringify(battle),original);
+  }
+  const a=mount(cases[0][0]);
+  a.toggle.click();
+  expectState(mount(cases[1][0]),true,cases[1][1]);
+  const pending = mount({id:"active",fromThem:false});
+  assert.equal(pending.toggle,undefined);
+  assert.equal(pending.turns.hidden,false);
+}
+testCompletedCollapse();
+console.log("NPC completed collapse: PASS (win/loss/draw, redraw, active unchanged, separate cards, retained outcome and focus)");
