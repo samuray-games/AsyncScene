@@ -512,6 +512,13 @@ window.Game ||= {};
     return all.length ? all[Math.floor(Math.random() * all.length)] : null;
   };
 
+  // Temporary owner-requested pause: villains remain available for direct
+  // player interaction, but do not initiate ambient messages or actions.
+  const pauseVillainInitiative = true;
+  NPC.isVillainInitiativePaused = () => pauseVillainInitiative;
+  NPC.isAutomaticNpcPaused = (npc) => pauseVillainInitiative &&
+    ["toxic", "bandit", "mafia", "mafioso", "gopnik"].includes(String(npc?.role || npc?.type || "").trim().toLowerCase());
+
   // Biased pickers for behavior loops (do NOT use these for crowd voting)
   NPC.randomForChat = (opts = {}) => {
     const collector = (opts && typeof opts === "object" && opts.diag && typeof opts.diag === "object") ? opts.diag : null;
@@ -526,7 +533,7 @@ window.Game ||= {};
     }
     const filtered = [];
     for (const p of all) {
-      if (!p) continue;
+      if (!p || NPC.isAutomaticNpcPaused(p)) continue;
       const role = String(p.role || "").toLowerCase();
       if (excludeRoles.length && excludeRoles.includes(role)) continue;
       filtered.push({ item: p, weight: roleWeight(p, "chat") });
@@ -585,7 +592,7 @@ window.Game ||= {};
     } else {
       list = others.slice();
     }
-    if (!list.length && cops.length) {
+    if (!list.length && cops.length && !pauseVillainInitiative) {
       list = cops.slice();
       fallback = true;
     }
@@ -658,7 +665,7 @@ window.Game ||= {};
 
   NPC.randomForBattle = () => {
     const pool = NPC.getAll().filter(p => {
-      if (!p) return false;
+      if (!p || NPC.isAutomaticNpcPaused(p)) return false;
       if (p.role === "cop" || p.role === "mafia") return false;
       try {
         if (Game.__A && typeof Game.__A.isNpcJailed === "function" && Game.__A.isNpcJailed(p.id)) return false;
@@ -3031,7 +3038,7 @@ window.Game ||= {};
   };
 
   NPC.pickReactingNpc = () => {
-    const all = NPC.getAll().filter(p => p && p.name);
+    const all = NPC.getAll().filter(p => p && p.name && !NPC.isAutomaticNpcPaused(p));
     if (!all.length) return null;
     const list = all.map(p => ({ item: p, weight: roleWeightForReaction(p) }));
     return pickWeightedPlayer(list);
@@ -3070,7 +3077,7 @@ window.Game ||= {};
   // Generate a reaction line that always mentions the player (via @Name when possible).
   // Uses ideal punctuation for cop/mafia; npc-chat-style (lowercase, no dots) for others.
   NPC.generateReactionToMe = (npc, meName) => {
-    const n = npc || NPC.pickReactingNpc() || NPC.randomAny();
+    const n = npc || NPC.pickReactingNpc() || (pauseVillainInitiative ? NPC.randomForChat() : NPC.randomAny());
     if (!n) return "";
 
     const me = (meName && String(meName).trim()) ? String(meName).trim()

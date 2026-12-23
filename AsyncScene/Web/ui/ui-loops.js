@@ -18,6 +18,12 @@ window.Game = window.Game || {};
 
     const UI = Game.UI;
     const S = UI.S;
+    const villainInitiativePaused = () => typeof Game.NPC?.isVillainInitiativePaused === "function"
+      ? Game.NPC.isVillainInitiativePaused() : true;
+    const autoNpcAllowed = (npc) => !!npc &&
+      !(typeof Game.NPC?.isAutomaticNpcPaused === "function"
+        ? Game.NPC.isAutomaticNpcPaused(npc)
+        : ["toxic", "bandit", "mafia", "mafioso", "gopnik"].includes(String(npc.role || npc.type || "").trim().toLowerCase()));
 
     // Guard: ensure exactly one NPC reaction per player message
     let lastReactedMsgId = null;
@@ -531,6 +537,10 @@ window.Game = window.Game || {};
           try {
             if (Game.NPC && typeof Game.NPC.randomAny === "function" && typeof Game.NPC.generateChatLine === "function") {
               let npc = (typeof Game.NPC.randomForChat === "function") ? Game.NPC.randomForChat() : Game.NPC.randomAny();
+              if (npc && !autoNpcAllowed(npc)) {
+                scheduleNpcChat();
+                return;
+              }
               // Cop frequency is controlled by NPC.randomForChat weights (cops are ~3x rarer).
               // Bandit speaks rarer than Toxic; Mafioso is extremely rare and event-like
               if (npc && npc.role === "bandit" && Math.random() < 0.5) {
@@ -582,7 +592,7 @@ window.Game = window.Game || {};
           const npc = (Game.NPC && typeof Game.NPC.pickReactingNpc === "function")
             ? Game.NPC.pickReactingNpc()
             : null;
-          if (!npc || !npc.id || !npc.name) { scheduleNpcDm(); return; }
+          if (!autoNpcAllowed(npc) || !npc.id || !npc.name) { scheduleNpcDm(); return; }
           if (Game.__A && typeof Game.__A.isNpcJailed === "function" && Game.__A.isNpcJailed(npc.id)) {
             scheduleNpcDm();
             return;
@@ -618,7 +628,7 @@ window.Game = window.Game || {};
       const ids = Object.keys(players).filter(id => {
         if (!id || id === "me") return false;
         if (excludeIds && excludeIds.has(id)) return false;
-        return true;
+        return !villainInitiativePaused() || autoNpcAllowed(players[id]);
       });
       if (ids.length === 0) return null;
 
@@ -639,7 +649,7 @@ window.Game = window.Game || {};
         return role !== "cop" && role !== "police" && role !== "mafioso" && role !== "mafia";
       });
 
-      const pool = eligible.length ? eligible : ids;
+      const pool = eligible.length ? eligible : (villainInitiativePaused() ? [] : ids);
       if (!pool.length) return null;
 
       // Weighted pick: Toxic is more likely to be selected as an initiator, but no spam.
@@ -901,7 +911,7 @@ window.Game = window.Game || {};
             if (!npcId || npcId === "me") return false;
             const npc = (st.players && st.players[npcId]) ? st.players[npcId] : null;
             const isNpc = !!(npc && (npc.npc === true || npc.type === "npc"));
-            if (!isNpc) return false;
+            if (!isNpc || !autoNpcAllowed(npc)) return false;
 
             // Skip if there's already an undecided rematch request
             if (b.rematch && b.rematch.requestedAt && b.rematch.decided !== true) return false;
@@ -960,6 +970,7 @@ window.Game = window.Game || {};
       if (Game.NPC && typeof Game.NPC.getAll === "function") {
         const all = Game.NPC.getAll() || [];
         const safe = all.filter(p => {
+          if (villainInitiativePaused() && !autoNpcAllowed(p)) return false;
           const roleRaw = (p && (p.role || p.type)) ? String(p.role || p.type) : "";
           const role = roleRaw.trim().toLowerCase();
           const name = (p && p.name) ? String(p.name).trim().toLowerCase() : "";
@@ -974,6 +985,8 @@ window.Game = window.Game || {};
         if (safe.length >= 2) return safe[Math.floor(Math.random() * safe.length)];
         if (safe.length === 1) return safe[0];
       }
+      // During the temporary pause, no ordinary candidate means no event.
+      if (villainInitiativePaused()) return null;
       // Fallback
       if (Game.NPC && typeof Game.NPC.randomNonCop === "function") return Game.NPC.randomNonCop();
       if (Game.NPC && typeof Game.NPC.randomAny === "function") return Game.NPC.randomAny();
@@ -1236,7 +1249,7 @@ window.Game = window.Game || {};
           else if (Game.NPC.randomAny) npc = Game.NPC.randomAny();
         } catch (_) {}
 
-        if (!npc || !npc.name) return;
+        if (!autoNpcAllowed(npc) || !npc.name) return;
 
         const text = Game.NPC.generateReactionToMe(npc, meName);
         if (text != null && String(text).trim().length > 0) {
