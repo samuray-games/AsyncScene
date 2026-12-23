@@ -45,6 +45,8 @@ jobs:
           test "$(git hash-object tools/test_chat_focused_message_append.mjs)" = 733ea971fa15112eba9768cc26fd1a30aad11d50
           test "$(git hash-object tools/test_ordinary_npc_chat_restore_browser.cjs)" = f9282e9f2e1ebecb0628fd6e2188829611095b77
           test "$(git hash-object tools/test_ordinary_npc_game_reload_browser.cjs)" = 40ba439e4c6249f86e8f3c4623f100e6e19f1988
+          test "$(git hash-object tools/ordinary-npc-snapshot-fixture/ordinary-snapshot-contract.mjs)" = ed92c80daf5f9a60029c6481f7df7a5842466d17
+          test "$(git hash-object tools/ordinary-npc-snapshot-fixture/ordinary-snapshot-lifecycle-browser.cjs)" = 2b2d04c84e716a8a54b65f4b7a7371ac4bc8d203
           test "$(git hash-object docs/index.html)" = 7be4ec7b78357283d29ffe0f17529785473e2285
           test "$(git hash-object AsyncScene/Web/index.html)" = 7be4ec7b78357283d29ffe0f17529785473e2285
           test "$(git hash-object docs/ui/ui-boot.js)" = 8250571c16b443f7a737ba18041ba1cc2d4d2641
@@ -119,3 +121,15 @@ jobs:
             grep -Fxq "$tree NORMAL_ORDINARY_BATTLE_VISIBLE" "$log"
             grep -Eq "^$tree ORDINARY_HISTORY_(NOT_RESTORED_DURING_OBSERVATION|BATTLE_PRESENT_CARD_MISSING|RESTORED)( |$)" "$log"
           done
+      - name: Fictional snapshot lifecycle in disposable browser origin
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          node --check tools/ordinary-npc-snapshot-fixture/ordinary-snapshot-contract.mjs
+          node --check tools/ordinary-npc-snapshot-fixture/ordinary-snapshot-lifecycle-browser.cjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/ordinary-npc-snapshot-fixture/ordinary-snapshot-lifecycle-browser.cjs | tee "$log"
+          grep -Fxq 'FICTIONAL_ORIGIN_LOCALSTORAGE_TWO_RELOADS_AND_EXPLICIT_RESET_PASS' "$log"
