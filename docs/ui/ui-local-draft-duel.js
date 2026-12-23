@@ -6,6 +6,7 @@
   if (!UI || !Draft) return;
   const picks = new WeakMap();
   const openAnalysis = new WeakMap();
+  const collapsedResults = new WeakSet();
   let pointerHeld = false;
   let pointerTimer;
   const releasePointer = () => {
@@ -71,10 +72,32 @@
     if (!turn && (battle.finished || battle.resolved)) return false;
     card.classList.add("localDraftCard");
     card.dataset.duelPhase = turn ? "revealed" : "choosing";
-    card.append(el("h2", incoming ? npcName + " тебя атаковал!" : "Твой вызов: " + npcName));
+    const duelHeading = el("h2", incoming ? npcName + " тебя атаковал!" : "Твой вызов: " + npcName);
+    card.append(duelHeading);
     const turns = el("div", null, "localDraftTurns");
     card.append(turns);
     if (turn) {
+      const turnsId = resultId(battle.id) + "-turns";
+      const detailsId = resultId(battle.id) + "-details";
+      turns.id = turnsId;
+      const details = el("div", null, "localDraftResultDetails");
+      details.id = detailsId;
+      const toggle = control("", () => {
+        if (collapsedResults.has(battle)) collapsedResults.delete(battle);
+        else collapsedResults.add(battle);
+        syncVisibility();
+      });
+      toggle.classList.add("localDraftCollapse");
+      toggle.setAttribute("aria-controls", turnsId + " " + detailsId);
+      function syncVisibility() {
+        const expanded = !collapsedResults.has(battle);
+        toggle.textContent = expanded ? "Свернуть бой" : "Развернуть бой";
+        toggle.setAttribute("aria-expanded", String(expanded));
+        turns.hidden = details.hidden = !expanded;
+      }
+      // The result heading remains visible and reachable by the existing “К итогу” link.
+      duelHeading.after(toggle);
+      syncVisibility();
       for (const [step, [side, type, text]] of turn.sequence.entries()) {
         const mine = side === "me";
         const role = type === "Защита" ? "Защита" : "Атака";
@@ -99,7 +122,7 @@
       const heading = el("h3", title);
       heading.tabIndex = -1;
       result.append(heading);
-      if (typeof turn.scene === "string" && turn.scene.trim()) result.append(el("p", turn.scene));
+      if (typeof turn.scene === "string" && turn.scene.trim()) details.append(el("p", turn.scene));
       const coach = el("details", null, "localDraftCoach");
       coach.open = openAnalysis.get(battle) === true;
       const summary = el("summary", "Разбор спора");
@@ -159,7 +182,8 @@
       if (best) section.append(line("Что изменить.", `При тех же ходах соперника ${best.change} привела бы ${improvedOutcome[best.verdict]}.`));
       section.append(el("p", "Цвет показывает уровень бойца. В этом локальном споре попадания определяет пара приёмов, а не цвет."));
       coach.append(section);
-      result.append(coach);
+      details.append(coach);
+      result.append(details);
       card.append(result);
       return true;
     }
