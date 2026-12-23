@@ -1,0 +1,64 @@
+name: PR 595 NPC initiative pause
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  npc-initiative-595:
+    name: PR 595 exact-head NPC initiative tests
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.number == 595 &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/temporary-villain-initiative-pause-20261223'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify exact reviewed source files and syntax
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git hash-object AsyncScene/Web/npcs.js)" = b7772bc4d2914364cfbbefbc4923591a28bce3dc
+          test "$(git hash-object docs/npcs.js)" = 002ccb9991a01f5de6af19f05c119101a1aa442e
+          test "$(git hash-object AsyncScene/Web/ui/ui-loops.js)" = 42c1b32576952a717bcb102e7f5e79cb7387352d
+          test "$(git hash-object docs/ui/ui-loops.js)" = 21028048cd4a30941d43e231042dc4cf52be3063
+          test "$(git hash-object tools/test_stage6_step9_npc_chat_balance_and_report_recovery.py)" = bed002d13bd43541c803eacf779fb55409f2b040
+          test "$(git hash-object tools/test_temporary_villain_initiative_pause.mjs)" = b9c826a6e5bea7cfd7c0bbc2b72fb049663f6ad0
+          for file in AsyncScene/Web/npcs.js docs/npcs.js AsyncScene/Web/ui/ui-loops.js docs/ui/ui-loops.js; do
+            node --check "$file"
+          done
+      - name: Normal NPC initiative behavior in both source trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap tools/test_temporary_villain_initiative_pause.mjs | tee "$log"
+          grep -Fxq '# tests 16' "$log"
+          grep -Fxq '# pass 16' "$log"
+          grep -Fxq '# fail 0' "$log"
+          grep -Fxq '# skipped 0' "$log"
+      - name: Preserve existing NPC chat quota and report recovery
+        shell: bash
+        run: python3 tools/test_stage6_step9_npc_chat_balance_and_report_recovery.py
