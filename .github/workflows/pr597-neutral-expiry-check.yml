@@ -1,0 +1,61 @@
+name: PR 597 Neutral expired dispute wording
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  neutral-expiry-597:
+    name: PR 597 exact-head neutral expired UI tests
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.number == 597 &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/neutral-expiry-copy-20261223'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify exact reviewed files and syntax
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git hash-object docs/social/social-battles-ui.js)" = e57d42486e33315048f40b5bee8aea5c20a7740e
+          test "$(git hash-object AsyncScene/Web/social/social-battles-ui.js)" = e57d42486e33315048f40b5bee8aea5c20a7740e
+          test "$(git hash-object docs/social/social-spectator-ui.js)" = ab425fd9d7e45f69ea86403a9acf7952da869867
+          test "$(git hash-object AsyncScene/Web/social/social-spectator-ui.js)" = ab425fd9d7e45f69ea86403a9acf7952da869867
+          test "$(git hash-object tools/test_neutral_expired_dispute_ui.mjs)" = 8ad7674fe9c3823373f6f711a44e0e075428867e
+          node --check docs/social/social-battles-ui.js
+          node --check docs/social/social-spectator-ui.js
+          cmp docs/social/social-battles-ui.js AsyncScene/Web/social/social-battles-ui.js
+          cmp docs/social/social-spectator-ui.js AsyncScene/Web/social/social-spectator-ui.js
+      - name: Normal expired and waiting dispute copy cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap tools/test_neutral_expired_dispute_ui.mjs | tee "$log"
+          grep -Fxq '# tests 8' "$log"
+          grep -Fxq '# pass 8' "$log"
+          grep -Fxq '# fail 0' "$log"
+          grep -Fxq '# skipped 0' "$log"
