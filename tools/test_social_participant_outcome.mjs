@@ -722,3 +722,37 @@ test("session change discards a delayed response from the prior controller", asy
   assert.equal(secondController.state.views.get(secondView.battleId), secondView);
   secondController.dispose();
 });
+test("UI collapsed result: authoritative winner remains readable on the closed card",async()=>{
+  for(const me of ["A","B"]){
+    const view=projection({selfSide:me,participantNames:me==="A"?{self:"Аня",opponent:"Боря"}:{self:"Боря",opponent:"Аня"},mechanicalOutcome:"B_WIN",recognizedOutcome:"B_WIN"});
+    const h=await createControllerHarness({initialView:view});
+    const block=h.document.getElementById("socialBattlesBlock");
+    await block.querySelector(".sb-card-head").listeners.click[0]();
+    const head=block.querySelector(".sb-card-head");
+    assert.equal(head.attributes["aria-expanded"],"false");
+    assert.match(head.textContent,/Признанный победитель: Боря/);
+    assert.equal(block.querySelectorAll(".sb-card").length,1);
+    assert.equal(block.querySelectorAll(".sb-recognized-outcome").length,0);
+    await head.listeners.click[0]();
+    assert.equal(block.querySelectorAll(".sb-recognized-outcome").length,1);
+    h.controller.dispose();
+  }
+});
+test("UI collapsed result: completed draw remains readable",async()=>{
+    const view=projection({mechanicalOutcome:"DRAW",recognizedOutcome:"DRAW"});
+    const h=await createControllerHarness({initialView:view});
+    const block=h.document.getElementById("socialBattlesBlock");
+    await block.querySelector(".sb-card-head").listeners.click[0]();
+    assert.match(block.querySelector(".sb-card-head").textContent,/Признанный итог: ничья/);
+    h.controller.dispose();
+});
+test("UI collapsed result: pending recognition keeps ordinary status rather than showing a winner",async()=>{
+  const view=projection({phase:"revealed",recognizedOutcome:"PENDING",socialOutcome:"PENDING",socialVoteTrigger:"DRAW"});
+  const h=await createControllerHarness({initialView:view});
+  const block=h.document.getElementById("socialBattlesBlock");
+  await block.querySelector(".sb-card-head").listeners.click[0]();
+  const head=block.querySelector(".sb-card-head");
+  assert.match(head.textContent,/Голосование/);
+  assert.doesNotMatch(head.textContent,/Признанный победитель|Признанный итог/);
+  h.controller.dispose();
+});

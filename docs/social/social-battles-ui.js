@@ -715,7 +715,9 @@
       const card = el("article", "sb-card");
       card.dataset.battleId = id;
       const expanded = state.expanded === id;
-      const status = statusOf(summary);
+      // Keep the saved, recognized outcome readable when a result card is collapsed.
+      const status = (!expanded && view && recognizedOutcomeLabel(view, view.participantNames || {})) ||
+        statusOf(summary);
       const head = button((expanded ? "▾ " : "▸ ") + "Спор · " + (summary.opponentName || "Соперник") + " · " + status,
         () => openCard(id, false), "sb-card-head");
       head.setAttribute("aria-expanded", String(expanded));

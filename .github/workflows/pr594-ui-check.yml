@@ -1,0 +1,75 @@
+name: PR 594 collapsed UI check
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  collapsed-ui-594:
+    name: PR 594 exact-head presentation tests
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.number == 594 &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ui-collapsed-result-20261223'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify exact head, source mirrors and syntax
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          cmp AsyncScene/Web/social/social-battles-ui.js docs/social/social-battles-ui.js
+          node --check AsyncScene/Web/social/social-battles-ui.js
+          node --check docs/social/social-battles-ui.js
+      - name: Normal presentation regression in both trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          pattern='UI collapsed result:|participant result card distinguishes no-vote|a saved recognized result resolves|a saved public tally is shown once|switching between two simultaneous battles preserves separate tactics'
+          tmp_test="tools/.pr594-docs-test-$$.mjs"
+          trap 'rm -f "$tmp_test"' EXIT
+          sed 's/path.join(ROOT, "AsyncScene", "Web", "social",/path.join(ROOT, "docs", "social",/' tools/test_social_participant_outcome.mjs > "$tmp_test"
+          for f in tools/test_social_participant_outcome.mjs "$tmp_test"; do
+            log="$(mktemp)"
+            node --test --test-reporter=tap --test-name-pattern="$pattern" "$f" | tee "$log"
+            python3 - "$log" <<'PY'
+          import re, sys
+          lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+          required = (
+              "participant result card distinguishes no-vote from an active vote",
+              "a saved recognized result resolves a final support PENDING projection at the same or newer version",
+              "a saved public tally is shown once only after a recognized result and matching card",
+              "switching between two simultaneous battles preserves separate tactics across a list reorder",
+              "UI collapsed result: authoritative winner remains readable on the closed card",
+              "UI collapsed result: completed draw remains readable",
+              "UI collapsed result: pending recognition keeps ordinary status rather than showing a winner",
+          )
+          for test in required:
+              matched = [line for line in lines if re.match(r"^ok \d+ - ", line) and line.split(" - ", 1)[1] == test]
+              if len(matched) != 1:
+                  raise SystemExit("Missing successful normal presentation case: " + test)
+          print("Verified all seven expected normal presentation cases")
+          PY
+            rm -f "$log"
+          done
