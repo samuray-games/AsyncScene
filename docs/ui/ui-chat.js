@@ -473,15 +473,48 @@ window.Game = window.Game || {};
     }
   };
 
-  const showInlineNpcChatDuel = (messageId, targetId, battle) => {
-    const id = String(battle && battle.id || "");
-    const box = $("chatLog");
-    if (!box || !id || String(battle.opponentId) !== targetId) return false;
+  const createInlineNpcDuelHost = (id) => {
     const host = document.createElement("section");
     host.className = "inlineNpcChatDuel";
     host.dataset.inlineNpcDuel = id;
     host.id = "chat-duel-" + id;
     host.setAttribute("aria-label", "Спор в переписке");
+    return host;
+  };
+
+  // Restore presentation only when an ordinary finished NPC exchange already
+  // exists in the supplied game state. This does not save or settle a battle.
+  const restoreInlineNpcDuelHosts = (state) => {
+    let restored = false;
+    for (const battle of (state.battles || [])) {
+      if (!battle || battle.localDraftMode !== "two-role-v1"
+          || !battle.finished || !battle.resolved || !battle.localDraftExchange) continue;
+      const id = String(battle.id || "");
+      const targetId = String(battle.opponentId || "");
+      const npc = state.players && state.players[targetId];
+      if (!id || !targetId || chatDuels.has(id) || !npc || npc.npc !== true || npc.role !== "crowd") continue;
+      const anchor = battle.localChatAnchor;
+      let messageId = typeof anchor?.messageId === "string" && anchor.targetId === targetId ? anchor.messageId : "";
+      if (!messageId && !anchor && battle.fromThem === true) {
+        const inviteId = "npc-invite-" + id;
+        if ((state.chat || []).some(row => row && String(row.id) === inviteId
+            && String(row.speakerId) === targetId && row.sourceTag === "local_draft_invite")) messageId = inviteId;
+      }
+      if (!messageId) continue;
+      chatDuels.set(id, {messageId, targetId, host: createInlineNpcDuelHost(id)});
+      restored = true;
+    }
+    return restored;
+  };
+
+  const showInlineNpcChatDuel = (messageId, targetId, battle) => {
+    const id = String(battle && battle.id || "");
+    const box = $("chatLog");
+    if (!box || !id || String(battle.opponentId) !== targetId) return false;
+    const host = createInlineNpcDuelHost(id);
+    if (battle.localDraftMode === "two-role-v1") {
+      battle.localChatAnchor = {messageId: String(messageId), targetId};
+    }
     chatDuels.set(id, {messageId, targetId, host});
     UI.renderChatSmart();
     if (typeof UI.renderBattles === "function") UI.renderBattles();
@@ -977,6 +1010,7 @@ window.Game = window.Game || {};
 
     const focused = document.activeElement?.closest?.("#socialBattlesBlock, #socialSpectatorRoot");
     const offset = focused?.getBoundingClientRect().top;
+    const restoredInlineHosts = restoreInlineNpcDuelHosts(S);
     const insertRow = prepareChatRows(box, S.chat);
     const presentBattleIds = new Set((S.battles || []).map(b => String(b.id)));
     for (const [id, item] of chatDuels) {
@@ -1018,6 +1052,11 @@ window.Game = window.Game || {};
     }
     Game.SocialBattles?.reattachChatCard?.(box);
     Game.SocialSpectator?.reattachChatCard?.(box);
+    // A standalone restore must fill hosts before measuring final scroll height.
+    // The ordinary full renderAll already follows chat with battles.
+    if (restoredInlineHosts && !UI.__renderAllRunning && typeof UI.renderBattles === "function") {
+      UI.renderBattles();
+    }
     if (focused && box.contains(focused)) {
       box.scrollTop += focused.getBoundingClientRect().top - offset;
     } else if (autoScroll) {
