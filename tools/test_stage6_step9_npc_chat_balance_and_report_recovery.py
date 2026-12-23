@@ -531,6 +531,8 @@ const explicitCopPublic = (S.chat || []).filter((entry) => String(entry.playerId
 
 const summary = {
   ambientEntries,
+  pausedInitiativeRoles: ["toxic", "bandit", "mafia"].filter(role =>
+    window.Game.NPC.isAutomaticNpcPaused?.({ role })),
   periodicTick,
   reports: {
     firstReport,
@@ -568,7 +570,8 @@ console.log(JSON.stringify(summary));
         .replace("__DM__", json.dumps(dm_source))
     )
     completed = subprocess.run(
-        ["node", "--input-type=module", "-e", script],
+        ["node", "--input-type=module"],
+        input=script,
         cwd=ROOT,
         text=True,
         capture_output=True,
@@ -599,7 +602,12 @@ class NpcChatBalanceAndReportRecoveryTests(unittest.TestCase):
                 all(not (ambient[index]["role"] == "cop" and ambient[index + 1]["role"] == "cop") for index in range(len(ambient) - 1))
             )
             self.assertGreater(len(ambient_non_cops), len(ambient_cops))
-            self.assertGreaterEqual(len({entry["role"] for entry in ambient_non_cops}), 3)
+            if result["pausedInitiativeRoles"]:
+                # Temporary owner-requested pause changes role mix, not quota or dialogue variety.
+                self.assertEqual(set(result["pausedInitiativeRoles"]), {"toxic", "bandit", "mafia"})
+                self.assertEqual({entry["role"] for entry in ambient_non_cops}, {"crowd"})
+            else:
+                self.assertGreaterEqual(len({entry["role"] for entry in ambient_non_cops}), 3)
             self.assertGreaterEqual(len({entry["name"] for entry in ambient_non_cops}), 8)
             self.assertGreaterEqual(len({entry["text"] for entry in ambient_non_cops}), 20)
 
