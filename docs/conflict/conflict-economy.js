@@ -2401,7 +2401,10 @@
       return typeof row.sourceId==="string"&&typeof row.targetId==="string"&&typeof row.reason==="string"&&Number.isFinite(row.amount)&&Number.isFinite(row.time);
     };
     if(data.journal.some(row=>!validJournalRow(row)))return null;
-    const validView=view=>Array.isArray(view)&&view.length<=200&&view.every(i=>Number.isInteger(i)&&i>=0&&i<data.journal.length);
+    // The native toast-linked append helper can legitimately leave more than
+    // 200 recent/per-battle references. Use the existing world envelope array
+    // bound instead of rejecting a settled world or silently truncating rows.
+    const validView=view=>Array.isArray(view)&&view.length<=10000&&view.every(i=>Number.isInteger(i)&&i>=0&&i<data.journal.length);
     if(!validView(data.recent)||!Object.values(data.byBattle).every(validView))return null;
     if(Object.entries(data.repPools).some(([k,v])=>!["crowd_pool","daily_pool"].includes(k)||v?.id!==k||!checkpointInt(v.rep)))return null;
     const staged=checkpointCopy(data);
