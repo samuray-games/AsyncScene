@@ -7,8 +7,10 @@ const root=process.env.POLEMIA_REPO||path.resolve(__dirname,'..');
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.ico':'image/x-icon','.png':'image/png','.svg':'image/svg+xml','.jpg':'image/jpeg','.webp':'image/webp'};
 function serve(tree){const base=path.resolve(root,tree);return http.createServer((req,res)=>{let pathname;try{pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);}catch(_){return res.writeHead(400).end();}if(pathname==='/AsyncScene/')pathname='/AsyncScene/index.html';if(!pathname.startsWith('/AsyncScene/'))return res.writeHead(404).end();const file=path.resolve(base,pathname.slice('/AsyncScene/'.length));if(!file.startsWith(base+path.sep))return res.writeHead(404).end();fs.readFile(file,(err,bytes)=>{if(err)return res.writeHead(404).end();res.writeHead(200,{'Content-Type':mime[path.extname(file)]||'application/octet-stream','Cache-Control':'no-store'});res.end(bytes);});});}
 async function normal(page){await page.waitForFunction(()=>typeof Game?.UI?.renderChatSmart==='function'&&typeof Game?.TacticalCombatV1?.resolve==='function'&&typeof window.TacticalCombatLifecycleV1?.createLifecycle==='function'&&typeof Game?.Events?.tick==='function',null,{timeout:15000});const already=await page.evaluate(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true);if(!already){const start=page.locator('#btnStart');await start.waitFor({state:'visible',timeout:12000});await start.click();}await page.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});assert.equal(await page.evaluate(()=>Game.__S.flags?.stage715Demo===true),false);assert.equal(await page.evaluate(()=>Game.SocialConfig.read().reason),'FLAG_OFF');await page.locator('#chatLog').waitFor({state:'visible',timeout:12000});}
-async function controlledPairAndChoices(page,choices){await page.evaluate(choices=>{
+async function controlledPairAndChoices(page,choices,color){await page.evaluate(({choices,color})=>{
  const S=Game.__S; const a=S.players.npc_weak,b=S.players.npc_sad;if(!a||!b||!a.npc||!b.npc)throw Error('existing ordinary residents unavailable');
+ const influence={y:1,o:7,r:15}[color];a.influence=influence;b.influence=influence+1;
+ if(Game.Data.allowedColorsByInfluence(a.influence,a.role)[0]!==color||Game.Data.allowedColorsByInfluence(b.influence,b.role)[0]!==color)throw Error('fixture rank mismatch');
  if(!window.__fixtureNpcCycle){
   const originalAll=Game.NPC.getAll,originalPick=Game.Data.pick;
   window.__fixtureNpcCycle={originalAll,originalPick,choices:[]};
@@ -17,7 +19,7 @@ async function controlledPairAndChoices(page,choices){await page.evaluate(choice
  }
  window.__fixtureNpcCycle.choices=choices.slice();
  S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;
-},choices);}
+},{choices,color});}
 async function waitNewRound(page,expected,previous){
  for(let n=0;n<84;n++){
   await page.clock.runFor(2000);
@@ -28,16 +30,18 @@ async function waitNewRound(page,expected,previous){
 }
 async function showRows(page,id,count){await page.clock.runFor(100);const observed=await page.evaluate(id=>Game.__S.chat.filter(x=>x.battleId===id).map(x=>({id:x.id,text:x.text,actor:x.speakerId,system:x.system})),id);assert.equal(observed.length,count);assert.equal(new Set(observed.map(x=>x.id)).size,count);for(const row of observed){const selector=await page.evaluate(mid=>'#chatLog .bubble[data-msg-id='+CSS.escape(mid)+']',row.id);const bubble=page.locator(selector);await bubble.waitFor({state:'visible',timeout:10000});assert.ok((await bubble.innerText()).includes(row.text),'chat text absent '+row.id);}return observed;}
 (async()=>{const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined,headless:true});try{
- for(const tree of ['docs','AsyncScene/Web']){
+ for(const tree of ['docs','AsyncScene/Web'])for(const color of ['y','o','r']){
   const server=serve(tree);await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});const origin='http://127.0.0.1:'+server.address().port;
   const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   try{
    const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.clock.install();await page.goto(origin+'/AsyncScene/',{waitUntil:'domcontentloaded'});await normal(page);
    // Only fixture choices are controlled; actual scheduler timer and native world run.
-   await controlledPairAndChoices(page,[0,1,1,1]);const win=await waitNewRound(page,'A_WIN',null);assert.equal(win.stage,'complete');assert.notEqual(win.a,win.b);
+   await controlledPairAndChoices(page,[0,1,1,1],color);const win=await waitNewRound(page,'A_WIN',null);assert.equal(win.stage,'complete');assert.notEqual(win.a,win.b);
+   assert.equal(await page.evaluate(({id,color})=>Object.values(Game.__S.events.find(e=>e.id===id).canonicalFinalState.commits).every(c=>c.selection.attackColor===color&&c.selection.defenseColor===color),{id:win.id,color}),true);
    const winRows=await showRows(page,win.id,5);assert.equal(winRows.filter(r=>r.system).length,1);assert.ok(winRows.slice(0,4).every(r=>[win.a,win.b].includes(r.actor)));
-   console.log(tree+' ACTIVE_ORDINARY_NPC_CANONICAL_DECISIVE_VISIBLE');
-   await controlledPairAndChoices(page,[0,0,0,0]);const draw=await waitNewRound(page,'DRAW',win.id);assert.equal(draw.stage,'voting');
+   console.log(tree+' '+color+' ACTIVE_ORDINARY_NPC_CANONICAL_DECISIVE_VISIBLE');
+   await controlledPairAndChoices(page,[0,0,0,0],color);const draw=await waitNewRound(page,'DRAW',win.id);assert.equal(draw.stage,'voting');
+   assert.equal(await page.evaluate(({id,color})=>Object.values(Game.__S.events.find(e=>e.id===id).canonicalFinalState.commits).every(c=>c.selection.attackColor===color&&c.selection.defenseColor===color),{id:draw.id,color}),true);
    const bubbleSelector=await page.evaluate(id=>'#chatLog .bubble[data-event-id='+CSS.escape(id)+']',draw.id);
    const bubble=page.locator(bubbleSelector);await bubble.waitFor({state:'visible',timeout:10000});await bubble.getByRole('button',{name:'К событию',exact:true}).click();
    const cardSelector=await page.evaluate(id=>'#eventsBody [data-event-id='+CSS.escape(id)+']',draw.id);const card=page.locator(cardSelector);await card.waitFor({state:'visible',timeout:10000});assert.equal(await page.locator('#mobileTabEvents').getAttribute('aria-selected'),'true');
@@ -46,7 +50,7 @@ async function showRows(page,id,count){await page.clock.runFor(100);const observ
    let final=null;for(let n=0;n<65;n++){await page.clock.runFor(1000);final=await page.evaluate(id=>{const e=Game.__S.events.find(x=>x.id===id);return e?.canonicalLocalTerminal?{terminal:e.canonicalLocalTerminal,stage:e.canonicalNpcStage,voters:Object.keys(e.crowd.voters),a:e.aVotes,b:e.bVotes}:null;},draw.id);if(final)break;}
    assert.ok(final,'canonical crowd did not close');assert.equal(final.stage,'complete');assert.equal(final.terminal.mechanicalOutcome,'DRAW');assert.ok(['A_WIN','B_WIN'].includes(final.terminal.recognizedOutcome));assert.equal(final.voters.length,7);assert.equal(final.voters.filter(k=>k==='me').length,1);
    const finalRows=await showRows(page,draw.id,6);assert.equal(finalRows.filter(r=>r.system).length,2);
-   assert.deepEqual(errors,[]);console.log(tree+' ACTIVE_ORDINARY_NPC_CANONICAL_DRAW_VISIBLE');
+   assert.deepEqual(errors,[]);console.log(tree+' '+color+' ACTIVE_ORDINARY_NPC_CANONICAL_DRAW_VISIBLE');
    await page.evaluate(()=>{const x=window.__fixtureNpcCycle;if(x){Game.NPC.getAll=x.originalAll;Game.Data.pick=x.originalPick;delete window.__fixtureNpcCycle;}});
   }finally{await context.close();await new Promise(resolve=>server.close(resolve));}
  }
