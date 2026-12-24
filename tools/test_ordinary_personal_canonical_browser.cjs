@@ -149,7 +149,7 @@ async function runCase(browser,tree,mode){
    // world. An interruption must offer the last confirmed personal checkpoint.
    const next=await page.evaluate(id=>{
     const S=Game.__S,prior=S.battles.find(x=>x.id===id);Game.UI.stopLoops();
-    const npc=Object.values(S.players).find(x=>x.npc===true&&x.role==="crowd"&&x.id!==prior.opponentId&&x.points>0&&(!S.battleCooldowns?.[x.id]||Date.now()-S.battleCooldowns[x.id]>=180000));
+    const npc=Object.values(S.players).find(x=>x.npc===true&&x.role==="crowd"&&x.id!==prior.opponentId&&x.points>0&&Game.OrdinaryTerritory.checkPersonal(x.id,"player",true).ok&&(!S.battleCooldowns?.[x.id]||Date.now()-S.battleCooldowns[x.id]>=180000));
     if(!npc)throw Error("no new ordinary opponent");
     const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(S.me.name),raw=localStorage.getItem(key);
     const result=Game.Conflict.startWith(npc.id,{inlineDraftExchange:true});

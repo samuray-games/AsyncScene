@@ -199,6 +199,10 @@
       try { console.log(`[UX_AUDIT] action-disabled-hint action=call reason=${blockerText}`); } catch (_) {}
       return {blocked: true, result};
     }
+    if (result && result.ok === false && Game.OrdinaryTerritory?.reason?.(result.reason)) {
+      if (UI && typeof UI.showStatToast === "function") UI.showStatToast("points",Game.OrdinaryTerritory.reason(result.reason));
+      return {blocked:true,result};
+    }
     if (result && result.ok === false && (result.reason === "no_points" || result.reason === "insufficient")) {
       const msg = isBoomerUiMode() ? "Недостаточно 💰." : systemSay("errors", "insufficientPoints");
       if (UI && typeof UI.showStatToast === "function") UI.showStatToast("points", msg);
@@ -1361,6 +1365,8 @@
       if (UI && typeof UI.showToast === "function") UI.showToast(msg);
     };
     const normalized = String(reason).toLowerCase();
+    const territoryReason=Game.OrdinaryTerritory?.reason?.(normalized);
+    if(territoryReason){statToast(territoryReason);return;}
     if (["no_points", "insufficient", "min_reserve", "minreserve"].includes(normalized)) {
       statToast(isBoomerUiMode() ? "Недостаточно 💰." : systemSay("errors", "insufficientPoints"));
       return;

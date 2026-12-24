@@ -208,6 +208,27 @@ async function reactAndObserve(page,ownerId,npcId,opponentId,expected){
    const weakLoss=await tick(["npc_meme","npc_weak"],"npc_weak");assert.equal(weakLoss.targetId,"npc_weak");
    const avoidance=await tick(["npc_weak","npc_meme","npc_rin"],"npc_meme");assert.equal(avoidance.targetId,"npc_rin");await showRows(page,avoidance.eventId,5);
    assert.deepEqual(errors,[]);console.log(tree+" OWN_NPC_MEMORY_TARGET_VISIBLE");
-  }finally{await selectionContext.close();await new Promise(resolve=>server.close(resolve));}
+  }finally{await selectionContext.close();}
+  const territoryContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"});
+  await territoryContext.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  try{
+   const page=await territoryContext.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));await page.clock.install();await page.goto(origin+"/AsyncScene/",{waitUntil:"domcontentloaded"});await normal(page);
+   await page.evaluate(()=>{Game.UI.stopLoops();});
+   const before=await page.evaluate(()=>{const S=Game.__S,T=Game.OrdinaryTerritory;return {zone:T.current(),location:S.me.locationId,points:S.me.points,battles:S.battles.length,ledger:JSON.stringify(Game.__D.moneyLog)};});
+   assert.equal(before.zone,"pond");
+   const denied=await page.evaluate(()=>{const S=Game.__S;S.players.npc_veteran.influence=15;S.players.npc_hot.influence=7;const a=Game.UI.startOrdinaryNpcChatChallenge("npc_veteran"),b=Game.Conflict.incoming("npc_hot",{inlineDraftExchange:true});return {a,b,points:S.me.points,battles:S.battles.length,ledger:JSON.stringify(Game.__D.moneyLog)};});
+   assert.equal(denied.a.reason,"territory_gap");assert.equal(denied.b.ok,false);assert.equal(denied.points,before.points);assert.equal(denied.battles,before.battles);assert.equal(denied.ledger,before.ledger);
+   await page.locator("#btnMenu").click();const select=page.locator("#ordinaryTerritorySelect");await select.waitFor({state:"visible",timeout:10000});assert.equal(await select.inputValue(),"pond");
+   await select.selectOption("yard");
+   assert.equal(await select.inputValue(),"yard");assert.ok((await page.locator("#ordinaryTerritoryStatus").innerText()).includes("сохранён"));
+   const saved=await page.evaluate(()=>{const S=Game.__S,k="AsyncScene_ordinary_world_v1:"+encodeURIComponent(S.me.name);return {zone:JSON.parse(localStorage.getItem(k)).checkpoint.state.me.territoryId,location:S.me.locationId,points:S.me.points};});
+   assert.deepEqual(saved,{zone:"yard",location:before.location,points:before.points});
+   await page.reload({waitUntil:"domcontentloaded"});await normal(page);await page.evaluate(()=>Game.UI.stopLoops());
+   await page.locator("#btnMenu").click();await select.waitFor({state:"visible",timeout:10000});assert.equal(await select.inputValue(),"yard");
+   const allowed=await page.evaluate(()=>{const S=Game.__S,r=Game.Conflict.startWith("npc_hot",{inlineDraftExchange:true});return {ok:r.ok,op:r.battle?.opponentId,zone:Game.OrdinaryTerritory.current(),location:S.me.locationId};});
+   assert.deepEqual(allowed,{ok:true,op:"npc_hot",zone:"yard",location:before.location});
+   await select.selectOption("district");assert.equal(await select.inputValue(),"yard");assert.ok((await page.locator("#ordinaryTerritoryStatus").innerText()).includes("заверши"));
+   assert.deepEqual(errors,[]);console.log(tree+" ORDINARY_TERRITORY_MENU_RELOAD_VISIBLE");
+  }finally{await territoryContext.close();await new Promise(resolve=>server.close(resolve));}
  }
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

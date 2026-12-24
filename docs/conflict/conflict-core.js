@@ -3277,6 +3277,8 @@
   }
 
   C.startWith = function (opponentId, opts) {
+    const territory=Game.OrdinaryTerritory?.checkPersonal(opponentId,"player",true);
+    if(territory&&!territory.ok)return territory;
     const optz = (opts && typeof opts === "object") ? opts : {};
     const devSmokeBypass = optz.devSmoke === true && conflictMode === "dev";
     const me = Game.__S.me;
@@ -3363,6 +3365,8 @@
   }
 
   C.incoming = function (opponentId, opts) {
+    const territory=Game.OrdinaryTerritory?.checkPersonal(opponentId,"npc",false);
+    if(territory&&!territory.ok)return territory;
     const optz = (opts && typeof opts === "object") ? opts : {};
     const devSmokeBypass = optz.devSmoke === true && conflictMode === "dev";
     const me = Game.__S && Game.__S.me ? Game.__S.me : null;
@@ -4485,6 +4489,8 @@
 
     const winnerId = sides.winnerId;
     const loserId = sides.loserId;
+    const territory=Game.OrdinaryTerritory?.checkPersonal(b.opponentId,loserId==="me"?"player":"npc",loserId==="me");
+    if(territory&&!territory.ok)return territory;
 
     // Escalating cost: track rematch request count on the battle.
     b.rematchRequestCount = (b.rematchRequestCount || 0) + 1;
@@ -4583,6 +4589,15 @@
     if (responder !== winnerId) return { ok: false, reason: "not_responder", expected: winnerId };
 
     const ok = (accept === true);
+    if(ok){
+      const territory=Game.OrdinaryTerritory?.checkPersonal(b.opponentId,loserId==="me"?"player":"npc",true);
+      if(territory&&!territory.ok){
+        // The already-paid request keeps its old decline semantics; it cannot
+        // remain pending forever if the participants' ranks have since changed.
+        b.rematch.decided=true;b.rematch.accepted=false;b.rematch.decidedAt=now();b.updatedAt=now();
+        return {ok:false,reason:territory.reason,closed:true};
+      }
+    }
     b.rematch.decided = true;
     b.rematch.accepted = ok;
     b.rematch.decidedAt = now();

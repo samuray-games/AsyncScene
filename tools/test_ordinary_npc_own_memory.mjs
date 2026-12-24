@@ -305,3 +305,62 @@ test("memory preference never redirects into an existing open legacy event or pe
   assert.equal(S.events.length,before);assert.equal(JSON.stringify(G.__D.moneyLog),ledger);
  }
 });
+
+function loadTerritory(f){
+ const source=fs.readFileSync(new URL('../'+tree+'/ordinary-territory.js',import.meta.url),'utf8');
+ vm.runInContext(source,f.ctx,{filename:'ordinary-territory.js'});return f.Game.OrdinaryTerritory;
+}
+test("local territory table, safe initial entry, actual blocked and allowed ordinary fights",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s,T=loadTerritory(f);
+ G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};
+ const expected={pond:["yy"],yard:["yy","oo","yo"],district:["oo","rr","or"],center:["rr"]};
+ for(const [zone,pairs] of Object.entries(expected))for(const a of ["y","o","r"])for(const b of ["y","o","r"]){
+  const pair=[a,b].sort((x,y)=>["y","o","r"].indexOf(x)-["y","o","r"].indexOf(y)).join("");
+  const initiator=["y","o","r"].indexOf(a)<=["y","o","r"].indexOf(b)?"player":"npc";
+  assert.equal(T.checkPair(zone,a,b,initiator,true).ok,pairs.includes(pair),zone+pair);
+  if(a!==b)assert.equal(T.checkPair(zone,a,b,initiator,false).ok,false);
+ }
+ assert.equal(T.checkPair("yard","o","y","player",true).reason,"territory_weaker");
+ assert.equal(T.checkPair("yard","y","o","npc",true).reason,"territory_weaker");
+ assert.equal(T.checkPair("district","o","r","player",true).ok,true);
+ assert.equal(T.checkPair("district","o","r","player",false).ok,false);
+ assert.equal(T.ensureInitial(),"pond");assert.equal(S.me.locationId,"plaza");
+ const low=S.players.npc_weak,orange=S.players.npc_hot,red=S.players.npc_veteran;low.influence=1;orange.influence=7;red.influence=15;
+ const before=JSON.stringify(G.__D.moneyLog),balance=S.me.points,n=S.battles.length;
+ assert.equal(G.Conflict.startWith(red.id,{inlineDraftExchange:true}).reason,"territory_gap");
+ assert.equal(G.Conflict.startWith(orange.id,{inlineDraftExchange:true}).reason,"territory_rank");
+ assert.equal(G.Conflict.incoming(orange.id,{inlineDraftExchange:true}).ok,false);
+ assert.equal(S.me.points,balance);assert.equal(S.battles.length,n);assert.equal(JSON.stringify(G.__D.moneyLog),before);
+ assert.equal(T.move("yard").ok,true);assert.equal(T.current(),"yard");assert.equal(S.me.locationId,"plaza");assert.equal(S.me.points,balance);
+ assert.equal(f.hide().kind,"saved");const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(S.me.name),raw=f.store.get(key);assert.equal(JSON.parse(raw).checkpoint.state.me.territoryId,"yard");
+ const restored=fresh("ordinary",f.store,S.me.name,f.clock()+1),RT=loadTerritory(restored);
+ assert.equal(restored.resume.kind,"ready");assert.equal(RT.current(),"yard");assert.equal(restored.s.me.locationId,"plaza");assert.equal(restored.s.me.points,balance);
+ const invalid=JSON.parse(raw);invalid.checkpoint.state.me.territoryId="unknown";const bad=JSON.stringify(invalid),badStore=new Map([[key,bad]]);
+ const rejected=fresh("ordinary",badStore,S.me.name,f.clock()+1);assert.equal(rejected.resume.kind,"unavailable");assert.equal(badStore.get(key),bad);
+ const RG=restored.Game,RS=restored.s;RG.Stage7FirstExperience={isPending:()=>false};RG.Stage715Demo={isActive:()=>false};
+ const started=RG.Conflict.startWith(orange.id,{inlineDraftExchange:true});assert.equal(started.ok,true,JSON.stringify(started));assert.equal(RT.move("district").reason,"territory_busy");
+ const beforeDuplicate=RS.battles.length,ledger=JSON.stringify(RG.__D.moneyLog);assert.equal(RG.Conflict.startWith(orange.id,{inlineDraftExchange:true}).reason,"territory_busy");assert.equal(RS.battles.length,beforeDuplicate);assert.equal(JSON.stringify(RG.__D.moneyLog),ledger);
+ console.log("ORDINARY_TERRITORY_NATIVE",JSON.stringify({initial:"pond",transition:RT.current(),safeDenied:true,adjacentStarted:true,duplicateDenied:true,location:S.me.locationId}));
+});
+
+test("territory denies new rematch before cost, acceptance rechecks a changed rank, legacy special routes unchanged",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s,T=loadTerritory(f),npc=S.players.npc_weak;
+ G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};
+ T.ensureInitial();npc.influence=S.me.influence;
+ let losing;
+ for(let a=0;a<3&&!losing;a++)for(let d=0;d<3&&!losing;d++)for(let na=0;na<3&&!losing;na++)for(let nd=0;nd<3&&!losing;nd++){
+  const x=G.LocalDraftDuel.reveal(a,d,false,undefined,{me:"y",npc:"y"},{attack:na,defense:nd});
+  if(x.verdict==="lose")losing={a,d,na,nd};
+ }
+ assert.ok(losing);const original=G.Data.pick,queue=[losing.na,losing.nd];G.Data.pick=arr=>Array.isArray(arr)&&arr.length===3&&arr.every((x,i)=>x===i)&&queue.length?queue.shift():original(arr);
+ const started=G.Conflict.startWith(npc.id,{inlineDraftExchange:true});G.Data.pick=original;assert.ok(started.ok);
+ const b=started.battle;b.localChatAnchor={messageId:"territory-rematch",targetId:npc.id};
+ assert.equal(G.Conflict.commitLocalDraftExchange(b.id,losing.a,losing.d).ok,true);assert.equal(b.finished,true);assert.equal(b.result,"lose");
+ assert.equal(T.move("center").ok,true);const ledger=JSON.stringify(G.__D.moneyLog),count=b.rematchRequestCount||0,points=S.me.points;
+ const blocked=G.Conflict.requestRematch(b.id);assert.equal(blocked.reason,"territory_rank");assert.equal(JSON.stringify(G.__D.moneyLog),ledger);assert.equal(S.me.points,points);assert.equal(b.rematchRequestCount||0,count);
+ assert.equal(T.move("pond").ok,true);const req=G.Conflict.requestRematch(b.id);assert.ok(req.ok,JSON.stringify(req));assert.equal(T.move("yard").reason,"territory_busy");
+ const afterRequest=JSON.stringify(G.__D.moneyLog),battles=S.battles.length;npc.influence=15;
+ const rejected=G.Conflict.respondRematch(b.id,true,npc.id);assert.equal(rejected.reason,"territory_gap");assert.equal(rejected.closed,true);assert.equal(b.rematch.decided,true);assert.equal(b.rematch.accepted,false);assert.equal(JSON.stringify(G.__D.moneyLog),afterRequest);assert.equal(S.battles.length,battles);
+ assert.equal(T.move("yard").ok,true);
+ for(const p of Object.values(S.players).filter(p=>p.npc===true&&p.role!=="crowd"))assert.equal(T.checkPersonal(p.id,"player",true).ok,true);
+});

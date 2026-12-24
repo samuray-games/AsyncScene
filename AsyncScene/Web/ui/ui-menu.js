@@ -611,6 +611,7 @@ window.Game = window.Game || {};
     ensureReturnToStartControls();
     ensureDevModeControls();
     ensureLoggerControls();
+    Game.OrdinaryTerritory?.render?.();
   };
 
   UI.__menuChromeRouteSources = () => ({
