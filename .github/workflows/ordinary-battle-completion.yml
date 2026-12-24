@@ -1,0 +1,44 @@
+name: Ordinary battle completion
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  ordinary-battle-completion:
+    name: Ordinary battle completion (local exact head)
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-battle-completion-r1-20261224'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify exact candidate and native fictional battle completion
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git hash-object gameplay-server/src/worker.js)" = eaa5430375bb88ac875fc14239f01ac5bf41eb65
+          test "$(git hash-object gameplay-server/test/dot-combined-outcome-regression.probe.mjs)" = 262b1e8f8a4b219f30a0767a0a302372eda03594
+          test "$(git hash-object gameplay-server/test/dot-ordinary-turn-expiry-candidate.probe.mjs)" = 88c97963499eb8a684084db733aeddfd24ad810f
+          test "$(git hash-object gameplay-server/test/dot-ordinary-turn-expiry-valid-session.probe.mjs)" = f4d5875dffaeaf95985689dd86ce3976906d8356
+          test "$(git hash-object docs/social/social-battles-ui.js)" = e57d42486e33315048f40b5bee8aea5c20a7740e
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap gameplay-server/test/dot-combined-outcome-regression.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-candidate.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-valid-session.probe.mjs | tee "$log"
+          grep -Fxq '# tests 6' "$log"
+          grep -Fxq '# pass 6' "$log"
+          grep -Fxq '# fail 0' "$log"
+          grep -Fxq '# skipped 0' "$log"
