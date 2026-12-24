@@ -38,17 +38,17 @@ jobs:
             test "$(git hash-object "$tree/ui/ordinary-history.js")" = 0310f3a6ebaba502cfe5fce41d5c6050fd241d9b
             test "$(git hash-object "$tree/index.html")" = 6c65d6377124f00a59f952506cbe2567b712414a
           done
-          test "$(git hash-object docs/conflict/conflict-api.js)" = 255750ca4602c7b9d7ee332db5499296e29ba68b
-          test "$(git hash-object AsyncScene/Web/conflict/conflict-api.js)" = c4b984eaa70d21bf3e6da0a969b4a0736e1b8c26
-          test "$(git hash-object tools/test_ordinary_npc_authored_crowd.mjs)" = e9b1d2d02a95b988da7a81a116b3e3f26074d3f2
-          test "$(git hash-object tools/test_ordinary_npc_personal_crowd_browser.cjs)" = 744fc83efa7e0d2f5619ae50ccee19eab7ff3ce8
+          test "$(git hash-object docs/conflict/conflict-api.js)" = bff8769f65877c365ceafba97b6f7bcbadc3170d
+          test "$(git hash-object AsyncScene/Web/conflict/conflict-api.js)" = 5110fa8c7eb86180d78ddcb1338c8d8ff4dcc211
+          test "$(git hash-object tools/test_ordinary_npc_authored_crowd.mjs)" = ce075143d645b1d43ab45c420421357527cbefe0
+          test "$(git hash-object tools/test_ordinary_npc_personal_crowd_browser.cjs)" = fb259c9b7e78dfa184dc5cb6a043e6378b276ac2
           test "$(git hash-object tools/test_ordinary_npc_integrated_history_browser.cjs)" = 60e682ef73c2b04ba46b8dd53d2ca3e1d6f9f3e6
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
           for tree in docs AsyncScene/Web; do
             POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_authored_crowd.mjs | tee "$log"
-            grep -Fxq '# tests 5' "$log"
-            grep -Fxq '# pass 5' "$log"
+            grep -Fxq '# tests 6' "$log"
+            grep -Fxq '# pass 6' "$log"
             grep -Fxq '# fail 0' "$log"
             grep -Fxq '# skipped 0' "$log"
           done

@@ -811,10 +811,16 @@
          if (!opponent || opponent.npc !== true || opponent.role !== "crowd") return {kind: "incomplete"};
          const anchor = b.localChatAnchor;
          if (typeof b.id !== "string" || !b.id || seen.has(b.id) ||
-             typeof b.fromThem !== "boolean" || !anchor ||
-             typeof anchor.messageId !== "string" || !anchor.messageId ||
-             anchor.targetId !== b.opponentId) return {kind: "incomplete"};
+             typeof b.fromThem !== "boolean") return {kind: "incomplete"};
          seen.add(b.id);
+         // Incoming ordinary drafts can exist briefly before the chat host binds
+         // their anchor. Never archive such a pending battle, but do not let it
+         // suppress a different, already completed valid card.
+         const awaitingAnchor = anchor == null && b.status === (b.fromThem ? "pickDefense" : "pickAttack") &&
+           b.finished !== true && b.resolved !== true && b.result == null && b.localDraftExchange == null;
+         if (awaitingAnchor) continue;
+         if (!anchor || typeof anchor.messageId !== "string" || !anchor.messageId ||
+             anchor.targetId !== b.opponentId) return {kind: "incomplete"};
          const card = {id:b.id, opponentId:b.opponentId, fromThem:b.fromThem,
            localDraftMode:"two-role-v1", status:b.status,
            localChatAnchor:{messageId:anchor.messageId,targetId:anchor.targetId}};

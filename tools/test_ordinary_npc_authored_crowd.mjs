@@ -180,3 +180,25 @@ test("own defense words open same crowd even without bystanders and settle neutr
  env.advance(60000);env.Game.Conflict.applyCrowdVote(battle.id);assert.equal(battle.finished,true);assert.equal(battle.result,"draw");assert.equal(state.me.points,10);
  assert.equal(env.Game.Conflict.readOrdinaryLocalDraftCardHistory().cards[0].ordinaryCrowdFinal,true);
 });
+
+test("unrelated incoming exchange still awaiting its chat anchor cannot block valid finished history",()=>{
+ const {env,battle,state}=freshDecisive("finished-history");state.isStarted=true;
+ assert.equal(env.Game.Conflict.commitLocalDraftExchange(battle.id,0,0).ok,true);
+ env.advance(60000);env.Game.Conflict.applyCrowdVote(battle.id);
+ assert.equal(battle.finished,true);assert.equal(battle.resolved,true);
+ const pending={id:"incoming-without-anchor",opponentId:"npc_fixture",fromThem:true,localDraftMode:"two-role-v1",status:"pickDefense"};
+ state.battles.unshift(pending);
+ const projected=env.Game.Conflict.readOrdinaryLocalDraftCardHistory();
+ console.log(JSON.stringify({validFinished:battle.finished,pendingAnchor:!!pending.localChatAnchor,projection:projected.kind}));
+ assert.equal(projected.kind,"ordinary-card-history");assert.equal(projected.cards.length,1);assert.equal(projected.cards[0].id,battle.id);
+ const archive=env.Game.OrdinaryHistory.forState(state);assert.equal(archive.capture(projected,()=>"Книголюб").kind,"saved-history");
+ assert.equal(archive.read().rows[0].id,battle.id);
+ pending.localChatAnchor={messageId:"npc-invite-incoming-without-anchor",targetId:"npc_fixture"};
+ const bound=env.Game.Conflict.readOrdinaryLocalDraftCardHistory();assert.equal(bound.kind,"ordinary-card-history");
+ assert.equal(bound.cards.find(c=>c.id===pending.id).finished,false);
+ assert.equal(archive.capture(bound,()=>"Книголюб").kind,"unchanged");assert.equal(archive.read().rows.length,1);
+ // Completed malformed records are still not accepted or stored as history.
+ delete pending.localChatAnchor;pending.finished=true;pending.resolved=true;pending.status="finished";
+ assert.equal(env.Game.Conflict.readOrdinaryLocalDraftCardHistory().kind,"incomplete");
+ assert.equal(archive.read().rows.length,1);
+});
