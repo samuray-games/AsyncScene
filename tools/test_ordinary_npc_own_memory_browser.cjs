@@ -253,6 +253,26 @@ async function reactAndObserve(page,ownerId,npcId,opponentId,expected){
    assert.equal(observed.result?.created,true,JSON.stringify(observed));assert.deepEqual(observed.calls,["npc_weak"]);assert.equal(observed.newCount,1);assert.equal(observed.opponent,"npc_weak");
    const card=page.locator(await page.evaluate(id=>"#chatLog .inlineNpcChatDuel[data-inline-npc-duel="+CSS.escape(id)+"]",observed.battleId));
    await card.waitFor({state:"visible",timeout:10000});assert.ok((await card.innerText()).includes("Слабак"));assert.deepEqual(errors,[]);console.log(tree+" ORDINARY_TERRITORY_AVAILABLE_NPC_VISIBLE");
-  }finally{await availabilityContext.close();await new Promise(resolve=>server.close(resolve));}
+  }finally{await availabilityContext.close();}
+  const inviteContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"});
+  await inviteContext.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  try{
+   const page=await inviteContext.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));await page.clock.install();await page.goto(origin+"/AsyncScene/",{waitUntil:"domcontentloaded"});await normal(page);
+   await page.evaluate(()=>Game.UI.stopLoops());
+   await page.locator("#btnMenu").click();const select=page.locator("#ordinaryTerritorySelect");await select.waitFor({state:"visible",timeout:10000});await select.selectOption("yard");assert.equal(await select.inputValue(),"yard");await page.evaluate(()=>Game.UI.hideMenu?.());
+   const prior=await page.evaluate(()=>{const S=Game.__S;for(const p of Object.values(S.players))if(p.npc===true&&p.role==="crowd")p.influence=p.id==="npc_hot"?7:15;return {count:S.battles.length,points:S.me.points,ledger:JSON.stringify(Game.__D.moneyLog)};});
+   async function offerTick(){
+    await page.clock.runFor(181000);
+    return page.evaluate(()=>{const S=Game.__S,old=Math.random;S.npc.lastEventAt=Date.now();S.npc.eventCooldownMs=1e9;try{Math.random=()=>0.99;const r=Game.__DEV.__eventGenTickOnce();return {result:r.battle,offer:Game.OrdinaryTerritory.currentOffer(),count:S.battles.length,points:S.me.points,ledger:JSON.stringify(Game.__D.moneyLog)};}finally{Math.random=old;}});
+   }
+   const first=await offerTick();assert.equal(first.result.type,"ordinary_territory_offer");assert.equal(first.offer.opponentId,"npc_hot");assert.equal(first.count,prior.count);assert.equal(first.points,prior.points);assert.equal(first.ledger,prior.ledger);
+   const panel=page.locator("#ordinaryTerritoryOffer");await panel.waitFor({state:"visible",timeout:10000});assert.ok((await panel.innerText()).includes("Горячий"));
+   await panel.getByRole("button",{name:"Отказаться"}).click();await panel.waitFor({state:"hidden"});
+   assert.equal(await page.evaluate(()=>JSON.stringify(Game.__D.moneyLog)),prior.ledger);
+   const second=await offerTick();assert.equal(second.result.type,"ordinary_territory_offer");assert.equal(second.count,prior.count);assert.equal(second.ledger,prior.ledger);
+   await panel.waitFor({state:"visible",timeout:10000});await panel.getByRole("button",{name:"Принять"}).click();await panel.waitFor({state:"hidden"});
+   const after=await page.evaluate(()=>{const S=Game.__S,b=S.battles.find(x=>x.opponentId==="npc_hot"&&x.fromThem);return {id:b?.id,count:S.battles.length,offer:Game.OrdinaryTerritory.currentOffer()};});assert.ok(after.id);assert.equal(after.count,prior.count+1);assert.equal(after.offer,null);
+   const card=page.locator(await page.evaluate(id=>"#chatLog .inlineNpcChatDuel[data-inline-npc-duel="+CSS.escape(id)+"]",after.id));await card.waitFor({state:"visible",timeout:10000});assert.ok((await card.innerText()).includes("Горячий"));assert.deepEqual(errors,[]);console.log(tree+" ORDINARY_TERRITORY_INVITATION_CONSENT_VISIBLE");
+  }finally{await inviteContext.close();await new Promise(resolve=>server.close(resolve));}
  }
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

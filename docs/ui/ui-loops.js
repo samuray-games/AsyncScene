@@ -694,7 +694,7 @@ window.Game = window.Game || {};
         // Use the same existing ordinary territory admission in both the
         // normal and fallback candidate pools; the Core still rechecks.
         const allowed=Game.OrdinaryTerritory?.checkPersonal(id,"npc",false);
-        if(allowed&&!allowed.ok)return false;
+        if(allowed&&!allowed.ok&&!Game.OrdinaryTerritory?.canOffer?.(id))return false;
         return !villainInitiativePaused() || autoNpcAllowed(players[id]);
       });
       if (ids.length === 0) return null;
@@ -805,6 +805,12 @@ window.Game = window.Game || {};
         oppId = pickBattleOpponentId(tried);
         if (!oppId) break;
         tried.add(oppId);
+        if(Game.OrdinaryTerritory?.canOffer?.(oppId)){
+          const invitation=Game.OrdinaryTerritory.propose(oppId);
+          if(invitation.ok){markNpcBattleAct();try{Game.__A?.markNpcAction?.();}catch(_){}
+            return {created:true,type:"ordinary_territory_offer",oppId,offerId:invitation.offer.id,lowEconomy:lowState.enabled};
+          }
+        }
         // Compatibility: some builds accept (id) only
         try {
           incomingRes = Game.Conflict.incoming(oppId, { pinned: false, lowEconomyFree: lowState.enabled, lowEconomy: lowState.enabled, inlineDraftExchange: true });

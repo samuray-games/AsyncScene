@@ -1927,6 +1927,7 @@ window.Game = window.Game || {};
       if (!S.players) return;
       // Always keep top bar consistent, even before player is created.
       Game.OrdinaryTerritory?.ensureInitial?.();
+      Game.OrdinaryTerritory?.renderOffer?.();
       UI.updateMeNamePill();
       UI.updateArgStrengthPills();
       if (!S.me) return;
@@ -2063,6 +2064,7 @@ window.Game = window.Game || {};
         wins: (S.me && Number.isFinite(S.me.wins)) ? (S.me.wins | 0) : 0,
       });
       Game.OrdinaryTerritory?.ensureInitial?.();
+      Game.OrdinaryTerritory?.renderOffer?.();
       UI.updateMeNamePill();
       UI.updateArgStrengthPills();
 

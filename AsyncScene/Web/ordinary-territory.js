@@ -46,9 +46,9 @@ function current(){
 }
 // Shared matrix: the new ordinary local flow only admits adjacent mismatches
 // when the weaker participant initiates and the other side already accepts.
-// Current practice NPCs accept outgoing ordinary challenges; there is no
-// separate incoming mixed-rank invitation UI yet.
-function checkPair(zone,a,b,initiator,accepted){
+// Current practice NPCs accept outgoing ordinary challenges. An incoming
+// mixed-rank offer requires a distinct affirmative response from the player.
+function checkPair(zone,a,b,initiator,accepted,weakConfirmed=false){
  if(!known(zone))return deny("territory_unknown");
  if(!normalRank(a)||!normalRank(b)||!["player","npc"].includes(initiator))return deny("territory_rank");
  if(Math.abs(order[a]-order[b])>1)return deny("territory_gap");
@@ -56,7 +56,7 @@ function checkPair(zone,a,b,initiator,accepted){
  if(!zones[zone].pairs.includes(pair))return deny("territory_rank");
  if(a!==b){
   const weaker=order[a]<order[b]?"player":"npc";
-  if(initiator!==weaker)return deny("territory_weaker");
+  if(initiator!==weaker&&weakConfirmed!==true)return deny("territory_weaker");
   if(accepted!==true)return deny("territory_invitation");
  }
  return permit();
@@ -72,7 +72,68 @@ function checkPersonal(id,source,accepted=false){
  if(op.role!=="crowd")return permit(); // all special legacy routes remain unchanged
  // Existing local personal battles occupy the player, not unrelated NPC events.
  if((s.battles||[]).some(b=>b?.opponentId===id&&!(b.finished===true&&b.resolved===true)))return deny("territory_busy");
- return checkPair(current(),rank(s.me),rank(op),source,accepted);
+ const fromOffer=source==="npc"&&acceptingId===id;
+ return checkPair(current(),rank(s.me),rank(op),source,fromOffer||accepted,fromOffer);
+}
+// One transient ordinary NPC offer. No battle, payment, new timer, or
+// durable invitation record exists until the player explicitly accepts.
+let offer=null,offerSeq=0,acceptingId=null;
+const recentOffers=new Map();
+const OFFER_LIFETIME=60000, OFFER_REPEAT=180000;
+function offerFacts(id){
+ if(!active()||busy())return null;
+ const s=Game.__S,op=s.players?.[id],a=rank(s.me),b=rank(op),zone=current();
+ if(op?.npc!==true||op.role!=="crowd"||!(op.points>0)||a===b||!checkPair(zone,a,b,"npc",true,true).ok)return null;
+ if(Number.isFinite(op.balance)&&op.balance<=0||Game.__A?.isNpcJailed?.(id)===true)return null;
+ const last=s.battleCooldowns?.[id]||0;if(last&&Date.now()-last<180000)return null;
+ return {id,zone,a,b,name:op.name};
+}
+function currentOffer(){
+ if(!offer)return null;
+ const f=offerFacts(offer.opponentId);
+ if(!f||Date.now()>=offer.expiresAt||f.zone!==offer.zone||f.a!==offer.a||f.b!==offer.b){offer=null;return null;}
+ return offer;
+}
+function canOffer(id){
+ if(currentOffer())return false;
+ const last=recentOffers.get(id);
+ return !!offerFacts(id)&&!(last!=null&&Date.now()-last<OFFER_REPEAT);
+}
+function propose(id){
+ if(!canOffer(id))return deny("territory_invitation");
+ const f=offerFacts(id),now=Date.now();
+ if(!f)return deny("territory_invitation");
+ offer=Object.freeze({id:"territory-offer-"+(++offerSeq),opponentId:id,zone:f.zone,a:f.a,b:f.b,name:f.name,expiresAt:now+OFFER_LIFETIME});
+ recentOffers.set(id,now);renderOffer();
+ return {ok:true,offer};
+}
+function decline(id){
+ const o=currentOffer();if(!o||o.id!==id)return deny("territory_invitation");
+ offer=null;renderOffer();return permit();
+}
+function accept(id){
+ const o=currentOffer();
+ if(!o||o.id!==id){renderOffer();return deny("territory_invitation");}
+ offer=null;acceptingId=o.opponentId;
+ try{
+  // A consensual offer uses the ordinary paid path, never the low-economy
+  // exception for zero-balance NPCs or bypassing cooldown.
+  const result=Game.Conflict?.incoming?.(o.opponentId,{pinned:false,inlineDraftExchange:true});
+  if(result?.ok===true&&result.battle){
+    const p=Game.__S.players[o.opponentId];Game.UI?.showIncomingLocalDraftDuelInChat?.(result.battle,p);
+  }
+  return result||deny("territory_unavailable");
+ }finally{acceptingId=null;renderOffer();}
+}
+function renderOffer(){
+ if(typeof document==="undefined")return;
+ const el=document.getElementById("ordinaryTerritoryOffer");if(!el)return;
+ const o=currentOffer();el.hidden=!o;el.style.display=o?"flex":"none";
+ const label=document.getElementById("ordinaryTerritoryOfferLabel"),yes=document.getElementById("ordinaryTerritoryOfferAccept"),no=document.getElementById("ordinaryTerritoryOfferDecline");
+ if(!o||!label||!yes||!no)return;
+ label.textContent=o.name+" предлагает неравный спор. Начать?";
+ yes.onclick=()=>{const result=accept(o.id);if(!result?.ok)Game.UI?.showStatToast?.("points",reasons[result?.reason]||"Спор больше недоступен.");};
+ no.onclick=()=>decline(o.id);
 }
 function move(id){
  if(!active()||!known(id))return deny("territory_unknown");
@@ -81,7 +142,7 @@ function move(id){
  if(busy())return deny("territory_busy");
  me.territoryId=id;
  const checkpoint=Game.OrdinaryWorld?.captureConfirmed?.();
- if(checkpoint?.kind==="saved"||checkpoint?.kind==="pending")return {ok:true,pending:checkpoint.kind==="pending"};
+ if(checkpoint?.kind==="saved"||checkpoint?.kind==="pending"){renderOffer();return {ok:true,pending:checkpoint.kind==="pending"};}
  if(had)me.territoryId=previous;else delete me.territoryId;
  return deny("territory_unavailable");
 }
@@ -102,5 +163,5 @@ function render(){
  const select=document.getElementById("ordinaryTerritorySelect");select.value=ensureInitial()||"";
  // Do not silently change an already stored territory when influence changes.
 }
-Game.OrdinaryTerritory=Object.freeze({zones,known,defaultZone,rank,current,ensureInitial,active,checkPair,checkPersonal,move,render,reason:code=>reasons[code]||""});
+Game.OrdinaryTerritory=Object.freeze({zones,known,defaultZone,rank,current,ensureInitial,active,checkPair,checkPersonal,canOffer,propose,currentOffer,accept,decline,renderOffer,move,render,reason:code=>reasons[code]||""});
 })(window);
