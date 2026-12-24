@@ -59,9 +59,9 @@ async function showRows(page,id,count){await page.clock.runFor(100);const observ
     for(const row of rows)assert.equal(await page.locator('details[data-archived-ordinary-duel="'+row.id+'"]').count(),0);
     const beforeWorld=await page.evaluate(ids=>{
       const S=Game.__S,key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(S.me.name),wrap=JSON.parse(localStorage.getItem(key)||'null');
-      return {key,dirty:wrap?.dirty,recorded:wrap?.checkpoint?.state?.events?.map(e=>e.id)||[],world:Game._ConflictEconomy.sumPointsSnapshot().total,ledger:JSON.stringify(Game.__D.moneyLog||[]),observed:ids.map(id=>S.events.find(e=>e.id===id)?.canonicalNpcStage),players:JSON.stringify(Object.fromEntries(Object.entries(S.players).filter(([id,p])=>id==='me'||p?.npc===true).map(([id,p])=>[id,{points:p.points,rep:p.rep??0,influence:p.influence}])) )};
+      return {key,dirty:wrap?.dirty,status:Game.OrdinaryWorld.captureStatus(),mirrorWinsMatches:S.players.me?.wins===S.me.wins,mirrorKeys:Object.keys(S.players.me||{}),recorded:wrap?.checkpoint?.state?.events?.map(e=>e.id)||[],world:Game._ConflictEconomy.sumPointsSnapshot().total,ledger:JSON.stringify(Game.__D.moneyLog||[]),observed:ids.map(id=>S.events.find(e=>e.id===id)?.canonicalNpcStage),players:JSON.stringify(Object.fromEntries(Object.entries(S.players).filter(([id,p])=>id==='me'||p?.npc===true).map(([id,p])=>[id,{points:p.points,rep:p.rep??0,influence:p.influence}])) )};
     },[win.id,draw.id]);
-    console.log(tree+' ORDINARY_WORLD_BEFORE_RELOAD '+JSON.stringify({dirty:beforeWorld.dirty,recorded:beforeWorld.recorded,observed:beforeWorld.observed,world:beforeWorld.world}));
+    console.log(tree+' ORDINARY_WORLD_BEFORE_RELOAD '+JSON.stringify({dirty:beforeWorld.dirty,status:beforeWorld.status,mirrorWinsMatches:beforeWorld.mirrorWinsMatches,mirrorKeys:beforeWorld.mirrorKeys,recorded:beforeWorld.recorded,observed:beforeWorld.observed,world:beforeWorld.world}));
     assert.equal(beforeWorld.dirty,true);assert.ok([win.id,draw.id].every(id=>beforeWorld.recorded.includes(id)));
     // A persisted pagehide must not mark the still-live session clean.
     await page.evaluate(()=>dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));

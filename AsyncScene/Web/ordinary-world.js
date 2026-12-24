@@ -4,6 +4,7 @@
 "use strict";
 const Game=root.Game=root.Game||{}, owners=Object.create(null);
 let bootAttempted=false,bootResult=null,lastSeenRaw=null,checkpoint=null,sessionActive=false;
+let validationIssue=null,lastCaptureStatus=null;
 const NICK="AsyncScene_direct_default_nickname_v1";
 const KEY="AsyncScene_ordinary_world_v1:";
 const MAX=2000000;
@@ -25,10 +26,12 @@ function register(kind,owner){
  owners[kind]=Object.freeze({capture:owner.capture,prepare:owner.prepare});
 }
 function validateEnvelope(record,name){
+ validationIssue="envelope";
  if(!record||record.version!==1||record.kind!=="ordinary-world"||record.profile!==name||!Number.isSafeInteger(record.savedAt)||!safeTree(record)||!owners.state||!owners.economy)return null;
- const s=owners.state.prepare(record.state,name),e=owners.economy.prepare(record.economy);
- if(!s||!e||!Number.isSafeInteger(record.total)||record.total!==s.total+e.total)return null;
- return {state:s,economy:e};
+ validationIssue="state";const s=owners.state.prepare(record.state,name);if(!s)return null;
+ validationIssue="economy";const e=owners.economy.prepare(record.economy);if(!e)return null;
+ validationIssue="total";if(!Number.isSafeInteger(record.total)||record.total!==s.total+e.total)return null;
+ validationIssue=null;return {state:s,economy:e};
 }
 function resumeAtBoot(name){
  if(!ordinary())return {kind:"not-ordinary"};
@@ -74,19 +77,20 @@ function startEmptyInterruptedWorld(){
   root.localStorage.removeItem(key);return {kind:"saved"};
  }catch(_){return {kind:"unavailable"};}
 }
-function captureConfirmed(closing=false){
+function captureInternal(closing=false){
  const S=Game.__S,name=profile();
  if(!ordinary()||!name||S?.me?.name!==name||(!(S.flags?.started===true)&&S.isStarted!==true)||!sessionActive||!["ready","missing"].includes(bootResult?.kind))return {kind:"unavailable"};
  try{
   const state=owners.state.capture(name),economy=owners.economy.capture();
   if(!state||!economy)return {kind:"pending"};
   const record={version:1,kind:"ordinary-world",profile:name,savedAt:Date.now(),total:Game._ConflictEconomy.sumPointsSnapshot().total,state,economy};
-  if(!validateEnvelope(record,name))return {kind:"unavailable"};
+  if(!validateEnvelope(record,name))return {kind:"unavailable",reason:validationIssue};
   return writeWrapper(name,record,!closing);
  }catch(_){return {kind:"unavailable"};}
 }
+function captureConfirmed(closing=false){lastCaptureStatus=captureInternal(closing);return lastCaptureStatus;}
 function closeSession(){return captureConfirmed(true);}
-Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,captureConfirmed:()=>captureConfirmed(false),recoverLastConfirmed,startEmptyInterruptedWorld});
+Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,captureConfirmed:()=>captureConfirmed(false),captureStatus:()=>lastCaptureStatus?{...lastCaptureStatus}:null,recoverLastConfirmed,startEmptyInterruptedWorld});
 if(typeof root.addEventListener==="function"){
  root.addEventListener("pagehide",event=>{if(sessionActive)return event.persisted===true?captureConfirmed(false):closeSession();});
  root.addEventListener("pageshow",event=>{if(event.persisted!==true||!sessionActive)return;

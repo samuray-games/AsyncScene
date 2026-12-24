@@ -185,6 +185,9 @@ test('late history module attachment after ordinary boot requests one existing r
 test('product ordinary owner checkpoint: actual two rounds survive new world initialization and third round',()=>{
  const live=fresh(),world=live.E.sumPointsSnapshot().total,key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(live.s.me.name);
  assert.equal(live.resume.kind,'missing');
+ // Execute the exact existing normal UI mirror update in the native fixture.
+ const ui=read('ui-core.js'),from=ui.indexOf('      if (S.me && S.players && S.players["me"]) {',ui.indexOf('UI.updateMeNamePill();',ui.indexOf('UI.renderAll ='))),to=ui.indexOf('      const mi =',from);
+ assert.ok(from>=0&&to>from);vm.runInContext('(function(){const S=Game.__S;'+ui.slice(from,to)+'})()',live.ctx);assert.equal(live.s.players.me.wins,live.s.me.wins);
  for(const outcome of ['A_WIN','DRAW']){
   const c=start(live,outcome),e=live.s.events.find(x=>x.id===c.eventId);assert.equal(c.type,'npc_canonical_round');
   if(outcome==='DRAW')finishCrowd(live,e,0.9);assert.equal(e.canonicalNpcStage,'complete');live.advance(90000);

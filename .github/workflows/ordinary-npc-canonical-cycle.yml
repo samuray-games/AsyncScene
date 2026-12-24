@@ -31,28 +31,28 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git hash-object docs/state.js)" = 37530da021e5efe0fb5ca6337bed96289accc439
+          test "$(git hash-object docs/state.js)" = 287adda96d22e25033a50acc24a348aaae3f8928
           test "$(git hash-object docs/conflict/conflict-economy.js)" = 8df5f130f43b59ffbc4514ef49a75ab226cd0bf6
           test "$(git hash-object docs/ui/ui-loops.js)" = 6d1b83a161d0cb9ea66a3d2c879b6684a53bc620
           test "$(git hash-object docs/events.js)" = 3b1afba51dd955d5d35321e5573f11c08ab58e3b
-          test "$(git hash-object docs/index.html)" = 65e2a012178c842e016073766694bd1d503dd728
+          test "$(git hash-object docs/index.html)" = d16922937399dee70eaa316d7e7ec14b065e77cc
           test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
-          test "$(git hash-object AsyncScene/Web/state.js)" = 8f89f5eff51b9c768a3793d1d6904fe2d34d94f1
+          test "$(git hash-object AsyncScene/Web/state.js)" = c4374b0b5b6d4a27011345602a225579fb611c69
           test "$(git hash-object AsyncScene/Web/conflict/conflict-economy.js)" = 8df5f130f43b59ffbc4514ef49a75ab226cd0bf6
           test "$(git hash-object AsyncScene/Web/ui/ui-loops.js)" = d782cb81145623dd62ad0ac24709426067190b79
           test "$(git hash-object AsyncScene/Web/events.js)" = 3b1afba51dd955d5d35321e5573f11c08ab58e3b
-          test "$(git hash-object AsyncScene/Web/index.html)" = 65e2a012178c842e016073766694bd1d503dd728
+          test "$(git hash-object AsyncScene/Web/index.html)" = d16922937399dee70eaa316d7e7ec14b065e77cc
           test "$(git hash-object AsyncScene/Web/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
-          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle.mjs)" = e5bc286ef1ebb5a1ff1235e0cec7769e0e9a8c98
-          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle_browser.cjs)" = 4668edc14087f025df787fa75e95651d7f08a5ee
+          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle.mjs)" = 4c91fb2fbc5b3cb0b24776dc16c10569258a5f8f
+          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle_browser.cjs)" = fe7b38c7d33af5a33200673130b4ece9e5b41fd1
           test "$(git hash-object docs/ui/ordinary-history.js)" = b97b459e262b74b1d2964588acceb24b89cf39c8
           test "$(git hash-object docs/ui/ui-chat.js)" = dfd4e3edf7320c5aeab29bde29b845fb8bfe2860
           test "$(git hash-object AsyncScene/Web/ui/ordinary-history.js)" = b97b459e262b74b1d2964588acceb24b89cf39c8
           test "$(git hash-object AsyncScene/Web/ui/ui-chat.js)" = dfd4e3edf7320c5aeab29bde29b845fb8bfe2860
-          test "$(git hash-object docs/ordinary-world.js)" = e5c6f55556e3eb197997174989d7e6ebd0df0c8a
+          test "$(git hash-object docs/ordinary-world.js)" = 8d67e8b259699995257633f34955cc67ecb82371
           test "$(git hash-object docs/ui/ui-boot.js)" = 2af7fcfd72fedbf44d90431d30c5d31ab2066872
           test "$(git hash-object docs/social/social-config.js)" = 4c441768a54d161a9bb4fbfaaf31d9cac345982e
-          test "$(git hash-object AsyncScene/Web/ordinary-world.js)" = e5c6f55556e3eb197997174989d7e6ebd0df0c8a
+          test "$(git hash-object AsyncScene/Web/ordinary-world.js)" = 8d67e8b259699995257633f34955cc67ecb82371
           test "$(git hash-object AsyncScene/Web/ui/ui-boot.js)" = b9b16cd5c23b74c88ac6b9efe43cd21ee03a7bac
           test "$(git hash-object AsyncScene/Web/social/social-config.js)" = 4c441768a54d161a9bb4fbfaaf31d9cac345982e
           log="$(mktemp)"

@@ -4793,8 +4793,8 @@ window.Game = window.Game || {};
     const catalog=Game.NPC?.PLAYERS;
     if(!Array.isArray(catalog)||Object.keys(data.players).length!==catalog.length+1)return null;
     if(data.players.me?.id!=="me"||data.players.me.npc!==false||data.players.me.points!==data.me.points||data.players.me.influence!==data.me.influence)return null;
-    const mirrorKeys=["id","name","points","influence","argumentTier","unlockOrange","unlockRed","unlockBlack","isMe","npc","rep"];
-    if(Object.keys(data.players.me).some(k=>!mirrorKeys.includes(k)))return null;
+    const mirrorKeys=["id","name","points","influence","argumentTier","unlockOrange","unlockRed","unlockBlack","isMe","npc","rep","wins"];
+    if(Object.keys(data.players.me).some(k=>!mirrorKeys.includes(k))||(Object.hasOwn(data.players.me,"wins")&&data.players.me.wins!==data.me.wins))return null;
     const npcKeys=["id","name","npc","role","sex","points","wins","meta","rep","influence","influenceProgress"];
     let total=data.me.points;
     for(const template of catalog){
