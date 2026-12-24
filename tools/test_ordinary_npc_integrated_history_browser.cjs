@@ -141,6 +141,11 @@ async function observedStableAfterReload(page,battleId){
    },cue,{timeout:10000});
    const battleId=await battleHandle.jsonValue();
    assert.ok(battleId);
+   const ordinaryRoute=await page.evaluate(id=>{const b=Game.__S.battles.find(row=>String(row.id)===id);return {weak:b?.opponentId==="npc_weak",historic:Game.__S.flags?.stage715Demo===true,tutorialActive:Game.Stage715Demo?.getState?.()?.active===true,tutorialMarked:b?.meta?.stage715FirstIndependentBattle===true};},battleId);
+   assert.equal(ordinaryRoute.historic,false,"ordinary challenge must not set old tutorial flag");
+   assert.equal(ordinaryRoute.tutorialActive,false,"ordinary challenge must not activate old tutorial");
+   assert.equal(ordinaryRoute.tutorialMarked,false,"ordinary challenge must not mark a tutorial battle");
+   console.log(tree+" ORDINARY_CHALLENGE_ROUTE",JSON.stringify(ordinaryRoute));
    const hostSelector=await page.evaluate(id=>"#chatLog .inlineNpcChatDuel[data-inline-npc-duel="+CSS.escape(id)+"]",battleId);
    const host=page.locator(hostSelector);
    await host.waitFor({state:"visible",timeout:10000});

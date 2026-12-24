@@ -36,19 +36,21 @@ jobs:
             test "$(git hash-object "$tree/conflict/conflict-core.js")" = 5e27fd78c02869915c47ea24735bdf4f8bed8945
             test "$(git hash-object "$tree/ui/ui-local-draft-duel.js")" = 5df0a94f33030e4f87a6988995083947c4a6cb27
             test "$(git hash-object "$tree/ui/ordinary-history.js")" = 0310f3a6ebaba502cfe5fce41d5c6050fd241d9b
-            test "$(git hash-object "$tree/index.html")" = 6c65d6377124f00a59f952506cbe2567b712414a
+            test "$(git hash-object "$tree/index.html")" = 77b45fb487f7c0d9062fdf46686de08a0e3dbccd
+            test "$(git hash-object "$tree/ui/ui-battles.js")" = 5981f28367ccdc83bc522052dac976dbdfd3d200
+            test "$(git hash-object "$tree/ui/ui-stage7-first-experience.js")" = 60a94bf2cc3cf52d03ac414b660a96906ed7967b
           done
           test "$(git hash-object docs/conflict/conflict-api.js)" = e6d27a918941e206ca3a3143e433e625a7eddf87
           test "$(git hash-object AsyncScene/Web/conflict/conflict-api.js)" = 89aa2980c78c11f32dbffc6f0dbc5d1038e25873
-          test "$(git hash-object tools/test_ordinary_npc_authored_crowd.mjs)" = 35fb1e1c8b5401f8a7f6a776facf00ecd25e29eb
-          test "$(git hash-object tools/test_ordinary_npc_personal_crowd_browser.cjs)" = 93abda0f2a8f27837625b6e7f9d034089337c355
-          test "$(git hash-object tools/test_ordinary_npc_integrated_history_browser.cjs)" = c8ef49fdaa034fd1e28f8e754549687916ce7d58
+          test "$(git hash-object tools/test_ordinary_npc_authored_crowd.mjs)" = 356942f4ed5046482f52ce1e1bcbd20a20ed8756
+          test "$(git hash-object tools/test_ordinary_npc_personal_crowd_browser.cjs)" = 620c93699b92f257ff0eb2269e70eea1dd06d0b8
+          test "$(git hash-object tools/test_ordinary_npc_integrated_history_browser.cjs)" = 9a057302713004f18547e9f8952ec1d9a292ef97
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
           for tree in docs AsyncScene/Web; do
             POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_authored_crowd.mjs | tee "$log"
-            grep -Fxq '# tests 7' "$log"
-            grep -Fxq '# pass 7' "$log"
+            grep -Fxq '# tests 8' "$log"
+            grep -Fxq '# pass 8' "$log"
             grep -Fxq '# fail 0' "$log"
             grep -Fxq '# skipped 0' "$log"
           done

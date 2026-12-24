@@ -227,3 +227,24 @@ test("verified direct result and crowd result persist without a chat render",()=
  state.battles.pop();env.Game.SocialConfig.read=()=>({enabled:true,reason:"SIGNED"});
  assert.equal(env.Game.Conflict.captureOrdinaryLocalDraftHistory(battle.id).kind,"unavailable");assert.equal(owner.read().kind,"missing");
 });
+
+test("ordinary challenge to npc_weak must never activate the legacy tutorial callback",()=>{
+ const state={me:{id:"me",name:"Сосед",points:10},flags:{started:true},isStarted:true,
+  players:{npc_weak:{id:"npc_weak",name:"Слабак",npc:true,role:"crowd",points:10}},battles:[],battleCooldowns:{}};
+ const memory=new Map(),storage={getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
+ const doc={getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[],addEventListener(){}};
+ const Game={__S:state,UI:{S:state,$:()=>null,escapeHtml:String},Conflict:{start:(id,opts)=>{
+   const battle={id:"fixture-ordinary",opponentId:id,fromThem:false,status:"pickAttack",localDraftMode:opts?.inlineDraftExchange?"two-role-v1":null};state.battles.push(battle);return {ok:true,battle};
+ }}};
+ const scope={Game,document:doc,localStorage:storage,location:{search:""},URLSearchParams,console:{warn(){},log(){},error(){}},setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){},addEventListener(){}};scope.window=scope;
+ const context=vm.createContext(scope);
+ const load=name=>vm.runInContext(fs.readFileSync(new URL("../"+tree+"/ui/"+name,import.meta.url),"utf8"),context,{filename:name});
+ load("ui-stage7-first-experience.js");
+ // Ordinary entry already completed, never opt into or start legacy training.
+ Game.Stage7FirstExperience={isPending:()=>false};
+ assert.equal(Game.Stage715Demo.isActive(),false);load("ui-battles.js");
+ const outcome=Game.UI.startOrdinaryNpcChatChallenge("npc_weak");assert.equal(outcome.ok,true);assert.equal(outcome.battle.localDraftMode,"two-role-v1");
+ console.log(JSON.stringify({ordinaryChallenge:true,historicFlag:state.flags.stage715Demo===true,checkpointWritten:memory.has("AsyncScene_stage715_gameplay_v1"),tutorialBattleMarked:outcome.battle.meta?.stage715FirstIndependentBattle===true}));
+ assert.notEqual(state.flags.stage715Demo,true);assert.equal(memory.has("AsyncScene_stage715_gameplay_v1"),false);
+ assert.notEqual(outcome.battle.meta?.stage715FirstIndependentBattle,true);assert.equal(Game.Stage715Demo.isActive(),false);
+});

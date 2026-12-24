@@ -168,7 +168,11 @@
     const stage715Demo = Game && Game.Stage715Demo;
     let result = null;
     try {
-      const startOptions = stage715Demo && typeof stage715Demo.firstIndependentBattleStartOptions === "function"
+      // Tutorial callbacks belong only to an explicitly active tutorial route.
+      // Ordinary NPC challenges never activate it, even for a shared NPC ID.
+      const tutorialActive = !inline && stage715Demo && typeof stage715Demo.isActive === "function"
+        && stage715Demo.isActive({state: S, UI}) === true;
+      const startOptions = tutorialActive && typeof stage715Demo.firstIndependentBattleStartOptions === "function"
         ? stage715Demo.firstIndependentBattleStartOptions({opponentId: cid, state: S, UI})
         : null;
       const options = inline ? {...(startOptions || {}), inlineDraftExchange:true} : startOptions;
@@ -177,7 +181,7 @@
       } else if (Game.Conflict && typeof Game.Conflict.startWith === "function") {
         result = Game.Conflict.startWith(cid, options || undefined);
       }
-      if (result && result.ok === true && stage715Demo
+      if (result && result.ok === true && tutorialActive
         && typeof stage715Demo.firstIndependentBattleStarted === "function") {
         stage715Demo.firstIndependentBattleStarted({
           opponentId: (result.battle && result.battle.opponentId) || cid,
