@@ -26,6 +26,19 @@ function serve(tree){
    });
  });
 }
+async function observeOrdinaryArchiveOwner(page,tree,phase){
+ const snapshot=await page.evaluate(()=>{
+  const S=Game.__S;let config=null,configReadFailed=false,nickname=null,storageReadFailed=false,storageMethods=false,encoded=false;
+  try{config=Game.SocialConfig?.read?.()??null;}catch(_){configReadFailed=true;}
+  try{storageMethods=typeof localStorage.getItem==="function"&&typeof localStorage.setItem==="function";nickname=localStorage.getItem("AsyncScene_direct_default_nickname_v1");}catch(_){storageReadFailed=true;}
+  try{if(typeof nickname==="string")encoded=typeof encodeURIComponent(nickname)==="string";}catch(_){}
+  return {ownerPresent:!!Game.OrdinaryHistory?.forState?.(S),configReadFailed,configEnabled:config?.enabled??null,configReason:config?.reason??null,
+    flagsStarted:S?.flags?.started===true,isStarted:S?.isStarted===true,historicDemo:S?.flags?.stage715Demo===true,
+    nicknameNonempty:typeof nickname==="string"&&nickname.length>0,nicknameMatches:S?.me?.name===nickname,
+    storageReadFailed,storageMethods,encoded,uiStateIsCanonical:Game.UI?.S===S};
+ }).catch(()=>({diagnosticUnavailable:true}));
+ console.log("ORDINARY_ARCHIVE_OWNER",tree,phase,JSON.stringify(snapshot));
+}
 async function enterNormal(page){
  await page.waitForFunction(()=>typeof window.Game?.UI?.renderChatSmart==="function"&&typeof window.Game?.UI?.renderBattles==="function",null,{timeout:15000});
  const already=await page.evaluate(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true);
@@ -105,6 +118,7 @@ async function observedStableAfterReload(page,battleId){
    await page.goto(origin+"/AsyncScene/",{waitUntil:"domcontentloaded"});
    await enterNormal(page);
    await waitOrdinaryWorld(page);
+   await observeOrdinaryArchiveOwner(page,tree,"entry");
    const handle=await page.waitForFunction(()=>{
     const state=Game.__S;
     const bubbles=[...document.querySelectorAll("#chatLog .bubble[data-msg-id][data-speaker-id]")];
@@ -161,10 +175,12 @@ async function observedStableAfterReload(page,battleId){
    assert.equal(before.cardCount,1);
    assert.deepEqual(errors,[]);
    console.log(tree+(authored?" NORMAL_ORDINARY_AUTHORED_CROWD_DECIDED":" NORMAL_ORDINARY_PERSONAL_CROWD_DECIDED"));
-   // Ordinary UI owns capture; this test never writes a prepared record.
+   // Ordinary runtime owns capture; this test never writes a prepared record.
+   await observeOrdinaryArchiveOwner(page,tree,"terminal");
    try {
     await page.waitForFunction(id=>Game.OrdinaryHistory.forState(Game.__S)?.read().rows.some(row=>row.id===id),battleId,{timeout:10000});
    } catch(error) {
+    await observeOrdinaryArchiveOwner(page,tree,"failure");
     // Record only structural state from this fictional disposable browser if the
     // existing real archive assertion fails. Never force capture or retry it.
     const diagnostic=await page.evaluate(id=>{
