@@ -57,7 +57,7 @@ async function runCase(browser,tree,mode){
    assert.equal(mechanical.status,"crowd");assert.equal(mechanical.finished,false);
    for(let i=0;i<65;i++){await page.clock.runFor(1000);if(await page.evaluate(id=>Game.__S.battles.find(x=>x.id===id)?.finished,id))break;}
   }
-  const result=await page.evaluate(id=>{const b=Game.__S.battles.find(x=>x.id===id),x=b.localDraftExchange;return {finished:b.finished,resolved:b.resolved,result:b.result,sequence:x.sequence,verdict:x.verdict,votes:Object.keys(b.crowd?.voters||{}).length,version:x.rulesVersion};},id);
+  const result=await page.evaluate(id=>{const b=Game.__S.battles.find(x=>x.id===id),x=b.localDraftExchange;return {finished:b.finished,resolved:b.resolved,result:b.result,sequence:x.sequence,verdict:x.verdict,votes:Object.keys(b.crowd?.voters||{}).length,version:x.rulesVersion,mePoints:Game.__S.me.points,npcPoints:Game.__S.players[b.opponentId].points};},id);
   assert.equal(result.finished,true);assert.equal(result.resolved,true);if(mode==="direct")assert.equal(result.result,"win");else assert.ok(result.votes<=7);
   assert.equal(await host.locator(".localDraftResult").count(),1);assert.deepEqual(await host.locator(".localDraftTurns .localDraftBubble p").allInnerTexts(),result.sequence.map(x=>x[2]));
   const history=await page.evaluate(id=>Game.OrdinaryHistory.forState(Game.__S).read().rows.find(x=>x.id===id),id);
@@ -77,9 +77,9 @@ async function runCase(browser,tree,mode){
   let restored=null;
   for(let i=0;i<15&&!restored;i++){await page.clock.runFor(1000);restored=await page.evaluate(id=>{
    const b=Game.__S.battles.find(x=>x.id===id),live=[...document.querySelectorAll("#chatLog .inlineNpcChatDuel")].filter(x=>x.dataset.inlineNpcDuel===id),archived=[...document.querySelectorAll("#chatLog [data-archived-ordinary-duel]")].filter(x=>x.dataset.archivedOrdinaryDuel===id);
-   if(live.length+archived.length!==1)return null;const row=Game.OrdinaryHistory.forState(Game.__S).read().rows.find(x=>x.id===id);return {row,live:live.length,archived:archived.length,version:b?.localDraftExchange?.rulesVersion,liveLines:live[0]?[...live[0].querySelectorAll(".localDraftTurns .localDraftBubble p")].map(x=>x.textContent):null};
+   if(live.length+archived.length!==1)return null;const row=Game.OrdinaryHistory.forState(Game.__S).read().rows.find(x=>x.id===id);return {row,live:live.length,archived:archived.length,version:b?.localDraftExchange?.rulesVersion,actualResult:b?.result,mePoints:Game.__S.me.points,npcPoints:b?Game.__S.players[b.opponentId]?.points:null,liveLines:live[0]?[...live[0].querySelectorAll(".localDraftTurns .localDraftBubble p")].map(x=>x.textContent):null};
   },id);}
-  assert.ok(restored,"one restored card required");assert.equal(restored.row.result,result.result);assert.deepEqual(restored.row.lines,result.sequence);if(restored.live){assert.equal(restored.version,"tactical_v1");assert.deepEqual(restored.liveLines,result.sequence.map(x=>x[2]));}
+  assert.ok(restored,"one restored card required");assert.equal(restored.row.result,result.result);assert.deepEqual(restored.row.lines,result.sequence);assert.equal(restored.version,"tactical_v1");assert.equal(restored.actualResult,result.result);assert.equal(restored.mePoints,result.mePoints);assert.equal(restored.npcPoints,result.npcPoints);if(restored.live){assert.equal(restored.version,"tactical_v1");assert.deepEqual(restored.liveLines,result.sequence.map(x=>x[2]));}
   assert.deepEqual(errors,[]);console.log(tree+" PERSONAL_"+mode.toUpperCase()+"_RELOAD_VISIBLE");
  }finally{await context.close();await new Promise(resolve=>server.close(resolve));}
 }

@@ -2386,7 +2386,21 @@
       total+=account.points;
     }
     if(!Number.isSafeInteger(total)||!Object.values(data.crowdPaid).every(x=>x===true)||!Object.values(data.started).every(x=>x===true))return null;
-    if(data.journal.some(row=>!row||typeof row.sourceId!=="string"||typeof row.targetId!=="string"||typeof row.reason!=="string"||!Number.isFinite(row.amount)||!Number.isFinite(row.time)))return null;
+    // The native journal also contains a non-financial crowd-cap diagnostic.
+    // Preserve exactly that known row shape without treating it as a transfer.
+    const validJournalRow=row=>{
+      if(!row||typeof row!=="object"||Array.isArray(row))return false;
+      if(row.kind==="debug"){
+        const meta=row.meta;
+        return row.reason==="crowd_cap_debug"&&typeof row.battleId==="string"&&row.battleId.length>0&&checkpointInt(row.ts)&&
+          Object.keys(row).length===5&&["ts","reason","battleId","kind","meta"].every(k=>Object.hasOwn(row,k))&&
+          meta&&typeof meta==="object"&&!Array.isArray(meta)&&meta.battleId===row.battleId&&
+          Object.keys(meta).length===7&&["totalPlayers","cap","totalVotes","aVotes","bVotes"].every(k=>checkpointInt(meta[k]))&&
+          typeof meta.endedBy==="string"&&meta.endedBy.length>0;
+      }
+      return typeof row.sourceId==="string"&&typeof row.targetId==="string"&&typeof row.reason==="string"&&Number.isFinite(row.amount)&&Number.isFinite(row.time);
+    };
+    if(data.journal.some(row=>!validJournalRow(row)))return null;
     const validView=view=>Array.isArray(view)&&view.length<=200&&view.every(i=>Number.isInteger(i)&&i>=0&&i<data.journal.length);
     if(!validView(data.recent)||!Object.values(data.byBattle).every(validView))return null;
     if(Object.entries(data.repPools).some(([k,v])=>!["crowd_pool","daily_pool"].includes(k)||v?.id!==k||!checkpointInt(v.rep)))return null;
