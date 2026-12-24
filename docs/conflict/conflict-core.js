@@ -2600,8 +2600,8 @@
     }
     logBattleResolveDiagOnce(b, b.result, endedBy || null, statusBefore, b.status || null);
     b.resolved = true;
-    captureOrdinaryTerminalResult(b);
     announceBattleResult(b);
+    captureOrdinaryTerminalResult(b);
 
     return {
       outcome: (res && res.outcome) ? res.outcome : null,
@@ -3613,8 +3613,12 @@
   function captureOrdinaryTerminalResult(b) {
     if (!b || b.localDraftMode !== "two-role-v1" || !b.finished || !b.resolved ||
         b.status !== "finished" || typeof b.id !== "string") return;
-    // Archive existing historical presentation only; never change settlement.
-    try { Game.Conflict?.captureOrdinaryLocalDraftHistory?.(b.id); } catch (_) {}
+    // Preserve the verified terminal card first; then reuse the existing
+    // settled-world owner, which refuses to overwrite on any unfinished work.
+    try {
+      const history=Game.Conflict?.captureOrdinaryLocalDraftHistory?.(b.id);
+      if(history?.kind==="saved-history"||history?.kind==="unchanged")Game.OrdinaryWorld?.captureConfirmed?.();
+    } catch (_) {}
   }
 
   // Use the existing ordinary crowd timer, NPC actions and settlement. This
