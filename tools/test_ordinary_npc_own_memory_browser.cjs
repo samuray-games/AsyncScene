@@ -46,7 +46,12 @@ async function reactAndObserve(page,ownerId,npcId,opponentId,expected){
  assert.ok(observed,"native ambient memory reaction missing");assert.equal(observed.speakerId,npcId);assert.equal(observed.count,1);assert.equal(observed.battleId,null);
  assert.ok(observed.text.startsWith("@"+observed.opponentName+", наш прошлый спор "+expected));
  const selector=await page.evaluate(id=>"#chatLog .bubble[data-msg-id="+CSS.escape(id)+"]",messageId);
- const bubble=page.locator(selector);await bubble.waitFor({state:"visible",timeout:10000});assert.ok((await bubble.innerText()).includes(observed.text));
+ const bubble=page.locator(selector);await bubble.waitFor({state:"visible",timeout:10000});
+ // UI.renderMentionsLocal intentionally displays @nick as a highlighted nick.
+ // Verify the actual visible message body, exact highlighted recipient, and speaker.
+ assert.equal(await bubble.getAttribute("data-speaker-id"),npcId);
+ assert.equal(await bubble.locator(".txt .mention").first().innerText(),observed.opponentName);
+ assert.equal((await bubble.locator(".txt").innerText()).trim(),observed.text.replace(/^@/,"").trim());
  return observed;
 }
 (async()=>{const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined,headless:true});try{

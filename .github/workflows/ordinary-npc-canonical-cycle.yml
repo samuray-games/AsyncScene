@@ -74,7 +74,7 @@ jobs:
           test "$(git hash-object tools/test_ordinary_style_judges_browser.cjs)" = 8a8d58ca664b97365e9611d481ea6b7cff0f4786
           test "$(git hash-object tools/test_ordinary_personal_terminal_checkpoint.mjs)" = d589d809953f438dafd7a0d69683f9ad9ed57b4b
           test "$(git hash-object tools/test_ordinary_npc_own_memory.mjs)" = 1da677dad487761cd02957177dcb3891c882a5e0
-          test "$(git hash-object tools/test_ordinary_npc_own_memory_browser.cjs)" = 9b6f4404296c2139cd103f843faffed1a960c404
+          test "$(git hash-object tools/test_ordinary_npc_own_memory_browser.cjs)" = 8fdc8bf5454f0bed2b383e176b5cc4d3d34963f3
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
           for tree in docs AsyncScene/Web; do
