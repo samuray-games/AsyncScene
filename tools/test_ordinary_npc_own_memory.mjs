@@ -156,3 +156,31 @@ test("a current pending encounter at the same timestamp cannot leak an older rem
  pending.canonicalFinalState={...pending.canonicalFinalState,createdAt:old.canonicalFinalState.createdAt};
  assert.equal(G.NPC.ownOrdinaryRoundFact(a),null);assert.equal(G.UI.__fixtureEmitOwnMemory(a),false);
 });
+
+test("character affects ordinary addressed lines only for its real last opponent",()=>{
+ const expected={npc_hot:["не забыл наш прошлый спор","до сих пор бесит тот спор"],npc_weak:["не хочу снова с тобой спорить","ладно с тобой лучше не спорить"],npc_veteran:["за тот спор тебе уважение","сильный был ответ в том споре"]};
+ for(const npcId of Object.keys(expected)){
+  const f=normalFresh(),G=f.Game,S=f.s,npc=S.players[npcId],opponent=S.players.npc_meme,other=S.players.npc_rin;
+  npc.influence=2;opponent.influence=2;G.NPC.getAll=()=>[opponent,npc];
+  const origPick=G.Data.pick,choices=[0,1,1,1];G.Data.pick=arr=>Array.isArray(arr)&&arr.length===3&&arr[0]===0&&arr[1]===1&&arr[2]===2&&choices.length?choices.shift():origPick(arr);
+  const e=create(f);G.Data.pick=origPick;assert.equal(e.aId,opponent.id);assert.equal(e.bId,npc.id);assert.equal(npc.ordinaryOwnMemory[opponent.id].block,"defeat");
+  assert.ok(expected[npcId].includes(G.NPC.ordinaryRelationshipLine(npc,opponent)));
+  assert.equal(G.NPC.ordinaryRelationshipLine(npc,other),"");assert.equal(G.NPC.ordinaryRelationshipLine(opponent,npc),"");
+  const snapshot=JSON.stringify(S.events),points=f.E.sumPointsSnapshot().total,ledger=JSON.stringify(G.__D.moneyLog);
+  f.random([],0.01);const line=G.NPC.generateChatLine(npc,{ordinaryAddressedAmbient:true});assert.ok(expected[npcId].some(x=>line==="@"+opponent.name+", "+x),line);
+  f.random([],0.01);const nonAmbient=G.NPC.generateChatLine(npc,{source:"battle_reply"});assert.ok(!expected[npcId].some(x=>nonAmbient==="@"+opponent.name+", "+x));
+  assert.equal(JSON.stringify(S.events),snapshot);assert.equal(f.E.sumPointsSnapshot().total,points);assert.equal(JSON.stringify(G.__D.moneyLog),ledger);
+  S.flags.stage715Demo=true;assert.equal(G.NPC.ordinaryRelationshipLine(npc,opponent),"");S.flags.stage715Demo=false;
+  f.advance(3000);G.Events.pruneResolved();assert.equal(S.events.some(x=>x.id===e.id),false);assert.equal(f.hide().kind,"saved");
+  const r=fresh("ordinary",f.store,S.me.name,f.clock()+1);assert.equal(r.resume.kind,"ready");assert.ok(expected[npcId].includes(r.Game.NPC.ordinaryRelationshipLine(r.s.players[npcId],r.s.players[opponent.id])));
+ }
+});
+test("new pending encounter suspends relationship line, a real draw earns Veteran respect",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s,npc=S.players.npc_veteran,opponent=S.players.npc_meme;npc.influence=2;opponent.influence=2;G.NPC.getAll=()=>[opponent,npc];
+ const original=G.Data.pick;let choices=[0,1,1,1];G.Data.pick=arr=>Array.isArray(arr)&&arr.length===3&&arr[0]===0&&arr[1]===1&&arr[2]===2&&choices.length?choices.shift():original(arr);
+ const first=create(f);assert.equal(first.bId,npc.id);assert.ok(G.NPC.ordinaryRelationshipLine(npc,opponent));
+ f.advance(25000);choices=[0,0,0,0];const next=create(f,"DRAW");assert.equal(next.state,"open");assert.equal(G.NPC.ordinaryRelationshipLine(npc,opponent),"");
+ for(const p of Object.values(S.players))if(p.npc===true&&p.role==="crowd"&&![next.aId,next.bId].includes(p.id)&&p.points>0)assert.ok(f.E.transferPoints(p.id,"worldBank",p.points,"fixture_prepare").ok);
+ f.advance(60000);G.Events.tick();G.Data.pick=original;assert.equal(next.canonicalLocalTerminal.recognizedOutcome,"DRAW");
+ assert.ok(["достойный был спор","уважаю твой ход в прошлом споре"].includes(G.NPC.ordinaryRelationshipLine(npc,opponent)));
+});

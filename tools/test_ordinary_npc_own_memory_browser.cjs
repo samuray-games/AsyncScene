@@ -7,8 +7,8 @@ const root=process.env.POLEMIA_REPO||path.resolve(__dirname,'..');
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.ico':'image/x-icon','.png':'image/png','.svg':'image/svg+xml','.jpg':'image/jpeg','.webp':'image/webp'};
 function serve(tree){const base=path.resolve(root,tree);return http.createServer((req,res)=>{let pathname;try{pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);}catch(_){return res.writeHead(400).end();}if(pathname==='/AsyncScene/')pathname='/AsyncScene/index.html';if(!pathname.startsWith('/AsyncScene/'))return res.writeHead(404).end();const file=path.resolve(base,pathname.slice('/AsyncScene/'.length));if(!file.startsWith(base+path.sep))return res.writeHead(404).end();fs.readFile(file,(err,bytes)=>{if(err)return res.writeHead(404).end();res.writeHead(200,{'Content-Type':mime[path.extname(file)]||'application/octet-stream','Cache-Control':'no-store'});res.end(bytes);});});}
 async function normal(page){await page.waitForFunction(()=>typeof Game?.UI?.renderChatSmart==='function'&&typeof Game?.TacticalCombatV1?.resolve==='function'&&typeof window.TacticalCombatLifecycleV1?.createLifecycle==='function'&&typeof Game?.Events?.tick==='function',null,{timeout:15000});const already=await page.evaluate(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true);if(!already){const start=page.locator('#btnStart');await start.waitFor({state:'visible',timeout:12000});await start.click();}await page.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});assert.equal(await page.evaluate(()=>Game.__S.flags?.stage715Demo===true),false);assert.equal(await page.evaluate(()=>Game.SocialConfig.read().reason),'FLAG_OFF');await page.locator('#chatLog').waitFor({state:'visible',timeout:12000});}
-async function controlledPairAndChoices(page,choices,color){await page.evaluate(({choices,color})=>{
- const S=Game.__S; const a=S.players.npc_weak,b=S.players.npc_sad;if(!a||!b||!a.npc||!b.npc)throw Error('existing ordinary residents unavailable');
+async function controlledPairAndChoices(page,choices,color,ids=["npc_weak","npc_sad"]){await page.evaluate(({choices,color,ids})=>{
+ const S=Game.__S; const a=S.players[ids[0]],b=S.players[ids[1]];if(!a||!b||!a.npc||!b.npc)throw Error('existing ordinary residents unavailable');
  const [ca,cb]=color.length===1?[color,color]:color.split('');const influence={y:1,o:7,r:15};a.influence=influence[ca];b.influence=influence[cb]+(ca===cb?1:0);
  if(Game.Data.allowedColorsByInfluence(a.influence,a.role)[0]!==ca||Game.Data.allowedColorsByInfluence(b.influence,b.role)[0]!==cb)throw Error('fixture rank mismatch');
  if(!window.__fixtureNpcCycle){
@@ -19,7 +19,7 @@ async function controlledPairAndChoices(page,choices,color){await page.evaluate(
  }
  window.__fixtureNpcCycle.choices=choices.slice();
  S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;
-},{choices,color});}
+},{choices,color,ids});}
 async function waitNewRound(page,expected,previous){
  for(let n=0;n<84;n++){
   await page.clock.runFor(2000);
@@ -114,6 +114,36 @@ async function reactAndObserve(page,ownerId,npcId,opponentId,expected){
    assert.equal(durableAfter.removed,true);assert.deepEqual(durableAfter.memory,durableBefore.memory);assert.equal(durableAfter.fact.eventId,owner.id);assert.equal(durableAfter.fact.reactionId,winner.id);assert.equal(durableAfter.total,durableBefore.total);
    assert.deepEqual(errors,[]);console.log(tree+" OWN_NPC_MEMORY_PRUNED_RELOAD");
 
-  }finally{await context.close();await new Promise(resolve=>server.close(resolve));}
+  }finally{await context.close();}
+  // Independent ordinary game profile: no fabricated memory or battle outcome.
+  const relationContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"});
+  await relationContext.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  try{
+   const page=await relationContext.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));await page.clock.install();await page.goto(origin+"/AsyncScene/",{waitUntil:"domcontentloaded"});await normal(page);
+   await controlledPairAndChoices(page,[0,1,1,1],"y",["npc_weak","npc_hot"]);const owner=await waitNewRound(page,"A_WIN",null);assert.equal(owner.stage,"complete");await showRows(page,owner.id,5);
+   await page.evaluate(()=>{
+    const x=window.__fixtureNpcCycle;Game.NPC.getAll=x.originalAll;Game.Data.pick=x.originalPick;delete window.__fixtureNpcCycle;
+    const S=Game.__S;S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;S.npc.lastEventAt=Date.now();S.npc.eventCooldownMs=1e9;
+   });
+   await reactAndObserve(page,owner.id,owner.b,owner.a,"остался за тобой");
+   const candidates=owner.b==="npc_hot"?["не забыл наш прошлый спор","до сих пор бесит тот спор"]:["не хочу снова с тобой спорить","ладно с тобой лучше не спорить"];
+   assert.ok(["npc_weak","npc_hot"].includes(owner.b));
+   const before=await page.evaluate(({a,b})=>{
+    const S=Game.__S,original=Game.NPC.generateChatLine,all=Game.NPC.getAll;
+    Game.NPC.randomForChat=()=>S.players[b];
+    // Select the existing NPC-address branch and exact real opponent only;
+    // the actual chat generator and push path remain active.
+    Game.NPC.generateChatLine=(npc,opts)=>{const random=Math.random;try{Math.random=()=>0.01;Game.NPC.getAll=()=>[S.players[a],S.players[b]];return original(npc,opts);}finally{Math.random=random;Game.NPC.getAll=all;}};
+    return {ids:S.chat.map(m=>m.id),total:Game._ConflictEconomy.sumPointsSnapshot().total,events:S.events.map(e=>e.id),battles:S.battles.map(e=>e.id)};
+   },owner);
+   let relation=null;for(let i=0;i<50&&!relation;i++){
+    await page.clock.runFor(1000);relation=await page.evaluate(({a,b,candidates,ids})=>{const S=Game.__S,expected=candidates.map(x=>"@"+S.players[a].name+", "+x);const row=S.chat.find(m=>m.speakerId===b&&m.sourceTag==="ambient_npc_chat"&&!ids.includes(m.id)&&expected.includes(m.text));return row?{id:row.id,text:row.text,name:S.players[a].name,total:Game._ConflictEconomy.sumPointsSnapshot().total,events:S.events.map(e=>e.id),battles:S.battles.map(e=>e.id)}:null;},{a:owner.a,b:owner.b,candidates,ids:before.ids});
+   }
+   assert.ok(relation,"character relation not emitted through normal ambient scheduler");
+   const selector=await page.evaluate(id=>"#chatLog .bubble[data-msg-id="+CSS.escape(id)+"]",relation.id);const bubble=page.locator(selector);await bubble.waitFor({state:"visible",timeout:10000});
+   assert.equal(await bubble.getAttribute("data-speaker-id"),owner.b);assert.equal(await bubble.locator(".txt .mention").first().innerText(),relation.name);assert.equal((await bubble.locator(".txt").innerText()).trim(),relation.text.replace(/^@/,"").trim());
+   assert.equal(relation.total,before.total);assert.deepEqual(relation.events,before.events);assert.deepEqual(relation.battles,before.battles);assert.deepEqual(errors,[]);
+   console.log(tree+" OWN_NPC_CHARACTER_RELATION_VISIBLE");
+  }finally{await relationContext.close();await new Promise(resolve=>server.close(resolve));}
  }
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
