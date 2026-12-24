@@ -1,0 +1,72 @@
+name: Ordinary authored NPC crowd
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  ordinary-authored-crowd:
+    name: Ordinary authored NPC crowd (exact head)
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-authored-crowd-r1-20261224'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Exact local ordinary game, authored and direct results
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          for tree in docs AsyncScene/Web; do
+            test "$(git hash-object "$tree/conflict/local-draft-duel.js")" = 5d8ac6e84a364852eb150ae5ba3cc04cdb75dcbb
+            test "$(git hash-object "$tree/conflict/conflict-core.js")" = 3643c4dde6ef2087b96a8ff6a7adb18d83ae351e
+            test "$(git hash-object "$tree/ui/ui-local-draft-duel.js")" = 5df0a94f33030e4f87a6988995083947c4a6cb27
+            test "$(git hash-object "$tree/ui/ordinary-history.js")" = 0310f3a6ebaba502cfe5fce41d5c6050fd241d9b
+            test "$(git hash-object "$tree/index.html")" = 6c65d6377124f00a59f952506cbe2567b712414a
+          done
+          test "$(git hash-object docs/conflict/conflict-api.js)" = 255750ca4602c7b9d7ee332db5499296e29ba68b
+          test "$(git hash-object AsyncScene/Web/conflict/conflict-api.js)" = c4b984eaa70d21bf3e6da0a969b4a0736e1b8c26
+          test "$(git hash-object tools/test_ordinary_npc_authored_crowd.mjs)" = e9b1d2d02a95b988da7a81a116b3e3f26074d3f2
+          test "$(git hash-object tools/test_ordinary_npc_personal_crowd_browser.cjs)" = 744fc83efa7e0d2f5619ae50ccee19eab7ff3ce8
+          test "$(git hash-object tools/test_ordinary_npc_integrated_history_browser.cjs)" = 60e682ef73c2b04ba46b8dd53d2ca3e1d6f9f3e6
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for tree in docs AsyncScene/Web; do
+            POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_authored_crowd.mjs | tee "$log"
+            grep -Fxq '# tests 5' "$log"
+            grep -Fxq '# pass 5' "$log"
+            grep -Fxq '# fail 0' "$log"
+            grep -Fxq '# skipped 0' "$log"
+          done
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          POLEMIA_TEST_AUTHORED=1 node tools/test_ordinary_npc_personal_crowd_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree NORMAL_ORDINARY_AUTHORED_CROWD_DECIDED" "$log"
+            grep -Fxq "$tree ORDINARY_AUTHORED_CROWD_RESULT_RELOAD_PASS" "$log"
+          done
+          node tools/test_ordinary_npc_personal_crowd_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree NORMAL_ORDINARY_PERSONAL_CROWD_DECIDED" "$log"
+            grep -Fxq "$tree ORDINARY_PERSONAL_CROWD_RESULT_RELOAD_PASS" "$log"
+          done
+          node tools/test_ordinary_npc_integrated_history_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_HISTORICAL_PRESENTATION_RELOAD_PASS_ONLY" "$log"
+          done

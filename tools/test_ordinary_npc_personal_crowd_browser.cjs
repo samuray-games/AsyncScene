@@ -1,11 +1,13 @@
 "use strict";
-// Normal full game entry, personal NPC tie, real local NPC crowd and historical card after actual reload.
+// Normal full game entry, either personal tie or authored decisive exchange, real local NPC crowd and historical card after reload.
 // Only reads the fictional game state created by the application's own normal UI.
 // No test/onboarding flags or state injection, no external requests and no real accounts.
 const assert=require("node:assert/strict");
 const fs=require("node:fs"),path=require("node:path"),http=require("node:http");
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright");
 const root=process.env.POLEMIA_REPO||path.resolve(__dirname,"..");
+const authored=process.env.POLEMIA_TEST_AUTHORED==="1";
+const ownText="Давай обсудим то, что произошло.";
 const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json; charset=utf-8",".ico":"image/x-icon",".png":"image/png",".svg":"image/svg+xml"};
 function serve(tree){
  const base=path.resolve(root,tree);
@@ -133,15 +135,22 @@ async function observedStableAfterReload(page,battleId){
    const host=page.locator(hostSelector);
    await host.waitFor({state:"visible",timeout:10000});
    const card=host.locator(".localDraftCard");
-   await card.locator(".isPick .localDraftChoices").nth(0).locator("button").first().click();
+   await card.locator(".isPick .localDraftChoices").nth(0).locator("button").nth(authored?2:0).click();
    await card.locator(".isPick .localDraftChoices").nth(1).locator("button").first().click();
+   if(authored){
+    await card.locator(".isPick .localDraftPreview").first().click();
+    const editor=card.locator(".localDraftPhraseEditor");
+    await editor.fill(ownText);await editor.press("Enter");
+    assert.equal(await card.locator(".isPick .localDraftPreview").first().textContent(),ownText);
+   }
    await card.getByRole("button",{name:"Раскрыть бой"}).click();
    await host.locator(".localDraftResult").waitFor({state:"visible",timeout:10000});
    await host.getByRole("heading",{name:"Толпа решает",exact:true}).waitFor({state:"visible",timeout:10000});
    assert.equal(await page.getByText("Спор завершён",{exact:false}).count(),0,"pending crowd is not a finished notice");
    await page.waitForFunction(id=>Game.__S.battles.some(b=>String(b.id)===id&&b.finished&&b.resolved),battleId,{timeout:75000,polling:250});
    const before=await observedResult(page,battleId);
-   assert.equal(before.mechanical,"draw");
+   assert.equal(before.mechanical,authored?"win":"draw");
+   if(authored)assert.equal(before.sequence[0][2],ownText);
    assert.equal(before.opponentRole,"crowd");
    assert.equal(before.crowdVotersOrdinary,true);
    assert.equal(before.voteRows.length,7,"normal ordinary crowd supplies seven actual voters");
@@ -151,7 +160,7 @@ async function observedStableAfterReload(page,battleId){
    checkResult(before);
    assert.equal(before.cardCount,1);
    assert.deepEqual(errors,[]);
-   console.log(tree+" NORMAL_ORDINARY_PERSONAL_CROWD_DECIDED");
+   console.log(tree+(authored?" NORMAL_ORDINARY_AUTHORED_CROWD_DECIDED":" NORMAL_ORDINARY_PERSONAL_CROWD_DECIDED"));
    // Ordinary UI owns capture; this test never writes a prepared record.
    await page.waitForFunction(id=>Game.OrdinaryHistory.forState(Game.__S)?.read().rows.some(row=>row.id===id),battleId,{timeout:10000});
    assert.equal(await page.locator("#chatLog [data-archived-ordinary-duel]").count(),0);
@@ -173,7 +182,7 @@ async function observedStableAfterReload(page,battleId){
    assert.equal(await page.evaluate(id=>[...document.querySelectorAll("#chatLog [data-archived-ordinary-duel]")].find(e=>e.dataset.archivedOrdinaryDuel===id)?.open,battleId),true);
    const title=before.verdict==="win"?"Победа":before.verdict==="lose"?"Поражение":"Ничья";
    assert.equal(after.summary,"Прошлый спор с "+after.row.npcName+": "+title);
-   console.log(tree+" ORDINARY_PERSONAL_CROWD_RESULT_RELOAD_PASS");
+   console.log(tree+(authored?" ORDINARY_AUTHORED_CROWD_RESULT_RELOAD_PASS":" ORDINARY_PERSONAL_CROWD_RESULT_RELOAD_PASS"));
    assert.deepEqual(errors,[]);
   }finally{await context.close();await new Promise(resolve=>server.close(resolve));}
  }

@@ -124,7 +124,7 @@
       const heading = el("h3", title);
       heading.tabIndex = -1;
       result.append(heading);
-      if (turn.verdict === "draw" && battle.crowd &&
+      if ((turn.verdict === "draw" || turn.authoredText === true) && battle.crowd &&
           (pendingCrowd || battle.crowd.decided === true)) {
         const votes = Object.values(battle.crowd.voters || {});
         const meSide = battle.fromThem ? "b" : "a";
@@ -132,9 +132,11 @@
         const otherVotes = votes.filter(v=>v===(meSide==="a"?"b":"a")).length;
         const tally = el("p", "Толпа: Я "+meVotes+" · "+npcName+" "+otherVotes);
         tally.className = "localDraftCrowdTally";
-        result.append(el("p","Механический исход: ничья"),tally);
+        const mechanical = {win:"победа",lose:"поражение",draw:"ничья"};
+        result.append(el("p","Механический исход: " + mechanical[turn.verdict]),tally);
       }
-      if (typeof turn.scene === "string" && turn.scene.trim()) details.append(el("p", turn.scene));
+      if (turn.authoredText === true && battle.crowd) details.append(el("p", "Толпа оценивает собственную реплику."));
+      else if (typeof turn.scene === "string" && turn.scene.trim()) details.append(el("p", turn.scene));
       const coach = el("details", null, "localDraftCoach");
       coach.open = openAnalysis.get(battle) === true;
       const summary = el("summary", "Разбор спора");
@@ -209,7 +211,8 @@
       commitOpenEditors.forEach(commit => commit());
       const outcome = Game.Conflict?.commitLocalDraftExchange?.(
         battle.id, choice.attack.index, choice.defense.index,
-        {attack: choice.attack.text, defense: choice.defense.text}
+        {attack: choice.attack.text, defense: choice.defense.text,
+          attackVariant: choice.attack.variant, defenseVariant: choice.defense.variant}
       );
       if (outcome?.ok) {
         UI.requestRenderAll?.();

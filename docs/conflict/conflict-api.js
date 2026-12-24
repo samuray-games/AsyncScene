@@ -817,7 +817,7 @@
            continue;
          }
          const x = b.localDraftExchange;
-         if (b.status === "crowd" && b.finished !== true && b.resolved !== true && x?.verdict === "draw") {
+         if (b.status === "crowd" && b.finished !== true && b.resolved !== true && (x?.verdict === "draw" || x?.authoredText === true)) {
            cards.push({...card,finished:false,resolved:false,result:null});
            continue;
          }
@@ -827,13 +827,13 @@
          const meVotes = Array.isArray(votes) ? votes.filter(([,side])=>side===meSide).length : 0;
          const npcVotes = Array.isArray(votes) ? votes.length-meVotes : 0;
          const recognized = meVotes===npcVotes ? "draw" : meVotes>npcVotes ? "win" : "lose";
-         const voted = x?.verdict === "draw" && crowd?.ordinaryLocalBallot === true && crowd.decided === true &&
+         const voted = (x?.verdict === "draw" || x?.authoredText === true) && crowd?.ordinaryLocalBallot === true && crowd.decided === true &&
            Array.isArray(votes) && votes.length<=7 && votes.every(([id,side])=>id!=="me"&&id!==b.opponentId&&
              Array.isArray(crowd.votersIds)&&crowd.votersIds.includes(id)&&["a","b"].includes(side)) &&
            b.result===recognized && (recognized==="draw" ? crowd.winnerId==null :
              recognized==="win" ? crowd.winnerId==="me" : crowd.winnerId===b.opponentId);
          if (b.status !== "finished" || b.finished !== true || b.resolved !== true ||
-             !["win","lose","draw"].includes(b.result) || !x || (x.verdict !== b.result && !voted) ||
+             !["win","lose","draw"].includes(b.result) || !x || (x.verdict !== b.result && !voted) || (x.authoredText === true && !voted) ||
              !Array.isArray(x.sequence) || x.sequence.length !== 4 ||
              x.sequence.some(row => !Array.isArray(row) || row.length !== 3 ||
                row.some(value => typeof value !== "string"))) return {kind:"incomplete"};
@@ -845,7 +845,7 @@
              x.sequence.some((row,i)=>row[0]!==expectedRoles[i][0]||row[1]!==expectedRoles[i][1]))
            return {kind:"incomplete"};
          const exchange = {verdict:x.verdict,ours:x.ours,theirs:x.theirs,
-           sequence:x.sequence.map(row=>row.slice())};
+           sequence:x.sequence.map(row=>row.slice()), ...(x.authoredText === true ? {authoredText:true} : {})};
          for (const name of ["attack","defense","npcAttack","npcDefense"]) {
            if (!Number.isInteger(x[name]) || x[name] < 0 || x[name] > 2) return {kind:"incomplete"};
            exchange[name]=x[name];

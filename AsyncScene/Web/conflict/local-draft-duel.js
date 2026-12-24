@@ -34,6 +34,9 @@
     if (valid(variant) && variant > 0) return VARIANTS[mode][index][variant - 1];
     return (mode === "defense" ? PARRY : mode === "reply" ? REPLY : OPEN)[index];
   }
+  // Local Russian templates: compare ordered words/symbols, not punctuation or case.
+  const localWordSignature = text => JSON.stringify(text.normalize("NFKC").toLowerCase()
+    .replace(/\p{P}/gu, "").match(/[\p{L}\p{M}\p{N}]+|\p{Extended_Pictographic}(?:\uFE0F|\p{M}|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic})*|\p{S}/gu) || []);
   function judge(attack, defense, npcAttack, npcDefense) {
     if (![attack, defense, npcAttack, npcDefense].every(valid)) return null;
     const ours = TARGET[attack] === npcDefense;
@@ -47,8 +50,12 @@
     if (!judged) return null;
     const npcHit = incoming ? "Ты опять громче всех, а толку от тебя ноль." : "Ты сам сорвал срок, а теперь ищешь крайнего.";
     const npcParry = incoming ? "С этим я не согласен. Ты даже не спросил, что случилось." : "Я не обещал делать всё за тебя. Покажи, где такое было.";
-    const attackLine = cleanLine(playerLines?.attack) || playerLine("attack", attack, incoming);
-    const defenseLine = cleanLine(playerLines?.defense) || playerLine("defense", defense, incoming);
+    const attackTemplate = playerLine("attack", attack, incoming, playerLines?.attackVariant);
+    const defenseTemplate = playerLine("defense", defense, incoming, playerLines?.defenseVariant);
+    const attackLine = cleanLine(playerLines?.attack) || attackTemplate;
+    const defenseLine = cleanLine(playerLines?.defense) || defenseTemplate;
+    const authoredText = localWordSignature(attackLine) !== localWordSignature(attackTemplate)
+      || localWordSignature(defenseLine) !== localWordSignature(defenseTemplate);
     const sequence = incoming
       ? [["npc","Атака",npcHit],["me","Защита",defenseLine],["me","Ответ",attackLine],["npc","Защита",npcParry]]
       : [["me","Атака",attackLine],["npc","Защита",npcParry],["npc","Ответ",npcHit],["me","Защита",defenseLine]];
@@ -68,7 +75,7 @@
       : judged.verdict === "lose" ? "Твоя реплика прозвучала, но последнее слово осталось за соперником."
       : judged.ours ? "Оба нашли слабое место. Ни одна реплика не перевесила."
       : "Оба отбили выпады, и спор выдохся.";
-    return Object.freeze({ ...judged, sequence, attack, defense, npcAttack, npcDefense, attackWhy, defenseWhy, alternative, scene });
+    return Object.freeze({ ...judged, authoredText, sequence, attack, defense, npcAttack, npcDefense, attackWhy, defenseWhy, alternative, scene });
   }
   const api = Object.freeze({ATTACK, DEFENSE, LINE_VARIANTS, MAX_LINE_LENGTH, cleanLine, judge, reveal, playerLine});
   if (typeof module !== "undefined" && module.exports) module.exports = api;

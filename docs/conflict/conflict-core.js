@@ -3617,7 +3617,7 @@
       p.id !== defenderId && Number.isFinite(p.points) && p.points > 0).map(p=>p.id);
     const startedAtMs = now();
     b.draw = false;
-    b.wasDraw = true;
+    b.wasDraw = b.localDraftExchange?.verdict === "draw";
     b.result = null;
     b.resultLine = "Толпа решает";
     b.status = "crowd";
@@ -3654,7 +3654,7 @@
       ? {me: settlementColors.defense, npc: settlementColors.attack}
       : {me: settlementColors.attack, npc: settlementColors.defense}) : null;
     b.localDraftExchange = Object.freeze({ ...exchange, actorRanks });
-    if (exchange.verdict === "draw") {
+    if (exchange.verdict === "draw" || exchange.authoredText === true) {
       b.attack = null;
       b.defense = null;
       b.attackHidden = false;

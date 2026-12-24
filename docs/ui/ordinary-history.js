@@ -25,7 +25,7 @@ function createOrdinaryHistory(storage,key){
   for(const card of [...cardHistory.cards].reverse()){
    if(!card.finished||!card.resolved)continue;
    const name=lookupNpcName(card.opponentId),turn=card.localDraftExchange;
-   if(!turn||(turn.verdict!==card.result&&!(card.ordinaryCrowdFinal===true&&turn.verdict==="draw")))continue;
+   if(!turn||(turn.authoredText===true&&card.ordinaryCrowdFinal!==true)||(turn.verdict!==card.result&&!(card.ordinaryCrowdFinal===true&&(turn.verdict==="draw"||turn.authoredText===true))))continue;
    const r={id:card.id,npcName:name,result:card.result,lines:turn.sequence?.map(v=>v.slice())};
    if(!validRow(r))continue;
    if(saved.has(r.id)){if(JSON.stringify(saved.get(r.id))!==JSON.stringify(r))return {kind:'conflict'};continue;}
