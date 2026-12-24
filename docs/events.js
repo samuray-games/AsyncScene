@@ -1041,11 +1041,19 @@ window.Game ||= {};
     }
   }
 
+  // Preserve a completed ordinary result if its confirmed memory conflicts;
+  // other event types retain their existing pruning rules.
+  function canForgetResolvedEvent(e){
+    if(e?.canonicalNpcRound!==true||e.canonicalNpcStage!=="complete"||
+       Game.SocialConfig?.read?.()?.reason!=="FLAG_OFF"||Game.__S?.flags?.stage715Demo===true||
+       !(Game.__S?.flags?.started===true||Game.__S?.isStarted===true))return true;
+    return Game.NPC?.rememberOwnOrdinaryRound?.(e)===true;
+  }
   function capEvents(max = 12){
     ensureState();
     while (Game.__S.events.length > max) {
       let i=Game.__S.events.length-1;
-      while(i>=0 && Game.__S.events[i]?.canonicalNpcStage==="review_required")i--;
+      while(i>=0 && (Game.__S.events[i]?.canonicalNpcStage==="review_required"||!canForgetResolvedEvent(Game.__S.events[i])))i--;
       if(i<0)break;
       Game.__S.events.splice(i,1);
     }
@@ -1825,7 +1833,8 @@ window.Game ||= {};
       if (e.state !== "resolved") return true;
       const ra = Number(e.resolveAt || 0);
       if (!ra) return true;
-      return (nowTs - ra) < 2500;
+      if((nowTs - ra) < 2500)return true;
+      return !canForgetResolvedEvent(e);
     });
   }
 

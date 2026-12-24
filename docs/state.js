@@ -4806,12 +4806,36 @@ window.Game = window.Game || {};
       if(Object.keys(data.players.me).some(k=>!mirrorKeys.includes(k))||(Object.hasOwn(data.players.me,"wins")&&data.players.me.wins!==data.me.wins))return null;
     }
     checkpointStateIssue="resident-fields";
-    const npcKeys=["id","name","npc","role","sex","points","wins","meta","rep","influence","influenceProgress"];
+    const npcKeys=["id","name","npc","role","sex","points","wins","meta","rep","influence","influenceProgress","ordinaryOwnMemory"];
     let total=data.me.points;
     for(const template of catalog){
       const p=data.players[template.id];
       if(!p||p.id!==template.id||p.npc!==true||p.role!==template.role||p.name!==template.name||p.sex!==template.sex||!worldInt(p.points)||!worldInt(p.influence)||!worldInt(p.wins)||!(p.rep===undefined||worldInt(p.rep))||Object.keys(p).some(k=>!npcKeys.includes(k)))return null;
       if(p.meta?.id!==template.id||p.meta?.role!==template.role)return null;
+      if(Object.hasOwn(p,"ordinaryOwnMemory")){
+        const memory=p.ordinaryOwnMemory;
+        if(p.role!=="crowd"||!memory||typeof memory!=="object"||Array.isArray(memory))return null;
+        for(const [opponentId,fact] of Object.entries(memory)){
+          if(opponentId===p.id||data.players[opponentId]?.npc!==true||data.players[opponentId]?.role!=="crowd"||
+             !fact||Object.keys(fact).length!==4||typeof fact.eventId!=="string"||!fact.eventId||
+             !worldInt(fact.createdAt)||!["victory","defeat","neutral"].includes(fact.block)||
+             !(fact.reactionId===null||fact.reactionId===fact.eventId+":own-reaction:"+p.id))return null;
+          const other=data.players[opponentId]?.ordinaryOwnMemory?.[p.id];
+          if(!other||other.eventId!==fact.eventId||other.createdAt!==fact.createdAt||
+             ({victory:"defeat",defeat:"victory",neutral:"neutral"}[fact.block]!==other.block))return null;
+          const event=data.events.find(e=>e.id===fact.eventId);
+          if(event){
+            const outcome=event.canonicalLocalTerminal?.recognizedOutcome,isA=event.aId===p.id;
+            const expected=outcome==="DRAW"?"neutral":((outcome==="A_WIN"&&isA)||(outcome==="B_WIN"&&!isA))?"victory":"defeat";
+            const markers=event.ordinaryOwnReactionIds;
+            if(event.canonicalNpcRound!==true||event.canonicalFinalState?.createdAt!==fact.createdAt||
+               !(isA?event.bId===opponentId:event.bId===p.id&&event.aId===opponentId)||
+               !["A_WIN","B_WIN","DRAW"].includes(outcome)||expected!==fact.block||
+               (markers!=null&&(typeof markers!=="object"||Array.isArray(markers)))||
+               (markers&&Object.hasOwn(markers,p.id)?markers[p.id]!==fact.reactionId||fact.reactionId===null:fact.reactionId!==null))return null;
+          }
+        }
+      }
       if(p.influenceProgress&&(!worldInt(p.influenceProgress.weeklyInfluenceGained)||!worldInt(p.influenceProgress.weekStartAt)))return null;
       total+=p.points;
     }
