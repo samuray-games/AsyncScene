@@ -23,7 +23,7 @@ async function controlledPairAndChoices(page,choices,color){await page.evaluate(
 async function waitNewRound(page,expected,previous){
  for(let n=0;n<84;n++){
   await page.clock.runFor(2000);
-  const owner=await page.evaluate(({expected,previous})=>{const e=Game.__S.events.find(x=>x?.canonicalNpcRound&&x.id!==previous&&(expected==='DECISIVE'?['A_WIN','B_WIN'].includes(x.canonicalFinalState?.mechanicalOutcome):x.canonicalFinalState?.mechanicalOutcome===expected));return e?{id:e.id,stage:e.canonicalNpcStage,a:e.aId,b:e.bId,outcome:e.canonicalFinalState.mechanicalOutcome}:null;},{expected,previous});
+  const owner=await page.evaluate(({expected,previous})=>{const e=Game.__S.events.find(x=>x?.canonicalNpcRound&&!(Array.isArray(previous)?previous.includes(x.id):x.id===previous)&&(expected==='DECISIVE'?['A_WIN','B_WIN'].includes(x.canonicalFinalState?.mechanicalOutcome):x.canonicalFinalState?.mechanicalOutcome===expected));return e?{id:e.id,stage:e.canonicalNpcStage,a:e.aId,b:e.bId,outcome:e.canonicalFinalState.mechanicalOutcome}:null;},{expected,previous});
   if(owner)return owner;
  }
  throw Error('ordinary scheduler did not produce requested canonical '+expected);
@@ -57,6 +57,43 @@ async function showRows(page,id,count){await page.clock.runFor(100);const observ
     const rows=await page.evaluate(ids=>{const archive=Game.OrdinaryHistory.forState(Game.__S)?.read();return archive?.npcRows?.filter(r=>ids.includes(r.id))??[];},[win.id,draw.id]);
     assert.equal(rows.length,2);
     for(const row of rows)assert.equal(await page.locator('details[data-archived-ordinary-duel="'+row.id+'"]').count(),0);
+    const beforeWorld=await page.evaluate(ids=>{
+      const S=Game.__S,key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(S.me.name),wrap=JSON.parse(localStorage.getItem(key)||'null');
+      return {key,dirty:wrap?.dirty,status:Game.OrdinaryWorld.captureStatus(),mirrorWinsMatches:S.players.me?.wins===S.me.wins,mirrorKeys:Object.keys(S.players.me||{}),recorded:wrap?.checkpoint?.state?.events?.map(e=>e.id)||[],world:Game._ConflictEconomy.sumPointsSnapshot().total,ledger:JSON.stringify(Game.__D.moneyLog||[]),observed:ids.map(id=>S.events.find(e=>e.id===id)?.canonicalNpcStage),players:JSON.stringify(Object.fromEntries(Object.entries(S.players).filter(([id,p])=>id==='me'||p?.npc===true).map(([id,p])=>[id,{points:p.points,rep:p.rep??0,influence:p.influence}])) )};
+    },[win.id,draw.id]);
+    console.log(tree+' ORDINARY_WORLD_BEFORE_RELOAD '+JSON.stringify({dirty:beforeWorld.dirty,status:beforeWorld.status,mirrorWinsMatches:beforeWorld.mirrorWinsMatches,mirrorKeys:beforeWorld.mirrorKeys,recorded:beforeWorld.recorded,observed:beforeWorld.observed,world:beforeWorld.world}));
+    assert.equal(beforeWorld.dirty,true);assert.ok([win.id,draw.id].every(id=>beforeWorld.recorded.includes(id)));
+    // A persisted pagehide must not mark the still-live session clean.
+    await page.evaluate(()=>dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+    assert.equal(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).dirty,beforeWorld.key),true);
+    await page.reload({waitUntil:'domcontentloaded'});await normal(page);
+    const restored=await page.evaluate(ids=>{
+      const S=Game.__S;return {world:Game._ConflictEconomy.sumPointsSnapshot().total,ledger:JSON.stringify(Game.__D.moneyLog||[]),observed:ids.map(id=>S.events.find(e=>e.id===id)?.canonicalNpcStage),players:JSON.stringify(Object.fromEntries(Object.entries(S.players).filter(([id,p])=>id==='me'||p?.npc===true).map(([id,p])=>[id,{points:p.points,rep:p.rep??0,influence:p.influence}])) )};
+    },[win.id,draw.id]);
+    assert.equal(restored.world,beforeWorld.world);assert.equal(restored.ledger,beforeWorld.ledger);assert.deepEqual(restored.observed,['complete','complete']);assert.deepEqual(JSON.parse(restored.players),JSON.parse(beforeWorld.players));
+    await showRows(page,win.id,5);await showRows(page,draw.id,6);
+    const present=await page.evaluate(()=>Game.__S.events.map(e=>e.id));
+    await controlledPairAndChoices(page,[0,1,0,1],color);const third=await waitNewRound(page,'DECISIVE',present);assert.equal(third.stage,'complete');await assertColors(page,third.id,color);
+    await showRows(page,third.id,5);assert.ok(await page.evaluate(({key,id})=>JSON.parse(localStorage.getItem(key)).checkpoint.state.events.some(e=>e.id===id),{key:beforeWorld.key,id:third.id}).catch(()=>false));
+    console.log(tree+' ACTIVE_ORDINARY_WORLD_RELOAD_AND_CONTINUE');
+    // Simulate an interrupted session in this disposable browser profile; the
+    // altered marker makes pagehide refuse a conflicting overwrite.
+    await page.evaluate(key=>{const v=JSON.parse(localStorage.getItem(key));v.dirty=true;localStorage.setItem(key,JSON.stringify(v)+' ');},beforeWorld.key);
+    await page.reload({waitUntil:'domcontentloaded'});
+    const recovery=page.locator('#ordinaryWorldRecoveryNotice');await recovery.waitFor({state:'visible',timeout:10000});assert.ok((await recovery.innerText()).includes('прервалась'));
+    assert.equal(await page.evaluate(()=>Game.__S.flags.started===true||Game.__S.isStarted===true),false);
+    await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.getByRole('button',{name:'Восстановить последнее сохранение',exact:true}).click()]);
+    await normal(page);assert.equal(await page.evaluate(id=>Game.__S.events.find(e=>e.id===id)?.canonicalNpcStage,third.id),'complete');
+    console.log(tree+' ACTIVE_ORDINARY_WORLD_EXPLICIT_RECOVERY');
+    // A deliberately malformed test-only record is never overwritten or seeded.
+    await page.evaluate(key=>localStorage.setItem(key,'invalid-test-only'),beforeWorld.key);
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.locator('#ordinaryWorldRecoveryNotice').waitFor({state:'visible',timeout:10000});
+    assert.equal(await page.evaluate(()=>Game.__S.flags.started===true||Game.__S.isStarted===true),false);assert.equal(await page.evaluate(key=>localStorage.getItem(key),beforeWorld.key),'invalid-test-only');
+    console.log(tree+' ACTIVE_ORDINARY_WORLD_INVALID_PRESERVED');
+    // Preserve #608 history-only regression: remove ONLY the deliberately
+    // invalid synthetic checkpoint while the blocked session is not running.
+    await page.evaluate(key=>localStorage.removeItem(key),beforeWorld.key);
     await page.reload({waitUntil:'domcontentloaded'});await normal(page);
     // Existing ordinary-reload test waits for the world render to settle.
     // This fixture owns virtual browser time, so advance the normal startup

@@ -1,18 +1,18 @@
 import fs from 'node:fs';import vm from 'node:vm';import test from 'node:test';import assert from 'node:assert/strict';
 const tree=process.env.POLEMIA_TEST_TREE||'docs';assert.ok(['docs','AsyncScene/Web'].includes(tree));
-const rel={'state.js':'state.js','util.js':'util.js','data.js':'data.js','npcs.js':'npcs.js','events.js':'events.js','ui-loops.js':'ui/ui-loops.js','ui-core.js':'ui/ui-core.js','local-draft-duel.js':'conflict/local-draft-duel.js','ordinary-history.js':'ui/ordinary-history.js','tactical-resolver.js':'conflict/tactical-resolver.js','tactical-lifecycle.js':'conflict/tactical-lifecycle.js','conflict-core.js':'conflict/conflict-core.js','conflict-economy.js':'conflict/conflict-economy.js','social-config.js':'social/social-config.js'};
+const rel={'state.js':'state.js','util.js':'util.js','data.js':'data.js','npcs.js':'npcs.js','events.js':'events.js','ui-loops.js':'ui/ui-loops.js','ui-core.js':'ui/ui-core.js','local-draft-duel.js':'conflict/local-draft-duel.js','ordinary-history.js':'ui/ordinary-history.js','ordinary-world.js':'ordinary-world.js','tactical-resolver.js':'conflict/tactical-resolver.js','tactical-lifecycle.js':'conflict/tactical-lifecycle.js','conflict-core.js':'conflict/conflict-core.js','conflict-economy.js':'conflict/conflict-economy.js','social-config.js':'social/social-config.js'};
 const read=n=>fs.readFileSync(new URL('../'+tree+'/'+rel[n],import.meta.url),'utf8');
-function fresh(mode="ordinary", existingStore, name="Fictional player"){let clock=1700000000000,q=[],fallback=0.5;class FixtureDate extends Date{constructor(...args){super(...(args.length?args:[clock]))}static now(){return clock;}}
- const math=Object.create(Math);math.random=()=>q.length?q.shift():fallback;
- const Game={},store=existingStore||new Map(mode==="signed"?[["asynchronia.socialBattles.v1",JSON.stringify({enabled:true,apiOrigin:"http://127.0.0.1:4321"})]]:[]),ctx={Game,location:{origin:"http://127.0.0.1:1234",hostname:"127.0.0.1",pathname:"/AsyncScene/"},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)},Date:FixtureDate,Math:math,console:{log(){},warn(){},error(){}},URLSearchParams,setTimeout(){return 1},clearTimeout(){}};ctx.window=ctx;store.set("AsyncScene_direct_default_nickname_v1",name);vm.createContext(ctx);
- for(const n of ['util.js','data.js','state.js','npcs.js','local-draft-duel.js','conflict-core.js','conflict-economy.js','events.js','tactical-resolver.js','tactical-lifecycle.js','social-config.js','ordinary-history.js']) vm.runInContext(read(n),ctx,{filename:n});
- Game.__A.seedPlayers();const s=Game.__S;s.me.name=name;s.flags.started=true;if(mode==='demo')s.flags.stage715Demo=true;Game.UI={S:s,requestRenderAll(){}};
+function fresh(mode="ordinary", existingStore, name="Fictional player", initialClock=1700000000000, failApply=false, earlyRoster=false){let clock=initialClock,q=[],fallback=0.5;class FixtureDate extends Date{constructor(...args){super(...(args.length?args:[clock]))}static now(){return clock;}}
+ const math=Object.create(Math);math.random=()=>q.length?q.shift():fallback;const listeners=new Map();
+ const Game={},store=existingStore||new Map(mode==="signed"?[["asynchronia.socialBattles.v1",JSON.stringify({enabled:true,apiOrigin:"http://127.0.0.1:4321"})]]:[]),ctx={Game,addEventListener:(name,fn)=>listeners.set(name,fn),location:{origin:"http://127.0.0.1:1234",hostname:"127.0.0.1",pathname:"/AsyncScene/"},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},Date:FixtureDate,Math:math,console:{log(){},warn(){},error(){}},URLSearchParams,setTimeout(){return 1},clearTimeout(){}};ctx.window=ctx;store.set("AsyncScene_direct_default_nickname_v1",name);vm.createContext(ctx);
+ for(const n of ['util.js','social-config.js','ordinary-world.js','data.js','state.js','npcs.js','local-draft-duel.js','conflict-core.js','conflict-economy.js','events.js','tactical-resolver.js','tactical-lifecycle.js','ordinary-history.js']) {let source=read(n);if(failApply&&n==="conflict-economy.js"){const needle='const S=Game.__S;if(S?.isStarted||S?.flags?.started)throw Error("ordinary economy restore after start");';assert.equal(source.split(needle).length,2);source=source.replace(needle,needle+'throw Error("fictional second owner failure");');}vm.runInContext(source,ctx,{filename:n});}
+ const s=Game.__S;if(mode==='demo')s.flags.stage715Demo=true;let resume=Game.OrdinaryWorld.resumeAtBoot(name);if(['ready','missing'].includes(resume.kind)&&Game.OrdinaryWorld.beginSession(name).kind!=='saved')resume={kind:'unavailable'};if(!['ready','unavailable','recovery','new-recovery'].includes(resume.kind)&&!earlyRoster)Game.__A.seedPlayers();s.me.name=name;if(!['unavailable','recovery','new-recovery'].includes(resume.kind))s.flags.started=true;Game.UI={S:s,requestRenderAll(){}};
  const u=read('ui-core.js'),a=u.indexOf('  function pushChat({ name, text'),b=u.indexOf('  UI.pushChat = pushChat;',a)+'  UI.pushChat = pushChat;'.length;
  vm.runInContext('(function(){const S=Game.__S,UI=Game.UI;const nowHHMM=()=>"12:00";const getPlayerByName=name=>Object.values(S.players).find(p=>p.name===name);const isCopSpeaker=()=>false;const normalizePublic=x=>String(x);'+u.slice(a,b)+'})()',ctx,{filename:'exact-ui-pushChat-seam.js'});
  // The existing scheduler invocation is exposed only to simulate one timer tick;
  // no interception of its pair selection, canonical branch, effects or crowd.
  const loops=read('ui-loops.js').replace('    if (Game.__DEV && typeof Game.__DEV === "object") {','    UI.__fixtureRunEvent = runNpcEventOnce;\n    if (Game.__DEV && typeof Game.__DEV === "object") {');vm.runInContext(loops,ctx,{filename:'ui-loops.js'});
- return {Game,s,store,ctx,E:Game._ConflictEconomy,A:Game.__A,clock:()=>clock,advance(dt){clock+=dt;},random(values,otherwise=0.5){q=[...values];fallback=otherwise;}};
+ return {Game,s,store,ctx,resume,hide:(persisted=false)=>listeners.get("pagehide")?.({persisted}),E:Game._ConflictEconomy,A:Game.__A,clock:()=>clock,advance(dt){clock+=dt;},random(values,otherwise=0.5){q=[...values];fallback=otherwise;}};
 }
 const choices={A_WIN:[0.01,0.40,0.40,0.40],B_WIN:[0.40,0.40,0.01,0.40],DRAW:[0.01,0.01,0.01,0.01]};
 const me=f=>JSON.stringify({me:f.s.me,rep:f.s.rep,progress:f.s.progress});
@@ -151,7 +151,7 @@ test('actual decisive NPC round immediately saves in the same archive; old perso
  assert.equal(owner.canonicalNpcStage,'complete');assert.equal(archive.version,2);assert.equal(archive.rows.length,1);assert.equal(archive.npcRows.length,1);
  const row=archive.npcRows[0];assert.equal(row.id,owner.id);assert.equal(row.aName,f.s.players[owner.aId].name);assert.equal(row.bName,f.s.players[owner.bId].name);assert.equal(row.result,'A_WIN');assert.deepEqual(row.lines.map(r=>r[2]),Array.from(owner.canonicalRoundLines,v=>v.text));
  const before=f.store.get(keyFor(f.s.me.name));assert.equal(f.Game.UI.finishLocalCanonicalNpcRound(owner),true);assert.equal(f.store.get(keyFor(f.s.me.name)),before);
- const reloaded=fresh('ordinary',new Map(f.store));const old=archiveOf(reloaded).read();assert.equal(old.rows.length,1);assert.equal(old.npcRows.length,1);assert.equal(old.npcRows[0].id,owner.id);assert.equal(reloaded.s.events.some(e=>e.id===owner.id),false);
+ const oldHistoryStore=new Map(f.store);oldHistoryStore.delete('AsyncScene_ordinary_world_v1:'+encodeURIComponent(f.s.me.name));const reloaded=fresh('ordinary',oldHistoryStore);const old=archiveOf(reloaded).read();assert.equal(old.rows.length,1);assert.equal(old.npcRows.length,1);assert.equal(old.npcRows[0].id,owner.id);assert.equal(reloaded.s.events.some(e=>e.id===owner.id),false);
  const originalPoints=reloaded.E.sumPointsSnapshot().total;assert.equal(archiveOf(reloaded).read().npcRows[0].result,'A_WIN');assert.equal(reloaded.E.sumPointsSnapshot().total,originalPoints);
 });
 test('pending NPC draw never saved; after actual crowd final the recognized winner and all lines are saved once',()=>{
@@ -174,11 +174,87 @@ test('failed archive write never changes the actual round result or replays econ
 });
 test('late history module attachment after ordinary boot requests one existing render only for saved NPC rows',()=>{
  const source=fresh();start(source,'A_WIN');const saved=new Map(source.store);
- const restored=fresh('ordinary',new Map(saved));let requested=0;restored.Game.UI.requestRenderAll=()=>requested++;
+ saved.delete('AsyncScene_ordinary_world_v1:'+encodeURIComponent(source.s.me.name));const restored=fresh('ordinary',new Map(saved));let requested=0;restored.Game.UI.requestRenderAll=()=>requested++;
  const before=JSON.stringify({players:restored.s.players,events:restored.s.events}),history=restored.store.get(keyFor(restored.s.me.name));
  vm.runInContext(read('ordinary-history.js'),restored.ctx,{filename:'late-ordinary-history.js'});
  assert.equal(requested,1);assert.equal(JSON.stringify({players:restored.s.players,events:restored.s.events}),before);assert.equal(restored.store.get(keyFor(restored.s.me.name)),history);
  const freshWorld=fresh();let freshRequested=0;freshWorld.Game.UI.requestRenderAll=()=>freshRequested++;vm.runInContext(read('ordinary-history.js'),freshWorld.ctx);
  assert.equal(freshRequested,0);assert.equal(archiveOf(freshWorld).read().npcRows,undefined);
  const demo=fresh('demo',new Map(saved));let demoRequested=0;demo.Game.UI.requestRenderAll=()=>demoRequested++;vm.runInContext(read('ordinary-history.js'),demo.ctx);assert.equal(demoRequested,0);
+});
+test('product ordinary owner checkpoint: actual two rounds survive new world initialization and third round',()=>{
+ const live=fresh(),world=live.E.sumPointsSnapshot().total,key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(live.s.me.name);
+ assert.equal(live.resume.kind,'missing');
+ // Execute the exact existing normal UI mirror update in the native fixture.
+ const ui=read('ui-core.js'),from=ui.indexOf('      if (S.me && S.players && S.players["me"]) {',ui.indexOf('UI.updateMeNamePill();',ui.indexOf('UI.renderAll ='))),to=ui.indexOf('      const mi =',from);
+ assert.ok(from>=0&&to>from);vm.runInContext('(function(){const S=Game.__S;'+ui.slice(from,to)+'})()',live.ctx);assert.equal(live.s.players.me.wins,live.s.me.wins);
+ for(const outcome of ['A_WIN','DRAW']){
+  const c=start(live,outcome),e=live.s.events.find(x=>x.id===c.eventId);assert.equal(c.type,'npc_canonical_round');
+  if(outcome==='DRAW')finishCrowd(live,e,0.9);assert.equal(e.canonicalNpcStage,'complete');live.advance(90000);
+ }
+ assert.equal(JSON.parse(live.store.get(key)).dirty,true);assert.equal(live.hide().kind,'saved');const raw=live.store.get(key);assert.ok(raw,'actual settled-round checkpoint missing');const wrapper=JSON.parse(raw),saved=wrapper.checkpoint;assert.equal(wrapper.dirty,false);
+ assert.equal(saved.state.events.length,2);assert.equal(saved.total,world);
+ const resumed=fresh('ordinary',new Map(live.store),live.s.me.name,live.clock());assert.equal(resumed.resume.kind,'ready');
+ assert.equal(resumed.E.sumPointsSnapshot().total,world);assert.equal(resumed.s.events.length,2);
+ assert.equal(resumed.Game.__D.moneyLog.length,live.Game.__D.moneyLog.length);
+ const players=f=>JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(f.s.players).filter(([id,p])=>id==='me'||p?.npc===true))));
+ assert.deepEqual(players(resumed),players(live));
+ assert.deepEqual(JSON.parse(resumed.store.get(key)).checkpoint,saved,'startup marks dirty without changing checkpoint');
+ for(const f of [live,resumed]){const c=start(f,'B_WIN');assert.equal(c.type,'npc_canonical_round');assert.equal(f.s.events.find(e=>e.id===c.eventId).canonicalNpcStage,'complete');}
+ assert.equal(resumed.s.events.length,3);assert.equal(resumed.E.sumPointsSnapshot().total,world);
+ const newRecord=JSON.parse(resumed.store.get(key)).checkpoint,control=JSON.parse(live.store.get(key)).checkpoint;assert.equal(newRecord.state.events.length,3);
+ assert.deepEqual(newRecord.economy,control.economy);assert.deepEqual(newRecord.state.players,control.state.players);assert.deepEqual(newRecord.state.events,control.state.events);
+});
+test('malformed ordinary checkpoint never seeds or rewrites it, other profiles unaffected',()=>{
+ const name='Fictional player',key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(name),data=new Map([[key,'not-json']]);
+ const f=fresh('ordinary',data,name);assert.equal(f.resume.kind,'unavailable');assert.equal(data.get(key),'not-json');assert.equal(f.s.flags.started!==true,true);
+ assert.equal(fresh('ordinary',new Map(data),'Another profile').resume.kind,'missing');
+ assert.equal(fresh('demo',new Map(data),name).resume.kind,'not-ordinary');
+});
+test('interrupted session cannot silently restore an older checkpoint; explicit recovery preserves it',()=>{
+ const live=fresh(),key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(live.s.me.name);
+ const c=start(live,'A_WIN');assert.equal(c.type,'npc_canonical_round');const raw=live.store.get(key),wrap=JSON.parse(raw);assert.equal(wrap.dirty,true);
+ const interrupted=fresh('ordinary',new Map(live.store));assert.equal(interrupted.resume.kind,'recovery');assert.equal(interrupted.s.flags.started!==true,true);assert.equal(interrupted.store.get(key),raw);
+ assert.equal(interrupted.Game.OrdinaryWorld.recoverLastConfirmed().kind,'saved');
+ const clean=JSON.parse(interrupted.store.get(key));assert.equal(clean.dirty,false);assert.deepEqual(clean.checkpoint,wrap.checkpoint);
+ const restored=fresh('ordinary',new Map(interrupted.store));assert.equal(restored.resume.kind,'ready');assert.equal(restored.s.events.length,1);
+});
+test('structurally damaged canonical receipt cannot become ready or replace saved bytes',()=>{
+ const f=fresh(),key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(f.s.me.name);start(f,'A_WIN');f.hide();
+ const broken=JSON.parse(f.store.get(key));broken.checkpoint.state.events[0].canonicalNpcDecisiveEffectsReceipt.status='applying';
+ const raw=JSON.stringify(broken),store=new Map(f.store);store.set(key,raw);
+ const restored=fresh('ordinary',store);assert.equal(restored.resume.kind,'unavailable');assert.equal(restored.s.flags.started!==true,true);assert.equal(store.get(key),raw);
+});
+test('a stale session does not overwrite another observed checkpoint',()=>{
+ const f=fresh(),key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(f.s.me.name);start(f,'A_WIN');
+ const later=JSON.parse(f.store.get(key));later.dirty=false;const raw=JSON.stringify(later);f.store.set(key,raw);
+ assert.equal(f.hide().kind,'conflict');assert.equal(f.store.get(key),raw);
+});
+test('failed second owner apply blocks ordinary start and preserves checkpoint, retry does not seed',()=>{
+ const f=fresh(),name=f.s.me.name,key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(name);start(f,'A_WIN');f.hide();
+ const raw=f.store.get(key),restored=fresh('ordinary',new Map(f.store),name,f.clock(),true);
+ assert.equal(restored.resume.kind,'unavailable');assert.equal(restored.s.flags.started!==true,true);
+ assert.equal(restored.store.get(key),raw);assert.equal(restored.Game.OrdinaryWorld.resumeAtBoot(name).kind,'unavailable');
+ assert.equal(restored.Game.OrdinaryWorld.beginSession().kind,'unavailable');assert.equal(restored.store.get(key),raw);
+});
+test('first interrupted empty-world marker requires explicit new world choice',()=>{
+ const f=fresh(),name=f.s.me.name,key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(name),raw=f.store.get(key);
+ assert.equal(JSON.parse(raw).checkpoint,null);
+ const interrupted=fresh('ordinary',new Map(f.store));assert.equal(interrupted.resume.kind,'new-recovery');assert.equal(interrupted.s.flags.started!==true,true);assert.equal(interrupted.store.get(key),raw);
+ assert.equal(interrupted.Game.OrdinaryWorld.startEmptyInterruptedWorld().kind,'saved');assert.equal(interrupted.store.has(key),false);
+ assert.equal(fresh('ordinary',new Map(interrupted.store)).resume.kind,'missing');
+});
+test('failed dirty marker write cannot start ordinary session',()=>{
+ const store=new Map();const set=store.set.bind(store);
+ store.set=(k,v)=>{if(k.startsWith('AsyncScene_ordinary_world_v1:'))throw Error('fictional storage full');return set(k,v);};
+ const f=fresh('ordinary',store);assert.equal(f.resume.kind,'unavailable');assert.equal(f.s.flags.started!==true,true);
+});
+test('actual NPC early roster without derived player mirror saves and restores canonical account once',()=>{
+ const f=fresh('ordinary',undefined,'Fictional player',1700000000000,false,true);
+ assert.equal(f.s.players.me,undefined);assert.equal(Object.values(f.s.players).filter(p=>p?.npc===true).length,f.Game.NPC.PLAYERS.length);
+ const c=start(f,'A_WIN');assert.equal(c.type,'npc_canonical_round');
+ const key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(f.s.me.name);assert.equal(f.Game.OrdinaryWorld.captureStatus().kind,'saved');assert.equal(f.hide().kind,'saved');
+ const wrapper=JSON.parse(f.store.get(key));assert.equal(wrapper.checkpoint.state.players.me,undefined);
+ const resumed=fresh('ordinary',new Map(f.store),f.s.me.name,f.clock(),false,true);assert.equal(resumed.resume.kind,'ready');assert.equal(resumed.s.players.me,undefined);
+ assert.equal(resumed.E.sumPointsSnapshot().total,f.E.sumPointsSnapshot().total);assert.equal(resumed.s.me.points,f.s.me.points);
 });
