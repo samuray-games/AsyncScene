@@ -1,0 +1,40 @@
+// Draft only: portable product data statements for a disposable D1-like test.
+// No registered Worker route, credentials, database discovery, or migration.
+import { planOrdinaryFinishedProgress,planOrdinaryClosedVoteProgress } from './ordinary-progress-plan.mjs';
+
+// The caller supplies a single already-read ordinary product snapshot and its
+// fixture revision. The result is a prepared statement list for ONE D1 batch.
+export function planOrdinaryD1Batch(state,recorded,previous,revision,config){
+ const plan=recorded==null?planOrdinaryFinishedProgress(state,previous,config):planOrdinaryClosedVoteProgress(state,recorded,previous,config);
+ if(plan.kind!=='planned')return {kind:plan.kind};
+ if(!Number.isSafeInteger(revision)||revision<0)throw Error("ordinary fixture revision unavailable");
+ const r=plan.result,outcome=recorded?.recognizedOutcome??state.recognizedOutcome;
+ const winner=outcome==="A_WIN"?state.participants.A.id:outcome==="B_WIN"?state.participants.B.id:null;
+ const steps=[];
+ const add=(sql,...args)=>steps.push({sql,args});
+ // Draft revision covers this single ordinary fixture economy snapshot, because
+ // the existing NPC tax depends on the ordinary world distribution.
+ // Stale computations fail the NOT NULL constraint; no partial game change.
+ add("UPDATE ordinary_draft_revision SET revision=CASE WHEN revision=? THEN revision+1 ELSE NULL END WHERE singleton=1",revision);
+ add("INSERT INTO ordinary_draft_result(battle_id,recognized_outcome,winner_id,citizen_winner_id,battle_version,sequence) VALUES (?,?,?,?,?,(SELECT COALESCE(MAX(sequence),0)+1 FROM ordinary_draft_result))",r.battleId,outcome,winner,r.localRecognizedWins[r.battleId]??null,state.version);
+ for(const [i,e] of r.nativeLog.entries()){
+  const sql=e.currency==='rep'?"UPDATE ordinary_draft_progress SET rep=rep+? WHERE actor_id=?":"UPDATE ordinary_draft_progress SET points=points+? WHERE actor_id=?";
+  add(sql,-e.amount,e.sourceId);add(sql,e.amount,e.targetId);
+  add("INSERT INTO ordinary_draft_ledger(entry_id,battle_id,sequence,source_id,target_id,amount,reason,currency) VALUES (?,?,(SELECT COALESCE(MAX(sequence),0)+1 FROM ordinary_draft_ledger),?,?,?,?,?)",
+    `${r.battleId}:${e.reason}:${e.sourceId}:${e.targetId}:${i}`,r.battleId,e.sourceId,e.targetId,e.amount,e.reason,e.currency);
+ }
+ for(const p of r.nativeProgress)add("UPDATE ordinary_draft_progress SET role=?, points=?, rep=?, wins=?, influence=?, weekly=? WHERE actor_id=?",p.role,p.points,p.rep,p.wins,p.influence,r.localWeekly[p.actorId],p.actorId);
+ for(const [id,awards] of Object.entries(r.localWinAwards)){
+  add("UPDATE ordinary_draft_progress SET awards_known=1 WHERE actor_id=?",id);
+  add("DELETE FROM ordinary_draft_win_award WHERE actor_id=?",id);
+  for(const threshold of awards)add("INSERT INTO ordinary_draft_win_award VALUES (?,?)",id,threshold);
+ }
+ return {kind:"planned",steps};
+}
+// D1 Workers binding interface only. It is intentionally not invoked by the
+// application's Worker. Each prepared statement is committed by ONE batch.
+export async function applyOrdinaryD1Batch(binding,plan){
+ if(plan.kind!=="planned")return plan.kind;
+ await binding.batch(plan.steps.map(({sql,args})=>binding.prepare(sql).bind(...args)));
+ return "saved";
+}
