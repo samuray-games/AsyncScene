@@ -549,6 +549,24 @@ window.Game = window.Game || {};
       return true;
     }
 
+    function emitOrdinaryWitnessReaction(npc){
+      const st=getStateSafe(),fact=Game.NPC?.ordinaryWitnessFact?.(npc);
+      if(!st||!fact||fact.reactionId)return false;
+      const matches=()=>st.chat.filter(row=>row.id===fact.messageId);
+      const accepted=row=>row?.speakerId===npc.id&&row.name===npc.name&&row.sourceTag==="ambient_npc_chat"&&row.text===fact.statement;
+      const old=matches();
+      if(old.length){if(old.length!==1||!accepted(old[0]))return false;}
+      else{
+        try{UI.pushChat({id:fact.messageId,name:npc.name,text:fact.statement,system:false,speakerId:npc.id,sourceTag:"ambient_npc_chat",preserveText:true});}catch(_){}
+        const next=matches();if(next.length!==1||!accepted(next[0]))return false;
+      }
+      const memory=npc.ordinaryWitnessMemory;
+      if(memory?.eventId!==fact.eventId)return false;
+      memory.reactionId=fact.messageId;
+      try{Game.OrdinaryWorld?.captureConfirmed?.();}catch(_){}
+      return true;
+    }
+
     function scheduleNpcChat() {
       // Chat tempo: 3-20s (x2 activity).
       const delay = 3000 + Math.floor(Math.random() * 17001);
@@ -599,7 +617,7 @@ window.Game = window.Game || {};
                     return;
                   }
                 } catch (_) {}
-                if(emitOwnOrdinaryRoundReaction(npc)){
+                if(emitOwnOrdinaryRoundReaction(npc)||emitOrdinaryWitnessReaction(npc)){
                   try { if (Game.__A && typeof Game.__A.markNpcChat === "function") Game.__A.markNpcChat(); } catch (_) {}
                 }else{
                   const text = Game.NPC.generateChatLine(npc,{ordinaryAddressedAmbient:true});
@@ -1138,6 +1156,7 @@ window.Game = window.Game || {};
         mechanicalOutcome:owner.canonicalFinalState.mechanicalOutcome,source:owner.canonicalLocalRecognition?.source||"canonical_local_no_vote"};
       owner.canonicalNpcStage="complete";
       Game.NPC?.rememberOwnOrdinaryRound?.(owner);
+      Game.NPC?.rememberOrdinaryWitnesses?.(owner);
       // Presentation only: preserve the completed exchange in the existing
       // ordinary profile archive without replaying effects during restoration.
       try{Game.OrdinaryHistory?.forState?.(getStateSafe())?.captureNpcRound?.(owner,getStateSafe());}catch(_){}

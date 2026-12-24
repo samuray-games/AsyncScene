@@ -144,6 +144,38 @@ async function reactAndObserve(page,ownerId,npcId,opponentId,expected){
    assert.equal(await bubble.getAttribute("data-speaker-id"),owner.b);assert.equal(await bubble.locator(".txt .mention").first().innerText(),relation.name);assert.equal((await bubble.locator(".txt").innerText()).trim(),relation.text.replace(/^@/,"").trim());
    assert.equal(relation.total,before.total);assert.deepEqual(relation.events,before.events);assert.deepEqual(relation.battles,before.battles);assert.deepEqual(errors,[]);
    console.log(tree+" OWN_NPC_CHARACTER_RELATION_VISIBLE");
-  }finally{await relationContext.close();await new Promise(resolve=>server.close(resolve));}
+  }finally{await relationContext.close();}
+  const witnessContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"});
+  await witnessContext.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  try{
+   const page=await witnessContext.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));await page.clock.install();await page.goto(origin+"/AsyncScene/",{waitUntil:"domcontentloaded"});await normal(page);
+   await controlledPairAndChoices(page,[0,0,0,0],"y");
+   // Pin just the fictional pair/random pre-round choices. The native scheduler
+   // still creates, reveals and settles the real canonical round. An incidental
+   // escape event must not be able to consume the witness fixture's moves.
+   await page.evaluate(()=>{
+    const S=Game.__S,x=window.__fixtureNpcCycle;let slot=0;
+    x.originalRandom=Math.random;Math.random=()=>0.8;
+    Game.NPC.getAll=()=>[S.players[(slot++%2===0)?"npc_weak":"npc_sad"]];
+    Game.Data.pick=arr=>Array.isArray(arr)&&arr.length===3&&arr[0]===0&&arr[1]===1&&arr[2]===2?0:x.originalPick(arr);
+   });
+   const first=await waitNewRound(page,"DRAW",null);assert.equal(first.stage,"voting");
+   await page.evaluate(()=>{const x=window.__fixtureNpcCycle;Game.NPC.getAll=x.originalAll;Game.Data.pick=x.originalPick;Math.random=x.originalRandom;delete window.__fixtureNpcCycle;const S=Game.__S;S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;S.npc.lastEventAt=Date.now();S.npc.eventCooldownMs=1e9;});
+   let actual=null;for(let i=0;i<80&&!actual;i++){
+    await page.clock.runFor(1000);actual=await page.evaluate(id=>{const S=Game.__S,e=S.events.find(x=>x.id===id);if(e?.canonicalNpcStage!=="complete")return null;const c=e.crowd,ids=c.npcCountedIds.filter(x=>c.npcPaidOrder.includes(x)&&S.players[x]?.role==="crowd"&&["a","b"].includes(c.voters[x])&&![e.aId,e.bId].includes(x));return {ids,memoryIds:Object.values(S.players).filter(p=>p.ordinaryWitnessMemory?.eventId===id).map(p=>p.id),a:e.aId,b:e.bId,outcome:e.canonicalLocalTerminal.recognizedOutcome,side:c.voters[ids[0]],total:Game._ConflictEconomy.sumPointsSnapshot().total};},first.id);
+   }
+   assert.ok(actual,"actual canonical crowd never settled");assert.ok(actual.ids.length>0);assert.deepEqual([...actual.memoryIds].sort(),[...actual.ids].sort());
+   const witnessId=actual.ids[0],msgId=first.id+":witness-reaction:"+witnessId;
+   const expected=await page.evaluate(({a,b,side,outcome,witnessId})=>{const S=Game.__S;Game.NPC.randomForChat=()=>S.players[witnessId];const voted=S.players[side==="a"?a:b].name,winner=outcome==="DRAW"?null:S.players[outcome==="A_WIN"?a:b].name;return {text:"мой голос был за @"+voted+", "+(winner?"итог — победа @"+winner:"спор закончился вничью"),voted,winner};},{...actual,witnessId});
+   let row=null;for(let i=0;i<50&&!row;i++){
+    await page.clock.runFor(1000);row=await page.evaluate(({witnessId,msgId})=>{const S=Game.__S,p=S.players[witnessId],m=S.chat.find(x=>x.id===msgId);return m&&p.ordinaryWitnessMemory?.reactionId===msgId?{text:m.text,speakerId:m.speakerId,count:S.chat.filter(x=>x.id===msgId).length,battleId:m.battleId,total:Game._ConflictEconomy.sumPointsSnapshot().total}:null;},{witnessId,msgId});
+   }
+   assert.ok(row,"witness did not speak through actual ambient scheduler");assert.equal(row.text,expected.text);assert.equal(row.speakerId,witnessId);assert.equal(row.count,1);assert.equal(row.battleId,null);assert.equal(row.total,actual.total);
+   const selector=await page.evaluate(id=>"#chatLog .bubble[data-msg-id="+CSS.escape(id)+"]",msgId),bubble=page.locator(selector);await bubble.waitFor({state:"visible",timeout:10000});assert.equal(await bubble.getAttribute("data-speaker-id"),witnessId);assert.equal((await bubble.locator(".txt").innerText()).trim(),expected.text.replace(/@/g,"").trim());
+   assert.deepEqual(await bubble.locator(".txt .mention").allInnerTexts(),expected.winner?[expected.voted,expected.winner]:[expected.voted]);console.log(tree+" OWN_NPC_WITNESS_VISIBLE");
+   await page.evaluate(()=>Game.UI.stopLoops());await page.clock.runFor(3000);
+   const saved=await page.evaluate(({eventId,witnessId})=>{const S=Game.__S;Game.Events.pruneResolved();return {absent:!S.events.some(e=>e.id===eventId),memory:S.players[witnessId].ordinaryWitnessMemory,capture:Game.OrdinaryWorld.captureConfirmed()};},{eventId:first.id,witnessId});assert.equal(saved.absent,true);assert.equal(saved.capture.kind,"saved");assert.equal(saved.memory.reactionId,msgId);
+   await page.reload({waitUntil:"domcontentloaded"});await normal(page);const recovered=await page.evaluate(({eventId,witnessId,msgId})=>{const S=Game.__S;return {absent:!S.events.some(e=>e.id===eventId),memory:S.players[witnessId].ordinaryWitnessMemory,count:S.chat.filter(m=>m.id===msgId).length};},{eventId:first.id,witnessId,msgId});assert.equal(recovered.absent,true);assert.deepEqual(recovered.memory,saved.memory);assert.equal(recovered.count,1);assert.deepEqual(errors,[]);console.log(tree+" OWN_NPC_WITNESS_PRUNED_RELOAD");
+  }finally{await witnessContext.close();await new Promise(resolve=>server.close(resolve));}
  }
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

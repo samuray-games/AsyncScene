@@ -1047,7 +1047,7 @@ window.Game ||= {};
     if(e?.canonicalNpcRound!==true||e.canonicalNpcStage!=="complete"||
        Game.SocialConfig?.read?.()?.reason!=="FLAG_OFF"||Game.__S?.flags?.stage715Demo===true||
        !(Game.__S?.flags?.started===true||Game.__S?.isStarted===true))return true;
-    return Game.NPC?.rememberOwnOrdinaryRound?.(e)===true;
+    return Game.NPC?.rememberOwnOrdinaryRound?.(e)===true&&Game.NPC?.rememberOrdinaryWitnesses?.(e)===true;
   }
   function capEvents(max = 12){
     ensureState();
