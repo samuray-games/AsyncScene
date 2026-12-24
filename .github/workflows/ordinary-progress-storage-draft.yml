@@ -1,0 +1,39 @@
+name: Ordinary social battle storage draft
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  ordinary-progress-storage-draft:
+    name: Ordinary progress storage draft (six fictional tests)
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-progress-storage-draft-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Run exact-head isolated ordinary product fixtures
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap gameplay-server/test/ordinary-progress-plan.test.mjs gameplay-server/test/ordinary-storage-draft.local.test.mjs | tee "$log"
+          grep -Fxq '# tests 6' "$log"
+          grep -Fxq '# pass 6' "$log"
+          grep -Fxq '# fail 0' "$log"
+          grep -Fxq '# skipped 0' "$log"
