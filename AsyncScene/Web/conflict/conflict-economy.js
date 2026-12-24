@@ -1948,7 +1948,7 @@
     const valid=actor=>actor && typeof actor.id==="string" && actor.id!=="me" && actor.id!==S.me?.id && S.players?.[actor.id]?.npc===true && actor.role==="crowd" && S.players[actor.id].role===actor.role;
     if(!valid(a)||!valid(b)||a.id===b.id||owner.economyApplied||owner._economyOutcomeApplied) return {ok:false,reason:"participants_or_legacy_owner"};
     const colors=[state.commits?.A?.selection?.attackColor,state.commits?.A?.selection?.defenseColor,state.commits?.B?.selection?.attackColor,state.commits?.B?.selection?.defenseColor];
-    if(!["y","o","r"].includes(colors[0])||!colors.every(c=>c===colors[0])) return {ok:false,reason:"equal_ordinary_color_only"};
+    if(!colors.every(c=>["y","o","r"].includes(c))||colors[0]!==colors[1]||colors[2]!==colors[3]) return {ok:false,reason:"ordinary_color_per_actor_required"};
     const transferRep=Game.__A && Game.__A.transferRep;
     if(typeof transferRep!=="function"||typeof convertNpcRep!=="function"||owner.canonicalNpcPointsReceipt) return {ok:false,reason:"effects_owner_unavailable"};
     const receipt=owner.canonicalNpcDecisiveEffectsReceipt;
@@ -1959,10 +1959,23 @@
     try {
       const transfers=transferDecisiveBattlePoints(winner.id,loser.id,{id:battleId,status:"finished",result:"win"});
       if(!transfers.every(r=>r&&r.ok===true)) throw Error("points");
-      const award=transferRep("crowd_pool",winner.id,1,"rep_battle_win_delta",battleId,{actionId:eventId+":rep-winner"});
-      if(!award||award.ok!==true) throw Error("winner_rep");
-      if((S.players[loser.id].rep|0)>=1){const penalty=transferRep(loser.id,"crowd_pool",1,"rep_battle_lose_delta",battleId,{actionId:eventId+":rep-loser"});if(!penalty||penalty.ok!==true) throw Error("loser_rep");}
-      const converted=convertNpcRep(winner.id);if(!converted||converted.ok!==true) throw Error("influence");
+      // Existing circulation outcome REP policy, evaluated from each actor's
+      // committed color instead of the current profile after progression.
+      const delta=getToneDelta({myColor:recognized==="A_WIN"?colors[0]:colors[2],oppColor:recognized==="A_WIN"?colors[2]:colors[0]});
+      const winnerGain=delta>=2?0:delta<=-2?2:1;
+      const loserDelta=delta>=2?1:delta<=-2?-2:-1;
+      if(winnerGain>0){
+        const award=transferRep("crowd_pool",winner.id,winnerGain,"rep_battle_win_delta",battleId,{actionId:eventId+":rep-winner"});
+        if(!award||award.ok!==true) throw Error("winner_rep");
+      }
+      if(loserDelta>0){
+        const award=transferRep("crowd_pool",loser.id,loserDelta,"rep_battle_lose_delta",battleId,{actionId:eventId+":rep-loser"});
+        if(!award||award.ok!==true) throw Error("loser_rep");
+      }else if((S.players[loser.id].rep|0)>=-loserDelta){
+        const penalty=transferRep(loser.id,"crowd_pool",-loserDelta,"rep_battle_lose_delta",battleId,{actionId:eventId+":rep-loser"});
+        if(!penalty||penalty.ok!==true) throw Error("loser_rep");
+      }
+      for(const actor of [winnerGain>0?winner:null,loserDelta>0?loser:null])if(actor){const converted=convertNpcRep(actor.id);if(!converted||converted.ok!==true) throw Error("influence");}
       owner.canonicalNpcDecisiveEffectsReceipt.status="applied";return {ok:true,replayed:false};
     } catch (_) {owner.canonicalNpcDecisiveEffectsReceipt.status="review_required";return {ok:false,reason:"effects_uncertain"};}
   }
