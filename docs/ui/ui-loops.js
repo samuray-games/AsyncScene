@@ -508,6 +508,42 @@ window.Game = window.Game || {};
 
     // Do not auto-start behind the start overlay. ui-boot.js starts loops after the user presses Погнали.
 
+    // One ordinary ambient message per participant about its own verified
+    // latest round, using the same event and local settled checkpoint owner.
+    function emitOwnOrdinaryRoundReaction(npc){
+      const st=getStateSafe(),fact=Game.NPC?.ownOrdinaryRoundFact?.(npc);
+      if(!st||!fact)return false;
+      const owner=st.events?.find(e=>e.id===fact.eventId);
+      if(!owner)return false;
+      let reactions=owner.ordinaryOwnReactionIds;
+      if(reactions!=null&&(typeof reactions!=="object"||Array.isArray(reactions)))return false;
+      if(reactions&&Object.hasOwn(reactions,npc.id))return false;
+      const matching=()=>st.chat.filter(row=>row?.id===fact.messageId);
+      const accepted=row=>row?.speakerId===npc.id&&row?.name===npc.name&&row?.sourceTag==="ambient_npc_chat"&&
+        (row.text===fact.statement||row.text?.startsWith(fact.statement+"; "));
+      const before=matching();
+      if(before.length>0){
+        // A previous synchronous append may have succeeded before its marker.
+        // Do not duplicate or bless an unrelated/mismatched message.
+        if(before.length!==1||!accepted(before[0]))return false;
+      }else{
+        let mood="";
+        try{
+          if(typeof Game.NPCSpeech?.generateRuntimeNpcLine==="function"&&typeof Game.NPCSpeech?.makeCtx==="function"){
+            mood=String(Game.NPCSpeech.generateRuntimeNpcLine(Game.NPCSpeech.makeCtx(npc,{source:"battle_reply",block:fact.block,channel:"battle"}),"")||"").trim();
+          }
+        }catch(_){}
+        const text=fact.statement+(mood?"; "+mood:"");
+        try{UI.pushChat({id:fact.messageId,name:npc.name,text,system:false,speakerId:npc.id,sourceTag:"ambient_npc_chat",preserveText:true});}catch(_){}
+        const after=matching();
+        if(after.length!==1||!accepted(after[0])||after[0].text!==text)return false;
+      }
+      reactions=owner.ordinaryOwnReactionIds||(owner.ordinaryOwnReactionIds={});
+      reactions[npc.id]=fact.messageId;
+      try{Game.OrdinaryWorld?.captureConfirmed?.();}catch(_){}
+      return true;
+    }
+
     function scheduleNpcChat() {
       // Chat tempo: 3-20s (x2 activity).
       const delay = 3000 + Math.floor(Math.random() * 17001);
@@ -558,10 +594,14 @@ window.Game = window.Game || {};
                     return;
                   }
                 } catch (_) {}
-                const text = Game.NPC.generateChatLine(npc);
-                if (text != null && String(text).trim().length > 0) {
-                  UI.pushChat({ name: npc.name, text: String(text), system: false, speakerId: npc.id, sourceTag: "ambient_npc_chat" });
+                if(emitOwnOrdinaryRoundReaction(npc)){
                   try { if (Game.__A && typeof Game.__A.markNpcChat === "function") Game.__A.markNpcChat(); } catch (_) {}
+                }else{
+                  const text = Game.NPC.generateChatLine(npc);
+                  if (text != null && String(text).trim().length > 0) {
+                    UI.pushChat({ name: npc.name, text: String(text), system: false, speakerId: npc.id, sourceTag: "ambient_npc_chat" });
+                    try { if (Game.__A && typeof Game.__A.markNpcChat === "function") Game.__A.markNpcChat(); } catch (_) {}
+                  }
                 }
               }
             }
