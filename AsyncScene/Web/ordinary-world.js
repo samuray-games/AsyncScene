@@ -23,12 +23,12 @@ function ordinary(){try{return Game.SocialConfig?.read?.()?.reason==="FLAG_OFF"&
 function profile(){try{const name=root.localStorage.getItem(NICK);return typeof name==="string"&&name.length>0&&name.length<=128?name:null;}catch(_){return null;}}
 function register(kind,owner){
  if(!["state","economy"].includes(kind)||owners[kind]||typeof owner?.capture!=="function"||typeof owner?.prepare!=="function")throw Error("ordinary owner registration");
- owners[kind]=Object.freeze({capture:owner.capture,prepare:owner.prepare});
+ owners[kind]=Object.freeze({capture:owner.capture,prepare:owner.prepare,diagnose:typeof owner.diagnose==="function"?owner.diagnose:null});
 }
 function validateEnvelope(record,name){
  validationIssue="envelope";
  if(!record||record.version!==1||record.kind!=="ordinary-world"||record.profile!==name||!Number.isSafeInteger(record.savedAt)||!safeTree(record)||!owners.state||!owners.economy)return null;
- validationIssue="state";const s=owners.state.prepare(record.state,name);if(!s)return null;
+ validationIssue="state";const s=owners.state.prepare(record.state,name);if(!s){validationIssue="state:"+(owners.state.diagnose?.()||"unknown");return null;}
  validationIssue="economy";const e=owners.economy.prepare(record.economy);if(!e)return null;
  validationIssue="total";if(!Number.isSafeInteger(record.total)||record.total!==s.total+e.total)return null;
  validationIssue=null;return {state:s,economy:e};
