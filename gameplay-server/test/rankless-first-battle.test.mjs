@@ -459,9 +459,9 @@ for (const scenario of [false,true,'expired-retry','final-repeat','recovery']) t
   assert.notEqual(one.socialOutcome,'PENDING');
   assert.equal(one.socialOutcome,two.socialOutcome);
   const ui=readFileSync(new URL('../../docs/social/social-battles-ui.js',import.meta.url),'utf8');
-  const from=ui.indexOf('  const isRecord ='), to=ui.indexOf('  const uuid =',from);
+  const from=ui.indexOf('  const ATTACK_TYPES ='), to=ui.indexOf('  const uuid =',from);
   assert.ok(from>=0 && to>from);
-  const accepts=vm.runInNewContext(ui.slice(from,to)+'\nisCompleteFinalProjection;');
+  const accepts=vm.runInNewContext(ui.slice(from,to)+'\nisCompleteReveal;');
   assert.ok(accepts(one,created.battleId));
   assert.ok(accepts(two,created.battleId));
 

@@ -1,3 +1,5 @@
+// Isolated ordinary product fixture integration, not the real Worker.
+import {runJointFixtureTransition,runJointFixtureVoteClose} from "./ordinary-progress/ordinary-joint-draft.local.mjs";
 // Chat 03B2 PRIVATE ALPHA PROTOTYPE. NOT DEPLOYED.
 // Separate gameplay D1, separate admin secret; never telemetry owner credentials.
 // Participants authenticate by server-minted, battle-scoped random capabilities.
@@ -330,7 +332,7 @@ async function participantView(db, state, participantId) {
   const catalog = await db.prepare("SELECT catalog_version,normalization_version FROM gameplay_battle_text_catalogs WHERE battle_id=? AND sealed=1")
     .bind(state.battleId).first();
   if (!catalog) return view;
-  if (state.phase !== "revealed") {
+  if (state.phase !== "revealed" && !(state.phase === "final" && state.socialVoteTrigger === "NONE")) {
     const rows = await db.prepare("SELECT channel,offer_id,phrase_text FROM gameplay_battle_text_offers WHERE battle_id=? AND side=? ORDER BY channel,offer_id")
       .bind(state.battleId, side).all();
     const offers = rows.results || [];
@@ -452,7 +454,7 @@ function textTransitionStatement(db, current, result, commandId, fingerprint, no
     textIntent.defense.finalText, textIntent.defense.wordSignature, Number(textIntent.defense.wordsEdited));
 }
 function insertTransition(db, current, result, commandId, fingerprint, now) {
-  return transitionStatement(db, current, result, commandId, fingerprint, now).run();
+  return runJointFixtureTransition(db,transitionStatement(db,current,result,commandId,fingerprint,now),result.state);
 }
 
 function insertParticipantTransition(db, current, result, commandId, fingerprint, now, authorized) {
@@ -707,7 +709,7 @@ async function closeSocialVoteIfDue(db, voteId, now, policy) {
        WHERE vote_id=? AND status='open' AND deadline_at_ms<=?`
     ).bind(now, humanCount, priorNpcCount + fixtureRows.length, a, b, winner, voteId, now);
     try {
-      await db.batch([...inserts, close]);
+      await runJointFixtureVoteClose(db,[...inserts,close],voteId,winner);
     } catch (_) {
       // Another closer may have committed first; return its immutable result.
       // Otherwise a racing human write or injected failure is retried from a
@@ -735,11 +737,61 @@ async function recoverExpiredSocialVotes(db, now, policy, limit = 100) {
   }
 }
 
+// R2 candidate-only: the trusted signed-create effect is the durable origin;
+// the current owner pair is an additional scope fence, not provenance itself.
+const SIGNED_PILOT_FINALIZE = Symbol("signed-pilot-finalize");
+const signedPilotOriginSQL = `
+  FROM gameplay_battles b
+  JOIN gameplay_chat_battle_creates c ON c.battle_id=b.battle_id
+  JOIN gameplay_owner_battle_pair p ON p.singleton=1 AND (
+    (c.actor_id=p.a_person AND c.opponent_id=p.b_person) OR
+    (c.actor_id=p.b_person AND c.opponent_id=p.a_person))
+  JOIN gameplay_battle_text_catalogs cat ON cat.battle_id=b.battle_id AND cat.sealed=1
+  JOIN gameplay_battle_persons pa ON pa.battle_id=b.battle_id AND pa.side='A' AND pa.person_id=c.actor_id
+  JOIN gameplay_battle_persons pb ON pb.battle_id=b.battle_id AND pb.side='B' AND pb.person_id=c.opponent_id
+  WHERE json_extract(c.genesis_json,'$.battleId')=b.battle_id
+    AND json_extract(c.genesis_json,'$.participants.A.id')=c.actor_id
+    AND json_extract(c.genesis_json,'$.participants.B.id')=c.opponent_id
+    AND json_extract(b.state_json,'$.battleId')=b.battle_id
+    AND json_extract(b.state_json,'$.participants.A.id')=c.actor_id
+    AND json_extract(b.state_json,'$.participants.B.id')=c.opponent_id
+`;
+
+// Candidate-only: persist a mechanical winner for the signed pilot when no vote is required.
+async function finalizeSignedNoVote(db, id, now) {
+  if (!Number.isSafeInteger(now) || now < 0) return false;
+  const commandId = "system:finalize:" + id;
+  for (let attempt = 0; attempt < MAX_COMMAND_RETRIES; attempt++) {
+    const row = await db.prepare(`SELECT b.version,b.state_json,b.updated_at_ms ${signedPilotOriginSQL} AND b.battle_id=?`).bind(id).first();
+    if (!row || now < row.updated_at_ms) return false;
+    const restored = lifecycle.restore(row.state_json);
+    if (!restored.ok || restored.state.version !== row.version) throw Error("CORRUPT_BATTLE");
+    const state = restored.state;
+    if (state.socialVoteTrigger !== "NONE" || state.socialOutcome !== "NONE" ||
+        !["A_WIN", "B_WIN"].includes(state.mechanicalOutcome)) return false;
+    const fingerprint = canonical({actor: "system", type: "finalize", recognizedOutcome: state.mechanicalOutcome});
+    const prior = await storedReceipt(db, id, commandId);
+    if (prior) return prior.fingerprint === fingerprint && prior.code === "FINALIZED" && state.phase === "final" && state.recognizedOutcome === state.mechanicalOutcome;
+    if (state.phase !== "revealed" || state.recognizedOutcome !== "PENDING") return false;
+    const vote = await db.prepare("SELECT 1 AS present FROM gameplay_social_votes WHERE battle_id=?").bind(id).first();
+    if (vote) return false;
+    const result = lifecycle.execute(state, {commandId, expectedVersion: state.version, type: "finalize", actorId: "system", recognizedOutcome: state.mechanicalOutcome}, now);
+    if (!result.ok) return false;
+    try {
+      await insertTransition(db, state, result, commandId, fingerprint, now);
+      return true;
+    } catch (error) {
+      if (!String(error).includes("VERSION_CONFLICT") && !String(error).includes("COMMAND_ID_REUSE")) throw error;
+    }
+  }
+  return false;
+}
+
 // Recovery for the current signed pilot only. Older replays (including a
 // previous zero-ballot draw) and unrelated battles retain their stored state.
 async function recoverCurrentSignedBattle(db, now, policy) {
   const current = await db.prepare(
-    `SELECT b.battle_id AS battleId,b.phase
+    `SELECT b.battle_id AS battleId,b.phase,json_extract(b.state_json,'$.deadlineAt') AS deadlineAt
      FROM gameplay_owner_battle_pair p
      JOIN gameplay_chat_battle_creates c ON
        (c.actor_id=p.a_person AND c.opponent_id=p.b_person) OR
@@ -750,7 +802,19 @@ async function recoverCurrentSignedBattle(db, now, policy) {
   ).first();
   if (!current) return;
   if (current.phase === "committed") {
-    await applySystem(db, current.battleId, "reveal", () => policy);
+    try { await applySystem(db, current.battleId, "reveal", () => policy); }
+    catch (_) { /* retry the current reveal later */ }
+  } else if (["created", "waiting"].includes(current.phase) &&
+      Number.isSafeInteger(current.deadlineAt) && current.deadlineAt <= now) {
+    // Use the existing canonical timeout transition for the current pilot.
+    try { await applySystem(db, current.battleId, "expire"); }
+    catch (_) { /* next approved recovery pass retries */ }
+  }
+  // Recover the current signed pilot only. Older replay/history battles
+  // retain their stored state, as required by the existing lifecycle contract.
+  if (["committed", "revealed"].includes(current.phase)) {
+    try { await finalizeSignedNoVote(db, current.battleId, now); }
+    catch (_) { /* retry current completion on a later recovery pass */ }
   }
   const due = await db.prepare(
     `SELECT d.vote_id AS voteId FROM gameplay_social_votes v
@@ -1540,7 +1604,7 @@ export function prepareSignedChatBattleReadForWorker(env, now = () => Date.now()
   });
 }
 
-export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePolicy=null) {
+export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePolicy=null, pilotScope=null) {
   return createSignedChatBattleCommit({
     db:env.DB,now,expectedDestinationOrigin:env.SIGNED_VOTE_API_ORIGIN,
     approvedSettings:{maxClockSkewMs:Number(env.SIGNED_VOTE_MAX_CLOCK_SKEW_MS),
@@ -1582,7 +1646,10 @@ export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePo
       return ranklessParticipantProjection(env.DB,row,actor,await participantView(env.DB,restored.state,actor));
     },
     async reveal(battleId) {
-      try { await applySystem(env.DB,battleId,"reveal",votePolicy); } catch (_) { /* existing recovery owns reveal */ }
+      try {
+        await applySystem(env.DB,battleId,"reveal",votePolicy);
+        if (pilotScope === SIGNED_PILOT_FINALIZE) await finalizeSignedNoVote(env.DB,battleId,now());
+      } catch (_) { /* existing current-pilot recovery owns reveal and finalization */ }
     },
   });
 }
@@ -1601,7 +1668,7 @@ export function prepareRanklessFirstBattleWorker(env,playerLine,now=()=>Date.now
     signedChatStart:prepareRanklessFirstBattleStart(options),
     signedChatBattle:prepareSignedChatBattleForWorker(env,now,playerLine),
     readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,now),
-    signedChatCommit:prepareSignedChatCommitForWorker(env,now,usePolicy),
+    signedChatCommit:prepareSignedChatCommitForWorker(env,now,usePolicy,SIGNED_PILOT_FINALIZE),
     voteClosure:{db:env.DB,now,pilotOnly:true},
   });
 }
