@@ -976,6 +976,10 @@
       const res = Core.respondRematch ? Core.respondRematch(battleId, !!accept, rid) : { ok: false, reason: "no_core" };
       const nbid = (res && res.battle && res.battle.id) ? res.battle.id : null;
       if (nbid) pinBattleToTop(nbid);
+      if(rid==="me"&&res?.ok===false){
+        const reason=Game.OrdinaryTerritory?.reason?.(res.reason);
+        if(reason)Game.UI?.showStatToast?.("points",reason);
+      }
       render();
       return res;
     },

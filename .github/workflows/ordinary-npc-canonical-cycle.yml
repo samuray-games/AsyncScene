@@ -12,7 +12,7 @@ jobs:
       github.repository == 'samuray-games/AsyncScene' &&
       github.event.pull_request.base.repo.full_name == github.repository &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.head.ref == 'dot/ordinary-memory-target-r1-20261224'
+      github.event.pull_request.head.ref == 'dot/ordinary-territory-r1-20261224'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - name: Exact ordinary cycle and memory target
+      - name: Exact ordinary cycle and local territory
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
@@ -31,17 +31,17 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git hash-object docs/state.js)" = f38c3bafde0fbb88dea0a57a0011c004d12f6257
+          test "$(git hash-object docs/state.js)" = 90b40847c63ddc1565213ee08ddee0b9395629e2
           test "$(git hash-object docs/conflict/conflict-economy.js)" = e14990a5d231407508acc69e2bad61790b8b4a87
           test "$(git hash-object docs/ui/ui-loops.js)" = 34d65127a2291313f8068a3d94079e65db885c8a
           test "$(git hash-object docs/events.js)" = 1d725543e28a924e9945003d2a8cfec9e820400f
-          test "$(git hash-object docs/index.html)" = 431246311c2b08109f92198aa2bd5fe2368e783e
+          test "$(git hash-object docs/index.html)" = 2f043bc51d4f0b53be4ff2d40940c315e12fce9e
           test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
-          test "$(git hash-object AsyncScene/Web/state.js)" = bc1aa1c95b2cfbf9ea54454a63d6a4e1dba55a37
+          test "$(git hash-object AsyncScene/Web/state.js)" = 5ed8bcac688f7c6187457ee506fb30f759c211d7
           test "$(git hash-object AsyncScene/Web/conflict/conflict-economy.js)" = e14990a5d231407508acc69e2bad61790b8b4a87
           test "$(git hash-object AsyncScene/Web/ui/ui-loops.js)" = d7fefd4d33ef30b3bade1a6ea1b9b826de7e3d96
           test "$(git hash-object AsyncScene/Web/events.js)" = 1d725543e28a924e9945003d2a8cfec9e820400f
-          test "$(git hash-object AsyncScene/Web/index.html)" = 431246311c2b08109f92198aa2bd5fe2368e783e
+          test "$(git hash-object AsyncScene/Web/index.html)" = 2f043bc51d4f0b53be4ff2d40940c315e12fce9e
           test "$(git hash-object AsyncScene/Web/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
           test "$(git hash-object tools/test_ordinary_npc_canonical_cycle.mjs)" = d1f1dd1bf7dc5c2e379aa90717c5d3105ef92f4a
           test "$(git hash-object tools/test_ordinary_npc_canonical_cycle_browser.cjs)" = fe7b38c7d33af5a33200673130b4ece9e5b41fd1
@@ -56,15 +56,15 @@ jobs:
           test "$(git hash-object AsyncScene/Web/ui/ui-boot.js)" = b9b16cd5c23b74c88ac6b9efe43cd21ee03a7bac
           test "$(git hash-object AsyncScene/Web/social/social-config.js)" = 4c441768a54d161a9bb4fbfaaf31d9cac345982e
           test "$(git hash-object docs/conflict/local-draft-duel.js)" = 7ea4470c4969834b683823db5f3c2522f7a68987
-          test "$(git hash-object docs/conflict/conflict-core.js)" = b58d151720dfcd116bef5b5e018c8563fe39ca1a
-          test "$(git hash-object docs/conflict/conflict-api.js)" = 08181bbcddbf5ee73bfcf63576d053f34a875e23
+          test "$(git hash-object docs/conflict/conflict-core.js)" = 6a4fd2c281dc747af93acdaabbf1c33a1f8e6bcb
+          test "$(git hash-object docs/conflict/conflict-api.js)" = 13287ce0a338b23ec28f3ce88535e16dad9943f8
           test "$(git hash-object docs/ui/ui-local-draft-duel.js)" = ff86e1fcf243cebd64c5337631724d824f215e4f
           test "$(git hash-object AsyncScene/Web/conflict/local-draft-duel.js)" = 7ea4470c4969834b683823db5f3c2522f7a68987
-          test "$(git hash-object AsyncScene/Web/conflict/conflict-core.js)" = b58d151720dfcd116bef5b5e018c8563fe39ca1a
-          test "$(git hash-object AsyncScene/Web/conflict/conflict-api.js)" = 89c74bf58edfae352941e536d34a4bf47d000a55
+          test "$(git hash-object AsyncScene/Web/conflict/conflict-core.js)" = 6a4fd2c281dc747af93acdaabbf1c33a1f8e6bcb
+          test "$(git hash-object AsyncScene/Web/conflict/conflict-api.js)" = c17348262d0060efd8957ce309a8eeaee107e417
           test "$(git hash-object AsyncScene/Web/ui/ui-local-draft-duel.js)" = ff86e1fcf243cebd64c5337631724d824f215e4f
           test "$(git hash-object tools/test_ordinary_personal_canonical.mjs)" = 650122de21e234acf865bd4a8a431c806060815e
-          test "$(git hash-object tools/test_ordinary_personal_canonical_browser.cjs)" = 4b9eacc8db386c1a241792dc7ba05fc0f2832a44
+          test "$(git hash-object tools/test_ordinary_personal_canonical_browser.cjs)" = c0d9b43def2502cb764286bca75f9e61b0abda47
           test "$(git hash-object tools/test_ordinary_personal_world.mjs)" = 4aee507db888cf7851fb3b2a3530e6875db8c832
           test "$(git hash-object docs/npcs.js)" = d8609a6f9a403ee3bb4ac19dadf62f2d372d33bf
           test "$(git hash-object docs/conflict/conflict-arguments.js)" = 131ef5440aba2e919099ff5e0451bd99225e0a2b
@@ -73,16 +73,22 @@ jobs:
           test "$(git hash-object tools/test_ordinary_style_judges.mjs)" = bdb15e4a858a66f91af84fc01665df1cd34369a9
           test "$(git hash-object tools/test_ordinary_style_judges_browser.cjs)" = 8a8d58ca664b97365e9611d481ea6b7cff0f4786
           test "$(git hash-object tools/test_ordinary_personal_terminal_checkpoint.mjs)" = 779c5d571da643006398a5f479220975e05777d7
-          test "$(git hash-object tools/test_ordinary_npc_own_memory.mjs)" = 3bbc911859707086ef2629644157ffd86d033030
-          test "$(git hash-object tools/test_ordinary_npc_own_memory_browser.cjs)" = 65bb6fb1e0612eb60a760bb0d909a541b355f238
-          test "$(git hash-object docs/ui/ui-core.js)" = ab67553a342dc23058789fd77705b7963e0c151f
+          test "$(git hash-object tools/test_ordinary_npc_own_memory.mjs)" = 393f26dbe3ba097b99535d6be3a2dc05f28e8456
+          test "$(git hash-object tools/test_ordinary_npc_own_memory_browser.cjs)" = 40f32bb2ab36e7181dbb484f2b05639e78136150
+          test "$(git hash-object docs/ui/ui-core.js)" = 7ed59123d22fc79f10bd909313c461aec21aa84a
           test "$(git hash-object docs/ui/ui-dm.js)" = e74d0b346d9cf931d5caba88ade1d9f4dc9bc21c
           test "$(git hash-object docs/ui/ordinary-trophies.js)" = 823cf6bac5c8b7af3fb894837fb0fe4b763385c2
           test "$(git hash-object docs/ui/ordinary-trophies.css)" = 1545da037ebe2b072acdfded72f115a471877401
-          test "$(git hash-object AsyncScene/Web/ui/ui-core.js)" = ab67553a342dc23058789fd77705b7963e0c151f
+          test "$(git hash-object AsyncScene/Web/ui/ui-core.js)" = 7ed59123d22fc79f10bd909313c461aec21aa84a
           test "$(git hash-object AsyncScene/Web/ui/ui-dm.js)" = e74d0b346d9cf931d5caba88ade1d9f4dc9bc21c
           test "$(git hash-object AsyncScene/Web/ui/ordinary-trophies.js)" = 823cf6bac5c8b7af3fb894837fb0fe4b763385c2
           test "$(git hash-object AsyncScene/Web/ui/ordinary-trophies.css)" = 1545da037ebe2b072acdfded72f115a471877401
+          test "$(git hash-object docs/ordinary-territory.js)" = 242f2b4f9684ba0e2f4ffc906281dcddf78cea23
+          test "$(git hash-object docs/ui/ui-menu.js)" = 1b3fb2a95749a633f9469f6c8904aae95e50735f
+          test "$(git hash-object docs/ui/ui-battles.js)" = cd6fb6b291035da6526da46e4b207c41216f7abc
+          test "$(git hash-object AsyncScene/Web/ordinary-territory.js)" = 242f2b4f9684ba0e2f4ffc906281dcddf78cea23
+          test "$(git hash-object AsyncScene/Web/ui/ui-menu.js)" = 0ba509d67a26711a6594ac3243bf5b7c39d2eef3
+          test "$(git hash-object AsyncScene/Web/ui/ui-battles.js)" = cd6fb6b291035da6526da46e4b207c41216f7abc
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
           for tree in docs AsyncScene/Web; do
@@ -117,8 +123,8 @@ jobs:
             grep -Fxq '# fail 0' "$log"
             grep -Fxq '# skipped 0' "$log"
             POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_own_memory.mjs | tee "$log"
-            grep -Fxq '# tests 17' "$log"
-            grep -Fxq '# pass 17' "$log"
+            grep -Fxq '# tests 19' "$log"
+            grep -Fxq '# pass 19' "$log"
             grep -Fxq '# fail 0' "$log"
             grep -Fxq '# skipped 0' "$log"
           done
@@ -164,4 +170,5 @@ jobs:
             grep -Fxq "$tree OWN_NPC_WITNESS_VISIBLE" "$log"
             grep -Fxq "$tree OWN_NPC_WITNESS_PRUNED_RELOAD" "$log"
             grep -Fxq "$tree OWN_NPC_MEMORY_TARGET_VISIBLE" "$log"
+            grep -Fxq "$tree ORDINARY_TERRITORY_MENU_RELOAD_VISIBLE" "$log"
           done
