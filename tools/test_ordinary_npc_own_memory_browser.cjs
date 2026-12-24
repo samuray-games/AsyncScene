@@ -267,10 +267,11 @@ async function reactAndObserve(page,ownerId,npcId,opponentId,expected){
    }
    const first=await offerTick();assert.equal(first.result.type,"ordinary_territory_offer");assert.equal(first.offer.opponentId,"npc_hot");assert.equal(first.count,prior.count);assert.equal(first.points,prior.points);assert.equal(first.ledger,prior.ledger);
    const panel=page.locator("#ordinaryTerritoryOffer");await panel.waitFor({state:"visible",timeout:10000});assert.ok((await panel.innerText()).includes("Горячий"));
-   await panel.getByRole("button",{name:"Отказаться"}).click();await panel.waitFor({state:"hidden"});
+   const decline=panel.getByRole("button",{name:"Отказаться от спора",exact:true});
+   assert.equal(await decline.innerText(),"Отказаться от спора");await decline.click();await panel.waitFor({state:"hidden"});
    assert.equal(await page.evaluate(()=>JSON.stringify(Game.__D.moneyLog)),prior.ledger);
    const second=await offerTick();assert.equal(second.result.type,"ordinary_territory_offer");assert.equal(second.count,prior.count);assert.equal(second.ledger,prior.ledger);
-   await panel.waitFor({state:"visible",timeout:10000});await panel.getByRole("button",{name:"Принять"}).click();await panel.waitFor({state:"hidden"});
+   await panel.waitFor({state:"visible",timeout:10000});const accept=panel.getByRole("button",{name:"Принять приглашение",exact:true});assert.equal(await accept.innerText(),"Принять");await accept.click();await panel.waitFor({state:"hidden"});
    const after=await page.evaluate(()=>{const S=Game.__S,b=S.battles.find(x=>x.opponentId==="npc_hot"&&x.fromThem);return {id:b?.id,count:S.battles.length,offer:Game.OrdinaryTerritory.currentOffer()};});assert.ok(after.id);assert.equal(after.count,prior.count+1);assert.equal(after.offer,null);
    const card=page.locator(await page.evaluate(id=>"#chatLog .inlineNpcChatDuel[data-inline-npc-duel="+CSS.escape(id)+"]",after.id));await card.waitFor({state:"visible",timeout:10000});assert.ok((await card.innerText()).includes("Горячий"));assert.deepEqual(errors,[]);console.log(tree+" ORDINARY_TERRITORY_INVITATION_CONSENT_VISIBLE");
   }finally{await inviteContext.close();await new Promise(resolve=>server.close(resolve));}

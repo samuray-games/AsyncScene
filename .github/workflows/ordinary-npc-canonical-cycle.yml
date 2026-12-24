@@ -35,13 +35,13 @@ jobs:
           test "$(git hash-object docs/conflict/conflict-economy.js)" = e14990a5d231407508acc69e2bad61790b8b4a87
           test "$(git hash-object docs/ui/ui-loops.js)" = 62ba4e9f09f07ea1b5fd7ad835f238d65eef91b1
           test "$(git hash-object docs/events.js)" = 1d725543e28a924e9945003d2a8cfec9e820400f
-          test "$(git hash-object docs/index.html)" = 95aadf48b7311a52f87c8dfed5848634d82d8f69
+          test "$(git hash-object docs/index.html)" = 2bf73a75d57698c343246e0b8719e06fb42f2e27
           test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
           test "$(git hash-object AsyncScene/Web/state.js)" = 5ed8bcac688f7c6187457ee506fb30f759c211d7
           test "$(git hash-object AsyncScene/Web/conflict/conflict-economy.js)" = e14990a5d231407508acc69e2bad61790b8b4a87
           test "$(git hash-object AsyncScene/Web/ui/ui-loops.js)" = 736837e68f0c242939247a4e49e74b61d26752d9
           test "$(git hash-object AsyncScene/Web/events.js)" = 1d725543e28a924e9945003d2a8cfec9e820400f
-          test "$(git hash-object AsyncScene/Web/index.html)" = 95aadf48b7311a52f87c8dfed5848634d82d8f69
+          test "$(git hash-object AsyncScene/Web/index.html)" = 2bf73a75d57698c343246e0b8719e06fb42f2e27
           test "$(git hash-object AsyncScene/Web/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
           test "$(git hash-object tools/test_ordinary_npc_canonical_cycle.mjs)" = d1f1dd1bf7dc5c2e379aa90717c5d3105ef92f4a
           test "$(git hash-object tools/test_ordinary_npc_canonical_cycle_browser.cjs)" = fe7b38c7d33af5a33200673130b4ece9e5b41fd1
@@ -74,7 +74,7 @@ jobs:
           test "$(git hash-object tools/test_ordinary_style_judges_browser.cjs)" = 8a8d58ca664b97365e9611d481ea6b7cff0f4786
           test "$(git hash-object tools/test_ordinary_personal_terminal_checkpoint.mjs)" = 779c5d571da643006398a5f479220975e05777d7
           test "$(git hash-object tools/test_ordinary_npc_own_memory.mjs)" = a6c08fcfc6ccc2cce984465a6f83b353d8c2829c
-          test "$(git hash-object tools/test_ordinary_npc_own_memory_browser.cjs)" = e4f89ee1b03e42641f78efa21d5efc44548a6865
+          test "$(git hash-object tools/test_ordinary_npc_own_memory_browser.cjs)" = 05849a5288b534de40032ec013b796575de9c7f9
           test "$(git hash-object docs/ui/ui-core.js)" = f6fb1ff2591819949ff833aad65ecdaa6ed6e206
           test "$(git hash-object docs/ui/ui-dm.js)" = e74d0b346d9cf931d5caba88ade1d9f4dc9bc21c
           test "$(git hash-object docs/ui/ordinary-trophies.js)" = 823cf6bac5c8b7af3fb894837fb0fe4b763385c2
