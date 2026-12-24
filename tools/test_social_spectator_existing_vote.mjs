@@ -432,3 +432,34 @@ test("unknown ballot reconciles only through myBallot, then a revoked session cl
   first.click();
   assert.equal(h.castCalls, 1);
 });
+
+// Ordinary terminal directory cards: exercise actual boot and render, not extracted updateEvents.
+for (const scenario of [
+  {phase:"final", voteStatus:"none", vote:{status:"none",eligible:false}, mechanicalOutcome:"A_WIN",socialOutcome:"NONE",recognizedOutcome:"A_WIN",label:"Победитель: Красный"},
+  {phase:"expired",voteStatus:"none",vote:{status:"none",eligible:false},label:"Время вышло"},
+  {phase:"final",voteStatus:"closed",vote:{status:"closed",eligible:false},mechanicalOutcome:"DRAW",socialOutcome:"B_SUPPORT",recognizedOutcome:"B_WIN",finalScore:{A:3,B:4,total:7},label:"Победитель: Синий"}
+]) test("terminal full directory jump "+scenario.phase+":"+scenario.voteStatus,async()=>{
+  const id="a12b34cd-1234-4abc-8def-0123456789ab",names={A:"Красный",B:"Синий"};
+  const {voteStatus,label,...view}=scenario;
+  const h=makeHarness({inChat:true,summaryId:id,projection:{battleId:id,participantNames:names,...view}});
+  const nav=h.document.createElement("nav");nav.setAttribute("id","socialVoteLinks");h.document.root.append(nav);
+  const calls=[];
+  h.root.Game.UI={updateMobileCounters(){},focusSignedChatCard(slot,selector){calls.push({slot,selector});}};
+  h.api.listPublicBattles=async()=>({battles:[{battleId:id,phase:view.phase,participantNames:names,voteStatus}]});
+  const slot=await h.openCard();
+  assert.ok(slot&&slot.querySelector(".sp-card"));
+  assert.equal(nav.querySelectorAll(".sp-event").length,0,"terminal must not count as active");
+  assert.equal(nav.querySelectorAll(".sp-event-final").length,1);
+  assert.ok(hasText(nav,label));
+  const jump=nav.querySelector(".sp-jump");assert.ok(jump);jump.click();
+  assert.equal(calls.length,1);assert.equal(calls[0].slot,slot);
+  assert.equal(h.document.getElementById("chatLog").querySelectorAll(".sp-card").length,1);
+  assert.equal(h.castCalls,0);assert.equal(slot.querySelectorAll(".sp-vote-button").length,0);
+});
+test("open vote remains one active nav row",async()=>{
+ const id="a12b34cd-1234-4abc-8def-0123456789ab";
+ const h=makeHarness({inChat:true,summaryId:id,projection:{battleId:id,phase:"revealed",vote:{status:"open",eligible:true}}});
+ const nav=h.document.createElement("nav");nav.setAttribute("id","socialVoteLinks");h.document.root.append(nav);
+ await h.root.Game.SocialSpectator.boot();await flush();
+ assert.equal(nav.querySelectorAll(".sp-event").length,1);assert.equal(nav.querySelectorAll(".sp-event-final").length,0);
+});

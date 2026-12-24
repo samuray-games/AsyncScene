@@ -1,0 +1,39 @@
+name: Spectator terminal result navigation
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  terminal-navigation:
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/spectator-terminal-jump-20261224'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify exact head and ordinary spectator navigation
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          cmp docs/social/social-spectator-ui.js AsyncScene/Web/social/social-spectator-ui.js
+          node --check docs/social/social-spectator-ui.js
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap --test-name-pattern='terminal full directory jump|open vote remains one active|ordinary chat receives the exact server battle|published invited chat renders|saved result survives|card refresh cannot forget' tools/test_social_spectator_existing_vote.mjs | tee "$log"
+          grep -Fxq '# tests 8' "$log"
+          grep -Fxq '# pass 8' "$log"
+          grep -Fxq '# fail 0' "$log"
