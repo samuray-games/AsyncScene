@@ -12,7 +12,7 @@ function fresh(mode="ordinary", existingStore, name="Fictional player"){let cloc
  // The existing scheduler invocation is exposed only to simulate one timer tick;
  // no interception of its pair selection, canonical branch, effects or crowd.
  const loops=read('ui-loops.js').replace('    if (Game.__DEV && typeof Game.__DEV === "object") {','    UI.__fixtureRunEvent = runNpcEventOnce;\n    if (Game.__DEV && typeof Game.__DEV === "object") {');vm.runInContext(loops,ctx,{filename:'ui-loops.js'});
- return {Game,s,store,E:Game._ConflictEconomy,A:Game.__A,clock:()=>clock,advance(dt){clock+=dt;},random(values,otherwise=0.5){q=[...values];fallback=otherwise;}};
+ return {Game,s,store,ctx,E:Game._ConflictEconomy,A:Game.__A,clock:()=>clock,advance(dt){clock+=dt;},random(values,otherwise=0.5){q=[...values];fallback=otherwise;}};
 }
 const choices={A_WIN:[0.01,0.40,0.40,0.40],B_WIN:[0.40,0.40,0.01,0.40],DRAW:[0.01,0.01,0.01,0.01]};
 const me=f=>JSON.stringify({me:f.s.me,rep:f.s.rep,progress:f.s.progress});
@@ -171,4 +171,14 @@ test('failed archive write never changes the actual round result or replays econ
  const f=fresh();const fn=f.store.set.bind(f.store);f.store.set=(key,value)=>{if(key.startsWith('AsyncScene_ordinary_npc_history_v1:'))throw Error('fictional storage full');return fn(key,value);};
  const world=f.E.sumPointsSnapshot().total,created=start(f,'A_WIN'),owner=f.s.events.find(e=>e.id===created.eventId);assert.equal(owner.canonicalNpcStage,'complete');assert.equal(owner.canonicalLocalTerminal.recognizedOutcome,'A_WIN');assert.equal(archiveOf(f).read().npcRows,undefined);
  assert.equal(f.E.sumPointsSnapshot().total,world);const before=JSON.stringify(f.s.players);assert.equal(f.Game.UI.finishLocalCanonicalNpcRound(owner),true);assert.equal(JSON.stringify(f.s.players),before);
+});
+test('late history module attachment after ordinary boot requests one existing render only for saved NPC rows',()=>{
+ const source=fresh();start(source,'A_WIN');const saved=new Map(source.store);
+ const restored=fresh('ordinary',new Map(saved));let requested=0;restored.Game.UI.requestRenderAll=()=>requested++;
+ const before=JSON.stringify({players:restored.s.players,events:restored.s.events}),history=restored.store.get(keyFor(restored.s.me.name));
+ vm.runInContext(read('ordinary-history.js'),restored.ctx,{filename:'late-ordinary-history.js'});
+ assert.equal(requested,1);assert.equal(JSON.stringify({players:restored.s.players,events:restored.s.events}),before);assert.equal(restored.store.get(keyFor(restored.s.me.name)),history);
+ const freshWorld=fresh();let freshRequested=0;freshWorld.Game.UI.requestRenderAll=()=>freshRequested++;vm.runInContext(read('ordinary-history.js'),freshWorld.ctx);
+ assert.equal(freshRequested,0);assert.equal(archiveOf(freshWorld).read().npcRows,undefined);
+ const demo=fresh('demo',new Map(saved));let demoRequested=0;demo.Game.UI.requestRenderAll=()=>demoRequested++;vm.runInContext(read('ordinary-history.js'),demo.ctx);assert.equal(demoRequested,0);
 });

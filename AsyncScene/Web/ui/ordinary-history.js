@@ -89,4 +89,20 @@ function forState(state){
 }
 root.Game=root.Game||{};
 root.Game.OrdinaryHistory=Object.freeze({forState});
+// Direct ordinary entry may render before this deferred archive module is
+// attached. Request one normal render once saved NPC history is readable.
+let historyRenderRequested=false;
+function requestRestoredNpcHistoryRender(){
+ if(historyRenderRequested)return;
+ const history=forState(root.Game.__S)?.read();
+ const ui=root.Game.UI;
+ if(history?.kind==='history'&&history.npcRows?.length&&typeof ui?.requestRenderAll==='function'&&!(ui.__renderLock>0)){
+  historyRenderRequested=true;
+  ui.requestRenderAll();
+ }
+}
+try{requestRestoredNpcHistoryRender();}catch(_){}
+if(!historyRenderRequested&&root.document?.readyState!=='complete'&&typeof root.document?.addEventListener==='function'){
+ root.document.addEventListener('DOMContentLoaded',()=>{try{requestRestoredNpcHistoryRender();}catch(_){}},{once:true});
+}
 })(window);
