@@ -1,0 +1,88 @@
+import fs from 'node:fs';import vm from 'node:vm';import test from 'node:test';import assert from 'node:assert/strict';
+const tree=process.env.POLEMIA_TEST_TREE||'docs';assert.ok(['docs','AsyncScene/Web'].includes(tree));
+const rel={'state.js':'state.js','util.js':'util.js','data.js':'data.js','npcs.js':'npcs.js','events.js':'events.js','ui-loops.js':'ui/ui-loops.js','ui-core.js':'ui/ui-core.js','local-draft-duel.js':'conflict/local-draft-duel.js','tactical-resolver.js':'conflict/tactical-resolver.js','tactical-lifecycle.js':'conflict/tactical-lifecycle.js','conflict-core.js':'conflict/conflict-core.js','conflict-economy.js':'conflict/conflict-economy.js','social-config.js':'social/social-config.js'};
+const read=n=>fs.readFileSync(new URL('../'+tree+'/'+rel[n],import.meta.url),'utf8');
+function fresh(mode="ordinary"){let clock=1700000000000,q=[],fallback=0.5;class FixtureDate extends Date{constructor(...args){super(...(args.length?args:[clock]))}static now(){return clock;}}
+ const math=Object.create(Math);math.random=()=>q.length?q.shift():fallback;
+ const Game={},store=new Map(mode==="signed"?[["asynchronia.socialBattles.v1",JSON.stringify({enabled:true,apiOrigin:"http://127.0.0.1:4321"})]]:[]),ctx={Game,location:{origin:"http://127.0.0.1:1234",hostname:"127.0.0.1",pathname:"/AsyncScene/"},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)},Date:FixtureDate,Math:math,console:{log(){},warn(){},error(){}},URLSearchParams,setTimeout(){return 1},clearTimeout(){}};ctx.window=ctx;vm.createContext(ctx);
+ for(const n of ['util.js','data.js','state.js','npcs.js','local-draft-duel.js','conflict-core.js','conflict-economy.js','events.js','tactical-resolver.js','tactical-lifecycle.js','social-config.js']) vm.runInContext(read(n),ctx,{filename:n});
+ Game.__A.seedPlayers();const s=Game.__S;s.me.name='Fictional player';s.flags.started=true;if(mode==='demo')s.flags.stage715Demo=true;Game.UI={S:s,requestRenderAll(){}};
+ const u=read('ui-core.js'),a=u.indexOf('  function pushChat({ name, text'),b=u.indexOf('  UI.pushChat = pushChat;',a)+'  UI.pushChat = pushChat;'.length;
+ vm.runInContext('(function(){const S=Game.__S,UI=Game.UI;const nowHHMM=()=>"12:00";const getPlayerByName=name=>Object.values(S.players).find(p=>p.name===name);const isCopSpeaker=()=>false;const normalizePublic=x=>String(x);'+u.slice(a,b)+'})()',ctx,{filename:'exact-ui-pushChat-seam.js'});
+ // The existing scheduler invocation is exposed only to simulate one timer tick;
+ // no interception of its pair selection, canonical branch, effects or crowd.
+ const loops=read('ui-loops.js').replace('    if (Game.__DEV && typeof Game.__DEV === "object") {','    UI.__fixtureRunEvent = runNpcEventOnce;\n    if (Game.__DEV && typeof Game.__DEV === "object") {');vm.runInContext(loops,ctx,{filename:'ui-loops.js'});
+ return {Game,s,E:Game._ConflictEconomy,A:Game.__A,clock:()=>clock,advance(dt){clock+=dt;},random(values,otherwise=0.5){q=[...values];fallback=otherwise;}};
+}
+const choices={A_WIN:[0.01,0.40,0.40,0.40],B_WIN:[0.40,0.40,0.01,0.40],DRAW:[0.01,0.01,0.01,0.01]};
+const me=f=>JSON.stringify({me:f.s.me,rep:f.s.rep,progress:f.s.progress});
+const start=(f,outcome)=>{f.random([0.01,0.13,0.9,0.4,...choices[outcome]]);return f.Game.UI.__fixtureRunEvent({source:'fixture-active-draft'});};
+for(const outcome of ['A_WIN','B_WIN','DRAW'])test(`${outcome}: one active local NPC scheduler/crowd/economy/chat cycle`,()=>{
+ const f=fresh(),beforePlayer=me(f),beforeWorld=f.E.sumPointsSnapshot().total,created=start(f,outcome);
+ assert.ok(created.created===true,JSON.stringify(created));assert.equal(created.type,'npc_canonical_round');
+ const owner=f.s.events.find(e=>e.id===created.eventId);assert.ok(owner?.canonicalNpcRound);assert.deepEqual([owner.aId,owner.bId],['npc_weak','npc_sad']);assert.equal(owner.canonicalFinalState.mechanicalOutcome,outcome);
+ if(outcome==='DRAW'){
+  assert.equal(owner.state,'open');assert.equal(owner.crowd.cap,7);assert.equal(owner.endsAt-f.clock(),60000);assert.equal(f.s.chat.filter(m=>m.battleId===owner.id).length,5);
+  for(let i=0;i<45 && owner.state==='open';i++){f.advance(2000);f.Game.Events.tick();}
+  assert.equal(owner.state,'resolved');assert.equal(owner.crowd.decided,true);assert.ok(owner.canonicalLocalRecognition,JSON.stringify(owner));
+  console.log('DRAW_CLOSE',JSON.stringify({recognized:owner.canonicalLocalRecognition,receipt:owner.canonicalNpcDecisiveEffectsReceipt,crowd:owner.crowd.winner,a:owner.aVotes,b:owner.bVotes}));
+  assert.equal(Object.keys(owner.crowd.voters).length,7);assert.equal(owner.canonicalNpcDecisiveEffectsReceipt.status,'applied');
+  assert.equal(owner.canonicalNpcStage,'complete');assert.equal(owner.canonicalLocalTerminal.mechanicalOutcome,'DRAW');assert.equal(owner.canonicalLocalTerminal.recognizedOutcome,owner.canonicalLocalRecognition.recognizedOutcome);
+  assert.equal(f.s.chat.filter(m=>m.battleId===owner.id).length,6);
+ }else{
+  assert.equal(owner.state,'resolved');assert.equal(owner.canonicalNpcDecisiveEffectsReceipt.status,'applied');assert.equal(f.s.chat.filter(m=>m.battleId===owner.id).length,5);
+  const w=outcome==='A_WIN'?owner.aId:owner.bId,l=w===owner.aId?owner.bId:owner.aId;
+  assert.equal(f.s.players[w].points,12);assert.equal(f.s.players[l].points,8);
+ }
+ const after=JSON.stringify({chat:f.s.chat.filter(m=>m.battleId===owner.id),players:f.s.players,me:me(f)});assert.ok(f.Game.UI.finishLocalCanonicalNpcRound(owner));assert.equal(JSON.stringify({chat:f.s.chat.filter(m=>m.battleId===owner.id),players:f.s.players,me:me(f)}),after);
+ assert.equal(me(f),beforePlayer);assert.equal(f.E.sumPointsSnapshot().total,beforeWorld);
+ assert.equal(f.s.battles.length,0);assert.equal(f.s.events.filter(e=>e.id===owner.id).length,1);
+ console.log(JSON.stringify({outcome,id:owner.id,rows:f.s.chat.filter(m=>m.battleId===owner.id).length,recognized:owner.canonicalNpcDecisiveEffectsReceipt.recognizedOutcome,fullCycle:true,playerUnchanged:true,worldPointsUnchanged:true}));
+});
+
+function finishCrowd(f,owner,random=0.9){f.random([],random);for(let i=0;i<40&&owner.state==='open';i++){f.advance(2000);f.Game.Events.tick();}assert.equal(owner.state,'resolved');assert.equal(owner.canonicalNpcDecisiveEffectsReceipt.status,'applied');}
+test('canonical draw with already full tax bank: actual net vote pot, opposite winner, no creation',()=>{
+ const f=fresh(),world=f.E.sumPointsSnapshot().total;
+ for(const id of ['npc_toxic','npc_bandit'])assert.ok(f.E.transferPoints(id,'worldBank',f.s.players[id].points,'fixture_prepare').ok);
+ assert.equal(f.E.getWorldBankBalance(),20);assert.equal(f.E.sumPointsSnapshot().total,world);
+ const created=start(f,'DRAW'),owner=f.s.events.find(e=>e.id===created.eventId);assert.ok(owner?.canonicalNpcRound);finishCrowd(f,owner,0.9);
+ assert.equal(owner.canonicalLocalRecognition.recognizedOutcome,'A_WIN');assert.equal(Object.keys(owner.crowd.voters).length,7);assert.equal(f.E.sumPointsSnapshot().total,world);
+ const net=Object.values(owner.crowd.canonicalNetPaid).reduce((a,b)=>a+b,0); const ledger=(f.Game.__D.moneyLog||[]).filter(x=>x.battleId===owner.id&&x.reason==='crowd_vote_cost'&&x.targetId==='crowd:'+owner.id).reduce((a,x)=>a+x.amount,0); assert.ok(net>0);assert.equal(net,ledger);assert.equal(f.E.getPoolBalance('crowd:'+owner.id),0);
+ assert.equal((f.Game.__D.moneyLog||[]).filter(x=>x.battleId===owner.id&&x.reason==='crowd_vote_pool_init').length,0);
+ console.log(JSON.stringify({case:'draw-bank-full',recognized:owner.canonicalLocalRecognition.recognizedOutcome,net,worldPoints:world}));
+});
+test('canonical draw with zero eligible ordinary NPC: deadline neutral, no winner payout',()=>{
+ const f=fresh(),world=f.E.sumPointsSnapshot().total;
+ for(const p of Object.values(f.s.players)){if(p.role==='crowd'&&!['npc_weak','npc_sad'].includes(p.id)&&p.npc)assert.ok(f.E.transferPoints(p.id,'worldBank',p.points,'fixture_prepare').ok);}
+ const created=start(f,'DRAW'),owner=f.s.events.find(e=>e.id===created.eventId);assert.ok(owner?.canonicalNpcRound);assert.equal(owner.state,'open');
+ f.advance(59999);f.Game.Events.tick();assert.equal(owner.state,'open');f.advance(1);f.Game.Events.tick();assert.equal(owner.state,'resolved');assert.equal(owner.canonicalLocalRecognition.recognizedOutcome,'DRAW');assert.equal(owner.canonicalNpcDecisiveEffectsReceipt.status,'applied');assert.equal(Object.keys(owner.crowd.voters).length,0);assert.equal(f.E.sumPointsSnapshot().total,world);assert.equal(f.s.chat.filter(m=>m.battleId===owner.id).length,6);
+ console.log(JSON.stringify({case:'draw-zero-eligible',recognized:'DRAW',votes:0,worldPoints:world}));
+});
+test('fictional ordinary player may vote once in same NPC event; seven total, no duplicate or emission',()=>{
+ const f=fresh(),world=f.E.sumPointsSnapshot().total;const created=start(f,'DRAW'),owner=f.s.events.find(e=>e.id===created.eventId);assert.ok(owner?.canonicalNpcRound);
+ assert.equal(f.Game.Events.helpEvent(owner.id,'a'),true);const once=f.s.me.points;assert.equal(f.Game.Events.helpEvent(owner.id,'b'),false);assert.equal(f.s.me.points,once);finishCrowd(f,owner,0.9);
+ assert.equal(Object.keys(owner.crowd.voters).length,7);assert.equal(owner.crowd.voters.me,'a');assert.equal(f.E.sumPointsSnapshot().total,world);
+ console.log(JSON.stringify({case:'draw-one-fictional-player',votes:7,playerVote:owner.crowd.voters.me,worldPoints:world}));
+});
+
+for(const mode of ['signed','demo'])test(`existing ${mode} path not replaced by new canonical local NPC branch`,()=>{
+ const f=fresh(mode);const created=start(f,'A_WIN');assert.equal(created.created,true);assert.notEqual(created.type,'npc_canonical_round');assert.equal(f.s.events.some(e=>e.canonicalNpcRound===true),false);
+});
+test('failed chat publication is not reported as a completed canonical fight or retried',()=>{
+ const f=fresh();f.Game.UI.pushChat=()=>{};const created=start(f,'A_WIN');assert.equal(created.created,undefined);assert.equal(created.skipped,true);assert.equal(created.reason,'canonical_owner_review_required');
+ const owner=f.s.events.find(e=>e.id===created.eventId);assert.ok(owner);assert.equal(owner.canonicalNpcStage,'review_required');assert.equal(owner.canonicalLocalTerminal,undefined);
+ const state=JSON.stringify(f.s.players);assert.equal(f.Game.UI.finishLocalCanonicalNpcRound(owner),false);assert.equal(JSON.stringify(f.s.players),state);
+ f.advance(25000);const another=start(f,'A_WIN');assert.equal(another.skipped,true);assert.equal(f.s.events.filter(e=>e.canonicalNpcRound).length,1);
+});
+test('dismiss only the fictional spectator view; same NPC crowd continues',()=>{
+ const f=fresh(),world=f.E.sumPointsSnapshot().total,created=start(f,'DRAW'),owner=f.s.events.find(e=>e.id===created.eventId);assert.ok(owner?.canonicalNpcRound);assert.equal(f.Game.Events.helpEvent(owner.id,'skip'),true);assert.equal(owner.closed,true);assert.equal(owner.state,'open');finishCrowd(f,owner,0.9);assert.equal(owner.canonicalNpcStage,'complete');assert.equal(f.E.sumPointsSnapshot().total,world);
+});
+test('draw closure with missing completion hook marks owner incomplete, no false terminal',()=>{
+ const f=fresh(),created=start(f,'DRAW'),owner=f.s.events.find(e=>e.id===created.eventId);assert.ok(owner?.canonicalNpcRound);delete f.Game.UI.finishLocalCanonicalNpcRound;f.random([],0.9);
+ for(let i=0;i<40&&owner.state==='open';i++){f.advance(2000);f.Game.Events.tick();}
+ assert.equal(owner.state,'review_required');assert.equal(owner.canonicalNpcStage,'review_required');assert.equal(owner.closed,true);assert.equal(owner.canonicalLocalTerminal,undefined);assert.equal(f.s.chat.filter(x=>x.battleId===owner.id&&x.id.endsWith(':summary')).length,0);
+ f.advance(25000);const next=start(f,'A_WIN');assert.equal(next.skipped,true);assert.equal(f.s.events.filter(e=>e.canonicalNpcRound).length,1);
+});
+test('decisive exception during final chat does not masquerade as created or repeat consequences',()=>{
+ const f=fresh();f.Game.UI.pushChat=()=>{throw Error('fictional render interruption');};const created=start(f,'A_WIN');assert.equal(created.skipped,true);const owner=f.s.events.find(e=>e.id===created.eventId);assert.equal(owner.state,'review_required');assert.equal(owner.canonicalNpcStage,'review_required');assert.equal(owner.closed,true);assert.equal(owner.canonicalLocalTerminal,undefined);const points=JSON.stringify(f.s.players);assert.equal(f.Game.UI.finishLocalCanonicalNpcRound(owner),false);assert.equal(JSON.stringify(f.s.players),points);
+});

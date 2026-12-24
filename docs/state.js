@@ -201,19 +201,42 @@ window.Game = window.Game || {};
     return container[key];
   }
 
-  function normalizeWeek(){
-    ensureProgress();
-    const now = Date.now();
+  // Common week and threshold rules. Existing player and prospective NPC use
+  // their own counters, never one another's progression state.
+  function normalizeInfluenceWeek(progress, now){
     const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-    if (!State.progress.weekStartAt) {
-      State.progress.weekStartAt = now;
-      State.progress.weeklyInfluenceGained = 0;
+    if (!progress.weekStartAt) {
+      progress.weekStartAt = now;
+      progress.weeklyInfluenceGained = 0;
       return;
     }
-    if ((now - State.progress.weekStartAt) >= WEEK_MS) {
-      State.progress.weekStartAt = now;
-      State.progress.weeklyInfluenceGained = 0;
+    if ((now - progress.weekStartAt) >= WEEK_MS) {
+      progress.weekStartAt = now;
+      progress.weeklyInfluenceGained = 0;
     }
+  }
+
+  function normalizeWeek(){
+    ensureProgress();
+    normalizeInfluenceWeek(State.progress, Date.now());
+  }
+
+  function calculateInfluenceRepNeed(inf, weeklyInfluenceGained, cfg, progV2){
+    let need = cfg.INF_BASE + (cfg.INF_PER * (inf | 0));
+    if (progV2) {
+      const cap = cfg.WEEKLY_SOFTCAP;
+      if (cap > 0) {
+        const over = (weeklyInfluenceGained | 0) - cap + 1;
+        if (over > 0) {
+          const ratio = Math.min(1, over / cap);
+          const mult = 1 + ratio * (cfg.SOFTCAP_MULT - 1);
+          need = Math.ceil(need * mult);
+        }
+      }
+    } else if (weeklyInfluenceGained >= cfg.WEEKLY_SOFTCAP) {
+      need = need * cfg.SOFTCAP_MULT;
+    }
+    return Math.max(1, need | 0);
   }
 
   function repNeedForNextInfluence(){
@@ -221,21 +244,7 @@ window.Game = window.Game || {};
     const cfg = getRepConfig();
     const progV2 = !!(Game && Game.Data && Game.Data.PROGRESSION_V2);
     const inf = Number(State.me.influence || 0);
-    let need = cfg.INF_BASE + (cfg.INF_PER * (inf | 0));
-    if (progV2) {
-      const cap = cfg.WEEKLY_SOFTCAP;
-      if (cap > 0) {
-        const over = (State.progress.weeklyInfluenceGained | 0) - cap + 1;
-        if (over > 0) {
-          const ratio = Math.min(1, over / cap);
-          const mult = 1 + ratio * (cfg.SOFTCAP_MULT - 1);
-          need = Math.ceil(need * mult);
-        }
-      }
-    } else if (State.progress.weeklyInfluenceGained >= cfg.WEEKLY_SOFTCAP) {
-      need = need * cfg.SOFTCAP_MULT;
-    }
-    return Math.max(1, need | 0);
+    return calculateInfluenceRepNeed(inf, State.progress.weeklyInfluenceGained, cfg, progV2);
   }
 
   function weeklyCapActive(){
@@ -244,22 +253,58 @@ window.Game = window.Game || {};
     return State.progress.weeklyInfluenceGained >= cfg.WEEKLY_SOFTCAP;
   }
 
+  function applyInfluenceConversionLoop(readRep, readNeed, consume){
+    let loops = 0;
+    while ((readRep() | 0) >= readNeed()) {
+      const need = readNeed();
+      consume(need);
+      loops++;
+      if (loops > 50) break;
+    }
+  }
+
   function applyRepConversion(){
     normalizeWeek();
     const cfg = getRepConfig();
     const before = (State.me.influence | 0);
-    let loops = 0;
-    while ((State.rep | 0) >= repNeedForNextInfluence()) {
-      const need = repNeedForNextInfluence();
+    applyInfluenceConversionLoop(() => State.rep, repNeedForNextInfluence, need => {
       withRepWrite(() => {
         State.rep = (State.rep | 0) - need;
       });
       State.me.influence = (State.me.influence | 0) + 1;
       State.progress.weeklyInfluenceGained = (State.progress.weeklyInfluenceGained | 0) + 1;
-      loops++;
-      if (loops > 50) break;
-    }
+    });
     // UI side-effects are out-of-scope for state layer.
+  }
+
+  // Private prospective NPC draft, not called by any active runtime path.
+  // The trusted settlement owner must eventually own both transfer and this
+  // conversion; no player counters, public access or additional global store.
+  function applyOrdinaryNpcRepConversion(npcId){
+    const npc = State.players?.[npcId];
+    if (!npc || npcId === "me" || npcId === State.me?.id || npc.npc !== true || npc.role !== "crowd") {
+      return { ok: false, reason: "ordinary_npc_required" };
+    }
+    if (!Number.isFinite(npc.rep) || !Number.isFinite(npc.influence)) return { ok: false, reason: "npc_progress_unavailable" };
+    if (!npc.influenceProgress || typeof npc.influenceProgress !== "object") {
+      npc.influenceProgress = { weeklyInfluenceGained: 0, weekStartAt: 0 };
+    }
+    const progress = npc.influenceProgress;
+    if (!Number.isFinite(progress.weeklyInfluenceGained)) progress.weeklyInfluenceGained = 0;
+    if (!Number.isFinite(progress.weekStartAt)) progress.weekStartAt = 0;
+    normalizeInfluenceWeek(progress, Date.now());
+    const before = npc.influence | 0;
+    const readNeed = () => {
+      normalizeInfluenceWeek(progress, Date.now());
+      return calculateInfluenceRepNeed(npc.influence, progress.weeklyInfluenceGained, getRepConfig(),
+        !!(Game && Game.Data && Game.Data.PROGRESSION_V2));
+    };
+    applyInfluenceConversionLoop(() => npc.rep, readNeed, need => {
+      npc.rep = (npc.rep | 0) - need;
+      npc.influence = (npc.influence | 0) + 1;
+      progress.weeklyInfluenceGained = (progress.weeklyInfluenceGained | 0) + 1;
+    });
+    return { ok: true, levels: (npc.influence | 0) - before };
   }
 
   function addRep(amount, reason, meta){
@@ -4731,6 +4776,7 @@ window.Game = window.Game || {};
   Security.defineHandleProp("__S", State);
   Game._withPointsWrite = withPointsWrite;
   const StateAPI = {
+    applyOrdinaryNpcRepConversion,
     resetAll,
     seedPlayers,
     pushChat,
