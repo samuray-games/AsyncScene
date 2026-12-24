@@ -44,6 +44,51 @@ const executablePath=process.env.CHROMIUM || undefined;
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"no whole-page horizontal overflow");
     await page.evaluate(()=>{Game.__S.battles=[];Game.UI.renderChatSmart();Game.UI.renderBattles();});
     assert.equal(await result.count(),0);assert.equal(await link.count(),0);assert.deepEqual(errors,[]);
+    // Ordinary source-defined event link fixture. No live game/player data.
+    await page.evaluate(()=>{
+     const id="ordinary_61__62",old="ordinary_61__63";
+     Game.__S.events=[{id,type:"ordinary",category:"ordinary"}];
+     Game.__S.chat=[
+      {id:"current-event-msg",name:"Система",text:"Действующее событие",t:"12:03",isSystem:true,eventId:id,action:"event"},
+      {id:"aged-event-msg",name:"Система",text:"Старое событие",t:"12:04",isSystem:true,eventId:old,action:"event"}
+     ];
+     window.eventNav=[];
+     Game.UI.openEventsPanel=()=>eventNav.push("open");
+     Game.UI.selectEvent=id=>eventNav.push(id);
+     Game.UI.scrollToEvent=id=>eventNav.push("scroll:"+id);
+     Game.UI.renderChatSmart();
+    });
+    const current=page.locator('[data-msg-id="current-event-msg"]');
+    const aged=page.locator('[data-msg-id="aged-event-msg"]');
+    const eventButton=current.getByRole("button",{name:"К событию"});
+    const agedStatus=aged.getByRole("status");
+    assert.equal(await eventButton.count(),1);
+    assert.equal(await aged.getByRole("button",{name:"К событию"}).count(),0);
+    assert.equal(await agedStatus.innerText(),"Событие больше недоступно");
+    assert.ok((await aged.innerText()).includes("Старое событие"));
+    await eventButton.focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
+    const navigation=["open","ordinary_61__62","scroll:ordinary_61__62"];
+    assert.deepEqual(await page.evaluate(()=>eventNav),[...navigation,...navigation]);
+    await eventButton.click();
+    assert.deepEqual(await page.evaluate(()=>eventNav),[...navigation,...navigation,...navigation]);
+    await aged.click();await aged.click();
+    assert.deepEqual(await page.evaluate(()=>eventNav),[...navigation,...navigation,...navigation]);
+    await eventButton.focus();
+    await page.evaluate(()=>{Game.__S.events=[];});
+    await page.keyboard.press("Enter");
+    const currentStatus=current.getByRole("status");
+    assert.equal(await currentStatus.innerText(),"Событие больше недоступно");
+    assert.equal(await eventButton.count(),0);
+    assert.equal(await currentStatus.evaluate(el=>document.activeElement===el),true);
+    assert.deepEqual(await page.evaluate(()=>eventNav),[...navigation,...navigation,...navigation]);
+    await page.evaluate(()=>{Game.__S.events=[{id:"ordinary_61__62",type:"ordinary",category:"ordinary"}];Game.UI.renderChatSmart();});
+    assert.equal(await eventButton.count(),1);
+    assert.equal(await current.getByRole("status").count(),0);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.deepEqual(errors,[]);
+    console.log(tree+" "+width+"px ordinary event link fixture PASS");
     console.log(tree+" "+width+"px browser fixture PASS");
    }finally{await context.close();}
   }

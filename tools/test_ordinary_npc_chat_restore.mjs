@@ -388,4 +388,83 @@ run("standalone restoration above old chat keeps upward scroll anchored in heigh
  assert.equal(rig.chatLog.scrollTop,150+added);
 });
 
+function eventFixture(eventPresent=true,id="ordinary_61__62"){
+ const state={me:{name:"Сосед",id:"me"},players:{},battles:[],flags:{},
+  events:eventPresent?[{id,type:"ordinary",category:"ordinary"}]:[],
+  chat:[{id:"event-message",name:"Система",text:"Обычное событие",t:"12:00",system:true,isSystem:true,eventId:id,action:"event"}]};
+ const rig=makeChatRig(state),navigation=[];
+ rig.UI.openEventsPanel=()=>navigation.push("open");
+ rig.UI.selectEvent=id=>navigation.push(id);
+ rig.UI.scrollToEvent=id=>navigation.push("scroll:"+id);
+ rig.UI.renderChatSmart();
+ const bubble=findMatching(rig.chatLog,node=>node.dataset.msgId==="event-message");
+ assert.ok(bubble);
+ return {rig,bubble,navigation,state};
+}
+run("current generic ordinary event retains existing navigation",()=>{
+ const {bubble,navigation,state}=eventFixture();
+ assert.equal(bubble.querySelector(".chatOrdinaryEventUnavailable"),null);
+ bubble.onclick({});
+ assert.deepEqual(navigation,["open","ordinary_61__62","scroll:ordinary_61__62"]);
+ assert.equal(state.flags.selectedEventId,"ordinary_61__62");
+});
+run("aged-out ordinary link retains message and does not navigate to nonexistent event",()=>{
+ const {bubble,navigation,state}=eventFixture(false);
+ assert.equal(bubble.querySelector(".chatOrdinaryEventUnavailable").textContent,"Событие больше недоступно");
+ assert.ok(bubble.innerHTML.includes("Обычное событие"));
+ bubble.onclick({});bubble.onclick({});
+ assert.deepEqual(navigation,[]);
+ assert.equal(state.flags.selectedEventId,undefined);
+ assert.equal(bubble.querySelectorAll(".chatOrdinaryEventUnavailable").length,1);
+});
+run("ordinary event removed after initial render is checked on tap",()=>{
+ const {bubble,navigation,state}=eventFixture();
+ state.events=[];
+ bubble.onclick({});
+ assert.equal(bubble.querySelector(".chatOrdinaryEventUnavailable").textContent,"Событие больше недоступно");
+ assert.deepEqual(navigation,[]);
+});
+run("nonordinary event navigation unchanged",()=>{
+ const {bubble,navigation}=eventFixture(false,"legacy-draw-id");
+ bubble.onclick({});
+ assert.deepEqual(navigation,["open","legacy-draw-id","scroll:legacy-draw-id"]);
+});
+
+run("ordinary event label tracks full normal rerenders: current, aged, current",()=>{
+ const {rig,state}=eventFixture();
+ const original=state.events[0];
+ state.events=[];
+ rig.UI.renderChatSmart();
+ const find=()=>findMatching(rig.chatLog,node=>node.dataset.msgId==="event-message");
+ assert.equal(find().querySelectorAll(".chatOrdinaryEventUnavailable").length,1);
+ state.events=[original];
+ rig.UI.renderChatSmart();
+ assert.equal(find().querySelector(".chatOrdinaryEventUnavailable"),null);
+});
+
+run("current ordinary event exposes one native button, activating once without propagation",()=>{
+ const {bubble,navigation}=eventFixture();
+ const buttons=bubble.querySelectorAll(".chatOrdinaryEventLink");
+ assert.equal(buttons.length,1);
+ const button=buttons[0];
+ assert.equal(button.tagName,"BUTTON");assert.equal(button.type,"button");
+ assert.equal(button.textContent,"К событию");
+ let stopped=0;button.onclick({stopPropagation(){stopped++;}});
+ assert.equal(stopped,1);
+ assert.deepEqual(navigation,["open","ordinary_61__62","scroll:ordinary_61__62"]);
+});
+run("stale native button changes to an unavailable status on activation, without navigation",()=>{
+ const {rig,bubble,navigation,state}=eventFixture();
+ const button=bubble.querySelector(".chatOrdinaryEventLink");
+ rig.document.activeElement=button;
+ state.events=[];
+ button.onclick({stopPropagation(){}});
+ assert.deepEqual(navigation,[]);
+ assert.equal(bubble.querySelector(".chatOrdinaryEventLink"),null);
+ const status=bubble.querySelector(".chatOrdinaryEventUnavailable");
+ assert.equal(status.getAttribute("role"),"status");
+ assert.equal(status.getAttribute("tabindex"),"-1");
+ assert.equal(status.focused,true);
+});
+
 }

@@ -871,7 +871,56 @@ window.Game = window.Game || {};
         if (messageText) messageText.append(document.createTextNode(" "), hint);
       }
 
+      // Source-defined ordinary events have canonical ordinary_* identities.
+      // Preserve old public messages, but do not navigate to an event that left the list.
+      let ordinaryEventHint = null;
+      let ordinaryEventLink = null;
+      const refreshOrdinaryEventHint = () => {
+        if (!sys || typeof m.eventId !== "string" || !m.eventId.startsWith("ordinary_")) return false;
+        const currentEvents = getS()?.events;
+        if (!Array.isArray(currentEvents)) return false;
+        const missing = !currentEvents.some(entry => entry && entry.id === m.eventId
+          && entry.type === "ordinary" && entry.category === "ordinary");
+        const lostFocusedLink = missing && ordinaryEventLink && document.activeElement === ordinaryEventLink;
+        if (missing && ordinaryEventLink) {
+          ordinaryEventLink.remove();
+          ordinaryEventLink = null;
+        }
+        if (missing && !ordinaryEventHint) {
+          ordinaryEventHint = document.createElement("span");
+          ordinaryEventHint.className = "chatOrdinaryEventUnavailable";
+          ordinaryEventHint.textContent = "Событие больше недоступно";
+          ordinaryEventHint.setAttribute("role", "status");
+          ordinaryEventHint.setAttribute("tabindex", "-1");
+          ordinaryEventHint.style.cssText = "display:block;margin-top:4px;font-size:0.9em";
+          el.appendChild(ordinaryEventHint);
+        } else if (!missing && ordinaryEventHint) {
+          ordinaryEventHint.remove();
+          ordinaryEventHint = null;
+        }
+        if (lostFocusedLink) ordinaryEventHint?.focus?.({preventScroll:true});
+        if (!missing && !ordinaryEventLink) {
+          ordinaryEventLink = document.createElement("button");
+          ordinaryEventLink.type = "button";
+          ordinaryEventLink.className = "chatOrdinaryEventLink";
+          ordinaryEventLink.textContent = "К событию";
+          ordinaryEventLink.style.cssText = "display:block;margin-top:4px;min-height:44px;padding:6px 12px";
+          ordinaryEventLink.onclick = event => {
+            event?.stopPropagation?.();
+            el.onclick?.(event);
+          };
+          el.appendChild(ordinaryEventLink);
+        }
+        return missing;
+      };
+      refreshOrdinaryEventHint();
+
       el.onclick = (event) => {
+        if (refreshOrdinaryEventHint()) {
+          if (event && event.preventDefault) event.preventDefault();
+          if (event && event.stopPropagation) event.stopPropagation();
+          return;
+        }
         if (isChallengeEligibleMessage(m)) {
           // The legacy chatLog click listener opens DM when this click bubbles.
           // This bubble handled the tap; leave that fallback to other bubbles.

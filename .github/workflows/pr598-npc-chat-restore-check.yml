@@ -39,11 +39,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git hash-object docs/ui/ui-chat.js)" = 5cd3041a7f0a193e895016a0d0e57238e4c348be
-          test "$(git hash-object AsyncScene/Web/ui/ui-chat.js)" = 5cd3041a7f0a193e895016a0d0e57238e4c348be
-          test "$(git hash-object tools/test_ordinary_npc_chat_restore.mjs)" = ec3c00c630e61989a576562081fa6c26b708be0f
+          test "$(git hash-object docs/ui/ui-chat.js)" = 109bd126c82ec48ce78c18c1627c5e373b880950
+          test "$(git hash-object AsyncScene/Web/ui/ui-chat.js)" = 109bd126c82ec48ce78c18c1627c5e373b880950
+          test "$(git hash-object tools/test_ordinary_npc_chat_restore.mjs)" = d2ec584ef0ae814ba83c0df969563649f482a3ca
           test "$(git hash-object tools/test_chat_focused_message_append.mjs)" = 733ea971fa15112eba9768cc26fd1a30aad11d50
-          test "$(git hash-object tools/test_ordinary_npc_chat_restore_browser.cjs)" = f9282e9f2e1ebecb0628fd6e2188829611095b77
+          test "$(git hash-object tools/test_ordinary_npc_chat_restore_browser.cjs)" = 111ed3f4ee689ff4e7bff48ba84fd7d51ea503e8
           test "$(git hash-object tools/test_ordinary_npc_game_reload_browser.cjs)" = 40ba439e4c6249f86e8f3c4623f100e6e19f1988
           test "$(git hash-object tools/ordinary-npc-snapshot-fixture/ordinary-snapshot-contract.mjs)" = ed92c80daf5f9a60029c6481f7df7a5842466d17
           test "$(git hash-object tools/ordinary-npc-snapshot-fixture/ordinary-snapshot-lifecycle-browser.cjs)" = 2b2d04c84e716a8a54b65f4b7a7371ac4bc8d203
@@ -73,8 +73,8 @@ jobs:
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
           node --test --test-reporter=tap tools/test_ordinary_npc_chat_restore.mjs | tee "$log"
-          grep -Fxq '# tests 45' "$log"
-          grep -Fxq '# pass 45' "$log"
+          grep -Fxq '# tests 59' "$log"
+          grep -Fxq '# pass 59' "$log"
           grep -Fxq '# fail 0' "$log"
           grep -Fxq '# skipped 0' "$log"
       - name: Existing focused chat regression tests
@@ -105,6 +105,7 @@ jobs:
           for tree in docs AsyncScene/Web; do
             for width in 320 390 900; do
               grep -Fxq "$tree ${width}px browser fixture PASS" "$log"
+              grep -Fxq "$tree ${width}px ordinary event link fixture PASS" "$log"
             done
           done
       - name: Observe ordinary game start, NPC battle and actual reload
