@@ -114,14 +114,26 @@
         turns.append(row);
       }
       const playerName = String(Game.__S?.me?.name || "Ты");
-      const title = turn.verdict === "win" ? "Победитель боя: " + playerName
-        : turn.verdict === "lose" ? "Победитель боя: " + npcName : "Бой закончился вничью";
+      const pendingCrowd = battle.status === "crowd" && battle.crowd && !battle.crowd.decided;
+      const finalVerdict = battle.resolved && ["win","lose","draw"].includes(battle.result) ? battle.result : turn.verdict;
+      const title = pendingCrowd ? "Толпа решает" : finalVerdict === "win" ? "Победитель боя: " + playerName
+        : finalVerdict === "lose" ? "Победитель боя: " + npcName : "Бой закончился вничью";
       const result = el("section", null, "localDraftResult");
       result.id = resultId(battle.id);
       result.setAttribute("aria-label", "Итог спора");
       const heading = el("h3", title);
       heading.tabIndex = -1;
       result.append(heading);
+      if (turn.verdict === "draw" && battle.crowd &&
+          (pendingCrowd || battle.crowd.decided === true)) {
+        const votes = Object.values(battle.crowd.voters || {});
+        const meSide = battle.fromThem ? "b" : "a";
+        const meVotes = votes.filter(v=>v===meSide).length;
+        const otherVotes = votes.filter(v=>v===(meSide==="a"?"b":"a")).length;
+        const tally = el("p", "Толпа: Я "+meVotes+" · "+npcName+" "+otherVotes);
+        tally.className = "localDraftCrowdTally";
+        result.append(el("p","Механический исход: ничья"),tally);
+      }
       if (typeof turn.scene === "string" && turn.scene.trim()) details.append(el("p", turn.scene));
       const coach = el("details", null, "localDraftCoach");
       coach.open = openAnalysis.get(battle) === true;

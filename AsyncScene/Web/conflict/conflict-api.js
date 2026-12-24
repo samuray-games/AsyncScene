@@ -276,6 +276,9 @@
 
         const voterId = v.voterId || voter.id;
         if (!voterId) continue;
+        if (battle.localDraftMode === "two-role-v1" &&
+            (!Array.isArray(crowd.votersIds) || !crowd.votersIds.includes(voterId) ||
+             voterId === battle.opponentId || voterId === "me")) continue;
         if (crowd.voters && crowd.voters[voterId]) continue;
         const stateNpc = (Game.__S && Game.__S.players) ? Game.__S.players[voterId] : null;
         const beforePts = Number.isFinite(stateNpc && stateNpc.points) ? (stateNpc.points | 0) : 0;
@@ -344,7 +347,10 @@
 
         crowd.voters[voterId] = (v.side === "attacker") ? "a" : "b";
         let w = 1;
-        if (Core && typeof Core.getVoteWeight === "function") {
+        if (battle.localDraftMode === "two-role-v1") {
+          // The agreed local ballot is one ordinary NPC, one voice.
+          w = 1;
+        } else if (Core && typeof Core.getVoteWeight === "function") {
           w = Core.getVoteWeight(voterId) | 0;
           if (w <= 0) w = 1;
         } else {
@@ -818,8 +824,23 @@
            continue;
          }
          const x = b.localDraftExchange;
+         if (b.status === "crowd" && b.finished !== true && b.resolved !== true && x?.verdict === "draw") {
+           cards.push({...card,finished:false,resolved:false,result:null});
+           continue;
+         }
+         const crowd = b.crowd;
+         const votes = crowd?.voters && Object.entries(crowd.voters);
+         const meSide = b.fromThem ? "b" : "a";
+         const meVotes = Array.isArray(votes) ? votes.filter(([,side])=>side===meSide).length : 0;
+         const npcVotes = Array.isArray(votes) ? votes.length-meVotes : 0;
+         const recognized = meVotes===npcVotes ? "draw" : meVotes>npcVotes ? "win" : "lose";
+         const voted = x?.verdict === "draw" && crowd?.ordinaryLocalBallot === true && crowd.decided === true &&
+           Array.isArray(votes) && votes.length<=7 && votes.every(([id,side])=>id!=="me"&&id!==b.opponentId&&
+             Array.isArray(crowd.votersIds)&&crowd.votersIds.includes(id)&&["a","b"].includes(side)) &&
+           b.result===recognized && (recognized==="draw" ? crowd.winnerId==null :
+             recognized==="win" ? crowd.winnerId==="me" : crowd.winnerId===b.opponentId);
          if (b.status !== "finished" || b.finished !== true || b.resolved !== true ||
-             !["win","lose","draw"].includes(b.result) || !x || x.verdict !== b.result ||
+             !["win","lose","draw"].includes(b.result) || !x || (x.verdict !== b.result && !voted) ||
              !Array.isArray(x.sequence) || x.sequence.length !== 4 ||
              x.sequence.some(row => !Array.isArray(row) || row.length !== 3 ||
                row.some(value => typeof value !== "string"))) return {kind:"incomplete"};
@@ -849,7 +870,8 @@
              exchange.actorRanks={me:x.actorRanks.me,npc:x.actorRanks.npc};
            }
          }
-         cards.push({...card,finished:true,resolved:true,result:b.result,localDraftExchange:exchange});
+         cards.push({...card,finished:true,resolved:true,result:b.result,localDraftExchange:exchange,
+           ...(voted ? {ordinaryCrowdFinal:true} : {})});
        }
        return {kind:"ordinary-card-history",cards};
      },
@@ -857,7 +879,10 @@
      commitLocalDraftExchange(battleId, attack, defense, playerLines) {
        if (typeof Core.resolveLocalDraftExchange !== "function") return {ok:false};
        const outcome = Core.resolveLocalDraftExchange(battleId, attack, defense, playerLines);
-       if (outcome && outcome.ok) render();
+       if (outcome && outcome.ok) {
+         if (isDrawWithCrowd(outcome.battle)) ensureCrowdVoteStarted(battleId);
+         render();
+       }
        return outcome;
      },
 

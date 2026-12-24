@@ -131,12 +131,15 @@ async function observedStableAfterReload(page,battleId){
    const host=page.locator(hostSelector);
    await host.waitFor({state:"visible",timeout:10000});
    const card=host.locator(".localDraftCard");
-   await card.locator(".isPick .localDraftChoices").nth(0).locator("button").first().click();
+   // A decisive native exchange verifies direct history independently of crowd voting.
+   await card.locator(".isPick .localDraftChoices").nth(0).locator("button").nth(2).click();
    await card.locator(".isPick .localDraftChoices").nth(1).locator("button").first().click();
    await card.getByRole("button",{name:"Раскрыть бой"}).click();
    await host.locator(".localDraftResult").waitFor({state:"visible",timeout:10000});
    const before=await observedResult(page,battleId);
    checkResult(before);
+   assert.equal(before.verdict,"win");
+   assert.equal(await page.evaluate(id=>Game.__S.battles.find(b=>String(b.id)===id)?.crowd==null,battleId),true);
    assert.equal(before.cardCount,1);
    assert.deepEqual(errors,[]);
    console.log(tree+" NORMAL_ORDINARY_BATTLE_VISIBLE");

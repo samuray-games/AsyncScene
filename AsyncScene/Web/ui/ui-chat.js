@@ -1118,7 +1118,7 @@ window.Game = window.Game || {};
 
 
     for (const [id, item] of chatDuels) {
-      const duel = (S.battles || []).find(b => b && String(b.id) === id && b.localDraftExchange);
+      const duel = (S.battles || []).find(b => b && String(b.id) === id && b.localDraftExchange && b.finished && b.resolved);
       if (!duel) continue;
       const npc = S.players && S.players[item.targetId];
       const notice = document.createElement("a");

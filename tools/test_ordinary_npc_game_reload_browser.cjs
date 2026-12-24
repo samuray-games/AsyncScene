@@ -130,7 +130,8 @@ async function observedStableAfterReload(page,battleId){
    const host=page.locator(hostSelector);
    await host.waitFor({state:"visible",timeout:10000});
    const card=host.locator(".localDraftCard");
-   await card.locator(".isPick .localDraftChoices").nth(0).locator("button").first().click();
+   // A decisive native exchange verifies direct history independently of crowd voting.
+   await card.locator(".isPick .localDraftChoices").nth(0).locator("button").nth(2).click();
    await card.locator(".isPick .localDraftChoices").nth(1).locator("button").first().click();
    await card.getByRole("button",{name:"Раскрыть бой"}).click();
    await host.locator(".localDraftResult").waitFor({state:"visible",timeout:10000});
