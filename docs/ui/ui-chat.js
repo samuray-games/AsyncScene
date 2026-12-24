@@ -978,6 +978,15 @@ window.Game = window.Game || {};
             SS.flags.highlightEventId = evId;
           } catch (_) {}
 
+          // On mobile the event tab must be visible before its card can scroll.
+          // Leave the expanded chat only as part of this explicit navigation.
+          try {
+            if (UI.isMobilePanelMode?.()) {
+              if ($("app")?.hasAttribute("data-chat-focus")) $("chatFocusToggle")?.click();
+              UI.selectMobilePanel?.("events");
+            }
+          } catch (_) {}
+
           // Prefer explicit UI helpers if present
           try {
             if (typeof UI.openEventsPanel === "function") UI.openEventsPanel();

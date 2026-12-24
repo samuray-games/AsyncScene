@@ -80,6 +80,7 @@ async function waitOrdinaryWorld(page){
      await bubble.getByRole("button",{name:"К событию",exact:true}).click();
      const cardSelector=await page.evaluate(id=>"#eventsBody [data-event-id="+CSS.escape(id)+"]",id);
      await page.locator(cardSelector).waitFor({state:"visible",timeout:10000});
+     assert.equal(await page.locator("#mobileTabEvents").getAttribute("aria-selected"),"true");
      assert.equal(await page.evaluate(id=>Game.__S.flags.selectedEventId===id,id),true);
     }
     assert.deepEqual(errors,[]);

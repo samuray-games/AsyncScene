@@ -33,11 +33,11 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           for tree in docs AsyncScene/Web; do
             test "$(git hash-object "$tree/ui/ui-core.js")" = 96d21cef3e54a1d466aed8e09ca03d5b5e002028
-            test "$(git hash-object "$tree/ui/ui-chat.js")" = 20a0a3ad03aaad53939580e25dbb8249c2e2c834
+            test "$(git hash-object "$tree/ui/ui-chat.js")" = d5d76337129f8816a277cd1327abd62c1ebfc981
             test "$(git hash-object "$tree/index.html")" = 192db46c18f52b3a599a84a616d1c9a388b8a8c2
             test "$(git hash-object "$tree/events.js")" = ed1e405ee02a608a86cf751cb2a92673e37b0929
           done
-          test "$(git hash-object tools/test_ordinary_npc_chat_event_transition_browser.cjs)" = 671e0975c9343b44ed190f3b6c16df8ac523627d
+          test "$(git hash-object tools/test_ordinary_npc_chat_event_transition_browser.cjs)" = 773a94623e9d92105c597103d93d037de5ab08d7
           npm ci --ignore-scripts --no-audit --no-fund
           export CHROMIUM="$(command -v chromium || command -v google-chrome)"
           test -n "$CHROMIUM"
