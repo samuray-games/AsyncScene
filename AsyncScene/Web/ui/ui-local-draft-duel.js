@@ -114,15 +114,29 @@
         turns.append(row);
       }
       const playerName = String(Game.__S?.me?.name || "Ты");
-      const title = turn.verdict === "win" ? "Победитель боя: " + playerName
-        : turn.verdict === "lose" ? "Победитель боя: " + npcName : "Бой закончился вничью";
+      const pendingCrowd = battle.status === "crowd" && battle.crowd && !battle.crowd.decided;
+      const finalVerdict = battle.resolved && ["win","lose","draw"].includes(battle.result) ? battle.result : turn.verdict;
+      const title = pendingCrowd ? "Толпа решает" : finalVerdict === "win" ? "Победитель боя: " + playerName
+        : finalVerdict === "lose" ? "Победитель боя: " + npcName : "Бой закончился вничью";
       const result = el("section", null, "localDraftResult");
       result.id = resultId(battle.id);
       result.setAttribute("aria-label", "Итог спора");
       const heading = el("h3", title);
       heading.tabIndex = -1;
       result.append(heading);
-      if (typeof turn.scene === "string" && turn.scene.trim()) details.append(el("p", turn.scene));
+      if ((turn.verdict === "draw" || turn.authoredText === true) && battle.crowd &&
+          (pendingCrowd || battle.crowd.decided === true)) {
+        const votes = Object.values(battle.crowd.voters || {});
+        const meSide = battle.fromThem ? "b" : "a";
+        const meVotes = votes.filter(v=>v===meSide).length;
+        const otherVotes = votes.filter(v=>v===(meSide==="a"?"b":"a")).length;
+        const tally = el("p", "Толпа: Я "+meVotes+" · "+npcName+" "+otherVotes);
+        tally.className = "localDraftCrowdTally";
+        const mechanical = {win:"победа",lose:"поражение",draw:"ничья"};
+        result.append(el("p","Механический исход: " + mechanical[turn.verdict]),tally);
+      }
+      if (turn.authoredText === true && battle.crowd) details.append(el("p", battle.crowd.ordinaryStyleJudgesVersion==="ordinary_style_v1"?"Судьи учитывают выбранные приёмы и свои предпочтения. Смысл собственных слов отдельно не оценивается.":"Толпа оценивает собственную реплику."));
+      else if (typeof turn.scene === "string" && turn.scene.trim()) details.append(el("p", turn.scene));
       const coach = el("details", null, "localDraftCoach");
       coach.open = openAnalysis.get(battle) === true;
       const summary = el("summary", "Разбор спора");
@@ -148,26 +162,28 @@
         line("Выпад соперника.", describeMatch(Draft.ATTACK[turn.npcAttack], turn.defense, turn.theirs))
       );
 
+      const canonical=turn.rulesVersion==="tactical_v1";
+      const judgeForTurn=canonical?(attack,defense,npcAttack,npcDefense)=>Draft.judgeCanonical?.(attack,defense,npcAttack,npcDefense,turn.actorRanks):Draft.judge;
       const vulnerability = [];
-      if (typeof Draft.judge === "function") {
+      if (typeof judgeForTurn === "function") {
         Draft.ATTACK.forEach((attackType, attackIndex) => {
-          const vulnerable = defenseKinds.filter((_, defenseIndex) => Draft.judge(attackIndex, 0, 0, defenseIndex)?.ours === true);
+          const vulnerable = defenseKinds.filter((_, defenseIndex) => judgeForTurn(attackIndex, canonical?turn.defense:0, canonical?turn.npcAttack:0, defenseIndex)?.ours === true);
           if (vulnerable.length) vulnerability.push([attackType, vulnerable]);
         });
       }
       if (vulnerability.length) {
-        section.append(el("h4", "Какая атака пробивает какую защиту"));
+        section.append(el("h4", canonical?"Что могло пробить защиту при остальных выбранных приёмах":"Какая атака пробивает какую защиту"));
         const pairs = el("ul");
         for (const [attackType, vulnerable] of vulnerability) {
           pairs.append(el("li", attackType + " → " + vulnerable.map(x => x.toLowerCase()).join(", ")));
         }
-        section.append(pairs, el("p", "Другие защиты останавливают этот выпад. Если оба выпада прошли или оба остановлены, это ничья."));
+        section.append(pairs, el("p", canonical?"Если оба выпада прошли, сравнивается давление. При равном давлении или двух удержанных защитах — ничья.":"Другие защиты останавливают этот выпад. Если оба выпада прошли или оба остановлены, это ничья."));
       }
 
       const score = {lose: 0, draw: 1, win: 2};
       let best = null;
       const compare = (change, attack, defense) => {
-        const alternative = Draft.judge?.(attack, defense, turn.npcAttack, turn.npcDefense);
+        const alternative = judgeForTurn?.(attack, defense, turn.npcAttack, turn.npcDefense);
         if (alternative && score[alternative.verdict] > score[best?.verdict ?? turn.verdict]) {
           best = {change, verdict: alternative.verdict};
         }
@@ -180,7 +196,7 @@
       });
       const improvedOutcome = {draw: "к ничьей", win: "к твоей победе"};
       if (best) section.append(line("Что изменить.", `При тех же ходах соперника ${best.change} привела бы ${improvedOutcome[best.verdict]}.`));
-      section.append(el("p", "Цвет показывает уровень бойца. В этом локальном споре попадания определяет пара приёмов, а не цвет."));
+      section.append(el("p", canonical?"Цвет показывает силу бойца и влияет на давление и защиту по общим правилам спора.":"Цвет показывает уровень бойца. В этом локальном споре попадания определяет пара приёмов, а не цвет."));
       coach.append(section);
       details.append(coach);
       result.append(details);
@@ -197,7 +213,8 @@
       commitOpenEditors.forEach(commit => commit());
       const outcome = Game.Conflict?.commitLocalDraftExchange?.(
         battle.id, choice.attack.index, choice.defense.index,
-        {attack: choice.attack.text, defense: choice.defense.text}
+        {attack: choice.attack.text, defense: choice.defense.text,
+          attackVariant: choice.attack.variant, defenseVariant: choice.defense.variant}
       );
       if (outcome?.ok) {
         UI.requestRenderAll?.();

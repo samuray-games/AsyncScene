@@ -1401,6 +1401,25 @@ window.Game = window.Game || {};
         || (S.players && S.players.me && typeof S.players.me.name === "string" && S.players.me.name.trim())
         || "";
       const playerName = storedPlayerName || getStartName(UI, true);
+      const ordinaryCheckpoint=G.OrdinaryWorld?.resumeAtBoot?.(playerName);
+      const blockOrdinaryStart=kind=>{
+        markBootDiag("ORDINARY_WORLD_CHECKPOINT_UNAVAILABLE");
+        const screen=document.getElementById("startCard")||document.getElementById("startScreen");
+        if(screen&&!document.getElementById("ordinaryWorldRecoveryNotice")){
+          const notice=document.createElement("p");notice.id="ordinaryWorldRecoveryNotice";
+          notice.textContent=kind==="recovery"?"Предыдущая игра прервалась. Можно вернуться к последнему подтверждённому сохранению.":kind==="new-recovery"?"Предыдущая игра прервалась до первого подтверждённого сохранения.":"Сохранённый мир не удалось восстановить. Сохранение не перезаписано.";
+          screen.appendChild(notice);
+          if(kind==="recovery"||kind==="new-recovery"){
+            const button=document.createElement("button");button.type="button";button.textContent=kind==="recovery"?"Восстановить последнее сохранение":"Начать новый мир";
+            button.addEventListener("click",()=>{const result=kind==="recovery"?G.OrdinaryWorld.recoverLastConfirmed():G.OrdinaryWorld.startEmptyInterruptedWorld();if(result.kind==="saved")window.location.reload();});
+            screen.appendChild(button);
+          }
+        }
+        return false;
+      };
+      if(["unavailable","recovery","new-recovery"].includes(ordinaryCheckpoint?.kind))return blockOrdinaryStart(ordinaryCheckpoint.kind);
+      if(["ready","missing"].includes(ordinaryCheckpoint?.kind)&&G.OrdinaryWorld.beginSession(playerName).kind!=="saved")return blockOrdinaryStart("unavailable");
+
 
       // Select a usable runtime text profile without persisting or replacing user state.
       const Data = G.Data && typeof G.Data === "object" ? G.Data : null;

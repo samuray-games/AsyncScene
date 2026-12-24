@@ -1879,8 +1879,13 @@
     if (!crowd || typeof crowd !== "object") return out;
     let aCount = 0;
     let bCount = 0;
-    const weighted = useWeightedTally() ? getWeightedVotesFromCrowd(crowd) : null;
-    if (weighted) {
+    const localVotes = crowd.ordinaryLocalBallot === true && crowd.voters && typeof crowd.voters === "object"
+      ? Object.values(crowd.voters) : null;
+    const weighted = !localVotes && useWeightedTally() ? getWeightedVotesFromCrowd(crowd) : null;
+    if (localVotes) {
+      aCount = localVotes.filter(side=>side==="a").length;
+      bCount = localVotes.filter(side=>side==="b").length;
+    } else if (weighted) {
       aCount = weighted.a | 0;
       bCount = weighted.b | 0;
     } else {
@@ -2474,6 +2479,25 @@
     v.votesB = votesB;
     v.aVotes = votesA;
     v.bVotes = votesB;
+    if (res && res.outcome === "TIE" && b.localDraftMode === "two-role-v1") {
+      // An ordinary personal dispute must end at its actual tally, without
+      // restarting an endless tie or inventing a winner.
+      v.decided = true;
+      v.votes = {attacker:votesA, defender:votesB};
+      v.winnerSide = null;
+      v.winnerId = null;
+      v.finalizedAt = now();
+      b.result = "draw";
+      b.resultLine = "Толпа не определила победителя";
+      b.status = "finished";
+      b.finished = true;
+      b.resolved = true;
+      b.draw = false;
+      b.updatedAt = now();
+      applyBattleCrowdEconomy(b, res);
+      captureOrdinaryTerminalResult(b);
+      return {outcome:"TIE", crowdCapMeta};
+    }
     if (res && res.outcome === "TIE") {
       // Restart the crowd vote on exact tie.
       const nowMs = now();
@@ -2505,6 +2529,10 @@
     const iAmAttacker = attackerId === "me";
     const iAmDefender = defenderId === "me";
 
+    const localRanks = b.localDraftMode === "two-role-v1" ? b.localDraftExchange?.actorRanks : null;
+    const draftColors = localRanks ? (b.fromThem
+      ? {attack:localRanks.npc, defense:localRanks.me}
+      : {attack:localRanks.me, defense:localRanks.npc}) : null;
     const oppRole = getRole(b.opponentId);
     const isVillain = (oppRole === "toxic" || oppRole === "bandit");
     const shouldLogVillain = (b.fromThem === true) && isVillainRole(oppRole);
@@ -2546,14 +2574,14 @@
       }
     } else if (attackerWins) {
       b.result = iAmAttacker ? "win" : (iAmDefender ? "lose" : "win");
-      if (iAmAttacker) applyEconomyForOutcome("win", b);
-      if (iAmDefender) applyEconomyForOutcome("lose", b);
+      if (iAmAttacker) applyEconomyForOutcome("win", b, draftColors);
+      if (iAmDefender) applyEconomyForOutcome("lose", b, draftColors);
       b.note = "Толпа решила: атакующий затащил.";
       b.resultLine = conflictResultText(b.result === "win" ? "conflict_win" : "conflict_loss") || (b.result === "win" ? "Победа" : "Поражение");
     } else {
       b.result = iAmDefender ? "win" : (iAmAttacker ? "lose" : "lose");
-      if (iAmDefender) applyEconomyForOutcome("win", b);
-      if (iAmAttacker) applyEconomyForOutcome("lose", b);
+      if (iAmDefender) applyEconomyForOutcome("win", b, draftColors);
+      if (iAmAttacker) applyEconomyForOutcome("lose", b, draftColors);
       b.note = "Толпа решила: защитник отбился.";
       b.resultLine = conflictResultText(b.result === "win" ? "supported_majority" : "supported_minority") || (b.result === "win" ? "Победа" : "Поражение");
     }
@@ -2573,6 +2601,7 @@
     logBattleResolveDiagOnce(b, b.result, endedBy || null, statusBefore, b.status || null);
     b.resolved = true;
     announceBattleResult(b);
+    captureOrdinaryTerminalResult(b);
 
     return {
       outcome: (res && res.outcome) ? res.outcome : null,
@@ -3248,6 +3277,8 @@
   }
 
   C.startWith = function (opponentId, opts) {
+    const territory=Game.OrdinaryTerritory?.checkPersonal(opponentId,"player",true);
+    if(territory&&!territory.ok)return territory;
     const optz = (opts && typeof opts === "object") ? opts : {};
     const devSmokeBypass = optz.devSmoke === true && conflictMode === "dev";
     const me = Game.__S.me;
@@ -3334,6 +3365,8 @@
   }
 
   C.incoming = function (opponentId, opts) {
+    const territory=Game.OrdinaryTerritory?.checkPersonal(opponentId,"npc",false);
+    if(territory&&!territory.ok)return territory;
     const optz = (opts && typeof opts === "object") ? opts : {};
     const devSmokeBypass = optz.devSmoke === true && conflictMode === "dev";
     const me = Game.__S && Game.__S.me ? Game.__S.me : null;
@@ -3581,6 +3614,46 @@
       : {attack: playerColor, defense: opponentColor};
   }
 
+  function captureOrdinaryTerminalResult(b) {
+    if (!b || b.localDraftMode !== "two-role-v1" || !b.finished || !b.resolved ||
+        b.status !== "finished" || typeof b.id !== "string") return;
+    // Preserve the verified terminal card first; then reuse the existing
+    // settled-world owner, which refuses to overwrite on any unfinished work.
+    try {
+      const history=Game.Conflict?.captureOrdinaryLocalDraftHistory?.(b.id);
+      if(history?.kind==="saved-history"||history?.kind==="unchanged")Game.OrdinaryWorld?.captureConfirmed?.();
+    } catch (_) {}
+  }
+
+  // Use the existing ordinary crowd timer, NPC actions and settlement. This
+  // narrow local-draft path does not alter legacy or network voting.
+  function startOrdinaryDraftCrowd(b) {
+    const {attackerId, defenderId} = attackerDefenderIds(b);
+    const votersIds = Object.values(Game.__S.players || {}).filter(p =>
+      p && p.npc === true && p.role === "crowd" && p.id !== attackerId &&
+      p.id !== defenderId && Number.isFinite(p.points) && p.points > 0).map(p=>p.id);
+    const startedAtMs = now();
+    b.draw = false;
+    b.wasDraw = b.localDraftExchange?.verdict === "draw";
+    b.result = null;
+    b.resultLine = "Толпа решает";
+    b.status = "crowd";
+    b.finished = false;
+    b.resolved = false;
+    b.crowd = { ordinaryLocalBallot:true, votesA:0, votesB:0, voters:{}, decided:false, cap:7,
+      capSource:"ordinary_draft", totalPlayers:getTotalPlayersCount(),
+      attackerId, defenderId, votersIds, eligibleVotersIds:votersIds.slice(),
+      eligibleCount:votersIds.length, phaseState:"countdown", meta:b.meta || {} };
+    if(b.localDraftExchange?.rulesVersion==="tactical_v1"&&Game.SocialConfig?.read?.()?.reason==="FLAG_OFF"&&Game.__S?.flags?.stage715Demo!==true)
+      b.crowd.ordinaryStyleJudgesVersion="ordinary_style_v1";
+    resetCrowdTimerState(b.crowd, startedAtMs);
+    b.crowd.countdownStartMs = Math.max(1, Math.floor(startedAtMs));
+    b.crowd.countdownEndMs = b.crowd.countdownStartMs + 60000;
+    b.crowd.endAt = b.crowd.countdownEndMs;
+    b.crowd.endsAt = b.crowd.countdownEndMs;
+    startCrowdVoteTimer(b);
+  }
+
   C.resolveLocalDraftExchange = function (battleId, attack, defense, playerLines) {
     const b = (Game.__S.battles || []).find(row => row && String(row.id) === String(battleId));
     const opponent = b && Game.__S.players && Game.__S.players[b.opponentId];
@@ -3590,16 +3663,26 @@
       || !opponent || opponent.npc !== true || opponent.role !== "crowd" || !draft) {
       return {ok: false, reason: "not_pending"};
     }
-    const exchange = draft.reveal(attack, defense, b.fromThem === true, playerLines);
-    if (!exchange) return {ok: false, reason: "choose_both"};
     const settlementColors = localDraftSettlementColors(b, opponent);
-    if (exchange.verdict !== "draw" && !settlementColors) return {ok: false, reason: "settlement_rank_unavailable"};
+    if (!settlementColors) return {ok: false, reason: "settlement_rank_unavailable"};
     // Snapshot the two actor ranks at reveal, before settlement can change influence.
-    // A draw still works even if rank data is unavailable.
+    // Stored reveal ranks are needed for a later ordinary crowd settlement.
     const actorRanks = settlementColors ? Object.freeze(b.fromThem
       ? {me: settlementColors.defense, npc: settlementColors.attack}
       : {me: settlementColors.attack, npc: settlementColors.defense}) : null;
+    const ordinaryConfig=Game.SocialConfig?.read?.();
+    const canonicalRanks=Object.hasOwn(b,"localDraftNpcMoves")&&ordinaryConfig?.enabled===false&&ordinaryConfig.reason==="FLAG_OFF"&&Game.__S?.flags?.stage715Demo!==true&&["y","o","r"].includes(actorRanks?.me)&&["y","o","r"].includes(actorRanks?.npc)?actorRanks:null;
+    const exchange = draft.reveal(attack, defense, b.fromThem === true, playerLines, canonicalRanks, b.localDraftNpcMoves);
+    if (!exchange) return {ok: false, reason: "choose_both"};
     b.localDraftExchange = Object.freeze({ ...exchange, actorRanks });
+    if (exchange.verdict === "draw" || exchange.authoredText === true) {
+      b.attack = null;
+      b.defense = null;
+      b.attackHidden = false;
+      b.updatedAt = now();
+      startOrdinaryDraftCrowd(b);
+      return {ok: true, battle: b};
+    }
     b.result = exchange.verdict;
     b.attack = null;
     b.defense = null;
@@ -3611,8 +3694,9 @@
     b.status = "finished";
     b.updatedAt = now();
     b.resultLine = exchange.verdict === "win" ? "Победа" : exchange.verdict === "lose" ? "Поражение" : "Ничья";
-    // Ordinary win/loss goes through existing settlement; the local draft has no crowd vote.
+    // Decisive ordinary exchanges retain the existing direct settlement.
     if (exchange.verdict !== "draw") applyEconomyForOutcome(exchange.verdict, b, settlementColors);
+    captureOrdinaryTerminalResult(b);
     return {ok: true, battle: b};
   };
 
@@ -4405,6 +4489,8 @@
 
     const winnerId = sides.winnerId;
     const loserId = sides.loserId;
+    const territory=Game.OrdinaryTerritory?.checkPersonal(b.opponentId,loserId==="me"?"player":"npc",loserId==="me");
+    if(territory&&!territory.ok)return territory;
 
     // Escalating cost: track rematch request count on the battle.
     b.rematchRequestCount = (b.rematchRequestCount || 0) + 1;
@@ -4503,6 +4589,15 @@
     if (responder !== winnerId) return { ok: false, reason: "not_responder", expected: winnerId };
 
     const ok = (accept === true);
+    if(ok){
+      const territory=Game.OrdinaryTerritory?.checkPersonal(b.opponentId,loserId==="me"?"player":"npc",true);
+      if(territory&&!territory.ok){
+        // The already-paid request keeps its old decline semantics; it cannot
+        // remain pending forever if the participants' ranks have since changed.
+        b.rematch.decided=true;b.rematch.accepted=false;b.rematch.decidedAt=now();b.updatedAt=now();
+        return {ok:false,reason:territory.reason,closed:true};
+      }
+    }
     b.rematch.decided = true;
     b.rematch.accepted = ok;
     b.rematch.decidedAt = now();

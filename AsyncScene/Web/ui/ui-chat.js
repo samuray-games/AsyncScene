@@ -862,6 +862,10 @@ window.Game = window.Game || {};
         <div class="txt">${rendered}</div>
       `;
 
+      if(m.sourceTag==="ordinary_trophy_share"&&m.speakerId==="me"&&typeof m.trophyId==="string"){
+        const trophy=Game.OrdinaryTrophies?.sharedCard?.(m),txt=el.querySelector(".txt");
+        if(trophy&&txt){txt.textContent="";txt.appendChild(Game.OrdinaryTrophies.renderCard(document,trophy,false));}
+      }
       if (sys && isOwnActiveScriptedBattleTarget(m)) {
         const hint = document.createElement("span");
         hint.className = "chatBattleContinueHint";
@@ -1095,9 +1099,18 @@ window.Game = window.Game || {};
             insertRow(card, 0);
           }
         }
+        if (historical.kind === "history" && Array.isArray(historical.npcRows)) {
+          const liveNpcIds = new Set(S.chat.filter(m=>m?.battleId&&m?.sourceTag==="npc_canonical_exchange").map(m=>String(m.battleId)));
+          for (const row of historical.npcRows) if (!liveNpcIds.has(row.id)) {
+            const card=archive.renderNpcRound(row);
+            card.open=archivedOpen.has(row.id);
+            insertRow(card,0);
+          }
+        }
       } catch (_) { /* Unavailable historical projection must not stop ordinary play. */ }
     }
 
+    Game.OrdinaryTrophies?.refresh?.();
     for (const [id, item] of chatDuels) {
       if (!presentBattleIds.has(id)) {
         chatDuels.delete(id);
@@ -1118,7 +1131,7 @@ window.Game = window.Game || {};
 
 
     for (const [id, item] of chatDuels) {
-      const duel = (S.battles || []).find(b => b && String(b.id) === id && b.localDraftExchange);
+      const duel = (S.battles || []).find(b => b && String(b.id) === id && b.localDraftExchange && b.finished && b.resolved);
       if (!duel) continue;
       const npc = S.players && S.players[item.targetId];
       const notice = document.createElement("a");

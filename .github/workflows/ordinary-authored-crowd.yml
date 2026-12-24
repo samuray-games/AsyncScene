@@ -1,0 +1,74 @@
+name: Ordinary authored NPC crowd
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  ordinary-authored-crowd:
+    name: Ordinary authored NPC crowd (exact head)
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-authored-crowd-r1-20261224'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Exact local ordinary game, authored and direct results
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          for tree in docs AsyncScene/Web; do
+            test "$(git hash-object "$tree/conflict/local-draft-duel.js")" = 5d8ac6e84a364852eb150ae5ba3cc04cdb75dcbb
+            test "$(git hash-object "$tree/conflict/conflict-core.js")" = 5e27fd78c02869915c47ea24735bdf4f8bed8945
+            test "$(git hash-object "$tree/ui/ui-local-draft-duel.js")" = 5df0a94f33030e4f87a6988995083947c4a6cb27
+            test "$(git hash-object "$tree/ui/ordinary-history.js")" = 0310f3a6ebaba502cfe5fce41d5c6050fd241d9b
+            test "$(git hash-object "$tree/index.html")" = 77b45fb487f7c0d9062fdf46686de08a0e3dbccd
+            test "$(git hash-object "$tree/ui/ui-battles.js")" = 5981f28367ccdc83bc522052dac976dbdfd3d200
+            test "$(git hash-object "$tree/ui/ui-stage7-first-experience.js")" = 60a94bf2cc3cf52d03ac414b660a96906ed7967b
+          done
+          test "$(git hash-object docs/conflict/conflict-api.js)" = e6d27a918941e206ca3a3143e433e625a7eddf87
+          test "$(git hash-object AsyncScene/Web/conflict/conflict-api.js)" = 89aa2980c78c11f32dbffc6f0dbc5d1038e25873
+          test "$(git hash-object tools/test_ordinary_npc_authored_crowd.mjs)" = 356942f4ed5046482f52ce1e1bcbd20a20ed8756
+          test "$(git hash-object tools/test_ordinary_npc_personal_crowd_browser.cjs)" = 620c93699b92f257ff0eb2269e70eea1dd06d0b8
+          test "$(git hash-object tools/test_ordinary_npc_integrated_history_browser.cjs)" = 9a057302713004f18547e9f8952ec1d9a292ef97
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for tree in docs AsyncScene/Web; do
+            POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_authored_crowd.mjs | tee "$log"
+            grep -Fxq '# tests 8' "$log"
+            grep -Fxq '# pass 8' "$log"
+            grep -Fxq '# fail 0' "$log"
+            grep -Fxq '# skipped 0' "$log"
+          done
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          POLEMIA_TEST_AUTHORED=1 node tools/test_ordinary_npc_personal_crowd_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree NORMAL_ORDINARY_AUTHORED_CROWD_DECIDED" "$log"
+            grep -Fxq "$tree ORDINARY_AUTHORED_CROWD_RESULT_RELOAD_PASS" "$log"
+          done
+          node tools/test_ordinary_npc_personal_crowd_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree NORMAL_ORDINARY_PERSONAL_CROWD_DECIDED" "$log"
+            grep -Fxq "$tree ORDINARY_PERSONAL_CROWD_RESULT_RELOAD_PASS" "$log"
+          done
+          node tools/test_ordinary_npc_integrated_history_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_HISTORICAL_PRESENTATION_RELOAD_PASS_ONLY" "$log"
+          done

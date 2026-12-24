@@ -168,7 +168,11 @@
     const stage715Demo = Game && Game.Stage715Demo;
     let result = null;
     try {
-      const startOptions = stage715Demo && typeof stage715Demo.firstIndependentBattleStartOptions === "function"
+      // Tutorial callbacks belong only to an explicitly active tutorial route.
+      // Ordinary NPC challenges never activate it, even for a shared NPC ID.
+      const tutorialActive = !inline && stage715Demo && typeof stage715Demo.isActive === "function"
+        && stage715Demo.isActive({state: S, UI}) === true;
+      const startOptions = tutorialActive && typeof stage715Demo.firstIndependentBattleStartOptions === "function"
         ? stage715Demo.firstIndependentBattleStartOptions({opponentId: cid, state: S, UI})
         : null;
       const options = inline ? {...(startOptions || {}), inlineDraftExchange:true} : startOptions;
@@ -177,7 +181,7 @@
       } else if (Game.Conflict && typeof Game.Conflict.startWith === "function") {
         result = Game.Conflict.startWith(cid, options || undefined);
       }
-      if (result && result.ok === true && stage715Demo
+      if (result && result.ok === true && tutorialActive
         && typeof stage715Demo.firstIndependentBattleStarted === "function") {
         stage715Demo.firstIndependentBattleStarted({
           opponentId: (result.battle && result.battle.opponentId) || cid,
@@ -194,6 +198,10 @@
       if (UI && typeof UI.showStatToast === "function") UI.showStatToast("points", msg);
       try { console.log(`[UX_AUDIT] action-disabled-hint action=call reason=${blockerText}`); } catch (_) {}
       return {blocked: true, result};
+    }
+    if (result && result.ok === false && Game.OrdinaryTerritory?.reason?.(result.reason)) {
+      if (UI && typeof UI.showStatToast === "function") UI.showStatToast("points",Game.OrdinaryTerritory.reason(result.reason));
+      return {blocked:true,result};
     }
     if (result && result.ok === false && (result.reason === "no_points" || result.reason === "insufficient")) {
       const msg = isBoomerUiMode() ? "Недостаточно 💰." : systemSay("errors", "insufficientPoints");
@@ -1357,6 +1365,8 @@
       if (UI && typeof UI.showToast === "function") UI.showToast(msg);
     };
     const normalized = String(reason).toLowerCase();
+    const territoryReason=Game.OrdinaryTerritory?.reason?.(normalized);
+    if(territoryReason){statToast(territoryReason);return;}
     if (["no_points", "insufficient", "min_reserve", "minreserve"].includes(normalized)) {
       statToast(isBoomerUiMode() ? "Недостаточно 💰." : systemSay("errors", "insufficientPoints"));
       return;

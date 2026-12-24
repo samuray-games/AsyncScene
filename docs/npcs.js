@@ -785,7 +785,11 @@ window.Game ||= {};
 
     if (r < 0.45) {
       const other = randomOtherNpc(n.id);
-      if (other) prefix = nameMention(other) + ", ";
+      if (other) {
+        const relation=opts.ordinaryAddressedAmbient===true?NPC.ordinaryRelationshipLine?.(n,other):"";
+        if(relation)return normalizeLineKeepPunct(nameMention(other)+", "+relation);
+        prefix = nameMention(other) + ", ";
+      }
     } else if (r < 0.63) {
       prefix = meNameMention() + ", ";
     }
@@ -956,6 +960,41 @@ window.Game ||= {};
     });
   };
 
+  // First local-only judge subset of the existing CHAT06 line scoring:
+  // preferences × openly revealed tactical styles. Unverified facts and
+  // relationships contribute nothing. It is NOT semantic text evaluation.
+  const ordinaryStyleProfiles=Object.freeze({
+    npc_hot:Object.freeze([2,-1]),     // pressure, seriousness
+    npc_meme:Object.freeze([0,2]),     // humor
+    npc_troll:Object.freeze([1,2]),    // pressure and humor
+    npc_weak:Object.freeze([-2,0]),    // calm
+    npc_sad:Object.freeze([-1,0]),     // calm
+    npc_veteran:Object.freeze([-1,-1]) // calm, seriousness
+  });
+  const ordinaryStyleEnabled=()=>Game.SocialConfig?.read?.()?.reason==="FLAG_OFF"&&Game.__S?.flags?.stage715Demo!==true;
+  const ordinaryStyleScore=(profile,moves)=>{
+    const a=["N","P","T"].indexOf(moves?.attackType),d=["S","C","G"].indexOf(moves?.defenseType);
+    if(a<0||d<0)return null;
+    // Two revealed lines: the attack and defense style tags, not their prose.
+    const attackAggression=[2,0,0][a], defenseAggression=[-2,0,2][d], attackHumor=[0,0,2][a];
+    return profile[0]*attackAggression+profile[0]*defenseAggression+profile[1]*attackHumor;
+  };
+  NPC.ordinaryStyleJudgeSide=(npc,a,b)=>{
+    if(npc?.npc!==true||npc.role!=="crowd"||!Object.hasOwn(ordinaryStyleProfiles,npc.id))return null;
+    const profile=ordinaryStyleProfiles[npc.id],scoreA=ordinaryStyleScore(profile,a),scoreB=ordinaryStyleScore(profile,b);
+    return scoreA==null||scoreB==null||scoreA===scoreB?null:scoreA>scoreB?"a":"b";
+  };
+  function personalStyleJudgeSide(battle,npc){
+    const x=battle?.localDraftExchange,crowd=battle?.crowd;
+    if(!ordinaryStyleEnabled()||crowd?.ordinaryStyleJudgesVersion!=="ordinary_style_v1"||
+       battle?.localDraftMode!=="two-role-v1"||battle.status!=="crowd"||x?.rulesVersion!=="tactical_v1"||
+       !npc||npc.id===battle.opponentId||npc.id==="me"||!crowd.votersIds?.includes(npc.id))return null;
+    const attacks=["N","P","T"],defenses=["S","C","G"];
+    const me={attackType:attacks[x.attack],defenseType:defenses[x.defense]},
+      other={attackType:attacks[x.npcAttack],defenseType:defenses[x.npcDefense]};
+    return NPC.ordinaryStyleJudgeSide(npc,battle.fromThem?other:me,battle.fromThem?me:other);
+  }
+
   NPC.voteInDraw = (battle) => {
     try {
       if (!battle) return { voterId: null, voterName: null, side: null, weight: 0 };
@@ -979,7 +1018,8 @@ window.Game ||= {};
       const pAttacker = (NPC.VOTING.pAttackerByRole[role] != null)
         ? NPC.VOTING.pAttackerByRole[role]
         : NPC.VOTING.pAttackerByRole.crowd;
-      const side = (Math.random() < pAttacker) ? "attacker" : "defender";
+      const styleSide=personalStyleJudgeSide(battle,npc);
+      const side = styleSide==="a"?"attacker":styleSide==="b"?"defender":(Math.random() < pAttacker) ? "attacker" : "defender";
 
       // Compute vote weight.
       const baseWeight = NPC.VOTING.weightFromInfluence(npc.influence);
@@ -3076,6 +3116,188 @@ window.Game ||= {};
 
   // Generate a reaction line that always mentions the player (via @Name when possible).
   // Uses ideal punctuation for cop/mafia; npc-chat-style (lowercase, no dots) for others.
+  // The same ordinary world owns the latest confirmed encounter for each pair.
+  // A presentation archive, a witness or a pending round is never a fact source.
+  function ordinaryMemoryActor(npc){
+    const S=Game.__S;
+    return Game.SocialConfig?.read?.()?.reason==="FLAG_OFF"&&S?.flags?.stage715Demo!==true&&
+      (S?.flags?.started===true||S?.isStarted===true)&&npc?.npc===true&&npc.role==="crowd"&&S.players?.[npc.id]===npc;
+  }
+  function ownRoundRecord(npc,owner){
+    if(!ordinaryMemoryActor(npc)||!Game.__S.events?.includes(owner))return null;
+    const S=Game.__S,round=owner?.canonicalFinalState,final=owner?.canonicalLocalTerminal,receipt=owner?.canonicalNpcDecisiveEffectsReceipt,publication=owner?.canonicalNpcChatReceipt;
+    if(owner?.canonicalNpcRound!==true||owner.canonicalNpcStage!=="complete"||owner.state!=="resolved"||round?.battleId!==owner.id||
+       final?.eventId!==owner.id+":final"||receipt?.eventId!==final.eventId||receipt.status!=="applied"||
+       publication?.status!=="published"||publication.eventId!==owner.id||receipt.recognizedOutcome!==final.recognizedOutcome||
+       round.mechanicalOutcome!==final.mechanicalOutcome||!["A_WIN","B_WIN","DRAW"].includes(final.recognizedOutcome)||
+       !Number.isSafeInteger(round.createdAt)||round.createdAt<0)return null;
+    const aId=round.participants?.A?.id,bId=round.participants?.B?.id,a=S.players?.[aId],b=S.players?.[bId];
+    if(aId===bId||owner.aId!==aId||owner.bId!==bId||!ordinaryMemoryActor(a)||!ordinaryMemoryActor(b)||
+       (npc.id!==aId&&npc.id!==bId))return null;
+    const opponentId=npc.id===aId?bId:aId;
+    const won=final.recognizedOutcome==="A_WIN"?npc.id===aId:final.recognizedOutcome==="B_WIN"?npc.id===bId:false;
+    const block=final.recognizedOutcome==="DRAW"?"neutral":won?"victory":"defeat";
+    const id=owner.id+":own-reaction:"+npc.id,markers=owner.ordinaryOwnReactionIds;
+    if(markers!=null&&(typeof markers!=="object"||Array.isArray(markers)))return null;
+    if(markers&&Object.hasOwn(markers,npc.id)&&markers[npc.id]!==id)return null;
+    return {opponentId,record:{eventId:owner.id,createdAt:round.createdAt,block,reactionId:markers?.[npc.id]===id?id:null}};
+  }
+  const newerMemory=(a,b)=>a.createdAt>b.createdAt||(a.createdAt===b.createdAt&&a.eventId>b.eventId);
+  NPC.rememberOwnOrdinaryRound = owner => {
+    try{
+      const S=Game.__S,a=S?.players?.[owner?.aId],b=S?.players?.[owner?.bId];
+      const left=ownRoundRecord(a,owner),right=ownRoundRecord(b,owner);if(!left||!right)return false;
+      const ap=a.ordinaryOwnMemory?.[b.id],bp=b.ordinaryOwnMemory?.[a.id];
+      if(!!ap!==!!bp||ap&&(ap.eventId!==bp.eventId||ap.createdAt!==bp.createdAt||
+         ({victory:"defeat",defeat:"victory",neutral:"neutral"}[ap.block]!==bp.block)))return false;
+      if(ap?.eventId===owner.id){
+        if(ap.createdAt!==left.record.createdAt||ap.block!==left.record.block||bp.block!==right.record.block||
+           (ap.reactionId!==null&&ap.reactionId!==left.record.reactionId)||(bp.reactionId!==null&&bp.reactionId!==right.record.reactionId))return false;
+      }else if(ap){
+        const previousIndex=S.events.findIndex(e=>e.id===ap.eventId),currentIndex=S.events.indexOf(owner);
+        if(ap.createdAt>left.record.createdAt||(ap.createdAt===left.record.createdAt&&(previousIndex<0||previousIndex<currentIndex)))return true;
+      }
+      for(const [npc,fact] of [[a,left],[b,right]]){
+        const memory=npc.ordinaryOwnMemory||(npc.ordinaryOwnMemory={});
+        memory[fact.opponentId]=fact.record;
+      }
+      return true;
+    }catch(_){return false;}
+  };
+  NPC.ownOrdinaryRoundFact = npc => {
+    try{
+      if(!ordinaryMemoryActor(npc))return null;
+      const S=Game.__S;
+      let selected=null;
+      for(const [opponentId,record] of Object.entries(npc.ordinaryOwnMemory||{})){
+        if(!ordinaryMemoryActor(S.players?.[opponentId])||opponentId===npc.id||!record)continue;
+        if(!selected||newerMemory(record,selected.record))selected={opponentId,record};
+      }
+      const owner=(S.events||[]).find(e=>e?.canonicalNpcRound===true&&(e.aId===npc.id||e.bId===npc.id));
+      const at=owner?.canonicalFinalState?.createdAt??owner?.createdAt;
+      // A current pending or invalid newer encounter still blocks an older fact.
+      if(owner&&(!selected||!Number.isSafeInteger(at)||at>selected.record.createdAt||
+          at===selected.record.createdAt)){
+        const current=ownRoundRecord(npc,owner);if(!current)return null;
+        if(selected?.record.eventId===current.record.eventId&&(selected.record.block!==current.record.block||
+            selected.record.createdAt!==current.record.createdAt||selected.record.reactionId!==current.record.reactionId))return null;
+        selected=current;
+      }
+      if(!selected)return null;
+      const {opponentId,record}=selected,opponent=S.players?.[opponentId],{eventId,block,reactionId}=record;
+      if(typeof opponent?.name!=="string"||!opponent.name.trim())return null;
+      const statement=nameMention(opponent)+", наш прошлый спор "+(block==="neutral"?"закончился вничью":block==="victory"?"остался за мной":"остался за тобой");
+      return Object.freeze({eventId,messageId:eventId+":own-reaction:"+npc.id,speakerId:npc.id,opponentId,block,statement,reactionId});
+    }catch(_){return null;}
+  };
+
+  // Witnesses are not everyone in the chat: only the ordinary NPCs whose
+  // paid ballot was actually counted in this confirmed local crowd outcome.
+  function countedOwnWitness(npc,owner){
+    const c=owner?.crowd;
+    if(!ordinaryMemoryActor(npc)||!owner||[owner.aId,owner.bId].includes(npc.id)||
+       !Array.isArray(c?.npcCountedIds)||!Array.isArray(c?.npcPaidOrder)||!c.npcCountedIds.includes(npc.id)||
+       !c.npcPaidOrder.includes(npc.id)||!["a","b"].includes(c.voters?.[npc.id]))return null;
+    if(c.excludedNpcVotes?.[npc.id])return null;
+    return c.voters[npc.id];
+  }
+  function verifiedWitnessRecord(npc,owner){
+    const side=countedOwnWitness(npc,owner),S=Game.__S;
+    if(!side||owner.canonicalLocalTerminal?.source!=="existing_local_crowd"||owner.crowd?.decided!==true||
+       owner.canonicalFinalState?.mechanicalOutcome!=="DRAW"||!ownRoundRecord(S.players[owner.aId],owner)||!ownRoundRecord(S.players[owner.bId],owner))return null;
+    const outcome=owner.canonicalLocalTerminal.recognizedOutcome,recognition=owner.canonicalLocalRecognition;
+    if(recognition?.eventId!==owner.id+":final"||recognition.recognizedOutcome!==outcome||recognition.source!=="existing_local_crowd")return null;
+    return {eventId:owner.id,createdAt:owner.canonicalFinalState.createdAt,aId:owner.aId,bId:owner.bId,side,outcome,reactionId:null};
+  }
+  function sameWitnessFact(npc,record,current){
+    return !!(record&&current&&record.eventId===current.eventId&&record.createdAt===current.createdAt&&
+      record.aId===current.aId&&record.bId===current.bId&&record.side===current.side&&record.outcome===current.outcome&&
+      (record.reactionId===null||record.reactionId===record.eventId+":witness-reaction:"+npc.id));
+  }
+  NPC.rememberOrdinaryWitnesses=owner=>{
+    try{
+      const S=Game.__S;
+      if(!S?.events?.includes(owner)||owner.canonicalNpcRound!==true||owner.canonicalNpcStage!=="complete")return false;
+      if(owner.canonicalLocalTerminal?.source!=="existing_local_crowd")return !Object.values(S.players||{}).some(npc=>npc.ordinaryWitnessMemory?.eventId===owner.id);
+      const staged=[];
+      for(const npc of Object.values(S.players||{})){
+        const record=verifiedWitnessRecord(npc,owner),old=npc.ordinaryWitnessMemory;
+        if(old?.eventId===owner.id){if(!sameWitnessFact(npc,old,record))return false;continue;}
+        if(!record)continue;
+        if(old){const previousIndex=S.events.findIndex(e=>e.id===old.eventId),currentIndex=S.events.indexOf(owner);
+          if(old.createdAt>record.createdAt||(old.createdAt===record.createdAt&&(previousIndex<0||previousIndex<currentIndex)))continue;}
+
+        staged.push([npc,record]);
+      }
+      for(const [npc,record] of staged)npc.ordinaryWitnessMemory=record;
+      return true;
+    }catch(_){return false;}
+  };
+  NPC.ordinaryWitnessFact=npc=>{
+    try{
+      if(!ordinaryMemoryActor(npc))return null;
+      const S=Game.__S,record=npc.ordinaryWitnessMemory;if(!record||!(record.reactionId===null||record.reactionId===record.eventId+":witness-reaction:"+npc.id))return null;
+      const retained=S.events?.find(e=>e.id===record.eventId);
+      if(retained&&!sameWitnessFact(npc,record,verifiedWitnessRecord(npc,retained)))return null;
+      const latest=(S.events||[]).find(e=>e?.canonicalNpcRound===true&&countedOwnWitness(npc,e));
+      const at=latest?.canonicalFinalState?.createdAt??latest?.createdAt;
+      if(latest&&(!Number.isSafeInteger(at)||at>=record.createdAt)){
+        const current=verifiedWitnessRecord(npc,latest);if(!sameWitnessFact(npc,record,current))return null;
+      }
+      const a=S.players[record.aId],b=S.players[record.bId];if(!ordinaryMemoryActor(a)||!ordinaryMemoryActor(b)||a.id===b.id||[a.id,b.id].includes(npc.id))return null;
+      const voted=record.side==="a"?a:b;
+      const end=record.outcome==="DRAW"?"спор закончился вничью":"итог — победа "+nameMention(record.outcome==="A_WIN"?a:b);
+      const statement="мой голос был за "+nameMention(voted)+", "+end;
+      return Object.freeze({eventId:record.eventId,messageId:record.eventId+":witness-reaction:"+npc.id,speakerId:npc.id,statement,reactionId:record.reactionId});
+    }catch(_){return null;}
+  };
+
+  // A small character-specific consequence, derived from the existing
+  // confirmed own encounter. No numeric relationship or extra action loop.
+  const directRelationProfiles=Object.freeze({
+    npc_hot:Object.freeze({defeat:Object.freeze(["не забыл наш прошлый спор","до сих пор бесит тот спор"]) }),
+    npc_weak:Object.freeze({defeat:Object.freeze(["не хочу снова с тобой спорить","ладно с тобой лучше не спорить"]) }),
+    npc_veteran:Object.freeze({defeat:Object.freeze(["за тот спор тебе уважение","сильный был ответ в том споре"]),neutral:Object.freeze(["достойный был спор","уважаю твой ход в прошлом споре"]) })
+  });
+  NPC.ordinaryPairMemory=(npc,opponent)=>{
+    try{
+      if(!ordinaryMemoryActor(npc)||!ordinaryMemoryActor(opponent)||npc.id===opponent.id)return null;
+      const record=npc.ordinaryOwnMemory?.[opponent.id];if(!record||typeof record.eventId!=="string"||!record.eventId||
+        !Number.isSafeInteger(record.createdAt)||record.createdAt<0||!["victory","defeat","neutral"].includes(record.block)||
+        !(record.reactionId===null||record.reactionId===record.eventId+":own-reaction:"+npc.id))return null;
+      const current=(Game.__S.events||[]).find(e=>e?.canonicalNpcRound===true&&
+        ((e.aId===npc.id&&e.bId===opponent.id)||(e.bId===npc.id&&e.aId===opponent.id)));
+      const at=current?.canonicalFinalState?.createdAt??current?.createdAt;
+      if(current&&(!Number.isSafeInteger(at)||at>=record.createdAt)){
+        const fact=ownRoundRecord(npc,current);
+        if(!fact||fact.record.eventId!==record.eventId||fact.record.block!==record.block||fact.record.reactionId!==record.reactionId)return null;
+      }
+      const reciprocal=opponent.ordinaryOwnMemory?.[npc.id];
+      if(!reciprocal||reciprocal.eventId!==record.eventId||reciprocal.createdAt!==record.createdAt||
+         ({victory:"defeat",defeat:"victory",neutral:"neutral"}[record.block]!==reciprocal.block))return null;
+      return Object.freeze({...record});
+    }catch(_){return null;}
+  };
+  NPC.ordinaryRelationshipLine=(npc,opponent)=>{
+    const record=NPC.ordinaryPairMemory(npc,opponent);
+    return record?pickOne(directRelationProfiles[npc.id]?.[record.block]||[]):"";
+  };
+
+  function ordinaryParticipantReactionBlock(npc) {
+    try {
+      const S = Game.__S;
+      if (!npc || npc.npc !== true || npc.role !== "crowd" || S?.players?.[npc.id] !== npc ||
+          !Game.OrdinaryHistory?.forState?.(S)) return null;
+      const battle = (S.battles || []).find(row => row?.localDraftMode === "two-role-v1" && row.opponentId === npc.id);
+      if (!battle || !battle.finished || !battle.resolved) return null;
+      const projection = Game.Conflict?.readOrdinaryLocalDraftCardHistory?.(battle.id);
+      const card = projection?.kind === "ordinary-card-history" && projection.cards?.length === 1 ? projection.cards[0] : null;
+      if (!card || card.id !== battle.id || card.opponentId !== npc.id || !card.finished || !card.resolved) return null;
+      // Verdict is from the player's perspective: a player's win is this NPC's defeat.
+      return {win:"defeat",lose:"victory",draw:"neutral"}[card.result] || null;
+    } catch (_) { return null; }
+  }
+
   NPC.generateReactionToMe = (npc, meName) => {
     const n = npc || NPC.pickReactingNpc() || (pauseVillainInitiative ? NPC.randomForChat() : NPC.randomAny());
     if (!n) return "";
@@ -3085,7 +3307,15 @@ window.Game ||= {};
       : "";
     const mention = me ? `@${me}` : "";
 
-    let text = NPC.generateChatLine(n, { source: "battle_reply", block: "threats", channel: "battle" });
+    const outcomeBlock = ordinaryParticipantReactionBlock(n);
+    let text = "";
+    if (outcomeBlock && typeof Game.NPCSpeech?.generateRuntimeNpcLine === "function" &&
+        typeof Game.NPCSpeech?.makeCtx === "function") {
+      text = Game.NPCSpeech.generateRuntimeNpcLine(Game.NPCSpeech.makeCtx(n, {
+        source:"battle_reply", block:outcomeBlock, channel:"battle"
+      }), "");
+    }
+    if (!String(text || "").trim()) text = NPC.generateChatLine(n, { source: "battle_reply", block: "threats", channel: "battle" });
 
     // Ensure mention exists.
     if (mention) {

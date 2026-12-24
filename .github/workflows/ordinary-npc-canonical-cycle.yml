@@ -1,0 +1,176 @@
+name: Ordinary NPC canonical playable cycle
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  ordinary-npc-canonical-cycle:
+    name: Ordinary NPC canonical playable cycle (exact head)
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-territory-invitation-r1-20261224'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Exact ordinary cycle and adjacent invitation
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git hash-object docs/state.js)" = 90b40847c63ddc1565213ee08ddee0b9395629e2
+          test "$(git hash-object docs/conflict/conflict-economy.js)" = e14990a5d231407508acc69e2bad61790b8b4a87
+          test "$(git hash-object docs/ui/ui-loops.js)" = 62ba4e9f09f07ea1b5fd7ad835f238d65eef91b1
+          test "$(git hash-object docs/events.js)" = 1d725543e28a924e9945003d2a8cfec9e820400f
+          test "$(git hash-object docs/index.html)" = 2bf73a75d57698c343246e0b8719e06fb42f2e27
+          test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
+          test "$(git hash-object AsyncScene/Web/state.js)" = 5ed8bcac688f7c6187457ee506fb30f759c211d7
+          test "$(git hash-object AsyncScene/Web/conflict/conflict-economy.js)" = e14990a5d231407508acc69e2bad61790b8b4a87
+          test "$(git hash-object AsyncScene/Web/ui/ui-loops.js)" = 736837e68f0c242939247a4e49e74b61d26752d9
+          test "$(git hash-object AsyncScene/Web/events.js)" = 1d725543e28a924e9945003d2a8cfec9e820400f
+          test "$(git hash-object AsyncScene/Web/index.html)" = 2bf73a75d57698c343246e0b8719e06fb42f2e27
+          test "$(git hash-object AsyncScene/Web/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
+          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle.mjs)" = d1f1dd1bf7dc5c2e379aa90717c5d3105ef92f4a
+          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle_browser.cjs)" = fe7b38c7d33af5a33200673130b4ece9e5b41fd1
+          test "$(git hash-object docs/ui/ordinary-history.js)" = b97b459e262b74b1d2964588acceb24b89cf39c8
+          test "$(git hash-object docs/ui/ui-chat.js)" = 485d8ea8650255f54fba9451d36776b917887d34
+          test "$(git hash-object AsyncScene/Web/ui/ordinary-history.js)" = b97b459e262b74b1d2964588acceb24b89cf39c8
+          test "$(git hash-object AsyncScene/Web/ui/ui-chat.js)" = 485d8ea8650255f54fba9451d36776b917887d34
+          test "$(git hash-object docs/ordinary-world.js)" = b7db5eefd30734d519c447bd5f02d4c584d2852a
+          test "$(git hash-object docs/ui/ui-boot.js)" = 2af7fcfd72fedbf44d90431d30c5d31ab2066872
+          test "$(git hash-object docs/social/social-config.js)" = 4c441768a54d161a9bb4fbfaaf31d9cac345982e
+          test "$(git hash-object AsyncScene/Web/ordinary-world.js)" = b7db5eefd30734d519c447bd5f02d4c584d2852a
+          test "$(git hash-object AsyncScene/Web/ui/ui-boot.js)" = b9b16cd5c23b74c88ac6b9efe43cd21ee03a7bac
+          test "$(git hash-object AsyncScene/Web/social/social-config.js)" = 4c441768a54d161a9bb4fbfaaf31d9cac345982e
+          test "$(git hash-object docs/conflict/local-draft-duel.js)" = 7ea4470c4969834b683823db5f3c2522f7a68987
+          test "$(git hash-object docs/conflict/conflict-core.js)" = 6a4fd2c281dc747af93acdaabbf1c33a1f8e6bcb
+          test "$(git hash-object docs/conflict/conflict-api.js)" = 13287ce0a338b23ec28f3ce88535e16dad9943f8
+          test "$(git hash-object docs/ui/ui-local-draft-duel.js)" = ff86e1fcf243cebd64c5337631724d824f215e4f
+          test "$(git hash-object AsyncScene/Web/conflict/local-draft-duel.js)" = 7ea4470c4969834b683823db5f3c2522f7a68987
+          test "$(git hash-object AsyncScene/Web/conflict/conflict-core.js)" = 6a4fd2c281dc747af93acdaabbf1c33a1f8e6bcb
+          test "$(git hash-object AsyncScene/Web/conflict/conflict-api.js)" = c17348262d0060efd8957ce309a8eeaee107e417
+          test "$(git hash-object AsyncScene/Web/ui/ui-local-draft-duel.js)" = ff86e1fcf243cebd64c5337631724d824f215e4f
+          test "$(git hash-object tools/test_ordinary_personal_canonical.mjs)" = 650122de21e234acf865bd4a8a431c806060815e
+          test "$(git hash-object tools/test_ordinary_personal_canonical_browser.cjs)" = c0d9b43def2502cb764286bca75f9e61b0abda47
+          test "$(git hash-object tools/test_ordinary_personal_world.mjs)" = 4aee507db888cf7851fb3b2a3530e6875db8c832
+          test "$(git hash-object docs/npcs.js)" = d8609a6f9a403ee3bb4ac19dadf62f2d372d33bf
+          test "$(git hash-object docs/conflict/conflict-arguments.js)" = 131ef5440aba2e919099ff5e0451bd99225e0a2b
+          test "$(git hash-object AsyncScene/Web/npcs.js)" = 14e348339f3e4d6c82f5d746393397d08139e678
+          test "$(git hash-object AsyncScene/Web/conflict/conflict-arguments.js)" = 131ef5440aba2e919099ff5e0451bd99225e0a2b
+          test "$(git hash-object tools/test_ordinary_style_judges.mjs)" = bdb15e4a858a66f91af84fc01665df1cd34369a9
+          test "$(git hash-object tools/test_ordinary_style_judges_browser.cjs)" = 8a8d58ca664b97365e9611d481ea6b7cff0f4786
+          test "$(git hash-object tools/test_ordinary_personal_terminal_checkpoint.mjs)" = 779c5d571da643006398a5f479220975e05777d7
+          test "$(git hash-object tools/test_ordinary_npc_own_memory.mjs)" = a6c08fcfc6ccc2cce984465a6f83b353d8c2829c
+          test "$(git hash-object tools/test_ordinary_npc_own_memory_browser.cjs)" = 05849a5288b534de40032ec013b796575de9c7f9
+          test "$(git hash-object docs/ui/ui-core.js)" = f6fb1ff2591819949ff833aad65ecdaa6ed6e206
+          test "$(git hash-object docs/ui/ui-dm.js)" = e74d0b346d9cf931d5caba88ade1d9f4dc9bc21c
+          test "$(git hash-object docs/ui/ordinary-trophies.js)" = 823cf6bac5c8b7af3fb894837fb0fe4b763385c2
+          test "$(git hash-object docs/ui/ordinary-trophies.css)" = 1545da037ebe2b072acdfded72f115a471877401
+          test "$(git hash-object AsyncScene/Web/ui/ui-core.js)" = f6fb1ff2591819949ff833aad65ecdaa6ed6e206
+          test "$(git hash-object AsyncScene/Web/ui/ui-dm.js)" = e74d0b346d9cf931d5caba88ade1d9f4dc9bc21c
+          test "$(git hash-object AsyncScene/Web/ui/ordinary-trophies.js)" = 823cf6bac5c8b7af3fb894837fb0fe4b763385c2
+          test "$(git hash-object AsyncScene/Web/ui/ordinary-trophies.css)" = 1545da037ebe2b072acdfded72f115a471877401
+          test "$(git hash-object docs/ordinary-territory.js)" = b1c8ad74c17d4c32c522ffde29f05b0063a28eec
+          test "$(git hash-object docs/ui/ui-menu.js)" = 1b3fb2a95749a633f9469f6c8904aae95e50735f
+          test "$(git hash-object docs/ui/ui-battles.js)" = cd6fb6b291035da6526da46e4b207c41216f7abc
+          test "$(git hash-object AsyncScene/Web/ordinary-territory.js)" = b1c8ad74c17d4c32c522ffde29f05b0063a28eec
+          test "$(git hash-object AsyncScene/Web/ui/ui-menu.js)" = 0ba509d67a26711a6594ac3243bf5b7c39d2eef3
+          test "$(git hash-object AsyncScene/Web/ui/ui-battles.js)" = cd6fb6b291035da6526da46e4b207c41216f7abc
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for tree in docs AsyncScene/Web; do
+            POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_canonical_cycle.mjs | tee "$log"
+            grep -Fxq '# tests 45' "$log"
+            grep -Fxq '# pass 45' "$log"
+            grep -Fxq '# fail 0' "$log"
+            grep -Fxq '# skipped 0' "$log"
+            POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_outcome_reaction.mjs | tee "$log"
+            grep -Fxq '# tests 10' "$log"
+            grep -Fxq '# pass 10' "$log"
+            grep -Fxq '# fail 0' "$log"
+            grep -Fxq '# skipped 0' "$log"
+            POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_personal_canonical.mjs | tee "$log"
+            grep -Fxq '# tests 25' "$log"
+            grep -Fxq '# pass 25' "$log"
+            grep -Fxq '# fail 0' "$log"
+            grep -Fxq '# skipped 0' "$log"
+            POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_personal_world.mjs | tee "$log"
+            grep -Fxq '# tests 4' "$log"
+            grep -Fxq '# pass 4' "$log"
+            grep -Fxq '# fail 0' "$log"
+            grep -Fxq '# skipped 0' "$log"
+            POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_style_judges.mjs | tee "$log"
+            grep -Fxq '# tests 6' "$log"
+            grep -Fxq '# pass 6' "$log"
+            grep -Fxq '# fail 0' "$log"
+            grep -Fxq '# skipped 0' "$log"
+            POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_personal_terminal_checkpoint.mjs | tee "$log"
+            grep -Fxq '# tests 5' "$log"
+            grep -Fxq '# pass 5' "$log"
+            grep -Fxq '# fail 0' "$log"
+            grep -Fxq '# skipped 0' "$log"
+            POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_own_memory.mjs | tee "$log"
+            grep -Fxq '# tests 23' "$log"
+            grep -Fxq '# pass 23' "$log"
+            grep -Fxq '# fail 0' "$log"
+            grep -Fxq '# skipped 0' "$log"
+          done
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          node tools/test_ordinary_npc_canonical_cycle_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            for color in y o r yo or yr; do
+              grep -Fxq "$tree $color ACTIVE_ORDINARY_NPC_CANONICAL_DECISIVE_VISIBLE" "$log"
+              grep -Fxq "$tree $color ACTIVE_ORDINARY_NPC_CANONICAL_DRAW_VISIBLE" "$log"
+            done
+            grep -Fxq "$tree ACTIVE_ORDINARY_NPC_CANONICAL_RELOAD_HISTORY_VISIBLE" "$log"
+            grep -Fxq "$tree ACTIVE_ORDINARY_WORLD_RELOAD_AND_CONTINUE" "$log"
+            grep -Fxq "$tree ACTIVE_ORDINARY_WORLD_EXPLICIT_RECOVERY" "$log"
+            grep -Fxq "$tree ACTIVE_ORDINARY_WORLD_INVALID_PRESERVED" "$log"
+          done
+          node tools/test_ordinary_personal_canonical_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            for mode in DIRECT DRAW AUTHORED; do
+              grep -Fxq "$tree PERSONAL_${mode}_CANONICAL_VISIBLE" "$log"
+              grep -Fxq "$tree PERSONAL_${mode}_RELOAD_VISIBLE" "$log"
+              grep -Fxq "$tree PERSONAL_${mode}_TERMINAL_CHECKPOINT" "$log"
+            done
+            grep -Fxq "$tree PERSONAL_INTERRUPTED_RECOVERY_CONFIRMED" "$log"
+            grep -Fxq "$tree PERSONAL_TROPHY_INBOX_SHARE_VISIBLE" "$log"
+            grep -Fxq "$tree PERSONAL_TROPHY_RELOAD_NO_DUPLICATE" "$log"
+            grep -Fxq "$tree ORDINARY_WORLD_LONG_JOURNAL_RELOAD" "$log"
+          done
+          node tools/test_ordinary_style_judges_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree PERSONAL_STYLE_JUDGES_VISIBLE" "$log"
+            grep -Fxq "$tree PERSONAL_STYLE_JUDGES_RELOAD" "$log"
+            grep -Fxq "$tree NPC_STYLE_JUDGES_VISIBLE" "$log"
+          done
+          node tools/test_ordinary_npc_own_memory_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree OWN_NPC_MEMORY_PARTICIPANTS_VISIBLE" "$log"
+            grep -Fxq "$tree OWN_NPC_MEMORY_RELOAD_NO_DUPLICATE" "$log"
+            grep -Fxq "$tree OWN_NPC_MEMORY_PRUNED_RELOAD" "$log"
+            grep -Fxq "$tree OWN_NPC_CHARACTER_RELATION_VISIBLE" "$log"
+            grep -Fxq "$tree OWN_NPC_WITNESS_VISIBLE" "$log"
+            grep -Fxq "$tree OWN_NPC_WITNESS_PRUNED_RELOAD" "$log"
+            grep -Fxq "$tree OWN_NPC_MEMORY_TARGET_VISIBLE" "$log"
+            grep -Fxq "$tree ORDINARY_TERRITORY_MENU_RELOAD_VISIBLE" "$log"
+            grep -Fxq "$tree ORDINARY_TERRITORY_AVAILABLE_NPC_VISIBLE" "$log"
+            grep -Fxq "$tree ORDINARY_TERRITORY_INVITATION_CONSENT_VISIBLE" "$log"
+          done

@@ -276,6 +276,9 @@
 
         const voterId = v.voterId || voter.id;
         if (!voterId) continue;
+        if (battle.localDraftMode === "two-role-v1" &&
+            (!Array.isArray(crowd.votersIds) || !crowd.votersIds.includes(voterId) ||
+             voterId === battle.opponentId || voterId === "me")) continue;
         if (crowd.voters && crowd.voters[voterId]) continue;
         const stateNpc = (Game.__S && Game.__S.players) ? Game.__S.players[voterId] : null;
         const beforePts = Number.isFinite(stateNpc && stateNpc.points) ? (stateNpc.points | 0) : 0;
@@ -344,7 +347,10 @@
 
         crowd.voters[voterId] = (v.side === "attacker") ? "a" : "b";
         let w = 1;
-        if (Core && typeof Core.getVoteWeight === "function") {
+        if (battle.localDraftMode === "two-role-v1") {
+          // The agreed local ballot is one ordinary NPC, one voice.
+          w = 1;
+        } else if (Core && typeof Core.getVoteWeight === "function") {
           w = Core.getVoteWeight(voterId) | 0;
           if (w <= 0) w = 1;
         } else {
@@ -645,6 +651,16 @@
        && p && p.npc === true && p.role === "crowd"
        && stage7 && stage7.isPending?.() === false && stage715 && stage715.isActive?.() === false) {
        battle.localDraftMode = "two-role-v1";
+       // Ordinary local NPCs choose the same catalog as the established NPC-vs-NPC cycle,
+       // before the player selects or edits a reply. A rerender never rolls new moves.
+       const config=Game.SocialConfig?.read?.(), D=Game.Data;
+       const ordinary=config?.enabled===false&&config.reason==="FLAG_OFF";
+       const me=Game.__S?.me, ranks=[me,p].map(actor=>actor&&D?.allowedColorsByInfluence?.(actor.influence,actor.role));
+       if (ordinary && ranks.every(x=>Array.isArray(x)&&x.length===1&&["y","o","r"].includes(x[0]))
+           && !Object.hasOwn(battle,"localDraftNpcMoves") && typeof D?.pick==="function") {
+         const attack=D.pick([0,1,2]), defense=D.pick([0,1,2]);
+         if ([0,1,2].includes(attack)&&[0,1,2].includes(defense)) battle.localDraftNpcMoves=Object.freeze({attack,defense});
+       }
      }
    }
 
@@ -795,20 +811,33 @@
 
      // Read-only ordinary NPC card history. No remote/social battle data and
      // no unrevealed exchange, settlements, or engine actions on read.
-     readOrdinaryLocalDraftCardHistory() {
+     readOrdinaryLocalDraftCardHistory(battleId) {
        const S = Game.__S;
        if (!S || !Array.isArray(S.battles) || !S.players) return {kind: "incomplete"};
+       let selected = S.battles;
+       if (battleId != null) {
+         if (typeof battleId !== "string" || !battleId) return {kind:"incomplete"};
+         selected = S.battles.filter(b => b && String(b.id) === battleId);
+         if (selected.length !== 1 || selected[0].id !== battleId ||
+             selected[0].localDraftMode !== "two-role-v1") return {kind:"incomplete"};
+       }
        const cards = [], seen = new Set();
-       for (const b of S.battles) {
+       for (const b of selected) {
          if (!b || b.localDraftMode !== "two-role-v1") continue;
          const opponent = S.players[b.opponentId];
          if (!opponent || opponent.npc !== true || opponent.role !== "crowd") return {kind: "incomplete"};
          const anchor = b.localChatAnchor;
          if (typeof b.id !== "string" || !b.id || seen.has(b.id) ||
-             typeof b.fromThem !== "boolean" || !anchor ||
-             typeof anchor.messageId !== "string" || !anchor.messageId ||
-             anchor.targetId !== b.opponentId) return {kind: "incomplete"};
+             typeof b.fromThem !== "boolean") return {kind: "incomplete"};
          seen.add(b.id);
+         // Incoming ordinary drafts can exist briefly before the chat host binds
+         // their anchor. Never archive such a pending battle, but do not let it
+         // suppress a different, already completed valid card.
+         const awaitingAnchor = anchor == null && b.status === (b.fromThem ? "pickDefense" : "pickAttack") &&
+           b.finished !== true && b.resolved !== true && b.result == null && b.localDraftExchange == null;
+         if (awaitingAnchor) continue;
+         if (!anchor || typeof anchor.messageId !== "string" || !anchor.messageId ||
+             anchor.targetId !== b.opponentId) return {kind: "incomplete"};
          const card = {id:b.id, opponentId:b.opponentId, fromThem:b.fromThem,
            localDraftMode:"two-role-v1", status:b.status,
            localChatAnchor:{messageId:anchor.messageId,targetId:anchor.targetId}};
@@ -818,20 +847,38 @@
            continue;
          }
          const x = b.localDraftExchange;
+         if (b.status === "crowd" && b.finished !== true && b.resolved !== true && (x?.verdict === "draw" || x?.authoredText === true)) {
+           cards.push({...card,finished:false,resolved:false,result:null});
+           continue;
+         }
+         const crowd = b.crowd;
+         const votes = crowd?.voters && Object.entries(crowd.voters);
+         const meSide = b.fromThem ? "b" : "a";
+         const meVotes = Array.isArray(votes) ? votes.filter(([,side])=>side===meSide).length : 0;
+         const npcVotes = Array.isArray(votes) ? votes.length-meVotes : 0;
+         const recognized = meVotes===npcVotes ? "draw" : meVotes>npcVotes ? "win" : "lose";
+         const voted = (x?.verdict === "draw" || x?.authoredText === true) && crowd?.ordinaryLocalBallot === true && crowd.decided === true &&
+           Array.isArray(votes) && votes.length<=7 && votes.every(([id,side])=>id!=="me"&&id!==b.opponentId&&
+             Array.isArray(crowd.votersIds)&&crowd.votersIds.includes(id)&&["a","b"].includes(side)) &&
+           b.result===recognized && (recognized==="draw" ? crowd.winnerId==null :
+             recognized==="win" ? crowd.winnerId==="me" : crowd.winnerId===b.opponentId);
          if (b.status !== "finished" || b.finished !== true || b.resolved !== true ||
-             !["win","lose","draw"].includes(b.result) || !x || x.verdict !== b.result ||
+             !["win","lose","draw"].includes(b.result) || !x || (x.verdict !== b.result && !voted) || (x.authoredText === true && !voted) ||
              !Array.isArray(x.sequence) || x.sequence.length !== 4 ||
              x.sequence.some(row => !Array.isArray(row) || row.length !== 3 ||
                row.some(value => typeof value !== "string"))) return {kind:"incomplete"};
          const expectedRoles = b.fromThem
            ? [["npc","Атака"],["me","Защита"],["me","Ответ"],["npc","Защита"]]
            : [["me","Атака"],["npc","Защита"],["npc","Ответ"],["me","Защита"]];
+         const canonical=x.rulesVersion==="tactical_v1";
+         if(Object.hasOwn(x,"rulesVersion")&&!canonical)return {kind:"incomplete"};
+         const checked=canonical?Game.LocalDraftDuel?.judgeCanonical?.(x.attack,x.defense,x.npcAttack,x.npcDefense,x.actorRanks):null;
          if (typeof x.ours !== "boolean" || typeof x.theirs !== "boolean" ||
-             (x.ours === x.theirs ? "draw" : x.ours ? "win" : "lose") !== x.verdict ||
+             (canonical?(!checked||checked.verdict!==x.verdict||checked.ours!==x.ours||checked.theirs!==x.theirs):(x.ours === x.theirs ? "draw" : x.ours ? "win" : "lose") !== x.verdict) ||
              x.sequence.some((row,i)=>row[0]!==expectedRoles[i][0]||row[1]!==expectedRoles[i][1]))
            return {kind:"incomplete"};
-         const exchange = {verdict:x.verdict,ours:x.ours,theirs:x.theirs,
-           sequence:x.sequence.map(row=>row.slice())};
+         const exchange = {verdict:x.verdict,ours:x.ours,theirs:x.theirs,...(canonical?{rulesVersion:"tactical_v1"}:{}),
+           sequence:x.sequence.map(row=>row.slice()), ...(x.authoredText === true ? {authoredText:true} : {})};
          for (const name of ["attack","defense","npcAttack","npcDefense"]) {
            if (!Number.isInteger(x[name]) || x[name] < 0 || x[name] > 2) return {kind:"incomplete"};
            exchange[name]=x[name];
@@ -849,15 +896,39 @@
              exchange.actorRanks={me:x.actorRanks.me,npc:x.actorRanks.npc};
            }
          }
-         cards.push({...card,finished:true,resolved:true,result:b.result,localDraftExchange:exchange});
+         cards.push({...card,finished:true,resolved:true,result:b.result,localDraftExchange:exchange,
+           ...(voted ? {ordinaryCrowdFinal:true} : {})});
        }
        return {kind:"ordinary-card-history",cards};
+     },
+
+     // Reuse the existing ordinary history owner and verified projection at the
+     // actual terminal result. A later chat render remains a fallback, not a
+     // prerequisite. This never stores an active or malformed battle.
+     captureOrdinaryLocalDraftHistory(battleId) {
+       try {
+         if (typeof battleId !== "string" || !battleId) return {kind:"incomplete"};
+         const S = Game.__S;
+         const archive = Game.OrdinaryHistory?.forState?.(S);
+         if (!archive) return {kind:"unavailable"};
+         const history = Game.Conflict.readOrdinaryLocalDraftCardHistory(battleId);
+         if (history.kind !== "ordinary-card-history" || history.cards.length !== 1 ||
+             history.cards[0].id !== battleId || !history.cards[0].finished || !history.cards[0].resolved)
+           return {kind:"incomplete"};
+         return archive.capture(history, id => {
+           const npc = S.players && S.players[id];
+           return npc?.npc === true && npc.role === "crowd" ? npc.name : null;
+         });
+       } catch (_) { return {kind:"unavailable"}; }
      },
 
      commitLocalDraftExchange(battleId, attack, defense, playerLines) {
        if (typeof Core.resolveLocalDraftExchange !== "function") return {ok:false};
        const outcome = Core.resolveLocalDraftExchange(battleId, attack, defense, playerLines);
-       if (outcome && outcome.ok) render();
+       if (outcome && outcome.ok) {
+         if (isDrawWithCrowd(outcome.battle)) ensureCrowdVoteStarted(battleId);
+         render();
+       }
        return outcome;
      },
 
@@ -905,6 +976,10 @@
       const res = Core.respondRematch ? Core.respondRematch(battleId, !!accept, rid) : { ok: false, reason: "no_core" };
       const nbid = (res && res.battle && res.battle.id) ? res.battle.id : null;
       if (nbid) pinBattleToTop(nbid);
+      if(rid==="me"&&res?.ok===false){
+        const reason=Game.OrdinaryTerritory?.reason?.(res.reason);
+        if(reason)Game.UI?.showStatToast?.("points",reason);
+      }
       render();
       return res;
     },

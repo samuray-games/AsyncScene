@@ -201,19 +201,42 @@ window.Game = window.Game || {};
     return container[key];
   }
 
-  function normalizeWeek(){
-    ensureProgress();
-    const now = Date.now();
+  // Common week and threshold rules. Existing player and prospective NPC use
+  // their own counters, never one another's progression state.
+  function normalizeInfluenceWeek(progress, now){
     const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-    if (!State.progress.weekStartAt) {
-      State.progress.weekStartAt = now;
-      State.progress.weeklyInfluenceGained = 0;
+    if (!progress.weekStartAt) {
+      progress.weekStartAt = now;
+      progress.weeklyInfluenceGained = 0;
       return;
     }
-    if ((now - State.progress.weekStartAt) >= WEEK_MS) {
-      State.progress.weekStartAt = now;
-      State.progress.weeklyInfluenceGained = 0;
+    if ((now - progress.weekStartAt) >= WEEK_MS) {
+      progress.weekStartAt = now;
+      progress.weeklyInfluenceGained = 0;
     }
+  }
+
+  function normalizeWeek(){
+    ensureProgress();
+    normalizeInfluenceWeek(State.progress, Date.now());
+  }
+
+  function calculateInfluenceRepNeed(inf, weeklyInfluenceGained, cfg, progV2){
+    let need = cfg.INF_BASE + (cfg.INF_PER * (inf | 0));
+    if (progV2) {
+      const cap = cfg.WEEKLY_SOFTCAP;
+      if (cap > 0) {
+        const over = (weeklyInfluenceGained | 0) - cap + 1;
+        if (over > 0) {
+          const ratio = Math.min(1, over / cap);
+          const mult = 1 + ratio * (cfg.SOFTCAP_MULT - 1);
+          need = Math.ceil(need * mult);
+        }
+      }
+    } else if (weeklyInfluenceGained >= cfg.WEEKLY_SOFTCAP) {
+      need = need * cfg.SOFTCAP_MULT;
+    }
+    return Math.max(1, need | 0);
   }
 
   function repNeedForNextInfluence(){
@@ -221,21 +244,7 @@ window.Game = window.Game || {};
     const cfg = getRepConfig();
     const progV2 = !!(Game && Game.Data && Game.Data.PROGRESSION_V2);
     const inf = Number(State.me.influence || 0);
-    let need = cfg.INF_BASE + (cfg.INF_PER * (inf | 0));
-    if (progV2) {
-      const cap = cfg.WEEKLY_SOFTCAP;
-      if (cap > 0) {
-        const over = (State.progress.weeklyInfluenceGained | 0) - cap + 1;
-        if (over > 0) {
-          const ratio = Math.min(1, over / cap);
-          const mult = 1 + ratio * (cfg.SOFTCAP_MULT - 1);
-          need = Math.ceil(need * mult);
-        }
-      }
-    } else if (State.progress.weeklyInfluenceGained >= cfg.WEEKLY_SOFTCAP) {
-      need = need * cfg.SOFTCAP_MULT;
-    }
-    return Math.max(1, need | 0);
+    return calculateInfluenceRepNeed(inf, State.progress.weeklyInfluenceGained, cfg, progV2);
   }
 
   function weeklyCapActive(){
@@ -244,22 +253,58 @@ window.Game = window.Game || {};
     return State.progress.weeklyInfluenceGained >= cfg.WEEKLY_SOFTCAP;
   }
 
+  function applyInfluenceConversionLoop(readRep, readNeed, consume){
+    let loops = 0;
+    while ((readRep() | 0) >= readNeed()) {
+      const need = readNeed();
+      consume(need);
+      loops++;
+      if (loops > 50) break;
+    }
+  }
+
   function applyRepConversion(){
     normalizeWeek();
     const cfg = getRepConfig();
     const before = (State.me.influence | 0);
-    let loops = 0;
-    while ((State.rep | 0) >= repNeedForNextInfluence()) {
-      const need = repNeedForNextInfluence();
+    applyInfluenceConversionLoop(() => State.rep, repNeedForNextInfluence, need => {
       withRepWrite(() => {
         State.rep = (State.rep | 0) - need;
       });
       State.me.influence = (State.me.influence | 0) + 1;
       State.progress.weeklyInfluenceGained = (State.progress.weeklyInfluenceGained | 0) + 1;
-      loops++;
-      if (loops > 50) break;
-    }
+    });
     // UI side-effects are out-of-scope for state layer.
+  }
+
+  // Private prospective NPC draft, not called by any active runtime path.
+  // The trusted settlement owner must eventually own both transfer and this
+  // conversion; no player counters, public access or additional global store.
+  function applyOrdinaryNpcRepConversion(npcId){
+    const npc = State.players?.[npcId];
+    if (!npc || npcId === "me" || npcId === State.me?.id || npc.npc !== true || npc.role !== "crowd") {
+      return { ok: false, reason: "ordinary_npc_required" };
+    }
+    if (!Number.isFinite(npc.rep) || !Number.isFinite(npc.influence)) return { ok: false, reason: "npc_progress_unavailable" };
+    if (!npc.influenceProgress || typeof npc.influenceProgress !== "object") {
+      npc.influenceProgress = { weeklyInfluenceGained: 0, weekStartAt: 0 };
+    }
+    const progress = npc.influenceProgress;
+    if (!Number.isFinite(progress.weeklyInfluenceGained)) progress.weeklyInfluenceGained = 0;
+    if (!Number.isFinite(progress.weekStartAt)) progress.weekStartAt = 0;
+    normalizeInfluenceWeek(progress, Date.now());
+    const before = npc.influence | 0;
+    const readNeed = () => {
+      normalizeInfluenceWeek(progress, Date.now());
+      return calculateInfluenceRepNeed(npc.influence, progress.weeklyInfluenceGained, getRepConfig(),
+        !!(Game && Game.Data && Game.Data.PROGRESSION_V2));
+    };
+    applyInfluenceConversionLoop(() => npc.rep, readNeed, need => {
+      npc.rep = (npc.rep | 0) - need;
+      npc.influence = (npc.influence | 0) + 1;
+      progress.weeklyInfluenceGained = (progress.weeklyInfluenceGained | 0) + 1;
+    });
+    return { ok: true, levels: (npc.influence | 0) - before };
   }
 
   function addRep(amount, reason, meta){
@@ -3564,7 +3609,7 @@ window.Game = window.Game || {};
       }
       const activeId = String(State.dm.activeId || "");
       if (id) {
-        if (!silentIncoming && activeId === id) {
+        if (!silentIncoming && activeId === id && !State.dm.trophyOpen) {
           State.dm.unread[id] = 0;
         } else {
           State.dm.unread[id] = (Number(State.dm.unread[id]) || 0) + 1;
@@ -4722,6 +4767,117 @@ window.Game = window.Game || {};
     State.me.locationId = id;
   }
 
+  // Private ordinary local checkpoint owner. Existing points/REP guards remain
+  // installed; the coordinator can only stage its own validated local record.
+  const worldCopy=value=>JSON.parse(JSON.stringify(value));
+  const worldInt=value=>Number.isSafeInteger(value)&&value>=0;
+  const ordinaryWorldFields=["points","training","dayIndex","chat","events","battles","battleCooldowns","battleProvocationCooldowns","victimByRole","revengeUntil","lottery","jailed"];
+  function settledWorld(){
+    if(State.vote?.active===true||Object.keys(State.jailed||{}).length||Object.keys(State.victimByRole||{}).length)return false;
+    return Array.isArray(State.battles)&&State.battles.every(b=>b?.finished===true&&b.resolved===true)&&Array.isArray(State.events)&&State.events.every(e=>e?.canonicalNpcRound===true?e.canonicalNpcStage==="complete":e?.state==="resolved");
+  }
+  function captureOrdinaryWorldState(name){
+    if(State.me?.name!==name||!settledWorld())return null;
+    const data={me:worldCopy(State.me),rep:State.rep,influence:State.influence,players:worldCopy(Object.fromEntries(Object.entries(State.players).filter(([id,p])=>id==="me"||p?.npc===true)))};
+    for(const key of ordinaryWorldFields)data[key]=worldCopy(State[key]);
+    data.progress=worldCopy(State.progress);delete data.progress.onboardingSeen;
+    return data;
+  }
+  let checkpointStateIssue=null;
+  function prepareOrdinaryWorldState(data,name){
+    checkpointStateIssue="canonical-player";
+    if(!data||data.me?.id!=="me"||data.me.name!==name||!worldInt(data.me.points)||!worldInt(data.me.wins)||!worldInt(data.me.winsSinceInfluence)||!worldInt(data.me.influence)||!worldInt(data.rep)||!worldInt(data.influence)||!data.players||!data.progress||Object.hasOwn(data.progress,"onboardingSeen"))return null;
+    checkpointStateIssue="settled-records";
+    if(!Array.isArray(data.chat)||!Array.isArray(data.battles)||!Array.isArray(data.events)||data.chat.length>200||!data.battles.every(b=>b?.finished===true&&b.resolved===true)||!data.events.every(e=>e?.canonicalNpcRound===true?e.canonicalNpcStage==="complete":e?.state==="resolved"))return null;
+    if(Object.keys(data.jailed||{}).length||Object.keys(data.victimByRole||{}).length)return null;
+    for(const records of [data.chat,data.battles,data.events])if(records.some(r=>!r||typeof r.id!=="string"||!r.id)||new Set(records.map(r=>r.id)).size!==records.length)return null;
+    checkpointStateIssue="player-fields";
+    const meKeys=["id","name","points","influence","wins","winsSinceInfluence","unlockOrange","unlockRed","unlockBlack","argumentTier","locationId","territoryId"];
+    if(Object.hasOwn(data.me,"territoryId")&&!["pond","yard","district","center"].includes(data.me.territoryId))return null;
+    if(Object.keys(data.me).some(k=>!meKeys.includes(k)))return null;
+    checkpointStateIssue="roster-shape";
+    const catalog=Game.NPC?.PLAYERS,hasMirror=Object.hasOwn(data.players,"me");
+    if(!Array.isArray(catalog)||Object.keys(data.players).length!==catalog.length+(hasMirror?1:0))return null;
+    // Normal direct entry may use the already-seeded NPC roster without a
+    // derived player mirror. The canonical me account remains the owner.
+    if(hasMirror){
+      checkpointStateIssue="player-mirror";
+      if(data.players.me?.id!=="me"||data.players.me.npc!==false||data.players.me.points!==data.me.points||data.players.me.influence!==data.me.influence)return null;
+      const mirrorKeys=["id","name","points","influence","argumentTier","unlockOrange","unlockRed","unlockBlack","isMe","npc","rep","wins"];
+      if(Object.keys(data.players.me).some(k=>!mirrorKeys.includes(k))||(Object.hasOwn(data.players.me,"wins")&&data.players.me.wins!==data.me.wins))return null;
+    }
+    checkpointStateIssue="resident-fields";
+    const npcKeys=["id","name","npc","role","sex","points","wins","meta","rep","influence","influenceProgress","ordinaryOwnMemory","ordinaryWitnessMemory"];
+    let total=data.me.points;
+    for(const template of catalog){
+      const p=data.players[template.id];
+      if(!p||p.id!==template.id||p.npc!==true||p.role!==template.role||p.name!==template.name||p.sex!==template.sex||!worldInt(p.points)||!worldInt(p.influence)||!worldInt(p.wins)||!(p.rep===undefined||worldInt(p.rep))||Object.keys(p).some(k=>!npcKeys.includes(k)))return null;
+      if(p.meta?.id!==template.id||p.meta?.role!==template.role)return null;
+      if(Object.hasOwn(p,"ordinaryOwnMemory")){
+        const memory=p.ordinaryOwnMemory;
+        if(p.role!=="crowd"||!memory||typeof memory!=="object"||Array.isArray(memory))return null;
+        for(const [opponentId,fact] of Object.entries(memory)){
+          if(opponentId===p.id||data.players[opponentId]?.npc!==true||data.players[opponentId]?.role!=="crowd"||
+             !fact||Object.keys(fact).length!==4||typeof fact.eventId!=="string"||!fact.eventId||
+             !worldInt(fact.createdAt)||!["victory","defeat","neutral"].includes(fact.block)||
+             !(fact.reactionId===null||fact.reactionId===fact.eventId+":own-reaction:"+p.id))return null;
+          const other=data.players[opponentId]?.ordinaryOwnMemory?.[p.id];
+          if(!other||other.eventId!==fact.eventId||other.createdAt!==fact.createdAt||
+             ({victory:"defeat",defeat:"victory",neutral:"neutral"}[fact.block]!==other.block))return null;
+          const event=data.events.find(e=>e.id===fact.eventId);
+          if(event){
+            const outcome=event.canonicalLocalTerminal?.recognizedOutcome,isA=event.aId===p.id;
+            const expected=outcome==="DRAW"?"neutral":((outcome==="A_WIN"&&isA)||(outcome==="B_WIN"&&!isA))?"victory":"defeat";
+            const markers=event.ordinaryOwnReactionIds;
+            if(event.canonicalNpcRound!==true||event.canonicalFinalState?.createdAt!==fact.createdAt||
+               !(isA?event.bId===opponentId:event.bId===p.id&&event.aId===opponentId)||
+               !["A_WIN","B_WIN","DRAW"].includes(outcome)||expected!==fact.block||
+               (markers!=null&&(typeof markers!=="object"||Array.isArray(markers)))||
+               (markers&&Object.hasOwn(markers,p.id)?markers[p.id]!==fact.reactionId||fact.reactionId===null:fact.reactionId!==null))return null;
+          }
+        }
+      }
+      if(Object.hasOwn(p,"ordinaryWitnessMemory")){
+        const fact=p.ordinaryWitnessMemory,a=data.players[fact?.aId],b=data.players[fact?.bId];
+        if(p.role!=="crowd"||!fact||Object.keys(fact).length!==7||typeof fact.eventId!=="string"||!fact.eventId||!worldInt(fact.createdAt)||
+           a?.npc!==true||b?.npc!==true||a.role!=="crowd"||b.role!=="crowd"||a.id===b.id||[a.id,b.id].includes(p.id)||
+           !["a","b"].includes(fact.side)||!["A_WIN","B_WIN","DRAW"].includes(fact.outcome)||
+           !(fact.reactionId===null||fact.reactionId===fact.eventId+":witness-reaction:"+p.id))return null;
+        const e=data.events.find(e=>e.id===fact.eventId);
+        if(e&&(e.canonicalNpcRound!==true||e.canonicalFinalState?.mechanicalOutcome!=="DRAW"||e.canonicalFinalState?.createdAt!==fact.createdAt||
+           e.aId!==fact.aId||e.bId!==fact.bId||e.canonicalLocalTerminal?.source!=="existing_local_crowd"||e.canonicalLocalTerminal?.recognizedOutcome!==fact.outcome||
+           e.canonicalLocalRecognition?.eventId!==e.id+":final"||e.canonicalLocalRecognition?.recognizedOutcome!==fact.outcome||e.canonicalLocalRecognition?.source!=="existing_local_crowd"||e.crowd?.decided!==true||
+           !Array.isArray(e.crowd.npcCountedIds)||!e.crowd.npcCountedIds.includes(p.id)||!Array.isArray(e.crowd.npcPaidOrder)||!e.crowd.npcPaidOrder.includes(p.id)||
+           e.crowd.voters?.[p.id]!==fact.side||e.crowd.excludedNpcVotes?.[p.id]))return null;
+      }
+      if(p.influenceProgress&&(!worldInt(p.influenceProgress.weeklyInfluenceGained)||!worldInt(p.influenceProgress.weekStartAt)))return null;
+      total+=p.points;
+    }
+    checkpointStateIssue="terminal-receipts";
+    for(const event of data.events)if(event.canonicalNpcRound===true){
+      const f=event.canonicalLocalTerminal,r=event.canonicalNpcDecisiveEffectsReceipt,x=event.canonicalFinalState;
+      if(f?.eventId!==event.id+":final"||r?.eventId!==f.eventId||r.status!=="applied"||event.canonicalNpcChatReceipt?.status!=="published"||x?.battleId!==event.id||f.mechanicalOutcome!==x.mechanicalOutcome||f.recognizedOutcome!==r.recognizedOutcome||!["A_WIN","B_WIN","DRAW"].includes(f.recognizedOutcome)||!data.players[event.aId]?.npc||!data.players[event.bId]?.npc||x.participants?.A?.id!==event.aId||x.participants?.B?.id!==event.bId)return null;
+    }
+    checkpointStateIssue="remaining-fields";
+    if(!Number.isSafeInteger(total)||ordinaryWorldFields.some(k=>data[k]===undefined)||!worldInt(data.dayIndex))return null;
+    checkpointStateIssue=null;
+    const staged=worldCopy(data);
+    return {total,apply(){
+      // Native owner only, one pre-start construction from the same record.
+      if(State.isStarted||State.flags?.started)throw Error("ordinary restore after start");
+      withPointsWrite(()=>{for(const k of meKeys)if(Object.hasOwn(staged.me,k))State.me[k]=staged.me[k];});
+      withRepWrite(()=>{State.rep=staged.rep;});State.influence=staged.influence;
+      const base=Object.fromEntries(Object.entries(State.players||{}).filter(([id,p])=>id!=="me"&&p?.npc!==true));
+      State.players=base;
+      for(const [id,p] of Object.entries(staged.players)){State.players[id]=p;guardPointsObject(p,"State.players."+id+".points");}
+      State._seededNPCs=true;
+      for(const key of ordinaryWorldFields)State[key]=staged[key];
+      State.provocationCooldowns=State.battleProvocationCooldowns;
+      State.progress={...staged.progress,onboardingSeen:readPersistedOnboardingSeen()};
+    }};
+  }
+  Game.OrdinaryWorld?.register?.("state",{capture:captureOrdinaryWorldState,prepare:prepareOrdinaryWorldState,diagnose:()=>checkpointStateIssue});
+
   const TrainingStateAPI = {
     getSnapshot: () => buildTrainingStateFrom(ensureTrainingState(State)),
     normalize: (raw) => buildTrainingStateFrom(raw),
@@ -4731,6 +4887,7 @@ window.Game = window.Game || {};
   Security.defineHandleProp("__S", State);
   Game._withPointsWrite = withPointsWrite;
   const StateAPI = {
+    applyOrdinaryNpcRepConversion,
     resetAll,
     seedPlayers,
     pushChat,
