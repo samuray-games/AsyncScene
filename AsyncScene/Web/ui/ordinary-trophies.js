@@ -110,7 +110,8 @@
     const rows=trophies(),key=JSON.stringify([rows.map(r=>r.id),S.dm.activeId||null]);
     if(box.dataset.trophyRows===key)return true;
     box.replaceChildren();box.dataset.trophyRows=key;
-    if(S.dm.activeId){const back=document.createElement("button");back.type="button";back.className="ordinaryTrophyAction";back.textContent="К переписке";back.addEventListener("click",()=>{S.dm.trophyOpen=false;restoreDmChrome(document);Game.UI?.renderDM?.();Game.UI?.requestRenderAll?.();});box.appendChild(back);}
+    const back=document.createElement("button");back.type="button";back.className="ordinaryTrophyAction ordinaryTrophyExit";back.textContent=S.dm.activeId?"К переписке":"Закрыть трофеи";
+    back.addEventListener("click",()=>{S.dm.trophyOpen=false;restoreDmChrome(document);if(!S.dm.activeId)Game.UI?.closeDM?.();else{Game.UI?.renderDM?.();Game.UI?.requestRenderAll?.();}});box.appendChild(back);
     if(!rows.length){const empty=document.createElement("p");empty.textContent="Здесь появятся карточки твоих завершённых споров.";box.appendChild(empty);}
     for(const t of rows)box.appendChild(renderCard(document,t));
     return true;

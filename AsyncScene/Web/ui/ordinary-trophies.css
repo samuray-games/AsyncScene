@@ -13,3 +13,5 @@
 #dmLog .ordinaryTrophy{margin:10px auto;max-width:min(100%,440px)}
 #dmHeader .ordinaryTrophyInboxBtn{margin:4px 0}
 @media (max-width:400px){.ordinaryTrophyInboxBtn{font-size:11px;padding:4px 6px}.ordinaryTrophy{padding:12px}.ordinaryTrophyResult{font-size:26px}}
+
+.ordinaryTrophyExit{width:100%;margin-bottom:8px;flex:none}

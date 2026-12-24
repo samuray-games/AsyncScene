@@ -85,6 +85,7 @@ async function runCase(browser,tree,mode){
    // Clear the fictional initial DM context, then open the system inbox.
    await page.evaluate(()=>Game.UI.closeDM());
    await inbox.click();const dialog=page.locator("#dmBlock");await dialog.waitFor({state:"visible",timeout:10000});assert.ok((await page.locator("#dmTitle").innerText()).includes("Трофеи"));assert.equal(await page.locator("#dmInputRow").isVisible(),false);
+   await dialog.getByRole("button",{name:"Закрыть трофеи"}).click();assert.equal(await page.evaluate(()=>Game.__S.dm.trophyOpen===true),false);await inbox.click();
    const incoming=await page.evaluate(id=>{const S=Game.__S,p=S.players[id];if(S.dm.activeId)throw Error("unexpected ordinary active thread");Game.__A.pushDm(id,p.name,"Проверочная личная реплика",{isSystem:false,playerId:id});Game.UI.renderDM();return {unread:S.dm.unread[id],active:S.dm.activeId,system:S.dm.trophyOpen};},cue.id);
    assert.ok(incoming.unread>0);assert.equal(incoming.active,cue.id);assert.equal(incoming.system,true);
    await dialog.getByRole("button",{name:"К переписке"}).click();assert.equal(await page.locator("#dmInputRow").isVisible(),true);assert.ok((await page.locator("#dmLog").innerText()).includes("Проверочная личная реплика"));assert.equal(await page.evaluate(id=>Game.__S.dm.unread[id],cue.id),0);
@@ -99,9 +100,9 @@ async function runCase(browser,tree,mode){
    const downloadPromise=page.waitForEvent("download");await trophy.getByRole("button",{name:"Поделиться"}).click();const download=await downloadPromise;assert.equal(download.suggestedFilename(),"polemia-trophy.png");
    const bytes=fs.readFileSync(await download.path());assert.deepEqual([...bytes.slice(0,8)],[137,80,78,71,13,10,26,10]);
    assert.equal(await trophy.evaluate(el=>el.scrollWidth<=el.clientWidth+2),true);
-   if(tree==="docs"){const encoded=bytes.toString("base64");for(let i=0;i<encoded.length;i+=1400)console.log("TROPHY_FIXTURE_IMAGE "+(i/1400)+" "+encoded.slice(i,i+1400));}
 
-   await trophy.getByRole("button",{name:"В чат"}).click();await page.locator("#dmCloseX").click();
+
+   await trophy.getByRole("button",{name:"В чат"}).click();await page.locator("#dmLog .ordinaryTrophyExit").click();
    const shared=page.locator("#chatLog .ordinaryTrophy[data-trophy-id]");await shared.waitFor({state:"visible",timeout:10000});assert.equal(await shared.getAttribute("data-trophy-id"),id);assert.equal(await shared.locator(".ordinaryTrophyResult").innerText(),"Победа");
    assert.equal(await page.evaluate(id=>Game.__S.chat.filter(m=>m.trophyId===id).length,id),1);
    console.log(tree+" PERSONAL_TROPHY_INBOX_SHARE_VISIBLE");
@@ -121,7 +122,7 @@ async function runCase(browser,tree,mode){
   assert.deepEqual(errors,[]);console.log(tree+" PERSONAL_"+mode.toUpperCase()+"_RELOAD_VISIBLE");
   if(mode==="direct"){
    const inbox=page.locator("#ordinaryTrophyInboxBtn");await inbox.waitFor({state:"visible",timeout:10000});await inbox.click();const dialog=page.locator("#dmBlock");const trophy=dialog.locator(".ordinaryTrophy[data-trophy-id]");await trophy.waitFor({state:"visible",timeout:10000});assert.equal(await trophy.getAttribute("data-trophy-id"),id);assert.deepEqual(await trophy.locator(".ordinaryTrophyQuote").allInnerTexts(),result.sequence.map(x=>x[2]));
-   await trophy.getByRole("button",{name:"В чат"}).click();await page.locator("#dmCloseX").click();assert.equal(await page.evaluate(id=>Game.__S.chat.filter(m=>m.trophyId===id).length,id),1);
+   await trophy.getByRole("button",{name:"В чат"}).click();await page.locator("#dmLog .ordinaryTrophyExit").click();assert.equal(await page.evaluate(id=>Game.__S.chat.filter(m=>m.trophyId===id).length,id),1);
    await page.evaluate(id=>{const S=Game.__S,b=S.battles.find(x=>x.id===id);Game.UI.openDM(b.opponentId);Game.UI.selectMobilePanel?.("dm");},id);await page.locator("#dmTitle").waitFor({state:"visible",timeout:10000});assert.ok(!(await page.locator("#dmTitle").innerText()).includes("Трофеи"));assert.equal(await page.locator("#dmInputRow").isVisible(),true);console.log(tree+" PERSONAL_TROPHY_RELOAD_NO_DUPLICATE");
   }
 
