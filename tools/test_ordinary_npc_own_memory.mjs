@@ -386,3 +386,40 @@ test("ordinary automatic territory selection with no eligible resident does not 
  const r=G.UI.__fixtureRunBattle({source:"fixture-no-available-npc"});
  assert.equal(r.skipped,true);assert.equal(r.reason,"no_opponent");assert.equal(calls.length,0);assert.equal(S.battles.length,before);assert.equal(JSON.stringify(G.__D.moneyLog),ledger);
 });
+
+test("adjacent NPC invitation requires explicit acceptance before battle, refusal and expiry have no cost",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s,T=loadTerritory(f),orange=S.players.npc_hot;
+ G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};
+ T.ensureInitial();assert.equal(T.move("yard").ok,true);
+ for(const p of Object.values(S.players))if(p.npc===true&&p.role==="crowd")p.influence=p===orange?7:15;
+ const initial=S.battles.length,points=S.me.points,ledger=JSON.stringify(G.__D.moneyLog);
+ assert.equal(G.Conflict.incoming(orange.id,{inlineDraftExchange:true}).ok,false);
+ f.advance(65000);f.random([],0.99);
+ const r=G.UI.__fixtureRunBattle({source:"fixture-invitation"});assert.equal(r.type,"ordinary_territory_offer");assert.equal(r.oppId,orange.id);
+ const offer=T.currentOffer();assert.ok(offer);assert.equal(S.battles.length,initial);assert.equal(S.me.points,points);assert.equal(JSON.stringify(G.__D.moneyLog),ledger);
+ assert.equal(T.propose(orange.id).ok,false);assert.equal(T.decline(offer.id).ok,true);assert.equal(T.accept(offer.id).ok,false);assert.equal(S.battles.length,initial);assert.equal(JSON.stringify(G.__D.moneyLog),ledger);
+ assert.equal(T.canOffer(orange.id),false);f.advance(181000);
+ const second=T.propose(orange.id);assert.ok(second.ok);f.advance(61000);assert.equal(T.currentOffer(),null);assert.equal(T.accept(second.offer.id).ok,false);assert.equal(S.battles.length,initial);assert.equal(JSON.stringify(G.__D.moneyLog),ledger);
+ f.advance(181000);const third=T.propose(orange.id);assert.ok(third.ok);assert.equal(T.move("pond").ok,true);assert.equal(T.currentOffer(),null);assert.equal(T.accept(third.offer.id).ok,false);assert.equal(S.battles.length,initial);
+ assert.equal(T.move("yard").ok,true);f.advance(181000);const fourth=T.propose(orange.id);assert.ok(fourth.ok);
+ const accepted=T.accept(fourth.offer.id);assert.equal(accepted.ok,true,JSON.stringify(accepted));assert.equal(accepted.battle.opponentId,orange.id);assert.equal(accepted.battle.fromThem,true);assert.equal(S.battles.length,initial+1);assert.equal(T.accept(fourth.offer.id).ok,false);assert.equal(S.battles.length,initial+1);
+ const f2=normalFresh(),G2=f2.Game,S2=f2.s,T2=loadTerritory(f2);
+ G2.Stage7FirstExperience={isPending:()=>false};G2.Stage715Demo={isActive:()=>false};
+ S2.me.influence=7;S2.influence=7;G2.__A.syncMeToPlayers();assert.equal(T2.ensureInitial(),"yard");
+ const weak=S2.players.npc_weak;weak.influence=1;assert.equal(G2.Conflict.incoming(weak.id,{inlineDraftExchange:true}).ok,false);
+ const lowOffer=T2.propose(weak.id);assert.ok(lowOffer.ok);assert.equal(S2.battles.length,0);
+ const lowAccepted=T2.accept(lowOffer.offer.id);assert.equal(lowAccepted.ok,true);assert.equal(lowAccepted.battle.opponentId,weak.id);
+ console.log("ORDINARY_TERRITORY_INVITE_NATIVE",JSON.stringify({refusal:true,expiry:true,zoneChange:true,accepted:accepted.battle.opponentId,weakerNpcAccepted:weak.id,once:true}));
+});
+
+test("an invitation becomes stale when a different real personal fight starts; unavailable NPC cannot offer",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s,T=loadTerritory(f),orange=S.players.npc_hot,weak=S.players.npc_weak;
+ G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};T.ensureInitial();assert.equal(T.move("yard").ok,true);
+ S.jailed[orange.id]={until:f.clock()+10000};assert.equal(T.canOffer(orange.id),false);f.advance(11000);
+ orange.balance=0;assert.equal(T.canOffer(orange.id),false);delete orange.balance;
+ const offer=T.propose(orange.id);assert.ok(offer.ok);
+ const other=G.Conflict.startWith(weak.id,{inlineDraftExchange:true});assert.ok(other.ok);
+ const ledger=JSON.stringify(G.__D.moneyLog),count=S.battles.length;
+ assert.equal(T.currentOffer(),null);assert.equal(T.accept(offer.offer.id).ok,false);assert.equal(T.canOffer(orange.id),false);
+ assert.equal(S.battles.length,count);assert.equal(JSON.stringify(G.__D.moneyLog),ledger);
+});
