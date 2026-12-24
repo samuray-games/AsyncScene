@@ -473,15 +473,48 @@ window.Game = window.Game || {};
     }
   };
 
-  const showInlineNpcChatDuel = (messageId, targetId, battle) => {
-    const id = String(battle && battle.id || "");
-    const box = $("chatLog");
-    if (!box || !id || String(battle.opponentId) !== targetId) return false;
+  const createInlineNpcDuelHost = (id) => {
     const host = document.createElement("section");
     host.className = "inlineNpcChatDuel";
     host.dataset.inlineNpcDuel = id;
     host.id = "chat-duel-" + id;
     host.setAttribute("aria-label", "Спор в переписке");
+    return host;
+  };
+
+  // Restore presentation only when an ordinary finished NPC exchange already
+  // exists in the supplied game state. This does not save or settle a battle.
+  const restoreInlineNpcDuelHosts = (state) => {
+    let restored = false;
+    for (const battle of (state.battles || [])) {
+      if (!battle || battle.localDraftMode !== "two-role-v1"
+          || !battle.finished || !battle.resolved || !battle.localDraftExchange) continue;
+      const id = String(battle.id || "");
+      const targetId = String(battle.opponentId || "");
+      const npc = state.players && state.players[targetId];
+      if (!id || !targetId || chatDuels.has(id) || !npc || npc.npc !== true || npc.role !== "crowd") continue;
+      const anchor = battle.localChatAnchor;
+      let messageId = typeof anchor?.messageId === "string" && anchor.targetId === targetId ? anchor.messageId : "";
+      if (!messageId && !anchor && battle.fromThem === true) {
+        const inviteId = "npc-invite-" + id;
+        if ((state.chat || []).some(row => row && String(row.id) === inviteId
+            && String(row.speakerId) === targetId && row.sourceTag === "local_draft_invite")) messageId = inviteId;
+      }
+      if (!messageId) continue;
+      chatDuels.set(id, {messageId, targetId, host: createInlineNpcDuelHost(id)});
+      restored = true;
+    }
+    return restored;
+  };
+
+  const showInlineNpcChatDuel = (messageId, targetId, battle) => {
+    const id = String(battle && battle.id || "");
+    const box = $("chatLog");
+    if (!box || !id || String(battle.opponentId) !== targetId) return false;
+    const host = createInlineNpcDuelHost(id);
+    if (battle.localDraftMode === "two-role-v1") {
+      battle.localChatAnchor = {messageId: String(messageId), targetId};
+    }
     chatDuels.set(id, {messageId, targetId, host});
     UI.renderChatSmart();
     if (typeof UI.renderBattles === "function") UI.renderBattles();
@@ -838,7 +871,56 @@ window.Game = window.Game || {};
         if (messageText) messageText.append(document.createTextNode(" "), hint);
       }
 
+      // Source-defined ordinary events have canonical ordinary_* identities.
+      // Preserve old public messages, but do not navigate to an event that left the list.
+      let ordinaryEventHint = null;
+      let ordinaryEventLink = null;
+      const refreshOrdinaryEventHint = () => {
+        if (!sys || typeof m.eventId !== "string" || !m.eventId.startsWith("ordinary_")) return false;
+        const currentEvents = getS()?.events;
+        if (!Array.isArray(currentEvents)) return false;
+        const missing = !currentEvents.some(entry => entry && entry.id === m.eventId
+          && entry.type === "ordinary" && entry.category === "ordinary");
+        const lostFocusedLink = missing && ordinaryEventLink && document.activeElement === ordinaryEventLink;
+        if (missing && ordinaryEventLink) {
+          ordinaryEventLink.remove();
+          ordinaryEventLink = null;
+        }
+        if (missing && !ordinaryEventHint) {
+          ordinaryEventHint = document.createElement("span");
+          ordinaryEventHint.className = "chatOrdinaryEventUnavailable";
+          ordinaryEventHint.textContent = "Событие больше недоступно";
+          ordinaryEventHint.setAttribute("role", "status");
+          ordinaryEventHint.setAttribute("tabindex", "-1");
+          ordinaryEventHint.style.cssText = "display:block;margin-top:4px;font-size:0.9em";
+          el.appendChild(ordinaryEventHint);
+        } else if (!missing && ordinaryEventHint) {
+          ordinaryEventHint.remove();
+          ordinaryEventHint = null;
+        }
+        if (lostFocusedLink) ordinaryEventHint?.focus?.({preventScroll:true});
+        if (!missing && !ordinaryEventLink) {
+          ordinaryEventLink = document.createElement("button");
+          ordinaryEventLink.type = "button";
+          ordinaryEventLink.className = "chatOrdinaryEventLink";
+          ordinaryEventLink.textContent = "К событию";
+          ordinaryEventLink.style.cssText = "display:block;margin-top:4px;min-height:44px;padding:6px 12px";
+          ordinaryEventLink.onclick = event => {
+            event?.stopPropagation?.();
+            el.onclick?.(event);
+          };
+          el.appendChild(ordinaryEventLink);
+        }
+        return missing;
+      };
+      refreshOrdinaryEventHint();
+
       el.onclick = (event) => {
+        if (refreshOrdinaryEventHint()) {
+          if (event && event.preventDefault) event.preventDefault();
+          if (event && event.stopPropagation) event.stopPropagation();
+          return;
+        }
         if (isChallengeEligibleMessage(m)) {
           // The legacy chatLog click listener opens DM when this click bubbles.
           // This bubble handled the tap; leave that fallback to other bubbles.
@@ -977,8 +1059,30 @@ window.Game = window.Game || {};
 
     const focused = document.activeElement?.closest?.("#socialBattlesBlock, #socialSpectatorRoot");
     const offset = focused?.getBoundingClientRect().top;
+    const restoredInlineHosts = restoreInlineNpcDuelHosts(S);
+    const archivedOpen = new Set(Array.from(box.children).filter(row => row.dataset?.archivedOrdinaryDuel && row.open === true).map(row => row.dataset.archivedOrdinaryDuel));
     const insertRow = prepareChatRows(box, S.chat);
     const presentBattleIds = new Set((S.battles || []).map(b => String(b.id)));
+    // Ordinary archived cards are historical presentation, never active battles.
+    // Use the ordinary profile owner only; signed social mode never reads this archive.
+    const archive = Game.OrdinaryHistory?.forState?.(S) || null;
+    if (archive && typeof Game.Conflict?.readOrdinaryLocalDraftCardHistory === "function") {
+      try {
+        archive.capture(Game.Conflict.readOrdinaryLocalDraftCardHistory(), id => {
+          const npc = S.players && S.players[id];
+          return npc?.npc === true && npc.role === "crowd" ? npc.name : null;
+        });
+        const historical = archive.read();
+        if (historical.kind === "history") for (const row of historical.rows) {
+          if (!presentBattleIds.has(row.id)) {
+            const card = archive.renderCard(row);
+            card.open = archivedOpen.has(row.id);
+            insertRow(card, 0);
+          }
+        }
+      } catch (_) { /* Unavailable historical projection must not stop ordinary play. */ }
+    }
+
     for (const [id, item] of chatDuels) {
       if (!presentBattleIds.has(id)) {
         chatDuels.delete(id);
@@ -1018,6 +1122,11 @@ window.Game = window.Game || {};
     }
     Game.SocialBattles?.reattachChatCard?.(box);
     Game.SocialSpectator?.reattachChatCard?.(box);
+    // A standalone restore must fill hosts before measuring final scroll height.
+    // The ordinary full renderAll already follows chat with battles.
+    if (restoredInlineHosts && !UI.__renderAllRunning && typeof UI.renderBattles === "function") {
+      UI.renderBattles();
+    }
     if (focused && box.contains(focused)) {
       box.scrollTop += focused.getBoundingClientRect().top - offset;
     } else if (autoScroll) {

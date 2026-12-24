@@ -1,0 +1,180 @@
+"use strict";
+// Normal full game entry, ordinary NPC UI and observations after an actual reload.
+// Only reads the fictional game state created by the application's own normal UI.
+// No test/onboarding flags or state injection, no external requests and no real accounts.
+const assert=require("node:assert/strict");
+const fs=require("node:fs"),path=require("node:path"),http=require("node:http");
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright");
+const root=process.env.POLEMIA_REPO||path.resolve(__dirname,"../..");
+// Scratch origin loads exact candidate overlays, never modifies deployed game.
+const overlay={"ui/ui-chat.js":path.join(__dirname,"ui-chat-candidate.js"),"conflict/conflict-api.js":path.join(__dirname,"conflict-api-candidate.js"),"ordinary-history.mjs":path.join(__dirname,"history.mjs")};
+const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json; charset=utf-8",".ico":"image/x-icon",".png":"image/png",".svg":"image/svg+xml"};
+function serve(tree){
+ const base=path.resolve(root,tree);
+ return http.createServer((req,res)=>{
+   let pathname;
+   try{pathname=decodeURIComponent(new URL(req.url,"http://127.0.0.1").pathname);}catch(_){return res.writeHead(400).end();}
+   if(pathname==="/AsyncScene/")pathname="/AsyncScene/index.html";
+   if(!pathname.startsWith("/AsyncScene/"))return res.writeHead(404).end();
+   const relative=pathname.slice("/AsyncScene/".length);
+   const file=path.resolve(base,relative);
+   if(!file.startsWith(base+path.sep))return res.writeHead(404).end();
+   fs.readFile(overlay[relative]||file,(err,bytes)=>{
+    if(err)return res.writeHead(404).end();
+    res.writeHead(200,{"Content-Type":(relative==="ordinary-history.mjs"?"text/javascript; charset=utf-8":mime[path.extname(file)])||"application/octet-stream","Cache-Control":"no-store"});
+    res.end(bytes);
+   });
+ });
+}
+async function enterNormal(page){
+ await page.waitForFunction(()=>typeof window.Game?.UI?.renderChatSmart==="function"&&typeof window.Game?.UI?.renderBattles==="function",null,{timeout:15000});
+ const already=await page.evaluate(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true);
+ if(!already){
+  const start=page.locator("#btnStart");
+  await start.waitFor({state:"visible",timeout:12000});
+  await start.click();
+ }
+ await page.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});
+ // A distinct historical lesson must never be activated by this test.
+ assert.equal(await page.evaluate(()=>Game.__S?.flags?.stage715Demo===true),false,"ordinary game, not historic onboarding");
+ await page.locator("#chatLog").waitFor({state:"visible",timeout:12000});
+}
+async function installIsolatedOrdinaryArchive(page){
+ await page.evaluate(async()=>{
+  const {attachOrdinaryHistoryArchive}=await import("/AsyncScene/ordinary-history.mjs");
+  attachOrdinaryHistoryArchive(Game.UI,localStorage,"polemia-scratch-ordinary-history-local-v1",document);
+  Game.UI.renderChatSmart();
+ });
+}
+async function waitOrdinaryWorld(page){
+ await page.waitForFunction(()=>{
+  const state=Game.__S;
+  const live=state?.flags?.started===true||state?.isStarted===true;
+  const normalResidents=Object.values(state?.players||{}).some(p=>p?.npc===true&&p.role==="crowd");
+  return live&&normalResidents&&!Game.UI.__renderAllRunning&&!Game.UI.__renderQueued&&
+    document.querySelectorAll("#chatLog .bubble").length>0;
+ },null,{timeout:60000,polling:500});
+}
+async function observedResult(page,battleId){
+ return page.evaluate(id=>{
+  const battle=(Game.__S?.battles||[]).find(row=>String(row?.id)===id);
+  const resultEls=[...document.querySelectorAll("#chatLog .localDraftResult")].filter(el=>el.id==="chat-duel-result-"+id);
+  const host=[...document.querySelectorAll("#chatLog .inlineNpcChatDuel")].find(el=>el.dataset.inlineNpcDuel===id);
+  const resultEl=resultEls[0];
+  const visibleResult=resultEl?.getBoundingClientRect();
+  if(!battle)return {kind:resultEls.length?"ORPHAN_CARD":"MISSING_BATTLE"};
+  if(!battle.localDraftExchange||!battle.finished||!battle.resolved)return {kind:"UNFINISHED_BATTLE"};
+  return {kind:resultEls.length===1&&visibleResult?.width&&visibleResult?.height?"COMPLETE_CARD":"MISSING_OR_DUPLICATE_CARD",
+   id:String(battle.id),opponentId:String(battle.opponentId),verdict:battle.localDraftExchange.verdict,
+   sequence:battle.localDraftExchange.sequence,
+   heading:resultEl?.querySelector("h3")?.textContent||null,
+   renderedTexts:[...(host?.querySelectorAll(".localDraftTurns .localDraftBubble p")||[])].map(el=>el.textContent),
+   points:Game.__S?.me?.points??null,wins:Game.__S?.me?.wins??null,rep:Game.__S?.rep??null,
+   cardCount:resultEls.length};
+ },battleId);
+}
+function checkResult(result){
+ assert.equal(result.kind,"COMPLETE_CARD");
+ assert.equal(result.sequence.length,4);
+ assert.deepEqual(result.renderedTexts,result.sequence.map(step=>step[2]));
+ assert.ok(result.heading);
+}
+async function observedStableAfterReload(page,battleId){
+ await waitOrdinaryWorld(page);
+ // Observe over a bounded window after ordinary runtime and residents are ready.
+ // This is not proof about all possible future asynchronous restorations.
+ let observations=[];
+ for(let i=0;i<10;i++){
+   observations.push(await observedResult(page,battleId));
+   if(i<9)await new Promise(resolve=>setTimeout(resolve,500));
+ }
+ const kinds=observations.map(row=>row.kind);
+ const last=observations.at(-1);
+ if(kinds.every(k=>k==="MISSING_BATTLE"))return {kind:"NOT_RESTORED_DURING_OBSERVATION"};
+ if(kinds.slice(-3).every(k=>k===last.kind)&&last.kind==="COMPLETE_CARD")return last;
+ if(kinds.every(k=>k==="MISSING_OR_DUPLICATE_CARD"))return {kind:"BATTLE_PRESENT_CARD_MISSING"};
+ return {kind:"INCONCLUSIVE",observedKinds:[...new Set(kinds)]};
+}
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined,headless:true});
+ try{
+ for(const tree of ["docs"]){
+  const server=serve(tree);
+  await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve);});
+  const origin="http://127.0.0.1:"+server.address().port;
+  const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"});
+  await context.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  try{
+   const page=await context.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+   // Standard entry point, no query parameters. Clean disposable browser context.
+   await page.goto(origin+"/AsyncScene/",{waitUntil:"domcontentloaded"});
+   await enterNormal(page);
+   await installIsolatedOrdinaryArchive(page);
+   await waitOrdinaryWorld(page);
+   const handle=await page.waitForFunction(()=>{
+    const state=Game.__S;
+    const bubbles=[...document.querySelectorAll("#chatLog .bubble[data-msg-id][data-speaker-id]")];
+    for(const el of bubbles){
+     const id=el.dataset.speakerId,p=state?.players?.[id],m=(state?.chat||[]).find(row=>String(row?.id)===el.dataset.msgId&&String(row?.speakerId)===id);
+     if(!m||m.eventId||m.battleId||m.action!=null||m.sourceTag==="local_draft_invite")continue;
+     if(m.sourceTag&&m.sourceTag!=="ambient_npc_chat"&&m.sourceTag!=="player_reaction")continue;
+     if(p?.npc===true&&p.role==="crowd"&&Game.UI.canStartOrdinaryNpcChatChallenge?.(id)){
+      const r=el.getBoundingClientRect();
+      if(r.width>0&&r.height>0)return {id:String(id),messageId:String(el.dataset.msgId)};
+     }
+    }return false;
+   },null,{timeout:60000,polling:500});
+   const cue=await handle.jsonValue();
+   // Use CSS escaped IDs generated by the local app, and click through the actual ordinary chat UI.
+   const selector=await page.evaluate(({id,messageId})=>"#chatLog .bubble[data-speaker-id="+CSS.escape(id)+"][data-msg-id="+CSS.escape(messageId)+"]",cue);
+   const target=page.locator(selector).first();
+   await target.click();
+   const confirm=page.locator('[data-chat-challenge-action="confirm"]');
+   await confirm.waitFor({state:"visible",timeout:5000});await confirm.click();
+   const battleHandle=await page.waitForFunction(({id,messageId})=>{
+     const battle=(Game.__S?.battles||[]).find(row=>row?.localDraftMode==="two-role-v1"&&row.fromThem===false&&String(row.opponentId)===id&&row.localChatAnchor?.messageId===messageId);
+     return battle?String(battle.id):false;
+   },cue,{timeout:10000});
+   const battleId=await battleHandle.jsonValue();
+   assert.ok(battleId);
+   const hostSelector=await page.evaluate(id=>"#chatLog .inlineNpcChatDuel[data-inline-npc-duel="+CSS.escape(id)+"]",battleId);
+   const host=page.locator(hostSelector);
+   await host.waitFor({state:"visible",timeout:10000});
+   const card=host.locator(".localDraftCard");
+   await card.locator(".isPick .localDraftChoices").nth(0).locator("button").first().click();
+   await card.locator(".isPick .localDraftChoices").nth(1).locator("button").first().click();
+   await card.getByRole("button",{name:"Раскрыть бой"}).click();
+   await host.locator(".localDraftResult").waitFor({state:"visible",timeout:10000});
+   const before=await observedResult(page,battleId);
+   checkResult(before);
+   assert.equal(before.cardCount,1);
+   assert.deepEqual(errors,[]);
+   console.log(tree+" NORMAL_ORDINARY_BATTLE_VISIBLE");
+   // Ordinary UI owns capture; this test never writes a prepared record.
+   await page.waitForFunction(id=>Game.UI.ordinaryHistoryArchive.read().rows.some(row=>row.id===id),battleId,{timeout:10000});
+   assert.equal(await page.locator("#chatLog [data-archived-ordinary-duel]").count(),0);
+   await page.reload({waitUntil:"domcontentloaded"});await enterNormal(page);
+   await installIsolatedOrdinaryArchive(page);
+   await waitOrdinaryWorld(page);
+   const archived=page.locator("#chatLog [data-archived-ordinary-duel]").filter({hasText:"Прошлый спор"});
+   const archivedId=await page.evaluate(id=>[...document.querySelectorAll("#chatLog [data-archived-ordinary-duel]")].filter(e=>e.dataset.archivedOrdinaryDuel===id).length,battleId);
+   assert.equal(archivedId,1);
+   const after=await page.evaluate(id=>{
+    const el=[...document.querySelectorAll("#chatLog [data-archived-ordinary-duel]")].find(e=>e.dataset.archivedOrdinaryDuel===id);
+    const row=Game.UI.ordinaryHistoryArchive.read().rows.find(r=>r.id===id);
+    return {row,summary:el.querySelector("summary").textContent,lines:[...el.querySelectorAll("p")].slice(1).map(p=>p.textContent),active:Game.__S.battles.some(b=>String(b.id)===id),liveCards:document.querySelectorAll("#chatLog [data-inline-npc-duel]").length};
+   },battleId);
+   assert.equal(after.row.result,before.verdict);
+   assert.deepEqual(after.row.lines,before.sequence);
+   assert.equal(after.active,false,"historical presentation is not an active battle");
+   assert.deepEqual(after.lines, before.sequence.map(([side,role,phrase])=>(side==="me"?"Я":after.row.npcName)+" · "+role+": "+phrase));
+   await page.evaluate(id=>{const row=[...document.querySelectorAll("#chatLog [data-archived-ordinary-duel]")].find(e=>e.dataset.archivedOrdinaryDuel===id);row.open=true;Game.UI.renderChatSmart();},battleId);
+   assert.equal(await page.evaluate(id=>[...document.querySelectorAll("#chatLog [data-archived-ordinary-duel]")].find(e=>e.dataset.archivedOrdinaryDuel===id)?.open,battleId),true);
+   const title=before.verdict==="win"?"Победа":before.verdict==="lose"?"Поражение":"Ничья";
+   assert.equal(after.summary,"Прошлый спор с "+after.row.npcName+": "+title);
+   console.log("ORDINARY_HISTORICAL_PRESENTATION_RELOAD_PASS_ONLY");
+   assert.deepEqual(errors,[]);
+  }finally{await context.close();await new Promise(resolve=>server.close(resolve));}
+ }
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

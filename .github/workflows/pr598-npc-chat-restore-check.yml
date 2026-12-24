@@ -1,0 +1,173 @@
+name: PR 598 Ordinary NPC chat restore
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  npc-chat-restore-598:
+    name: PR 598 exact-head ordinary NPC chat restore tests
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.number == 598 &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/npc-chat-restore-r5-20261224'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify reviewed files and syntax
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git hash-object docs/ui/ui-chat.js)" = 0691204796549b5c3d80fbfb97fd7cb277c09156
+          test "$(git hash-object AsyncScene/Web/ui/ui-chat.js)" = 0691204796549b5c3d80fbfb97fd7cb277c09156
+          test "$(git hash-object tools/test_ordinary_npc_chat_restore.mjs)" = d2ec584ef0ae814ba83c0df969563649f482a3ca
+          test "$(git hash-object tools/test_chat_focused_message_append.mjs)" = 733ea971fa15112eba9768cc26fd1a30aad11d50
+          test "$(git hash-object tools/test_ordinary_npc_chat_restore_browser.cjs)" = 111ed3f4ee689ff4e7bff48ba84fd7d51ea503e8
+          test "$(git hash-object tools/test_ordinary_npc_game_reload_browser.cjs)" = 40ba439e4c6249f86e8f3c4623f100e6e19f1988
+          test "$(git hash-object tools/ordinary-npc-snapshot-fixture/ordinary-snapshot-contract.mjs)" = ed92c80daf5f9a60029c6481f7df7a5842466d17
+          test "$(git hash-object tools/ordinary-npc-snapshot-fixture/ordinary-snapshot-lifecycle-browser.cjs)" = 2b2d04c84e716a8a54b65f4b7a7371ac4bc8d203
+          test "$(git hash-object docs/index.html)" = 2de11aca6e84ae5deefdd6895f43d6c5362124f7
+          test "$(git hash-object AsyncScene/Web/index.html)" = 2de11aca6e84ae5deefdd6895f43d6c5362124f7
+          test "$(git hash-object docs/conflict/conflict-api.js)" = 15ab1216f8f6f98679354f2cbeae2ea441ac2503
+          test "$(git hash-object AsyncScene/Web/conflict/conflict-api.js)" = cc46f34e83bfe45a51aca3fa6ec838ec434fa463
+          test "$(git hash-object docs/ui/ordinary-history.js)" = ba9642cd2c7e5a772a501f46f39971b9f395e369
+          test "$(git hash-object AsyncScene/Web/ui/ordinary-history.js)" = ba9642cd2c7e5a772a501f46f39971b9f395e369
+          test "$(git hash-object tools/test_ordinary_npc_integrated_history_browser.cjs)" = c077d714dfde7687b05257154cb343f43c203798
+          test "$(git hash-object docs/ui/ui-boot.js)" = 8250571c16b443f7a737ba18041ba1cc2d4d2641
+          test "$(git hash-object AsyncScene/Web/ui/ui-boot.js)" = 97bba528aaa1d9c1aa1c1db8cf4a8ff774332fa1
+          test "$(git hash-object docs/ui/ui-core.js)" = 865eb69553037fb0164e7e0fbfc6f35aead5c3bb
+          cmp docs/ui/ui-core.js AsyncScene/Web/ui/ui-core.js
+          test "$(git hash-object package.json)" = 5f039e31a08d27f60fc74b3c165d91c63f353473
+          test "$(git hash-object package-lock.json)" = 097a8718603ec576fcb62a7007593a20649a4526
+          test "$(git hash-object docs/conflict/local-draft-duel.js)" = fcd39f33cf3c0b0510b3802d4eced2ba5d565c32
+          test "$(git hash-object docs/ui/ui-local-draft-duel.js)" = 04268988c7cf052967e22fc4cd68324c45f69f15
+          test "$(git hash-object docs/ui/ui-local-draft-duel.css)" = 0142a604ae4c02b4b36ef649ffea2c01288539a5
+          test "$(git hash-object docs/ui/ui-battles.js)" = d6344d8aa24bee4269bd6e64d50c508a2a08fc5b
+          cmp docs/ui/ui-chat.js AsyncScene/Web/ui/ui-chat.js
+          cmp docs/conflict/local-draft-duel.js AsyncScene/Web/conflict/local-draft-duel.js
+          cmp docs/ui/ui-local-draft-duel.js AsyncScene/Web/ui/ui-local-draft-duel.js
+          cmp docs/ui/ui-local-draft-duel.css AsyncScene/Web/ui/ui-local-draft-duel.css
+          cmp docs/ui/ui-battles.js AsyncScene/Web/ui/ui-battles.js
+          node --check docs/ui/ui-chat.js
+          node --check tools/test_ordinary_npc_chat_restore.mjs
+      - name: Ordinary NPC chat restore tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap tools/test_ordinary_npc_chat_restore.mjs | tee "$log"
+          grep -Fxq '# tests 59' "$log"
+          grep -Fxq '# pass 59' "$log"
+          grep -Fxq '# fail 0' "$log"
+          grep -Fxq '# skipped 0' "$log"
+      - name: Existing focused chat regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap tools/test_chat_focused_message_append.mjs | tee "$log"
+          grep -Fxq '# tests 9' "$log"
+          grep -Fxq '# pass 9' "$log"
+          grep -Fxq '# fail 0' "$log"
+          grep -Fxq '# skipped 0' "$log"
+      - name: Ordinary NPC browser fixture on installed Chromium
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          node --check tools/test_ordinary_npc_chat_restore_browser.cjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/test_ordinary_npc_chat_restore_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            for width in 320 390 900; do
+              grep -Fxq "$tree ${width}px browser fixture PASS" "$log"
+              grep -Fxq "$tree ${width}px ordinary event link fixture PASS" "$log"
+            done
+          done
+      - name: Observe ordinary game start, NPC battle and actual reload
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          node --check tools/test_ordinary_npc_game_reload_browser.cjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/test_ordinary_npc_game_reload_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree NORMAL_ORDINARY_BATTLE_VISIBLE" "$log"
+            grep -Eq "^$tree ORDINARY_HISTORY_(NOT_RESTORED_DURING_OBSERVATION|BATTLE_PRESENT_CARD_MISSING|RESTORED)( |$)" "$log"
+          done
+      - name: Fictional snapshot lifecycle in disposable browser origin
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          node --check tools/ordinary-npc-snapshot-fixture/ordinary-snapshot-contract.mjs
+          node --check tools/ordinary-npc-snapshot-fixture/ordinary-snapshot-lifecycle-browser.cjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/ordinary-npc-snapshot-fixture/ordinary-snapshot-lifecycle-browser.cjs | tee "$log"
+          grep -Fxq 'FICTIONAL_ORIGIN_LOCALSTORAGE_TWO_RELOADS_AND_EXPLICIT_RESET_PASS' "$log"
+      - name: One vertical ordinary NPC history reload in disposable browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          test "$(git hash-object tools/ordinary-history-vertical/conflict-api-candidate.js)" = 15ab1216f8f6f98679354f2cbeae2ea441ac2503
+          test "$(git hash-object tools/ordinary-history-vertical/history.mjs)" = 80a124d0f45bdbeb4600618cec03a578c24431a8
+          test "$(git hash-object tools/ordinary-history-vertical/ui-chat-candidate.js)" = 22766b7e81d81a958f5dfa06908933d108f4c1de
+          test "$(git hash-object tools/ordinary-history-vertical/vertical-browser-proposal.cjs)" = d81a937773a68349e16603d42631e3fb480374d1
+          node --check tools/ordinary-history-vertical/history.mjs
+          node --check tools/ordinary-history-vertical/vertical-browser-proposal.cjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/ordinary-history-vertical/vertical-browser-proposal.cjs | tee "$log"
+          grep -Fxq 'ORDINARY_HISTORICAL_PRESENTATION_RELOAD_PASS_ONLY' "$log"
+
+      - name: Integrated ordinary NPC history in standard game entry
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          node --check docs/ui/ordinary-history.js
+          node --check AsyncScene/Web/ui/ordinary-history.js
+          node --check tools/test_ordinary_npc_integrated_history_browser.cjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/test_ordinary_npc_integrated_history_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_HISTORICAL_PRESENTATION_RELOAD_PASS_ONLY" "$log"
+          done
