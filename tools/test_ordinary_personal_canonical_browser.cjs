@@ -69,6 +69,15 @@ async function runCase(browser,tree,mode){
    return {active:S.battles.filter(x=>!x.finished||!x.resolved).map(x=>x.status),events:S.events.filter(x=>x.canonicalNpcRound===true?x.canonicalNpcStage!=="complete":x.state!=="resolved").map(x=>x.state),vote:S.vote?.active===true,jailed:Object.keys(S.jailed||{}).length,victims:Object.keys(S.victimByRole||{}).length};
   });console.log(tree+" PERSONAL_SETTLED "+mode+" "+JSON.stringify(settled));
   assert.deepEqual(settled,{active:[],events:[],vote:false,jailed:0,victims:0});
+  // The exact ordinary-world owner already persisted the resolved personal
+  // result BEFORE pagehide, not only when the tab is reloaded.
+  const immediate=await page.evaluate(id=>{
+   const S=Game.__S,b=S.battles.find(x=>x.id===id),w=JSON.parse(localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(S.me.name)));
+   const saved=w?.checkpoint?.state?.battles?.find(x=>x.id===id);
+   return {dirty:w?.dirty,result:saved?.result,lines:saved?.localDraftExchange?.sequence,me:w?.checkpoint?.state?.me?.points,npc:w?.checkpoint?.state?.players?.[b.opponentId]?.points};
+  },id);
+  assert.equal(immediate.dirty,true);assert.equal(immediate.result,result.result);assert.deepEqual(immediate.lines,result.sequence);assert.equal(immediate.me,result.mePoints);assert.equal(immediate.npc,result.npcPoints);
+  console.log(tree+" PERSONAL_"+mode.toUpperCase()+"_TERMINAL_CHECKPOINT");
   await page.evaluate(()=>window.addEventListener("pagehide",()=>{const S=Game.__S,key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(S.me.name);const w=JSON.parse(localStorage.getItem(key)||"null");console.log("PERSONAL_PAGEHIDE "+JSON.stringify({capture:Game.OrdinaryWorld.captureStatus(),dirty:w?.dirty,checkpoint:!!w?.checkpoint}));}));
   await page.reload({waitUntil:"domcontentloaded"});
   const recovery=page.locator("#ordinaryWorldRecoveryNotice");
@@ -81,6 +90,28 @@ async function runCase(browser,tree,mode){
   },id);}
   assert.ok(restored,"one restored card required");assert.equal(restored.row.result,result.result);assert.deepEqual(restored.row.lines,result.sequence);assert.equal(restored.version,"tactical_v1");assert.equal(restored.actualResult,result.result);assert.equal(restored.mePoints,result.mePoints);assert.equal(restored.npcPoints,result.npcPoints);if(restored.live){assert.equal(restored.version,"tactical_v1");assert.deepEqual(restored.liveLines,result.sequence.map(x=>x[2]));}
   assert.deepEqual(errors,[]);console.log(tree+" PERSONAL_"+mode.toUpperCase()+"_RELOAD_VISIBLE");
+  if(mode==="authored"){
+   // Create a genuine subsequent pending battle in the disposable ordinary
+   // world. An interruption must offer the last confirmed personal checkpoint.
+   const next=await page.evaluate(id=>{
+    const S=Game.__S,prior=S.battles.find(x=>x.id===id);Game.UI.stopLoops();
+    const npc=Object.values(S.players).find(x=>x.npc===true&&x.role==="crowd"&&x.id!==prior.opponentId&&x.points>0&&(!S.battleCooldowns?.[x.id]||Date.now()-S.battleCooldowns[x.id]>=180000));
+    if(!npc)throw Error("no new ordinary opponent");
+    const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(S.me.name),raw=localStorage.getItem(key);
+    const result=Game.Conflict.startWith(npc.id,{inlineDraftExchange:true});
+    if(!result.ok||result.battle.finished)throw Error("pending challenge missing");
+    window.addEventListener("pagehide",()=>console.log("PERSONAL_PENDING_PAGEHIDE "+JSON.stringify({same:localStorage.getItem(key)===raw,status:Game.OrdinaryWorld.captureStatus()})));
+    return {id:result.battle.id};
+   },id);
+   await page.reload({waitUntil:"domcontentloaded"});
+   const recover=page.getByRole("button",{name:"Восстановить последнее сохранение",exact:true});
+   await recover.waitFor({state:"visible",timeout:12000});
+   await Promise.all([page.waitForNavigation({waitUntil:"domcontentloaded"}),recover.click()]);
+   await normal(page);
+   const recovered=await page.evaluate(({id,nextId})=>{const S=Game.__S,b=S.battles.find(x=>x.id===id);return {result:b?.result,me:S.me.points,npc:b?S.players[b.opponentId]?.points:null,missing:!S.battles.some(x=>x.id===nextId)};},{id,nextId:next.id});
+   assert.deepEqual(recovered,{result:result.result,me:result.mePoints,npc:result.npcPoints,missing:true});assert.deepEqual(errors,[]);
+   console.log(tree+" PERSONAL_INTERRUPTED_RECOVERY_CONFIRMED");
+  }
  }finally{await context.close();await new Promise(resolve=>server.close(resolve));}
 }
 (async()=>{const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined,headless:true});try{
