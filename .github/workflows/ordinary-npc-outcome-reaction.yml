@@ -1,0 +1,65 @@
+name: Ordinary NPC recognised outcome reaction
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  ordinary-npc-reaction:
+    name: Ordinary NPC recognised outcome reaction (exact head)
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-npc-outcome-reaction-r1-20261224'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Native ordinary recognised result, true chat reaction and history
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git hash-object docs/npcs.js)" = f48e41a9df8b51200f90af2460e92f03891b227b
+          test "$(git hash-object AsyncScene/Web/npcs.js)" = 8609717fa53e4fbd77d86589b3563bba35084006
+          for tree in docs AsyncScene/Web; do
+            test "$(git hash-object "$tree/index.html")" = 254405947a649360ec6b37b4d75d769f4b429524
+            test "$(git hash-object "$tree/ui/ui-stage7-first-experience.js")" = 60a94bf2cc3cf52d03ac414b660a96906ed7967b
+          done
+          test "$(git hash-object tools/test_ordinary_npc_outcome_reaction.mjs)" = ad5e1531c636b15a2378dc16b0324bbe14f5922d
+          test "$(git hash-object tools/test_ordinary_npc_personal_crowd_browser.cjs)" = acee3fe6d358e27412c329c754bf8f2a3e33dfa8
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for tree in docs AsyncScene/Web; do
+            POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_outcome_reaction.mjs | tee "$log"
+            grep -Fxq '# tests 10' "$log"
+            grep -Fxq '# pass 10' "$log"
+            grep -Fxq '# fail 0' "$log"
+            grep -Fxq '# skipped 0' "$log"
+          done
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          POLEMIA_TEST_AUTHORED=1 POLEMIA_TEST_REACTION=1 node tools/test_ordinary_npc_personal_crowd_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree NORMAL_ORDINARY_AUTHORED_CROWD_DECIDED" "$log"
+            grep -Fxq "$tree ORDINARY_NPC_RESULT_REACTION_VISIBLE_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_AUTHORED_CROWD_RESULT_RELOAD_PASS" "$log"
+          done
+          node tools/test_ordinary_npc_personal_crowd_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree NORMAL_ORDINARY_PERSONAL_CROWD_DECIDED" "$log"
+            grep -Fxq "$tree ORDINARY_PERSONAL_CROWD_RESULT_RELOAD_PASS" "$log"
+          done

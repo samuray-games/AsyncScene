@@ -3076,6 +3076,24 @@ window.Game ||= {};
 
   // Generate a reaction line that always mentions the player (via @Name when possible).
   // Uses ideal punctuation for cop/mafia; npc-chat-style (lowercase, no dots) for others.
+  // A direct participant knows their own verified ordinary local result.
+  // Read the existing current-session battle, never another NPC's knowledge or
+  // any signed/profile archive record; no second memory or persistent store.
+  function ordinaryParticipantReactionBlock(npc) {
+    try {
+      const S = Game.__S;
+      if (!npc || npc.npc !== true || npc.role !== "crowd" || S?.players?.[npc.id] !== npc ||
+          !Game.OrdinaryHistory?.forState?.(S)) return null;
+      const battle = (S.battles || []).find(row => row?.localDraftMode === "two-role-v1" && row.opponentId === npc.id);
+      if (!battle || !battle.finished || !battle.resolved) return null;
+      const projection = Game.Conflict?.readOrdinaryLocalDraftCardHistory?.(battle.id);
+      const card = projection?.kind === "ordinary-card-history" && projection.cards?.length === 1 ? projection.cards[0] : null;
+      if (!card || card.id !== battle.id || card.opponentId !== npc.id || !card.finished || !card.resolved) return null;
+      // Verdict is from the player's perspective: a player's win is this NPC's defeat.
+      return {win:"defeat",lose:"victory",draw:"neutral"}[card.result] || null;
+    } catch (_) { return null; }
+  }
+
   NPC.generateReactionToMe = (npc, meName) => {
     const n = npc || NPC.pickReactingNpc() || (pauseVillainInitiative ? NPC.randomForChat() : NPC.randomAny());
     if (!n) return "";
@@ -3085,7 +3103,15 @@ window.Game ||= {};
       : "";
     const mention = me ? `@${me}` : "";
 
-    let text = NPC.generateChatLine(n, { source: "battle_reply", block: "threats", channel: "battle" });
+    const outcomeBlock = ordinaryParticipantReactionBlock(n);
+    let text = "";
+    if (outcomeBlock && typeof Game.NPCSpeech?.generateRuntimeNpcLine === "function" &&
+        typeof Game.NPCSpeech?.makeCtx === "function") {
+      text = Game.NPCSpeech.generateRuntimeNpcLine(Game.NPCSpeech.makeCtx(n, {
+        source:"battle_reply", block:outcomeBlock, channel:"battle"
+      }), "");
+    }
+    if (!String(text || "").trim()) text = NPC.generateChatLine(n, { source: "battle_reply", block: "threats", channel: "battle" });
 
     // Ensure mention exists.
     if (mention) {
