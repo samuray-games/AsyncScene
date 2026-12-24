@@ -2060,7 +2060,26 @@ window.Game ||= {};
   }
 
   function finalizeOpenEventIfExpired(e){
-    return false;
+    // Standalone ordinary NPC disputes with no votes and no eligible NPC
+    // bystanders must end neutrally after the existing voting window. Keep
+    // normal cap voting, escape events, linked battles and old demo unchanged.
+    if (!e || e.state !== "open" || (e.type || e.kind) !== "draw" ||
+        typeof e.id !== "string" || !e.id.startsWith("ed_npc_") ||
+        e.action !== "event" || e.refId !== e.id || e.battleId || e.relatedBattleId ||
+        e.stage715RayhanEvent === true || Game.__S?.flags?.stage715Demo === true ||
+        !Number.isFinite(e.endsAt) || now() < e.endsAt || e.playerVoted) return false;
+    const a = getPlayerById(e.aId), b = getPlayerById(e.bId);
+    if (!a || !b || a.id === b.id || a.npc !== true || b.npc !== true ||
+        a.role !== "crowd" || b.role !== "crowd") return false;
+    ensureEventCrowd(e);
+    const crowd = e.crowd;
+    if (crowd.decided || getCrowdTotalVotes(crowd) !== 0) return false;
+    const eligible = getAllNpcs().some(p => p && p.id && p.id !== a.id && p.id !== b.id &&
+      Number.isFinite(p.points) && (p.points | 0) > 0 &&
+      (!Number.isFinite(p.balance) || (p.balance | 0) > 0));
+    if (eligible) return false;
+    crowd.eligibleNpcCount = 0;
+    return finalizeOpenEventNow(e, {nowTs:now()});
   }
 
   function tick(){

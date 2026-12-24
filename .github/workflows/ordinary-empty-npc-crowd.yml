@@ -1,0 +1,61 @@
+name: Ordinary NPC empty crowd deadline
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  ordinary-empty-npc-crowd:
+    name: Ordinary NPC empty crowd deadline (exact head)
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-empty-npc-crowd-r1-20261224'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Native ordinary NPC event and full browser deadline result
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          for tree in docs AsyncScene/Web; do
+            test "$(git hash-object "$tree/events.js")" = 8d180c08ed946e991accfe7c6201a48b5cf70709
+            test "$(git hash-object "$tree/index.html")" = ace67fb2a2daa659a0b0b2997ea30e9441c74694
+          done
+          test "$(git hash-object tools/test_ordinary_npc_empty_crowd.mjs)" = ce5c08d3c3d780f611c5aa26d444939ae04a6648
+          test "$(git hash-object tools/test_ordinary_npc_empty_crowd_browser.cjs)" = 39d941655fc571e41840b0fff1d273953d9ff296
+          test "$(git hash-object tools/test_ordinary_npc_chat_event_transition_browser.cjs)" = 773a94623e9d92105c597103d93d037de5ab08d7
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for tree in docs AsyncScene/Web; do
+            POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_empty_crowd.mjs | tee "$log"
+            grep -Fxq '# tests 2' "$log"
+            grep -Fxq '# pass 2' "$log"
+            grep -Fxq '# fail 0' "$log"
+            grep -Fxq '# skipped 0' "$log"
+          done
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          node tools/test_ordinary_npc_empty_crowd_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_EMPTY_NPC_CROWD_NEUTRAL_RESULT_PASS" "$log"
+          done
+          node tools/test_ordinary_npc_chat_event_transition_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_NPC_CHAT_EVENT_TRANSITION_PASS" "$log"
+          done
