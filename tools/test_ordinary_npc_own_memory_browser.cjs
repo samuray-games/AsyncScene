@@ -229,6 +229,30 @@ async function reactAndObserve(page,ownerId,npcId,opponentId,expected){
    assert.deepEqual(allowed,{ok:true,op:"npc_hot",zone:"yard",location:before.location});
    await select.selectOption("district");assert.equal(await select.inputValue(),"yard");assert.ok((await page.locator("#ordinaryTerritoryStatus").innerText()).includes("заверши"));
    assert.deepEqual(errors,[]);console.log(tree+" ORDINARY_TERRITORY_MENU_RELOAD_VISIBLE");
-  }finally{await territoryContext.close();await new Promise(resolve=>server.close(resolve));}
+  }finally{await territoryContext.close();}
+  const availabilityContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"});
+  await availabilityContext.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  try{
+   const page=await availabilityContext.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));await page.clock.install();await page.goto(origin+"/AsyncScene/",{waitUntil:"domcontentloaded"});await normal(page);
+   await page.evaluate(()=>{Game.UI.stopLoops();});
+   await page.clock.runFor(65000);
+   const observed=await page.evaluate(()=>{
+    const S=Game.__S,T=Game.OrdinaryTerritory,oldRandom=Math.random,oldIncoming=Game.Conflict.incoming,calls=[];
+    for(const p of Object.values(S.players))if(p.npc===true&&p.role==="crowd")p.influence=15;
+    S.npc.lastEventAt=Date.now();S.npc.eventCooldownMs=1e9;
+    const before=S.battles.length,ledger=JSON.stringify(Game.__D.moneyLog);
+    try{
+     Math.random=()=>0.99;Game.Conflict.incoming=(id,opts)=>{calls.push(id);return oldIncoming(id,opts);};
+     const none=Game.__DEV.__eventGenTickOnce(),noChange=before===S.battles.length&&ledger===JSON.stringify(Game.__D.moneyLog),noneCalls=calls.slice();
+     S.players.npc_weak.influence=1;
+     const result=Game.__DEV.__eventGenTickOnce(),battle=S.battles.find(b=>b.id===result.battle?.battleId);
+     return {zone:T.current(),none:none.battle,noneCalls,noChange,result:result.battle,calls,newCount:S.battles.length-before,battleId:battle?.id,opponent:battle?.opponentId};
+    }finally{Math.random=oldRandom;Game.Conflict.incoming=oldIncoming;}
+   });
+   assert.equal(observed.zone,"pond");assert.equal(observed.none?.reason,"no_opponent");assert.deepEqual(observed.noneCalls,[]);assert.ok(observed.noChange);
+   assert.equal(observed.result?.created,true,JSON.stringify(observed));assert.deepEqual(observed.calls,["npc_weak"]);assert.equal(observed.newCount,1);assert.equal(observed.opponent,"npc_weak");
+   const card=page.locator(await page.evaluate(id=>"#chatLog .inlineNpcChatDuel[data-inline-npc-duel="+CSS.escape(id)+"]",observed.battleId));
+   await card.waitFor({state:"visible",timeout:10000});assert.ok((await card.innerText()).includes("Слабак"));assert.deepEqual(errors,[]);console.log(tree+" ORDINARY_TERRITORY_AVAILABLE_NPC_VISIBLE");
+  }finally{await availabilityContext.close();await new Promise(resolve=>server.close(resolve));}
  }
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

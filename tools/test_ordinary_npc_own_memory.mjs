@@ -12,7 +12,7 @@ function fresh(mode="ordinary", existingStore, name="Fictional player", initialC
  vm.runInContext('(function(){const S=Game.__S,UI=Game.UI;const nowHHMM=()=>"12:00";const getPlayerByName=name=>Object.values(S.players).find(p=>p.name===name);const isCopSpeaker=()=>false;const normalizePublic=x=>String(x);'+u.slice(a,b)+'})()',ctx,{filename:'exact-ui-pushChat-seam.js'});
  // The existing scheduler invocation is exposed only to simulate one timer tick;
  // no interception of its pair selection, canonical branch, effects or crowd.
- const loops=read('ui-loops.js').replace('    if (Game.__DEV && typeof Game.__DEV === "object") {','    UI.__fixtureRunEvent = runNpcEventOnce;UI.__fixtureMemoryTarget = ordinaryMemoryTarget;UI.__fixtureEmitOwnMemory = emitOwnOrdinaryRoundReaction;UI.__fixtureEmitWitnessMemory = emitOrdinaryWitnessReaction;\n    if (Game.__DEV && typeof Game.__DEV === "object") {');vm.runInContext(loops,ctx,{filename:'ui-loops.js'});
+ const loops=read('ui-loops.js').replace('    if (Game.__DEV && typeof Game.__DEV === "object") {','    UI.__fixtureRunEvent = runNpcEventOnce;UI.__fixtureRunBattle = runNpcBattleOnce;UI.__fixtureMemoryTarget = ordinaryMemoryTarget;UI.__fixtureEmitOwnMemory = emitOwnOrdinaryRoundReaction;UI.__fixtureEmitWitnessMemory = emitOrdinaryWitnessReaction;\n    if (Game.__DEV && typeof Game.__DEV === "object") {');vm.runInContext(loops,ctx,{filename:'ui-loops.js'});
  return {Game,s,store,ctx,resume,hide:(persisted=false)=>listeners.get("pagehide")?.({persisted}),E:Game._ConflictEconomy,A:Game.__A,clock:()=>clock,advance(dt){clock+=dt;},random(values,otherwise=0.5){q=[...values];fallback=otherwise;}};
 }
 
@@ -363,4 +363,26 @@ test("territory denies new rematch before cost, acceptance rechecks a changed ra
  const rejected=G.Conflict.respondRematch(b.id,true,npc.id);assert.equal(rejected.reason,"territory_gap");assert.equal(rejected.closed,true);assert.equal(b.rematch.decided,true);assert.equal(b.rematch.accepted,false);assert.equal(JSON.stringify(G.__D.moneyLog),afterRequest);assert.equal(S.battles.length,battles);
  assert.equal(T.move("yard").ok,true);
  for(const p of Object.values(S.players).filter(p=>p.npc===true&&p.role!=="crowd"))assert.equal(T.checkPersonal(p.id,"player",true).ok,true);
+});
+
+test("ordinary automatic territory selection finds an available same-rank NPC instead of wasting attempts",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s,T=loadTerritory(f),available=S.players.npc_weak;
+ G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};T.ensureInitial();
+ for(const p of Object.values(S.players))if(p.npc===true&&p.role==="crowd")p.influence=p===available?1:15;
+ f.advance(65000); f.random([],0.99);
+ const before=S.battles.length,original=G.Conflict.incoming;
+ const calls=[];G.Conflict.incoming=(id,opts)=>{calls.push(id);return original(id,opts);};
+ const r=G.UI.__fixtureRunBattle({source:"fixture-available-npc"});
+ assert.equal(r.created,true,JSON.stringify({r,calls}));assert.deepEqual(calls,[available.id]);assert.equal(S.battles.length,before+1);assert.equal(S.battles[0].opponentId,available.id);
+});
+
+test("ordinary automatic territory selection with no eligible resident does not create a fallback duel",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s,T=loadTerritory(f);
+ G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};T.ensureInitial();
+ for(const p of Object.values(S.players))if(p.npc===true&&p.role==="crowd")p.influence=15;
+ f.advance(65000);f.random([],0.99);
+ const before=S.battles.length,ledger=JSON.stringify(G.__D.moneyLog),original=G.Conflict.incoming,calls=[];
+ G.Conflict.incoming=(id,opts)=>{calls.push(id);return original(id,opts);};
+ const r=G.UI.__fixtureRunBattle({source:"fixture-no-available-npc"});
+ assert.equal(r.skipped,true);assert.equal(r.reason,"no_opponent");assert.equal(calls.length,0);assert.equal(S.battles.length,before);assert.equal(JSON.stringify(G.__D.moneyLog),ledger);
 });
