@@ -1095,6 +1095,7 @@ window.Game = window.Game || {};
       // Presentation only: preserve the completed exchange in the existing
       // ordinary profile archive without replaying effects during restoration.
       try{Game.OrdinaryHistory?.forState?.(getStateSafe())?.captureNpcRound?.(owner,getStateSafe());}catch(_){}
+      try{Game.OrdinaryWorld?.captureConfirmed?.();}catch(_){}
       return true;
       } catch (_) { return markCanonicalReview(owner,"completion_uncertain"); }
     };

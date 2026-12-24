@@ -2362,6 +2362,52 @@
   E.NPC_TAX_SOFT_CAP = NPC_TAX_SOFT_CAP;
   E.isCirculationEnabled = E.isCirculationEnabled || isCirculationEnabled;
   E._logTx = E._logTx || logTransfer;
+  // Ordinary local checkpoint owner. Retain one native journal table and
+  // rebuild the existing recent/per-battle views with shared row references.
+  const checkpointCopy=value=>JSON.parse(JSON.stringify(value));
+  const checkpointInt=value=>Number.isSafeInteger(value)&&value>=0;
+  function captureOrdinaryWorldEconomy(){
+    const dbg=ensureDebugStore(),rows=[],indices=new Map();
+    const index=row=>{
+      if(!indices.has(row)){indices.set(row,rows.length);rows.push(checkpointCopy(row));}
+      return indices.get(row);
+    };
+    const recent=dbg.moneyLog.map(index);
+    const byBattle=Object.fromEntries(Object.entries(dbg.moneyLogByBattle).map(([id,view])=>[id,view.map(index)]));
+    return {fixed:Object.fromEntries(["crowd","sink","bank","worldBank"].map(k=>[k,pools[k].points])),crowdMap:checkpointCopy(pools.crowdMap),crowdPaid:checkpointCopy(pools.crowdPaid),started:checkpointCopy(startCostAppliedById),journal:rows,recent,byBattle,repPools:checkpointCopy(dbg.repPools||{})};
+  }
+  function prepareOrdinaryWorldEconomy(data){
+    if(!data||!data.fixed||!data.crowdMap||!data.crowdPaid||!data.started||!Array.isArray(data.journal)||!Array.isArray(data.recent)||!data.byBattle||!data.repPools)return null;
+    const keys=["crowd","sink","bank","worldBank"];
+    if(Object.keys(data.fixed).length!==keys.length||!keys.every(k=>checkpointInt(data.fixed[k])))return null;
+    let total=keys.reduce((sum,k)=>sum+data.fixed[k],0);
+    for(const [id,account] of Object.entries(data.crowdMap)){
+      if(!id||account?.id!=="crowd:"+id||account.battleId!==id||!checkpointInt(account.points))return null;
+      total+=account.points;
+    }
+    if(!Number.isSafeInteger(total)||!Object.values(data.crowdPaid).every(x=>x===true)||!Object.values(data.started).every(x=>x===true))return null;
+    if(data.journal.some(row=>!row||typeof row.sourceId!=="string"||typeof row.targetId!=="string"||typeof row.reason!=="string"||!Number.isFinite(row.amount)||!Number.isFinite(row.time)))return null;
+    const validView=view=>Array.isArray(view)&&view.length<=200&&view.every(i=>Number.isInteger(i)&&i>=0&&i<data.journal.length);
+    if(!validView(data.recent)||!Object.values(data.byBattle).every(validView))return null;
+    if(Object.entries(data.repPools).some(([k,v])=>!["crowd_pool","daily_pool"].includes(k)||v?.id!==k||!checkpointInt(v.rep)))return null;
+    const staged=checkpointCopy(data);
+    return {total,apply(){
+      const S=Game.__S;if(S?.isStarted||S?.flags?.started)throw Error("ordinary economy restore after start");
+      for(const k of keys)pools[k].points=staged.fixed[k];
+      for(const [k,v] of Object.entries(staged.crowdMap))pools.crowdMap[k]=v;
+      for(const [k,v] of Object.entries(staged.crowdPaid))pools.crowdPaid[k]=v;
+      for(const [k,v] of Object.entries(staged.started))startCostAppliedById[k]=v;
+      const dbg=ensureDebugStore(),table=staged.journal;
+      // Preserve the native journal array and index object identity; their
+      // existing read views do not need a second export or reconstruction.
+      dbg.moneyLog.splice(0,dbg.moneyLog.length,...staged.recent.map(i=>table[i]));
+      for(const id of Object.keys(dbg.moneyLogByBattle))delete dbg.moneyLogByBattle[id];
+      for(const [id,view] of Object.entries(staged.byBattle))dbg.moneyLogByBattle[id]=view.map(i=>table[i]);
+      dbg.repPools=staged.repPools;
+    }};
+  }
+  Game.OrdinaryWorld?.register?.("economy",{capture:captureOrdinaryWorldEconomy,prepare:prepareOrdinaryWorldEconomy});
+
   Game._ConflictEconomy = E;
   Game.ConflictEconomy = E;
   Game.Econ = Game.Econ || {};

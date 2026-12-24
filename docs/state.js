@@ -4767,6 +4767,65 @@ window.Game = window.Game || {};
     State.me.locationId = id;
   }
 
+  // Private ordinary local checkpoint owner. Existing points/REP guards remain
+  // installed; the coordinator can only stage its own validated local record.
+  const worldCopy=value=>JSON.parse(JSON.stringify(value));
+  const worldInt=value=>Number.isSafeInteger(value)&&value>=0;
+  const ordinaryWorldFields=["points","training","dayIndex","chat","events","battles","battleCooldowns","battleProvocationCooldowns","victimByRole","revengeUntil","lottery","jailed"];
+  function settledWorld(){
+    if(State.vote?.active===true||Object.keys(State.jailed||{}).length||Object.keys(State.victimByRole||{}).length)return false;
+    return Array.isArray(State.battles)&&State.battles.every(b=>b?.finished===true&&b.resolved===true)&&Array.isArray(State.events)&&State.events.every(e=>e?.canonicalNpcRound===true?e.canonicalNpcStage==="complete":e?.state==="resolved");
+  }
+  function captureOrdinaryWorldState(name){
+    if(State.me?.name!==name||!settledWorld())return null;
+    const data={me:worldCopy(State.me),rep:State.rep,influence:State.influence,players:worldCopy(Object.fromEntries(Object.entries(State.players).filter(([id,p])=>id==="me"||p?.npc===true)))};
+    for(const key of ordinaryWorldFields)data[key]=worldCopy(State[key]);
+    data.progress=worldCopy(State.progress);delete data.progress.onboardingSeen;
+    return data;
+  }
+  function prepareOrdinaryWorldState(data,name){
+    if(!data||data.me?.id!=="me"||data.me.name!==name||!worldInt(data.me.points)||!worldInt(data.me.wins)||!worldInt(data.me.winsSinceInfluence)||!worldInt(data.me.influence)||!worldInt(data.rep)||!worldInt(data.influence)||!data.players||!data.progress||Object.hasOwn(data.progress,"onboardingSeen"))return null;
+    if(!Array.isArray(data.chat)||!Array.isArray(data.battles)||!Array.isArray(data.events)||data.chat.length>200||!data.battles.every(b=>b?.finished===true&&b.resolved===true)||!data.events.every(e=>e?.canonicalNpcRound===true?e.canonicalNpcStage==="complete":e?.state==="resolved"))return null;
+    if(Object.keys(data.jailed||{}).length||Object.keys(data.victimByRole||{}).length)return null;
+    for(const records of [data.chat,data.battles,data.events])if(records.some(r=>!r||typeof r.id!=="string"||!r.id)||new Set(records.map(r=>r.id)).size!==records.length)return null;
+    const meKeys=["id","name","points","influence","wins","winsSinceInfluence","unlockOrange","unlockRed","unlockBlack","argumentTier","locationId"];
+    if(Object.keys(data.me).some(k=>!meKeys.includes(k)))return null;
+    const catalog=Game.NPC?.PLAYERS;
+    if(!Array.isArray(catalog)||Object.keys(data.players).length!==catalog.length+1)return null;
+    if(data.players.me?.id!=="me"||data.players.me.npc!==false||data.players.me.points!==data.me.points||data.players.me.influence!==data.me.influence)return null;
+    const mirrorKeys=["id","name","points","influence","argumentTier","unlockOrange","unlockRed","unlockBlack","isMe","npc","rep"];
+    if(Object.keys(data.players.me).some(k=>!mirrorKeys.includes(k)))return null;
+    const npcKeys=["id","name","npc","role","sex","points","wins","meta","rep","influence","influenceProgress"];
+    let total=data.me.points;
+    for(const template of catalog){
+      const p=data.players[template.id];
+      if(!p||p.id!==template.id||p.npc!==true||p.role!==template.role||p.name!==template.name||p.sex!==template.sex||!worldInt(p.points)||!worldInt(p.influence)||!worldInt(p.wins)||!(p.rep===undefined||worldInt(p.rep))||Object.keys(p).some(k=>!npcKeys.includes(k)))return null;
+      if(p.meta?.id!==template.id||p.meta?.role!==template.role)return null;
+      if(p.influenceProgress&&(!worldInt(p.influenceProgress.weeklyInfluenceGained)||!worldInt(p.influenceProgress.weekStartAt)))return null;
+      total+=p.points;
+    }
+    for(const event of data.events)if(event.canonicalNpcRound===true){
+      const f=event.canonicalLocalTerminal,r=event.canonicalNpcDecisiveEffectsReceipt,x=event.canonicalFinalState;
+      if(f?.eventId!==event.id+":final"||r?.eventId!==f.eventId||r.status!=="applied"||event.canonicalNpcChatReceipt?.status!=="published"||x?.battleId!==event.id||f.mechanicalOutcome!==x.mechanicalOutcome||f.recognizedOutcome!==r.recognizedOutcome||!["A_WIN","B_WIN","DRAW"].includes(f.recognizedOutcome)||!data.players[event.aId]?.npc||!data.players[event.bId]?.npc||x.participants?.A?.id!==event.aId||x.participants?.B?.id!==event.bId)return null;
+    }
+    if(!Number.isSafeInteger(total)||ordinaryWorldFields.some(k=>data[k]===undefined)||!worldInt(data.dayIndex))return null;
+    const staged=worldCopy(data);
+    return {total,apply(){
+      // Native owner only, one pre-start construction from the same record.
+      if(State.isStarted||State.flags?.started)throw Error("ordinary restore after start");
+      withPointsWrite(()=>{for(const k of meKeys)if(Object.hasOwn(staged.me,k))State.me[k]=staged.me[k];});
+      withRepWrite(()=>{State.rep=staged.rep;});State.influence=staged.influence;
+      const base=Object.fromEntries(Object.entries(State.players||{}).filter(([id,p])=>id!=="me"&&p?.npc!==true));
+      State.players=base;
+      for(const [id,p] of Object.entries(staged.players)){State.players[id]=p;guardPointsObject(p,"State.players."+id+".points");}
+      State._seededNPCs=true;
+      for(const key of ordinaryWorldFields)State[key]=staged[key];
+      State.provocationCooldowns=State.battleProvocationCooldowns;
+      State.progress={...staged.progress,onboardingSeen:readPersistedOnboardingSeen()};
+    }};
+  }
+  Game.OrdinaryWorld?.register?.("state",{capture:captureOrdinaryWorldState,prepare:prepareOrdinaryWorldState});
+
   const TrainingStateAPI = {
     getSnapshot: () => buildTrainingStateFrom(ensureTrainingState(State)),
     normalize: (raw) => buildTrainingStateFrom(raw),
