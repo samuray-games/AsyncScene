@@ -651,6 +651,16 @@
        && p && p.npc === true && p.role === "crowd"
        && stage7 && stage7.isPending?.() === false && stage715 && stage715.isActive?.() === false) {
        battle.localDraftMode = "two-role-v1";
+       // Ordinary local NPCs choose the same catalog as the established NPC-vs-NPC cycle,
+       // before the player selects or edits a reply. A rerender never rolls new moves.
+       const config=Game.SocialConfig?.read?.(), D=Game.Data;
+       const ordinary=config?.enabled===false&&config.reason==="FLAG_OFF";
+       const me=Game.__S?.me, ranks=[me,p].map(actor=>actor&&D?.allowedColorsByInfluence?.(actor.influence,actor.role));
+       if (ordinary && ranks.every(x=>Array.isArray(x)&&x.length===1&&["y","o","r"].includes(x[0]))
+           && !Object.hasOwn(battle,"localDraftNpcMoves") && typeof D?.pick==="function") {
+         const attack=D.pick([0,1,2]), defense=D.pick([0,1,2]);
+         if ([0,1,2].includes(attack)&&[0,1,2].includes(defense)) battle.localDraftNpcMoves=Object.freeze({attack,defense});
+       }
      }
    }
 
@@ -860,11 +870,14 @@
          const expectedRoles = b.fromThem
            ? [["npc","Атака"],["me","Защита"],["me","Ответ"],["npc","Защита"]]
            : [["me","Атака"],["npc","Защита"],["npc","Ответ"],["me","Защита"]];
+         const canonical=x.rulesVersion==="tactical_v1";
+         if(Object.hasOwn(x,"rulesVersion")&&!canonical)return {kind:"incomplete"};
+         const checked=canonical?Game.LocalDraftDuel?.judgeCanonical?.(x.attack,x.defense,x.npcAttack,x.npcDefense,x.actorRanks):null;
          if (typeof x.ours !== "boolean" || typeof x.theirs !== "boolean" ||
-             (x.ours === x.theirs ? "draw" : x.ours ? "win" : "lose") !== x.verdict ||
+             (canonical?(!checked||checked.verdict!==x.verdict||checked.ours!==x.ours||checked.theirs!==x.theirs):(x.ours === x.theirs ? "draw" : x.ours ? "win" : "lose") !== x.verdict) ||
              x.sequence.some((row,i)=>row[0]!==expectedRoles[i][0]||row[1]!==expectedRoles[i][1]))
            return {kind:"incomplete"};
-         const exchange = {verdict:x.verdict,ours:x.ours,theirs:x.theirs,
+         const exchange = {verdict:x.verdict,ours:x.ours,theirs:x.theirs,...(canonical?{rulesVersion:"tactical_v1"}:{}),
            sequence:x.sequence.map(row=>row.slice()), ...(x.authoredText === true ? {authoredText:true} : {})};
          for (const name of ["attack","defense","npcAttack","npcDefense"]) {
            if (!Number.isInteger(x[name]) || x[name] < 0 || x[name] > 2) return {kind:"incomplete"};

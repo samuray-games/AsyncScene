@@ -3653,8 +3653,6 @@
       || !opponent || opponent.npc !== true || opponent.role !== "crowd" || !draft) {
       return {ok: false, reason: "not_pending"};
     }
-    const exchange = draft.reveal(attack, defense, b.fromThem === true, playerLines);
-    if (!exchange) return {ok: false, reason: "choose_both"};
     const settlementColors = localDraftSettlementColors(b, opponent);
     if (!settlementColors) return {ok: false, reason: "settlement_rank_unavailable"};
     // Snapshot the two actor ranks at reveal, before settlement can change influence.
@@ -3662,6 +3660,10 @@
     const actorRanks = settlementColors ? Object.freeze(b.fromThem
       ? {me: settlementColors.defense, npc: settlementColors.attack}
       : {me: settlementColors.attack, npc: settlementColors.defense}) : null;
+    const ordinaryConfig=Game.SocialConfig?.read?.();
+    const canonicalRanks=Object.hasOwn(b,"localDraftNpcMoves")&&ordinaryConfig?.enabled===false&&ordinaryConfig.reason==="FLAG_OFF"&&Game.__S?.flags?.stage715Demo!==true&&["y","o","r"].includes(actorRanks?.me)&&["y","o","r"].includes(actorRanks?.npc)?actorRanks:null;
+    const exchange = draft.reveal(attack, defense, b.fromThem === true, playerLines, canonicalRanks, b.localDraftNpcMoves);
+    if (!exchange) return {ok: false, reason: "choose_both"};
     b.localDraftExchange = Object.freeze({ ...exchange, actorRanks });
     if (exchange.verdict === "draw" || exchange.authoredText === true) {
       b.attack = null;

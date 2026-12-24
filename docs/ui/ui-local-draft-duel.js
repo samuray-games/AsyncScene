@@ -162,26 +162,28 @@
         line("Выпад соперника.", describeMatch(Draft.ATTACK[turn.npcAttack], turn.defense, turn.theirs))
       );
 
+      const canonical=turn.rulesVersion==="tactical_v1";
+      const judgeForTurn=canonical?(attack,defense,npcAttack,npcDefense)=>Draft.judgeCanonical?.(attack,defense,npcAttack,npcDefense,turn.actorRanks):Draft.judge;
       const vulnerability = [];
-      if (typeof Draft.judge === "function") {
+      if (typeof judgeForTurn === "function") {
         Draft.ATTACK.forEach((attackType, attackIndex) => {
-          const vulnerable = defenseKinds.filter((_, defenseIndex) => Draft.judge(attackIndex, 0, 0, defenseIndex)?.ours === true);
+          const vulnerable = defenseKinds.filter((_, defenseIndex) => judgeForTurn(attackIndex, canonical?turn.defense:0, canonical?turn.npcAttack:0, defenseIndex)?.ours === true);
           if (vulnerable.length) vulnerability.push([attackType, vulnerable]);
         });
       }
       if (vulnerability.length) {
-        section.append(el("h4", "Какая атака пробивает какую защиту"));
+        section.append(el("h4", canonical?"Что могло пробить защиту при остальных выбранных приёмах":"Какая атака пробивает какую защиту"));
         const pairs = el("ul");
         for (const [attackType, vulnerable] of vulnerability) {
           pairs.append(el("li", attackType + " → " + vulnerable.map(x => x.toLowerCase()).join(", ")));
         }
-        section.append(pairs, el("p", "Другие защиты останавливают этот выпад. Если оба выпада прошли или оба остановлены, это ничья."));
+        section.append(pairs, el("p", canonical?"Если оба выпада прошли, сравнивается давление. При равном давлении или двух удержанных защитах — ничья.":"Другие защиты останавливают этот выпад. Если оба выпада прошли или оба остановлены, это ничья."));
       }
 
       const score = {lose: 0, draw: 1, win: 2};
       let best = null;
       const compare = (change, attack, defense) => {
-        const alternative = Draft.judge?.(attack, defense, turn.npcAttack, turn.npcDefense);
+        const alternative = judgeForTurn?.(attack, defense, turn.npcAttack, turn.npcDefense);
         if (alternative && score[alternative.verdict] > score[best?.verdict ?? turn.verdict]) {
           best = {change, verdict: alternative.verdict};
         }
@@ -194,7 +196,7 @@
       });
       const improvedOutcome = {draw: "к ничьей", win: "к твоей победе"};
       if (best) section.append(line("Что изменить.", `При тех же ходах соперника ${best.change} привела бы ${improvedOutcome[best.verdict]}.`));
-      section.append(el("p", "Цвет показывает уровень бойца. В этом локальном споре попадания определяет пара приёмов, а не цвет."));
+      section.append(el("p", canonical?"Цвет показывает силу бойца и влияет на давление и защиту по общим правилам спора.":"Цвет показывает уровень бойца. В этом локальном споре попадания определяет пара приёмов, а не цвет."));
       coach.append(section);
       details.append(coach);
       result.append(details);
