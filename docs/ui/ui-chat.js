@@ -1095,6 +1095,14 @@ window.Game = window.Game || {};
             insertRow(card, 0);
           }
         }
+        if (historical.kind === "history" && Array.isArray(historical.npcRows)) {
+          const liveNpcIds = new Set(S.chat.filter(m=>m?.battleId&&m?.sourceTag==="npc_canonical_exchange").map(m=>String(m.battleId)));
+          for (const row of historical.npcRows) if (!liveNpcIds.has(row.id)) {
+            const card=archive.renderNpcRound(row);
+            card.open=archivedOpen.has(row.id);
+            insertRow(card,0);
+          }
+        }
       } catch (_) { /* Unavailable historical projection must not stop ordinary play. */ }
     }
 

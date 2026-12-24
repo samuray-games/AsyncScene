@@ -1091,7 +1091,11 @@ window.Game = window.Game || {};
       if(!appendCanonicalNpcChat(owner,"final"))return markCanonicalReview(owner,"chat_not_confirmed");
       owner.canonicalLocalTerminal={eventId:owner.id+":final",recognizedOutcome:owner.canonicalNpcDecisiveEffectsReceipt.recognizedOutcome,
         mechanicalOutcome:owner.canonicalFinalState.mechanicalOutcome,source:owner.canonicalLocalRecognition?.source||"canonical_local_no_vote"};
-      owner.canonicalNpcStage="complete";return true;
+      owner.canonicalNpcStage="complete";
+      // Presentation only: preserve the completed exchange in the existing
+      // ordinary profile archive without replaying effects during restoration.
+      try{Game.OrdinaryHistory?.forState?.(getStateSafe())?.captureNpcRound?.(owner,getStateSafe());}catch(_){}
+      return true;
       } catch (_) { return markCanonicalReview(owner,"completion_uncertain"); }
     };
 

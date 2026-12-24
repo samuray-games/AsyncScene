@@ -12,7 +12,7 @@ jobs:
       github.repository == 'samuray-games/AsyncScene' &&
       github.event.pull_request.base.repo.full_name == github.repository &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.head.ref == 'dot/ordinary-npc-mixed-ranks-r1-20261224'
+      github.event.pull_request.head.ref == 'dot/ordinary-npc-world-history-r1-20261224'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -33,24 +33,28 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           test "$(git hash-object docs/state.js)" = 3dc118c3027ee1d7a6d6640a17e3426b11769fbf
           test "$(git hash-object docs/conflict/conflict-economy.js)" = 6fad4e59551a0853be7863a470148d4e86a6521b
-          test "$(git hash-object docs/ui/ui-loops.js)" = 32d51cddb46289827197720071d9caa6bd27b38c
+          test "$(git hash-object docs/ui/ui-loops.js)" = 345d8a938c32dfc1a8e6d06ccc2b140886ebaab5
           test "$(git hash-object docs/events.js)" = 3b1afba51dd955d5d35321e5573f11c08ab58e3b
-          test "$(git hash-object docs/index.html)" = 84bdf582e8dffc9ff5f3445ad64716bb451dd5fc
+          test "$(git hash-object docs/index.html)" = 4a9df4aaa0ee61dbfefca32a212f0a4351622831
           test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
           test "$(git hash-object AsyncScene/Web/state.js)" = a4038cef22a313bbb375949eca549117262b269c
           test "$(git hash-object AsyncScene/Web/conflict/conflict-economy.js)" = 6fad4e59551a0853be7863a470148d4e86a6521b
-          test "$(git hash-object AsyncScene/Web/ui/ui-loops.js)" = a5e356d2cc840ac59d8377447ce4d2a79340796a
+          test "$(git hash-object AsyncScene/Web/ui/ui-loops.js)" = 2dbe9b02a9fc2c98ec046665f607c6c1a8a436bc
           test "$(git hash-object AsyncScene/Web/events.js)" = 3b1afba51dd955d5d35321e5573f11c08ab58e3b
-          test "$(git hash-object AsyncScene/Web/index.html)" = 84bdf582e8dffc9ff5f3445ad64716bb451dd5fc
+          test "$(git hash-object AsyncScene/Web/index.html)" = 4a9df4aaa0ee61dbfefca32a212f0a4351622831
           test "$(git hash-object AsyncScene/Web/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
-          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle.mjs)" = e946c38adfcd3f895515b6304e96e258d8ffd34c
-          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle_browser.cjs)" = fcb4b8c8f0dd55c979c63a4c612218b1a64b0c1f
+          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle.mjs)" = cf58ebf0b19ef2e1bf01fc8398c4163766cb6841
+          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle_browser.cjs)" = b20044126dee2942008f7c7e3215ced17f48051b
+          test "$(git hash-object docs/ui/ordinary-history.js)" = b97b459e262b74b1d2964588acceb24b89cf39c8
+          test "$(git hash-object docs/ui/ui-chat.js)" = dfd4e3edf7320c5aeab29bde29b845fb8bfe2860
+          test "$(git hash-object AsyncScene/Web/ui/ordinary-history.js)" = b97b459e262b74b1d2964588acceb24b89cf39c8
+          test "$(git hash-object AsyncScene/Web/ui/ui-chat.js)" = dfd4e3edf7320c5aeab29bde29b845fb8bfe2860
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
           for tree in docs AsyncScene/Web; do
             POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_canonical_cycle.mjs | tee "$log"
-            grep -Fxq '# tests 31' "$log"
-            grep -Fxq '# pass 31' "$log"
+            grep -Fxq '# tests 36' "$log"
+            grep -Fxq '# pass 36' "$log"
             grep -Fxq '# fail 0' "$log"
             grep -Fxq '# skipped 0' "$log"
             POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_outcome_reaction.mjs | tee "$log"
@@ -69,4 +73,5 @@ jobs:
               grep -Fxq "$tree $color ACTIVE_ORDINARY_NPC_CANONICAL_DECISIVE_VISIBLE" "$log"
               grep -Fxq "$tree $color ACTIVE_ORDINARY_NPC_CANONICAL_DRAW_VISIBLE" "$log"
             done
+            grep -Fxq "$tree ACTIVE_ORDINARY_NPC_CANONICAL_RELOAD_HISTORY_VISIBLE" "$log"
           done
