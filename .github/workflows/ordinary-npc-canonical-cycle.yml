@@ -12,7 +12,7 @@ jobs:
       github.repository == 'samuray-games/AsyncScene' &&
       github.event.pull_request.base.repo.full_name == github.repository &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.head.ref == 'dot/ordinary-npc-equal-ranks-r1-20261224'
+      github.event.pull_request.head.ref == 'dot/ordinary-npc-mixed-ranks-r1-20261224'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -32,25 +32,25 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           test "$(git hash-object docs/state.js)" = 3dc118c3027ee1d7a6d6640a17e3426b11769fbf
-          test "$(git hash-object docs/conflict/conflict-economy.js)" = 9d2d34e144fa6872ef78adcf329fb0d2eddbfea4
-          test "$(git hash-object docs/ui/ui-loops.js)" = 792253e6e0050a4066fae32c3cc07a5d4ae415ff
+          test "$(git hash-object docs/conflict/conflict-economy.js)" = 6fad4e59551a0853be7863a470148d4e86a6521b
+          test "$(git hash-object docs/ui/ui-loops.js)" = 32d51cddb46289827197720071d9caa6bd27b38c
           test "$(git hash-object docs/events.js)" = 3b1afba51dd955d5d35321e5573f11c08ab58e3b
-          test "$(git hash-object docs/index.html)" = a36a5deac505259954988354896ffe3f88b70ec4
+          test "$(git hash-object docs/index.html)" = 84bdf582e8dffc9ff5f3445ad64716bb451dd5fc
           test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
           test "$(git hash-object AsyncScene/Web/state.js)" = a4038cef22a313bbb375949eca549117262b269c
-          test "$(git hash-object AsyncScene/Web/conflict/conflict-economy.js)" = 9d2d34e144fa6872ef78adcf329fb0d2eddbfea4
-          test "$(git hash-object AsyncScene/Web/ui/ui-loops.js)" = fa8ae489ba7197de57ecc3eaf138acfbd919b2f4
+          test "$(git hash-object AsyncScene/Web/conflict/conflict-economy.js)" = 6fad4e59551a0853be7863a470148d4e86a6521b
+          test "$(git hash-object AsyncScene/Web/ui/ui-loops.js)" = a5e356d2cc840ac59d8377447ce4d2a79340796a
           test "$(git hash-object AsyncScene/Web/events.js)" = 3b1afba51dd955d5d35321e5573f11c08ab58e3b
-          test "$(git hash-object AsyncScene/Web/index.html)" = a36a5deac505259954988354896ffe3f88b70ec4
+          test "$(git hash-object AsyncScene/Web/index.html)" = 84bdf582e8dffc9ff5f3445ad64716bb451dd5fc
           test "$(git hash-object AsyncScene/Web/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
-          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle.mjs)" = 29c01ffa4ba8e57f211b659bdc7204e84afbd18f
-          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle_browser.cjs)" = 6105eb42be1e9097d75b90a1a435745817d97cd1
+          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle.mjs)" = e946c38adfcd3f895515b6304e96e258d8ffd34c
+          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle_browser.cjs)" = fcb4b8c8f0dd55c979c63a4c612218b1a64b0c1f
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
           for tree in docs AsyncScene/Web; do
             POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_canonical_cycle.mjs | tee "$log"
-            grep -Fxq '# tests 19' "$log"
-            grep -Fxq '# pass 19' "$log"
+            grep -Fxq '# tests 31' "$log"
+            grep -Fxq '# pass 31' "$log"
             grep -Fxq '# fail 0' "$log"
             grep -Fxq '# skipped 0' "$log"
             POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_outcome_reaction.mjs | tee "$log"
@@ -65,7 +65,7 @@ jobs:
           "$CHROMIUM" --version
           node tools/test_ordinary_npc_canonical_cycle_browser.cjs | tee "$log"
           for tree in docs AsyncScene/Web; do
-            for color in y o r; do
+            for color in y o r yo or yr; do
               grep -Fxq "$tree $color ACTIVE_ORDINARY_NPC_CANONICAL_DECISIVE_VISIBLE" "$log"
               grep -Fxq "$tree $color ACTIVE_ORDINARY_NPC_CANONICAL_DRAW_VISIBLE" "$log"
             done

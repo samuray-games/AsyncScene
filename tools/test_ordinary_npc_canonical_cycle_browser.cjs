@@ -9,8 +9,8 @@ function serve(tree){const base=path.resolve(root,tree);return http.createServer
 async function normal(page){await page.waitForFunction(()=>typeof Game?.UI?.renderChatSmart==='function'&&typeof Game?.TacticalCombatV1?.resolve==='function'&&typeof window.TacticalCombatLifecycleV1?.createLifecycle==='function'&&typeof Game?.Events?.tick==='function',null,{timeout:15000});const already=await page.evaluate(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true);if(!already){const start=page.locator('#btnStart');await start.waitFor({state:'visible',timeout:12000});await start.click();}await page.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});assert.equal(await page.evaluate(()=>Game.__S.flags?.stage715Demo===true),false);assert.equal(await page.evaluate(()=>Game.SocialConfig.read().reason),'FLAG_OFF');await page.locator('#chatLog').waitFor({state:'visible',timeout:12000});}
 async function controlledPairAndChoices(page,choices,color){await page.evaluate(({choices,color})=>{
  const S=Game.__S; const a=S.players.npc_weak,b=S.players.npc_sad;if(!a||!b||!a.npc||!b.npc)throw Error('existing ordinary residents unavailable');
- const influence={y:1,o:7,r:15}[color];a.influence=influence;b.influence=influence+1;
- if(Game.Data.allowedColorsByInfluence(a.influence,a.role)[0]!==color||Game.Data.allowedColorsByInfluence(b.influence,b.role)[0]!==color)throw Error('fixture rank mismatch');
+ const [ca,cb]=color.length===1?[color,color]:color.split('');const influence={y:1,o:7,r:15};a.influence=influence[ca];b.influence=influence[cb]+(ca===cb?1:0);
+ if(Game.Data.allowedColorsByInfluence(a.influence,a.role)[0]!==ca||Game.Data.allowedColorsByInfluence(b.influence,b.role)[0]!==cb)throw Error('fixture rank mismatch');
  if(!window.__fixtureNpcCycle){
   const originalAll=Game.NPC.getAll,originalPick=Game.Data.pick;
   window.__fixtureNpcCycle={originalAll,originalPick,choices:[]};
@@ -23,25 +23,26 @@ async function controlledPairAndChoices(page,choices,color){await page.evaluate(
 async function waitNewRound(page,expected,previous){
  for(let n=0;n<84;n++){
   await page.clock.runFor(2000);
-  const owner=await page.evaluate(({expected,previous})=>{const e=Game.__S.events.find(x=>x?.canonicalNpcRound&&x.id!==previous&&x.canonicalFinalState?.mechanicalOutcome===expected);return e?{id:e.id,stage:e.canonicalNpcStage,a:e.aId,b:e.bId}:null;},{expected,previous});
+  const owner=await page.evaluate(({expected,previous})=>{const e=Game.__S.events.find(x=>x?.canonicalNpcRound&&x.id!==previous&&(expected==='DECISIVE'?['A_WIN','B_WIN'].includes(x.canonicalFinalState?.mechanicalOutcome):x.canonicalFinalState?.mechanicalOutcome===expected));return e?{id:e.id,stage:e.canonicalNpcStage,a:e.aId,b:e.bId,outcome:e.canonicalFinalState.mechanicalOutcome}:null;},{expected,previous});
   if(owner)return owner;
  }
  throw Error('ordinary scheduler did not produce requested canonical '+expected);
 }
+async function assertColors(page,id,color){assert.equal(await page.evaluate(({id,color})=>{const [ca,cb]=color.length===1?[color,color]:color.split('');const st=Game.__S.events.find(e=>e.id===id).canonicalFinalState;const byId={npc_weak:ca,npc_sad:cb};return ['A','B'].every(side=>{const selection=st.commits[side].selection,c=byId[st.participants[side].id];return selection.attackColor===c&&selection.defenseColor===c;});},{id,color}),true);}
 async function showRows(page,id,count){await page.clock.runFor(100);const observed=await page.evaluate(id=>Game.__S.chat.filter(x=>x.battleId===id).map(x=>({id:x.id,text:x.text,actor:x.speakerId,system:x.system})),id);assert.equal(observed.length,count);assert.equal(new Set(observed.map(x=>x.id)).size,count);for(const row of observed){const selector=await page.evaluate(mid=>'#chatLog .bubble[data-msg-id='+CSS.escape(mid)+']',row.id);const bubble=page.locator(selector);await bubble.waitFor({state:'visible',timeout:10000});assert.ok((await bubble.innerText()).includes(row.text),'chat text absent '+row.id);}return observed;}
 (async()=>{const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined,headless:true});try{
- for(const tree of ['docs','AsyncScene/Web'])for(const color of ['y','o','r']){
+ for(const tree of ['docs','AsyncScene/Web'])for(const color of ['y','o','r','yo','or','yr']){
   const server=serve(tree);await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});const origin='http://127.0.0.1:'+server.address().port;
   const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   try{
    const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.clock.install();await page.goto(origin+'/AsyncScene/',{waitUntil:'domcontentloaded'});await normal(page);
    // Only fixture choices are controlled; actual scheduler timer and native world run.
-   await controlledPairAndChoices(page,[0,1,1,1],color);const win=await waitNewRound(page,'A_WIN',null);assert.equal(win.stage,'complete');assert.notEqual(win.a,win.b);
-   assert.equal(await page.evaluate(({id,color})=>Object.values(Game.__S.events.find(e=>e.id===id).canonicalFinalState.commits).every(c=>c.selection.attackColor===color&&c.selection.defenseColor===color),{id:win.id,color}),true);
+   await controlledPairAndChoices(page,color.length===1?[0,1,1,1]:[0,1,0,1],color);const win=await waitNewRound(page,color.length===1?'A_WIN':'DECISIVE',null);assert.equal(win.stage,'complete');assert.notEqual(win.a,win.b);if(color.length===2)assert.equal(win.outcome==='A_WIN'?win.a:win.b,'npc_sad');
+   await assertColors(page,win.id,color);
    const winRows=await showRows(page,win.id,5);assert.equal(winRows.filter(r=>r.system).length,1);assert.ok(winRows.slice(0,4).every(r=>[win.a,win.b].includes(r.actor)));
    console.log(tree+' '+color+' ACTIVE_ORDINARY_NPC_CANONICAL_DECISIVE_VISIBLE');
-   await controlledPairAndChoices(page,[0,0,0,0],color);const draw=await waitNewRound(page,'DRAW',win.id);assert.equal(draw.stage,'voting');
-   assert.equal(await page.evaluate(({id,color})=>Object.values(Game.__S.events.find(e=>e.id===id).canonicalFinalState.commits).every(c=>c.selection.attackColor===color&&c.selection.defenseColor===color),{id:draw.id,color}),true);
+   await controlledPairAndChoices(page,color==='yr'?[1,0,1,0]:[0,0,0,0],color);const draw=await waitNewRound(page,'DRAW',win.id);assert.equal(draw.stage,'voting');
+   await assertColors(page,draw.id,color);
    const bubbleSelector=await page.evaluate(id=>'#chatLog .bubble[data-event-id='+CSS.escape(id)+']',draw.id);
    const bubble=page.locator(bubbleSelector);await bubble.waitFor({state:'visible',timeout:10000});await bubble.getByRole('button',{name:'К событию',exact:true}).click();
    const cardSelector=await page.evaluate(id=>'#eventsBody [data-event-id='+CSS.escape(id)+']',draw.id);const card=page.locator(cardSelector);await card.waitFor({state:'visible',timeout:10000});assert.equal(await page.locator('#mobileTabEvents').getAttribute('aria-selected'),'true');

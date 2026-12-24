@@ -100,4 +100,45 @@ for(const [color,influence] of [['o',7],['r',15]])for(const outcome of ['A_WIN',
  assert.equal(owner.canonicalNpcStage,'complete');assert.equal(owner.canonicalNpcDecisiveEffectsReceipt.status,'applied');assert.equal(f.s.chat.filter(m=>m.battleId===owner.id).length,outcome==='DRAW'?6:5);
  assert.equal(f.E.sumPointsSnapshot().total,world);assert.equal(me(f),player);const after=JSON.stringify(f.s.players);assert.equal(f.Game.UI.finishLocalCanonicalNpcRound(owner),true);assert.equal(JSON.stringify(f.s.players),after);
 });
-test('mixed rank retains pre-existing branch',()=>{const f=fresh();f.s.players.npc_sad.influence=7;const created=start(f,'A_WIN');assert.equal(created.created,true);assert.notEqual(created.type,'npc_canonical_round');assert.equal(f.s.events.some(e=>e.canonicalNpcRound===true),false);});
+
+
+const rankInfluence={y:1,o:7,r:15},rankValue={y:1,o:2,r:3};
+function chooseMixed(f,a,b,outcome){
+ const values=[0.01,0.4,0.8],attacks=['N','P','T'],defenses=['S','C','G'];
+ for(let i=0;i<3;i++)for(let j=0;j<3;j++)for(let k=0;k<3;k++)for(let l=0;l<3;l++){
+  const A={attackColor:a,defenseColor:a,attackType:attacks[i],defenseType:defenses[j],role:'crowd'},B={attackColor:b,defenseColor:b,attackType:attacks[k],defenseType:defenses[l],role:'crowd'};
+  if(f.Game.TacticalCombatV1.resolve(A,B,'tactical_v1').mechanicalOutcome===outcome)return [values[i],values[j],values[k],values[l]];
+ }
+ throw Error('no mechanical outcome '+a+b+outcome);
+}
+for(const [ca,cb,mechanical,recognize] of [
+ ['y','o','A_WIN','A_WIN'],['y','o','B_WIN','B_WIN'],['o','y','A_WIN','A_WIN'],['o','r','B_WIN','B_WIN'],['r','o','A_WIN','A_WIN'],['r','o','B_WIN','B_WIN'],
+ ['y','r','B_WIN','B_WIN'],['r','y','A_WIN','A_WIN'],['y','r','DRAW','A_WIN'],['y','r','DRAW','B_WIN'],['r','y','DRAW','A_WIN'],['r','y','DRAW','B_WIN']
+])test(`mixed ${ca}/${cb} ${mechanical}→${recognize}: real cycle, existing REP and points`,()=>{
+ const f=fresh(),world=f.E.sumPointsSnapshot().total,player=me(f),a=f.s.players.npc_weak,b=f.s.players.npc_sad;
+ a.influence=rankInfluence[ca];b.influence=rankInfluence[cb];a.rep=2;b.rep=2;
+ const choices=chooseMixed(f,ca,cb,mechanical);
+ f.random([0.01,0.13,0.9,0.4,...choices]);const created=f.Game.UI.__fixtureRunEvent({source:'fixture-active-draft'});assert.equal(created.type,'npc_canonical_round',JSON.stringify(created));
+ const owner=f.s.events.find(e=>e.id===created.eventId);assert.equal(owner.canonicalFinalState.mechanicalOutcome,mechanical);
+ for(const [side,color] of [['A',ca],['B',cb]]){const s=owner.canonicalFinalState.commits[side].selection;assert.equal(s.attackColor,color);assert.equal(s.defenseColor,color);}
+ if(mechanical==='DRAW'){finishCrowd(f,owner,(recognize==='A_WIN')===(ca==='y')?0.9:0.5);assert.equal(Object.keys(owner.crowd.voters).length,7);}
+ assert.equal(owner.canonicalLocalTerminal.recognizedOutcome,recognize);const w=recognize==='A_WIN'?a:b,l=w===a?b:a;
+ const delta=recognize==='A_WIN'?rankValue[ca]-rankValue[cb]:rankValue[cb]-rankValue[ca];
+ const gain=delta>=2?0:delta<=-2?2:1,loss=delta>=2?1:delta<=-2?-2:-1;
+ const log=f.Game.__D.moneyLog.filter(x=>x.battleId===owner.id&&x.currency==='rep'&&x.reason?.startsWith('rep_battle_'));
+ const actual=log.map(x=>[x.sourceId,x.targetId,x.amount]);const expected=[];
+ if(gain)expected.push(['crowd_pool',w.id,gain]);
+ if(loss>0)expected.push(['crowd_pool',l.id,loss]);else expected.push([l.id,'crowd_pool',-loss]);
+ assert.deepEqual(JSON.parse(JSON.stringify(actual)),expected);
+ assert.equal(owner.canonicalNpcStage,'complete');assert.equal(f.E.sumPointsSnapshot().total,world);assert.equal(me(f),player);
+ const before=JSON.stringify(f.s.players);assert.equal(f.Game.UI.finishLocalCanonicalNpcRound(owner),true);assert.equal(JSON.stringify(f.s.players),before);
+});
+test('two-step upset retains insufficient stronger REP rather than overdrawing',()=>{
+ const f=fresh(),a=f.s.players.npc_weak,b=f.s.players.npc_sad,world=f.E.sumPointsSnapshot().total;
+ a.influence=1;b.influence=15;b.rep=1;
+ f.random([0.01,0.13,0.9,0.4,...chooseMixed(f,'y','r','DRAW')]);const created=f.Game.UI.__fixtureRunEvent({source:'fixture-active-draft'});assert.equal(created.type,'npc_canonical_round');
+ const owner=f.s.events.find(e=>e.id===created.eventId);finishCrowd(f,owner,0.9);assert.equal(owner.canonicalLocalTerminal.recognizedOutcome,'A_WIN');
+ const log=f.Game.__D.moneyLog.filter(x=>x.battleId===owner.id&&x.currency==='rep'&&x.reason?.startsWith('rep_battle_'));
+ assert.deepEqual(JSON.parse(JSON.stringify(log.map(x=>[x.sourceId,x.targetId,x.amount]))),[['crowd_pool',a.id,2]]);
+ assert.equal(b.rep,1);assert.equal(owner.canonicalNpcStage,'complete');assert.equal(f.E.sumPointsSnapshot().total,world);
+});

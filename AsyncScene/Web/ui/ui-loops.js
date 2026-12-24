@@ -1010,12 +1010,12 @@ window.Game = window.Game || {};
         return { ok: false, reason: "round_dependencies_not_ready" };
       }
       const colors = [a,b].map(actor => D.allowedColorsByInfluence(actor.influence,actor.role));
-      const color=colors[0]?.[0];
-      if (!["y","o","r"].includes(color) || !colors.every(x=>Array.isArray(x)&&x.length===1&&x[0]===color)) return { ok: false, reason: "rank_not_connected" };
+      if (!colors.every(x=>Array.isArray(x)&&x.length===1&&["y","o","r"].includes(x[0]))) return { ok: false, reason: "rank_not_connected" };
       const choose = typeof options.pick === "function" ? options.pick : values=>D.pick(values);
       const attacks = ["N","P","T"], defenses = ["S","C","G"];
       const turns = [];
       for (const [side, actor] of [["A",a],["B",b]]) {
+        const color=colors[side==="A"?0:1][0];
         const attackIndex = choose([0,1,2]), defenseIndex = choose([0,1,2]);
         if (![0,1,2].includes(attackIndex) || ![0,1,2].includes(defenseIndex)) return { ok: false, reason: "choice_not_in_catalog" };
         const attackText = draft.playerLine("attack",attackIndex,side==="B"), defenseText = draft.playerLine("defense",defenseIndex,side==="B");
@@ -1100,8 +1100,8 @@ window.Game = window.Game || {};
       if(st?.events?.some(e=>e?.canonicalNpcStage==="review_required"))return {ok:false,reason:"canonical_owner_review_required"};
       if(![a,b].every(actor=>actor?.npc===true&&actor.role==="crowd"))return {ok:false,reason:"ordinary_pair_required"};
       if(typeof Game.Data?.allowedColorsByInfluence!=="function")return {ok:false,reason:"round_dependencies_not_ready"};
-      const colors=[a,b].map(actor=>Game.Data.allowedColorsByInfluence(actor.influence,actor.role)),color=colors[0]?.[0];
-      if(!["y","o","r"].includes(color)||!colors.every(x=>Array.isArray(x)&&x.length===1&&x[0]===color))return {ok:false,reason:"rank_not_connected"};
+      const colors=[a,b].map(actor=>Game.Data.allowedColorsByInfluence(actor.influence,actor.role));
+      if(!colors.every(x=>Array.isArray(x)&&x.length===1&&["y","o","r"].includes(x[0])))return {ok:false,reason:"rank_not_connected"};
       const nowMs=Date.now(),id=`ed_npc_${nowMs}_${Math.floor(Math.random()*9999)}`;
       if(!st||st.events?.some(e=>e?.id===id))return {ok:false,reason:"round_id_unavailable"};
       const round=prepareCanonicalNpcExchange(a,b,{battleId:id,now:nowMs,deadlineAt:nowMs+3600000});
