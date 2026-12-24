@@ -3609,7 +3609,7 @@ window.Game = window.Game || {};
       }
       const activeId = String(State.dm.activeId || "");
       if (id) {
-        if (!silentIncoming && activeId === id) {
+        if (!silentIncoming && activeId === id && !State.dm.trophyOpen) {
           State.dm.unread[id] = 0;
         } else {
           State.dm.unread[id] = (Number(State.dm.unread[id]) || 0) + 1;

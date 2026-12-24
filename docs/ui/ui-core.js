@@ -793,7 +793,7 @@ window.Game = window.Game || {};
     return t;
   }
 
-  function pushChat({ name, text, system=false, id=null, action=null, battleId=null, speakerId=null, sourceTag=null, preserveText=false, eventId=null }) {
+  function pushChat({ name, text, system=false, id=null, action=null, battleId=null, speakerId=null, sourceTag=null, preserveText=false, eventId=null, trophyId=null, trophyCard=null }) {
     let msgName = name;
     if (system) {
       const n = String(msgName || "").trim().toLowerCase();
@@ -812,6 +812,7 @@ window.Game = window.Game || {};
       preserveText: !!preserveText,
       text: system || preserveText ? String(text || "") : (isCopSpeaker(name) ? String(text || "") : normalizePublic(text)),
     };
+    if(sourceTag==="ordinary_trophy_share"&&speakerId==="me"&&typeof trophyId==="string"&&trophyCard){msg.trophyId=trophyId;msg.trophyCard=trophyCard;}
     // Preserve the existing system-event link, without assigning it to ordinary chat.
     if (system && typeof eventId === "string" && eventId.trim()) msg.eventId = eventId;
     // Attach resolved speakerId for reliable influence pill rendering

@@ -402,6 +402,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
   function closeDM() {
     const S = getS();
     S.dm.open = false;
+    S.dm.trophyOpen = false;
     S.dm.activeId = null;
     S.dm.withId = null;
     S.dm.openIds = [];
@@ -430,6 +431,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
     if (!playerId || playerId === myId || playerId === "me" || isHiddenSystemDmId(playerId)) return false;
     if (!getS().players[playerId]) return false;
     S.dm = S.dm || { open:false, withId:null, openIds:[], activeId:null, logs:{}, inviteOpen:false };
+    S.dm.trophyOpen = false;
     if (!Array.isArray(S.dm.openIds)) S.dm.openIds = [];
     S.dm.logs = S.dm.logs || {};
     S.dm.logs[playerId] = S.dm.logs[playerId] || [];
@@ -684,6 +686,8 @@ console.warn("UI_RESPECT_HOOKS_READY", {
     if (S.dm.activeId && !S.dm.withId) S.dm.withId = S.dm.activeId;
     if (S.dm.withId && !S.dm.activeId) S.dm.activeId = S.dm.withId;
     S.dm.openIds = S.dm.openIds.filter((id) => !isHiddenSystemDmId(id));
+    if(S.dm.trophyOpen&&!Game.OrdinaryTrophies?.eligible?.(S))S.dm.trophyOpen=false;
+    if(!S.dm.trophyOpen)Game.OrdinaryTrophies?.restoreDmChrome?.();
 
     // Source of truth: activeId
     const withId = S.dm.activeId;
@@ -695,7 +699,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
       if (hiddenDmBlock) hiddenDmBlock.classList.add("hidden");
       return;
     }
-    if (withId) {
+    if (withId&&!S.dm.trophyOpen) {
       S.dm.unread = S.dm.unread || {};
       S.dm.unread[String(withId)] = 0;
     }
@@ -709,7 +713,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
     const unreadMap = (S.dm && S.dm.unread) ? S.dm.unread : {};
     const totalUnread = Object.values(unreadMap).reduce((sum, v) => sum + ((Number(v) || 0)), 0);
     const hotCount = Math.max(collapsedCount, totalUnread);
-    const threadsCount = getInteractiveDmThreadsCount(S);
+    const threadsCount = getInteractiveDmThreadsCount(S)+(Game.OrdinaryTrophies?.eligible?.(S)&&Game.OrdinaryTrophies?.list?.(S)?.length?1:0);
     if (dmHeaderCount) dmHeaderCount.textContent = (threadsCount || showMobileCollapsedDm) ? ` (${threadsCount})` : "";
     if (dmBlockHeader) {
       if (hotCount > 0) dmBlockHeader.classList.add("panelHeader--hot");
@@ -846,6 +850,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
     const box = $("dmLog");
     if (!box) return;
     if (!box.classList.contains("dmLog")) box.classList.add("dmLog");
+    if(S.dm.trophyOpen&&Game.OrdinaryTrophies?.renderInbox?.(document,box))return;
 
     if (!S.dm.activeId) {
       box.innerHTML = "";
@@ -905,6 +910,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
           chip.title = String(name || "");
           chip.onclick = (ev) => {
             stop(ev);
+            S.dm.trophyOpen = false;
             S.dm.activeId = String(id);
             S.dm.withId = S.dm.activeId;
             S.dm.open = true;
