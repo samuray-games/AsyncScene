@@ -64,7 +64,7 @@ jobs:
           test "$(git hash-object AsyncScene/Web/conflict/conflict-api.js)" = 89c74bf58edfae352941e536d34a4bf47d000a55
           test "$(git hash-object AsyncScene/Web/ui/ui-local-draft-duel.js)" = ff86e1fcf243cebd64c5337631724d824f215e4f
           test "$(git hash-object tools/test_ordinary_personal_canonical.mjs)" = 650122de21e234acf865bd4a8a431c806060815e
-          test "$(git hash-object tools/test_ordinary_personal_canonical_browser.cjs)" = 9069bd62f91ad76bf8d381cc343328ddad0d3fc4
+          test "$(git hash-object tools/test_ordinary_personal_canonical_browser.cjs)" = d96979aab14e44bd2a81b6f09231375b41b813ee
           test "$(git hash-object tools/test_ordinary_personal_world.mjs)" = 4aee507db888cf7851fb3b2a3530e6875db8c832
           test "$(git hash-object docs/npcs.js)" = 5f14b20d1c6235bf2f0ee50a6c1aeb886aa1aafc
           test "$(git hash-object docs/conflict/conflict-arguments.js)" = 131ef5440aba2e919099ff5e0451bd99225e0a2b

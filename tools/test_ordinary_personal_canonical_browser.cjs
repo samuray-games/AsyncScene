@@ -125,7 +125,11 @@ async function runCase(browser,tree,mode){
    console.log(tree+" TROPHY_RELOAD_OPEN_OBSERVED "+JSON.stringify(await page.evaluate(()=>{const S=Game.__S,b=document.getElementById("ordinaryTrophyInboxBtn"),d=document.getElementById("dmBlock"),box=document.getElementById("dmLog");return {open:S.dm.open,trophyOpen:S.dm.trophyOpen,active:!!S.dm.activeId,buttonHandler:typeof b.onclick,mainRows:Game.OrdinaryTrophies.list().length,viewRows:box.querySelectorAll(".ordinaryTrophy").length,tab:document.getElementById("blocks")?.dataset.activeTab,display:getComputedStyle(d).display,title:document.getElementById("dmTitle")?.textContent};})));
    await trophy.waitFor({state:"visible",timeout:10000});assert.equal(await trophy.getAttribute("data-trophy-id"),id);assert.deepEqual(await trophy.locator(".ordinaryTrophyQuote").allInnerTexts(),result.sequence.map(x=>x[2]));
    await trophy.getByRole("button",{name:"В чат"}).click();await page.locator("#dmLog .ordinaryTrophyExit").click();assert.equal(await page.evaluate(id=>Game.__S.chat.filter(m=>m.trophyId===id).length,id),1);
-   await page.evaluate(id=>{const S=Game.__S,b=S.battles.find(x=>x.id===id);Game.UI.openDM(b.opponentId);Game.UI.selectMobilePanel?.("dm");},id);await page.locator("#dmTitle").waitFor({state:"visible",timeout:10000});assert.ok(!(await page.locator("#dmTitle").innerText()).includes("Трофеи"));assert.equal(await page.locator("#dmInputRow").isVisible(),true);console.log(tree+" PERSONAL_TROPHY_RELOAD_NO_DUPLICATE");
+   await page.evaluate(id=>{const S=Game.__S,b=S.battles.find(x=>x.id===id);Game.UI.openDM(b.opponentId);Game.UI.selectMobilePanel?.("dm");},id);
+   // Existing mobile CSS hides the ordinary DM title once peer tabs are shown.
+   // Require the actual usable composer, exact peer identity and no trophy view.
+   await page.locator("#dmInputRow").waitFor({state:"visible",timeout:10000});
+   assert.ok(!(await page.locator("#dmTitle").textContent()).includes("Трофеи"));assert.equal(await page.evaluate(id=>{const S=Game.__S,b=S.battles.find(x=>x.id===id);return !S.dm.trophyOpen&&S.dm.open&&S.dm.activeId===b.opponentId;},id),true);console.log(tree+" PERSONAL_TROPHY_RELOAD_NO_DUPLICATE");
   }
 
   if(mode==="authored"){
