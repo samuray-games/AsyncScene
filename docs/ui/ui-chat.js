@@ -862,6 +862,10 @@ window.Game = window.Game || {};
         <div class="txt">${rendered}</div>
       `;
 
+      if(m.sourceTag==="ordinary_trophy_share"&&m.speakerId==="me"&&typeof m.trophyId==="string"){
+        const trophy=Game.OrdinaryTrophies?.sharedCard?.(m),txt=el.querySelector(".txt");
+        if(trophy&&txt){txt.textContent="";txt.appendChild(Game.OrdinaryTrophies.renderCard(document,trophy,false));}
+      }
       if (sys && isOwnActiveScriptedBattleTarget(m)) {
         const hint = document.createElement("span");
         hint.className = "chatBattleContinueHint";
@@ -1106,6 +1110,7 @@ window.Game = window.Game || {};
       } catch (_) { /* Unavailable historical projection must not stop ordinary play. */ }
     }
 
+    Game.OrdinaryTrophies?.refresh?.();
     for (const [id, item] of chatDuels) {
       if (!presentBattleIds.has(id)) {
         chatDuels.delete(id);

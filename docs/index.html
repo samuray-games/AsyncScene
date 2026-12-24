@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="ui/ui-color-modes.css?v=stage6_2_five_by_two_color_modes_20260804a" />
   <link rel="stylesheet" href="ui/ui-stage7-essence.css?v=start_essence_human_copy_20261014a" />
   <link rel="stylesheet" href="ui/ui-stage7-first-experience.css?v=stage7_cosmetic_cleanup_20260808a" />
+  <link rel="stylesheet" href="ui/ordinary-trophies.css?v=ordinary-trophies-r2" />
   <link rel="stylesheet" href="ui/ui-local-draft-duel.css?v=local-result-mobile-tap-r1015-20261208" />
   <link rel="stylesheet" href="ui/mobile-ui.css?v=human_battles_scroll_20261213" />
   <link rel="stylesheet" href="social/social-battles.css?v=chat-disputes-20261214" />
@@ -81,6 +82,7 @@
       <div id="chatHeader" class="chatHeader">
         <div id="meBar">Площадь</div>
         <div class="pill" id="locPill">Локация: Площадь</div>
+        <button id="ordinaryTrophyInboxBtn" class="ordinaryTrophyInboxBtn" type="button" aria-label="Личка: трофеи" hidden>🏆 Трофеи</button>
         <button id="chatFocusToggle" class="chatFocusToggle" type="button" aria-controls="chatLog" aria-pressed="false" disabled>Развернуть чат</button>
       </div>
 
@@ -133,6 +135,7 @@
           <div class="blockBody panelBody">
             <div id="dmHeader">
             <div id="dmTitle">Личка</div>
+            <button id="ordinaryTrophyDmBtn" class="ordinaryTrophyInboxBtn" type="button" hidden>🏆 Трофеи</button>
             </div>
 
             <div id="dmLog"></div>
@@ -216,7 +219,7 @@
   <script defer src="system.js?v=start_essence_five_voices_20261014b"></script>
   <script defer src="social/social-config.js?v=invited-spectator-chat-20261213"></script>
   <script defer src="ordinary-world.js?v=ordinary-world-checkpoint-r3"></script>
-  <script defer src="state.js?v=ordinary-npc-witness-memory-r1"></script>
+  <script defer src="state.js?v=ordinary-trophies-r1"></script>
   <script defer src="data.js?v=r718_polemia_start_20261206a"></script>
   <script defer src="npcs.js?v=ordinary-npc-witness-memory-r1"></script>
   <script defer src="conflict/local-draft-duel.js?v=ordinary-personal-canonical-r1"></script>
@@ -226,9 +229,9 @@
   <script defer src="conflict/conflict-api.js?v=ordinary-personal-canonical-r1"></script>
   <script defer src="events.js?v=ordinary-npc-witness-memory-r1"></script>
 
-  <script defer src="ui/ui-core.js?v=ordinary-event-transition-r1"></script>
-  <script defer src="ui/ui-chat.js?v=ordinary-npc-world-history-r1"></script>
-  <script defer src="ui/ui-dm.js?v=dm_swipe_active_r833_20261207"></script>
+  <script defer src="ui/ui-core.js?v=ordinary-trophies-r1"></script>
+  <script defer src="ui/ui-chat.js?v=ordinary-trophies-r1"></script>
+  <script defer src="ui/ui-dm.js?v=ordinary-trophies-r3"></script>
   <script defer src="ui/logger.js?v=1"></script>
   <script defer src="ui/ui-local-draft-duel.js?v=ordinary-style-judges-r1"></script>
   <script defer src="ui/ui-battles.js?v=ordinary-challenge-route-r1"></script>
@@ -242,6 +245,7 @@
   <script defer src="ui/ui-stage7-essence.js?v=start_essence_five_voices_20261014b"></script>
   <script defer src="ui/ui-mobile.js?v=chat-disputes-20261214"></script>
   <script defer src="ui/ordinary-history.js?v=ordinary-npc-world-history-r3"></script>
+  <script defer src="ui/ordinary-trophies.js?v=ordinary-trophies-r3"></script>
   <script defer src="social/social-session.js?v=returning_invited_20261213"></script>
   <script defer src="social/social-api.js?v=invited-vote-in-chat-20261211"></script>
   <script defer src="conflict/tactical-resolver.js?v=tactical-v1"></script>

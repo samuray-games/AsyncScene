@@ -78,6 +78,36 @@ async function runCase(browser,tree,mode){
   },id);
   assert.equal(immediate.dirty,true);assert.equal(immediate.result,result.result);assert.deepEqual(immediate.lines,result.sequence);assert.equal(immediate.me,result.mePoints);assert.equal(immediate.npc,result.npcPoints);
   console.log(tree+" PERSONAL_"+mode.toUpperCase()+"_TERMINAL_CHECKPOINT");
+  if(mode==="direct"){
+   const inbox=page.locator("#ordinaryTrophyInboxBtn");await inbox.waitFor({state:"visible",timeout:10000});
+   assert.ok((await inbox.innerText()).includes("1"));
+   assert.equal(await page.evaluate(id=>Game.__S.chat.filter(m=>m.trophyId===id).length,id),0);
+   // Clear the fictional initial DM context, then open the system inbox.
+   await page.evaluate(()=>Game.UI.closeDM());
+   await inbox.click();const dialog=page.locator("#dmBlock");await dialog.waitFor({state:"visible",timeout:10000});assert.ok((await page.locator("#dmTitle").innerText()).includes("Трофеи"));assert.equal(await page.locator("#dmInputRow").isVisible(),false);
+   await dialog.getByRole("button",{name:"Закрыть трофеи"}).click();assert.equal(await page.evaluate(()=>Game.__S.dm.trophyOpen===true),false);await inbox.click();
+   const incoming=await page.evaluate(id=>{const S=Game.__S,p=S.players[id];if(S.dm.activeId)throw Error("unexpected ordinary active thread");Game.__A.pushDm(id,p.name,"Проверочная личная реплика",{isSystem:false,playerId:id});Game.UI.renderDM();return {unread:S.dm.unread[id],active:S.dm.activeId,system:S.dm.trophyOpen};},cue.id);
+   assert.ok(incoming.unread>0);assert.equal(incoming.active,cue.id);assert.equal(incoming.system,true);
+   await dialog.getByRole("button",{name:"К переписке"}).click();assert.equal(await page.locator("#dmInputRow").isVisible(),true);assert.ok((await page.locator("#dmLog").innerText()).includes("Проверочная личная реплика"));assert.equal(await page.evaluate(id=>Game.__S.dm.unread[id],cue.id),0);
+   await inbox.click();assert.ok((await page.locator("#dmTitle").innerText()).includes("Трофеи"));
+   const trophy=dialog.locator(".ordinaryTrophy[data-trophy-id]"),actualId=await trophy.getAttribute("data-trophy-id");assert.equal(actualId,id);assert.equal(await trophy.locator(".ordinaryTrophyResult").innerText(),"Победа");
+   assert.deepEqual(await trophy.locator(".ordinaryTrophyQuote").allInnerTexts(),result.sequence.map(x=>x[2]));
+   const img=await page.evaluate(async id=>{const T=Game.OrdinaryTrophies,b=T.png(T.get(id)),bytes=new Uint8Array(await b.arrayBuffer());return {type:b.type,size:b.size,mime:[...bytes.slice(0,8)]};},id);
+   assert.equal(img.type,"image/png");assert.ok(img.size>1000);assert.deepEqual(img.mime,[137,80,78,71,13,10,26,10]);
+   // Headless Chromium has no trusted OS recipient. Test its actual download
+   // fallback after a real button click; never send to an external recipient.
+   await page.evaluate(()=>{Object.defineProperty(navigator,"canShare",{configurable:true,value:()=>false});});
+   const downloadPromise=page.waitForEvent("download");await trophy.getByRole("button",{name:"Поделиться"}).click();const download=await downloadPromise;assert.equal(download.suggestedFilename(),"polemia-trophy.png");
+   const bytes=fs.readFileSync(await download.path());assert.deepEqual([...bytes.slice(0,8)],[137,80,78,71,13,10,26,10]);
+   assert.equal(await trophy.evaluate(el=>el.scrollWidth<=el.clientWidth+2),true);
+
+
+   await trophy.getByRole("button",{name:"В чат"}).click();await page.locator("#dmLog .ordinaryTrophyExit").click();
+   const shared=page.locator("#chatLog .ordinaryTrophy[data-trophy-id]");await shared.waitFor({state:"visible",timeout:10000});assert.equal(await shared.getAttribute("data-trophy-id"),id);assert.equal(await shared.locator(".ordinaryTrophyResult").innerText(),"Победа");
+   assert.equal(await page.evaluate(id=>Game.__S.chat.filter(m=>m.trophyId===id).length,id),1);
+   console.log(tree+" PERSONAL_TROPHY_INBOX_SHARE_VISIBLE");
+  }
+
   await page.evaluate(()=>window.addEventListener("pagehide",()=>{const S=Game.__S,key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(S.me.name);const w=JSON.parse(localStorage.getItem(key)||"null");console.log("PERSONAL_PAGEHIDE "+JSON.stringify({capture:Game.OrdinaryWorld.captureStatus(),dirty:w?.dirty,checkpoint:!!w?.checkpoint}));}));
   await page.reload({waitUntil:"domcontentloaded"});
   const recovery=page.locator("#ordinaryWorldRecoveryNotice");
@@ -90,6 +120,18 @@ async function runCase(browser,tree,mode){
   },id);}
   assert.ok(restored,"one restored card required");assert.equal(restored.row.result,result.result);assert.deepEqual(restored.row.lines,result.sequence);assert.equal(restored.version,"tactical_v1");assert.equal(restored.actualResult,result.result);assert.equal(restored.mePoints,result.mePoints);assert.equal(restored.npcPoints,result.npcPoints);if(restored.live){assert.equal(restored.version,"tactical_v1");assert.deepEqual(restored.liveLines,result.sequence.map(x=>x[2]));}
   assert.deepEqual(errors,[]);console.log(tree+" PERSONAL_"+mode.toUpperCase()+"_RELOAD_VISIBLE");
+  if(mode==="direct"){
+   const inbox=page.locator("#ordinaryTrophyInboxBtn");await inbox.waitFor({state:"visible",timeout:10000});await inbox.click();const dialog=page.locator("#dmBlock");const trophy=dialog.locator(".ordinaryTrophy[data-trophy-id]");
+   console.log(tree+" TROPHY_RELOAD_OPEN_OBSERVED "+JSON.stringify(await page.evaluate(()=>{const S=Game.__S,b=document.getElementById("ordinaryTrophyInboxBtn"),d=document.getElementById("dmBlock"),box=document.getElementById("dmLog");return {open:S.dm.open,trophyOpen:S.dm.trophyOpen,active:!!S.dm.activeId,buttonHandler:typeof b.onclick,mainRows:Game.OrdinaryTrophies.list().length,viewRows:box.querySelectorAll(".ordinaryTrophy").length,tab:document.getElementById("blocks")?.dataset.activeTab,display:getComputedStyle(d).display,title:document.getElementById("dmTitle")?.textContent};})));
+   await trophy.waitFor({state:"visible",timeout:10000});assert.equal(await trophy.getAttribute("data-trophy-id"),id);assert.deepEqual(await trophy.locator(".ordinaryTrophyQuote").allInnerTexts(),result.sequence.map(x=>x[2]));
+   await trophy.getByRole("button",{name:"В чат"}).click();await page.locator("#dmLog .ordinaryTrophyExit").click();assert.equal(await page.evaluate(id=>Game.__S.chat.filter(m=>m.trophyId===id).length,id),1);
+   await page.evaluate(id=>{const S=Game.__S,b=S.battles.find(x=>x.id===id);Game.UI.openDM(b.opponentId);Game.UI.selectMobilePanel?.("dm");},id);
+   // Existing mobile CSS hides the ordinary DM title once peer tabs are shown.
+   // Require the actual usable composer, exact peer identity and no trophy view.
+   await page.locator("#dmInputRow").waitFor({state:"visible",timeout:10000});
+   assert.ok(!(await page.locator("#dmTitle").textContent()).includes("Трофеи"));assert.equal(await page.evaluate(id=>{const S=Game.__S,b=S.battles.find(x=>x.id===id);return !S.dm.trophyOpen&&S.dm.open&&S.dm.activeId===b.opponentId;},id),true);console.log(tree+" PERSONAL_TROPHY_RELOAD_NO_DUPLICATE");
+  }
+
   if(mode==="authored"){
    // Create a genuine subsequent pending battle in the disposable ordinary
    // world. An interruption must offer the last confirmed personal checkpoint.

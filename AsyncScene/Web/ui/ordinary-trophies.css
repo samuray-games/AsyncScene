@@ -1,0 +1,17 @@
+.ordinaryTrophy{ --trophy-accent:#d7b764; --trophy-bg:#151b24; color:#f6f4ee; background:linear-gradient(145deg,#202b3b,var(--trophy-bg) 60%); border:1px solid #58616c; border-top:4px solid var(--trophy-accent); border-radius:14px; padding:16px; margin:10px 0; max-width:440px; box-sizing:border-box; text-align:left; overflow-wrap:anywhere;}
+.ordinaryTrophy.trophy-lose{--trophy-accent:#e18282}.ordinaryTrophy.trophy-draw{--trophy-accent:#9dc6e7}
+.ordinaryTrophyTop{display:flex;justify-content:space-between;align-items:center;gap:8px;color:#d6d9dd;font-size:11px;letter-spacing:.06em}
+.ordinaryTrophyBrand{font-size:16px;font-weight:700;color:var(--trophy-accent);letter-spacing:0}.ordinaryTrophyLabel{font-weight:700;white-space:normal}
+.ordinaryTrophyResult{font-size:32px;line-height:1.12;font-weight:800;color:var(--trophy-accent);margin:15px 0 6px}
+.ordinaryTrophyDuel{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:18px;margin-bottom:15px}.ordinaryTrophyVersus{color:#a5b1bd;font-size:14px}
+.ordinaryTrophyLines{border-top:1px solid #495565}.ordinaryTrophyLine{padding:9px 0;border-bottom:1px solid #354251}.ordinaryTrophySpeaker{display:block;color:#a7b6cc;font-size:11px}.ordinaryTrophyQuote{font-size:14px;line-height:1.4;margin:3px 0 0;white-space:pre-wrap}
+.ordinaryTrophyNotice{display:block;color:#9eacbf;font-size:10px;margin-top:12px}
+.ordinaryTrophyActions{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}.ordinaryTrophyAction{min-height:44px;flex:1;min-width:100px;border:1px solid #687787;background:#293747;color:#f6f4ee;border-radius:10px;font-weight:700;cursor:pointer}
+.ordinaryTrophyInboxBtn{border:1px solid #837449;background:#262628;color:#f2d78e;border-radius:999px;padding:5px 9px;font-size:12px;font-weight:700;white-space:nowrap;cursor:pointer;min-height:44px;}
+.ordinaryTrophyInboxBtn[hidden]{display:none!important}
+.ordinaryTrophyHidden{display:none!important}
+#dmLog .ordinaryTrophy{margin:10px auto;max-width:min(100%,440px)}
+#dmHeader .ordinaryTrophyInboxBtn{margin:4px 0}
+@media (max-width:400px){.ordinaryTrophyInboxBtn{font-size:11px;padding:4px 6px}.ordinaryTrophy{padding:12px}.ordinaryTrophyResult{font-size:26px}}
+
+.ordinaryTrophyExit{width:100%;margin-bottom:8px;flex:none}
