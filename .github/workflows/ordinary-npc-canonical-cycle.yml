@@ -64,7 +64,7 @@ jobs:
           test "$(git hash-object AsyncScene/Web/conflict/conflict-api.js)" = 89c74bf58edfae352941e536d34a4bf47d000a55
           test "$(git hash-object AsyncScene/Web/ui/ui-local-draft-duel.js)" = ece0f30cc82d8b9d4c760a7bdcfe3c3c74e59b38
           test "$(git hash-object tools/test_ordinary_personal_canonical.mjs)" = 650122de21e234acf865bd4a8a431c806060815e
-          test "$(git hash-object tools/test_ordinary_personal_canonical_browser.cjs)" = 29ca4b4ade5ab27a861314894215753274d147c3
+          test "$(git hash-object tools/test_ordinary_personal_canonical_browser.cjs)" = 05c5f3b4bd7d93bd61daee2088d658211edaf1fd
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
           for tree in docs AsyncScene/Web; do

@@ -13,7 +13,7 @@ async function runCase(browser,tree,mode){
  const origin="http://127.0.0.1:"+server.address().port,context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"});
  await context.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
  try{
-  const page=await context.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));await page.clock.install();await page.goto(origin+"/AsyncScene/",{waitUntil:"domcontentloaded"});await normal(page);
+  const page=await context.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));page.on("console",m=>{if(m.text().startsWith("PERSONAL_PAGEHIDE"))console.log(tree+" "+mode+" "+m.text());});await page.clock.install();await page.goto(origin+"/AsyncScene/",{waitUntil:"domcontentloaded"});await normal(page);
   // Use a real visible ambient bubble and its ordinary challenge confirmation.
   let cue=null;for(let i=0;i<60&&!cue;i++){await page.clock.runFor(1000);cue=await page.evaluate(()=>{
     const S=Game.__S;for(const el of document.querySelectorAll("#chatLog .bubble[data-msg-id][data-speaker-id]")){
@@ -32,6 +32,9 @@ async function runCase(browser,tree,mode){
   // Control ONLY the fictional NPC selection and rank, not calculations, UI, or settlement.
   await page.evaluate(({cue,npcChoices})=>{
    const S=Game.__S,p=S.players[cue.id];
+   // Isolate the personal scenario from unrelated ambient battles/events.
+   // The personal crowd's own native timer is separate from world scheduling.
+   Game.UI.stopLoops();
    p.influence=S.me.influence;S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;
    const original=Game.Data.pick,q=npcChoices.slice();window.__personalFixture={original,q,count:0};
    Game.Data.pick=arr=>Array.isArray(arr)&&arr.length===3&&arr.every((x,i)=>x===i)&&q.length?(window.__personalFixture.count++,q.shift()):original(arr);
@@ -62,13 +65,21 @@ async function runCase(browser,tree,mode){
   console.log(tree+" PERSONAL_"+mode.toUpperCase()+"_CANONICAL_VISIBLE");
   // Normal reload of the existing world checkpoint. Both permitted paths must
   // preserve the exact historical spoken lines and outcome without duplicates.
-  await page.reload({waitUntil:"domcontentloaded"});await normal(page);
+  const settled=await page.evaluate(()=>{const S=Game.__S;
+   return {active:S.battles.filter(x=>!x.finished||!x.resolved).map(x=>x.status),events:S.events.filter(x=>x.canonicalNpcRound===true?x.canonicalNpcStage!=="complete":x.state!=="resolved").map(x=>x.state),vote:S.vote?.active===true,jailed:Object.keys(S.jailed||{}).length,victims:Object.keys(S.victimByRole||{}).length};
+  });console.log(tree+" PERSONAL_SETTLED "+mode+" "+JSON.stringify(settled));
+  assert.deepEqual(settled,{active:[],events:[],vote:false,jailed:0,victims:0});
+  await page.evaluate(()=>window.addEventListener("pagehide",()=>{const S=Game.__S,key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(S.me.name);const w=JSON.parse(localStorage.getItem(key)||"null");console.log("PERSONAL_PAGEHIDE "+JSON.stringify({capture:Game.OrdinaryWorld.captureStatus(),dirty:w?.dirty,checkpoint:!!w?.checkpoint}));}));
+  await page.reload({waitUntil:"domcontentloaded"});
+  const recovery=page.locator("#ordinaryWorldRecoveryNotice");
+  if(await recovery.count())throw Error("unexpected recovery after a fully settled personal battle: "+await recovery.innerText());
+  try{await normal(page);}catch(e){if(await recovery.count())throw Error("unexpected settled recovery: "+await recovery.innerText());throw e;}
   let restored=null;
   for(let i=0;i<15&&!restored;i++){await page.clock.runFor(1000);restored=await page.evaluate(id=>{
    const b=Game.__S.battles.find(x=>x.id===id),live=[...document.querySelectorAll("#chatLog .inlineNpcChatDuel")].filter(x=>x.dataset.inlineNpcDuel===id),archived=[...document.querySelectorAll("#chatLog [data-archived-ordinary-duel]")].filter(x=>x.dataset.archivedOrdinaryDuel===id);
-   if(live.length+archived.length!==1)return null;const row=Game.OrdinaryHistory.forState(Game.__S).read().rows.find(x=>x.id===id);return {row,live:live.length,archived:archived.length,version:b?.localDraftExchange?.rulesVersion};
+   if(live.length+archived.length!==1)return null;const row=Game.OrdinaryHistory.forState(Game.__S).read().rows.find(x=>x.id===id);return {row,live:live.length,archived:archived.length,version:b?.localDraftExchange?.rulesVersion,liveLines:live[0]?[...live[0].querySelectorAll(".localDraftTurns .localDraftBubble p")].map(x=>x.textContent):null};
   },id);}
-  assert.ok(restored,"one restored card required");assert.equal(restored.row.result,result.result);assert.deepEqual(restored.row.lines,result.sequence);if(restored.live)assert.equal(restored.version,"tactical_v1");
+  assert.ok(restored,"one restored card required");assert.equal(restored.row.result,result.result);assert.deepEqual(restored.row.lines,result.sequence);if(restored.live){assert.equal(restored.version,"tactical_v1");assert.deepEqual(restored.liveLines,result.sequence.map(x=>x[2]));}
   assert.deepEqual(errors,[]);console.log(tree+" PERSONAL_"+mode.toUpperCase()+"_RELOAD_VISIBLE");
  }finally{await context.close();await new Promise(resolve=>server.close(resolve));}
 }
