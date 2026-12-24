@@ -338,9 +338,11 @@ window.Game ||= {};
     if (Econ.ensurePool) Econ.ensurePool(poolId);
 
     if (!crowd._poolInit && voters.length) {
-      voters.forEach(() => {
-        Econ.transferPoints("sink", poolId, 1, "crowd_vote_pool_init", { battleId });
-      });
+      if (!e.canonicalNpcRound) {
+        voters.forEach(() => {
+          Econ.transferPoints("sink", poolId, 1, "crowd_vote_pool_init", { battleId });
+        });
+      }
       crowd._poolInit = true;
     }
 
@@ -351,8 +353,10 @@ window.Game ||= {};
 
     voters.forEach(id => {
       if (!refundAll && crowd.voters && crowd.voters[id] !== winnerSide) return;
-      if (transferFromPool) transferFromPool(poolId, id, 1, refundReason, { battleId });
-      else Econ.transferPoints(poolId, id, 1, refundReason, { battleId });
+      const amount = e.canonicalNpcRound ? Math.min(1, Math.max(0,crowd.canonicalNetPaid?.[id]||0), Math.max(0,Econ.getPoolBalance?.(poolId)||0)) : 1;
+      if(amount<=0)return;
+      if (transferFromPool) transferFromPool(poolId, id, amount, refundReason, { battleId });
+      else Econ.transferPoints(poolId, id, amount, refundReason, { battleId });
     });
 
     // Distribute any remainder in the pool (events follow split rule).
@@ -648,7 +652,7 @@ window.Game ||= {};
     // This prevents the illusion of "freeze" when UI shows time decreasing but votes stop.
     const maxVotesPerTick = 2;
 
-    const npcs = getAllNpcs();
+    const npcs = getAllNpcs().filter(p=>!e.canonicalNpcRound || (p.npc === true && p.role === "crowd"));
     if (!npcs.length) return false;
 
     // Exclude participants themselves from being counted as crowd voters
@@ -768,7 +772,7 @@ window.Game ||= {};
       const voter = pickVoter();
       if (!voter || !voter.id) {
         const totalVotes = getCrowdTotalVotes(crowd);
-        if (Number.isFinite(crowd.cap) && totalVotes < crowd.cap) {
+        if (!e.canonicalNpcRound && Number.isFinite(crowd.cap) && totalVotes < crowd.cap) {
           crowd.cap = totalVotes | 0;
           finalizeOpenEventByCap(e);
         }
@@ -785,8 +789,11 @@ window.Game ||= {};
       const price = calcFinalPrice({ basePrice: 1, actorPoints: beforePts, priceKey: "vote", context: { battleId: voteBattleId, actionNonce } });
       const cost = price.finalPrice;
       const costCountBefore = countCrowdVoteCostLogs(voterId, voteBattleId);
+      const voteDestination=e.canonicalNpcRound?getCrowdPoolId(e):"sink";
+      if(e.canonicalNpcRound)Econ.ensurePool?.(voteDestination);
+      const netBefore=e.canonicalNpcRound?(Econ.getPoolBalance?.(voteDestination)||0):0;
       const ok = (Econ && typeof Econ.transferCrowdVoteCost === "function")
-        ? Econ.transferCrowdVoteCost(voterId, "sink", cost, {
+        ? Econ.transferCrowdVoteCost(voterId, voteDestination, cost, {
           battleId: voteBattleId,
           basePrice: price.basePrice,
           mult: price.mult,
@@ -795,7 +802,7 @@ window.Game ||= {};
           pointsAtPurchase: beforePts,
           context: price.context || { battleId: voteBattleId, actionNonce }
         })
-        : Econ.transferPoints(voterId, "sink", cost, "crowd_vote_cost", {
+        : Econ.transferPoints(voterId, voteDestination, cost, "crowd_vote_cost", {
           battleId: voteBattleId,
           basePrice: price.basePrice,
           mult: price.mult,
@@ -830,6 +837,7 @@ window.Game ||= {};
         continue;
       }
 
+      if(e.canonicalNpcRound){crowd.canonicalNetPaid ||= {};crowd.canonicalNetPaid[voterId]=Math.max(0,(Econ.getPoolBalance?.(voteDestination)||0)-netBefore);}
       if (!npcPaidSet[voterId]) {
         npcPaidSet[voterId] = true;
       }
@@ -1026,7 +1034,12 @@ window.Game ||= {};
 
   function capEvents(max = 12){
     ensureState();
-    while (Game.__S.events.length > max) Game.__S.events.pop();
+    while (Game.__S.events.length > max) {
+      let i=Game.__S.events.length-1;
+      while(i>=0 && Game.__S.events[i]?.canonicalNpcStage==="review_required")i--;
+      if(i<0)break;
+      Game.__S.events.splice(i,1);
+    }
   }
 
   function hasEventByBattleId(battleId){
@@ -1463,6 +1476,7 @@ window.Game ||= {};
     e.note = "";
 
     if (side === "skip"){
+      if(e.canonicalNpcRound){e.closed=true;requestRender();return true;}
       removeEvent(eventId);
       return true;
     }
@@ -1505,10 +1519,13 @@ window.Game ||= {};
 
     if (isCirculationEnabled()) {
       const Econ = getEcon();
+      const voteDestination=e.canonicalNpcRound?getCrowdPoolId(e):"sink";
+      if(e.canonicalNpcRound)Econ?.ensurePool?.(voteDestination);
+      const netBefore=e.canonicalNpcRound?(Econ?.getPoolBalance?.(voteDestination)||0):0;
       const ok = Econ && typeof Econ.chargePriceOnce === "function"
         ? Econ.chargePriceOnce({
             fromId: "me",
-            toId: "sink",
+            toId: voteDestination,
             actorId: "me",
             reason: "crowd_vote_cost",
             priceKey: price.priceKey || "vote",
@@ -1523,6 +1540,7 @@ window.Game ||= {};
         requestRender();
         return false;
       }
+      if(e.canonicalNpcRound){crowd.canonicalNetPaid ||= {};crowd.canonicalNetPaid[meId]=Math.max(0,(Econ.getPoolBalance?.(voteDestination)||0)-netBefore);}
     } else if (spend) {
       markLegacyEconHit("events.voteCost.spendPoints");
       if (!spend(voteCost, "crowd_vote_cost")) {
@@ -1624,7 +1642,7 @@ window.Game ||= {};
   function addExtraVote(eventId, side){
     ensureState();
     const e = Game.__S.events.find(x => x && x.id === eventId);
-    if (!e || e.state !== "open") return false;
+    if (!e || e.state !== "open" || e.canonicalNpcRound) return false;
 
     const spend = (Game.__A && typeof Game.__A.spendPoints === "function")
       ? Game.__A.spendPoints
@@ -1705,7 +1723,7 @@ window.Game ||= {};
   function activateVoteShield(eventId){
     ensureState();
     const e = Game.__S.events.find(x => x && x.id === eventId);
-    if (!e || e.state !== "open") return false;
+    if (!e || e.state !== "open" || e.canonicalNpcRound) return false;
     if (e.voteShielded) return true;
 
     const spend = (Game.__A && typeof Game.__A.spendPoints === "function")
@@ -1794,6 +1812,7 @@ window.Game ||= {};
     ensureState();
     const nowTs = now();
     Game.__S.events = Game.__S.events.filter(e => {
+      if(e.canonicalNpcRound && e.canonicalNpcStage==="review_required")return true;
       if (e.state !== "resolved") return true;
       const ra = Number(e.resolveAt || 0);
       if (!ra) return true;
@@ -1990,7 +2009,7 @@ window.Game ||= {};
     const aInf = Number(e.aInf ?? 0);
     const bInf = Number(e.bInf ?? 0);
 
-    const decisionReason = determineCrowdDecisionReason(e, res);
+    const decisionReason = e.canonicalNpcRound && Number.isFinite(e.endsAt) && nowTs >= e.endsAt ? "deadline" : determineCrowdDecisionReason(e, res);
     if (!decisionReason) {
       if (res && res.outcome === "TIE") {
         applyEventCrowdEconomy(e, res);
@@ -2042,9 +2061,21 @@ window.Game ||= {};
     }
     if (e.skipSys === true) e._broadcastResolved = true;
 
-    applyEventCrowdEconomy(e, res);
-    applyCrowdVoteOutcomeRep(e, res, opts);
-    logCrowdDecisionDiag(e, decisionReason, opts);
+    if(e.canonicalNpcRound){
+      try {
+        applyEventCrowdEconomy(e, res);
+        applyCrowdVoteOutcomeRep(e, res, opts);
+        logCrowdDecisionDiag(e, decisionReason, opts);
+        if(typeof Game.UI?.finishLocalCanonicalNpcRound!=="function" || !Game.UI.finishLocalCanonicalNpcRound(e)) throw Error("unfinished canonical round");
+      } catch (_) {
+        e.canonicalNpcStage="review_required";e.canonicalNpcFailure=e.canonicalNpcFailure||"crowd_completion_uncertain";
+        e.state="review_required";e.closed=true;
+      }
+    }else{
+      applyEventCrowdEconomy(e, res);
+      applyCrowdVoteOutcomeRep(e, res, opts);
+      logCrowdDecisionDiag(e, decisionReason, opts);
+    }
     return true;
   }
 
@@ -2060,6 +2091,7 @@ window.Game ||= {};
   }
 
   function finalizeOpenEventIfExpired(e){
+    if(e?.canonicalNpcRound && e.state==="open" && Number.isFinite(e.endsAt) && now()>=e.endsAt) return finalizeOpenEventNow(e,{nowTs:now()});
     // Standalone ordinary NPC disputes with no votes and no eligible NPC
     // bystanders must end neutrally after the existing voting window. Keep
     // normal cap voting, escape events, linked battles and old demo unchanged.

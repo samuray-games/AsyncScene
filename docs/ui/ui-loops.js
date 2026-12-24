@@ -993,6 +993,141 @@ window.Game = window.Game || {};
       return null;
     }
 
+    // Prospective ordinary NPC exchange, not active until the authoritative
+    // owner and crowd/other-rank contracts are integrated. The caller supplies
+    // the existing scheduler's chosen NPC pair and authoritative battle clock.
+    function prepareCanonicalNpcExchange(a, b, options) {
+      const st = getStateSafe(), D = Game.Data, draft = Game.LocalDraftDuel;
+      const lifecycleApi = globalThis.TacticalCombatLifecycleV1;
+      const resolver = Game.TacticalCombatV1;
+      const validNpc = actor => actor && actor.npc === true && actor.role === "crowd" &&
+        st && st.players?.[actor.id] === actor && actor.id !== st.me?.id && actor.id !== "me" && autoNpcAllowed(actor);
+      if (!validNpc(a) || !validNpc(b) || a.id === b.id) return { ok: false, reason: "ordinary_pair_required" };
+      if (!options || typeof options.battleId !== "string" || !Number.isSafeInteger(options.now) ||
+          !Number.isSafeInteger(options.deadlineAt) || options.deadlineAt <= options.now ||
+          !D || typeof D.allowedColorsByInfluence !== "function" || typeof D.pick !== "function" ||
+          !draft || typeof draft.playerLine !== "function" || !lifecycleApi || typeof lifecycleApi.createLifecycle !== "function" || !resolver) {
+        return { ok: false, reason: "round_dependencies_not_ready" };
+      }
+      const colors = [a,b].map(actor => D.allowedColorsByInfluence(actor.influence,actor.role));
+      // The currently reviewed effect fixture covers yellow only; never force
+      // stronger NPCs down a rank or claim other ranks are wired.
+      if (!colors.every(x=>Array.isArray(x)&&x.length===1&&x[0]==="y")) return { ok: false, reason: "rank_not_connected" };
+      const choose = typeof options.pick === "function" ? options.pick : values=>D.pick(values);
+      const attacks = ["N","P","T"], defenses = ["S","C","G"];
+      const turns = [];
+      for (const [side, actor] of [["A",a],["B",b]]) {
+        const attackIndex = choose([0,1,2]), defenseIndex = choose([0,1,2]);
+        if (![0,1,2].includes(attackIndex) || ![0,1,2].includes(defenseIndex)) return { ok: false, reason: "choice_not_in_catalog" };
+        const attackText = draft.playerLine("attack",attackIndex,side==="B"), defenseText = draft.playerLine("defense",defenseIndex,side==="B");
+        if (!attackText || !defenseText) return { ok: false, reason: "missing_existing_offer" };
+        turns.push({side,actorId:actor.id,selection:{attackColor:"y",defenseColor:"y",attackType:attacks[attackIndex],defenseType:defenses[defenseIndex],role:actor.role},attackText,defenseText});
+      }
+      const lifecycle = lifecycleApi.createLifecycle(resolver);
+      const created = lifecycle.createBattle({battleId:options.battleId,participants:{A:{id:a.id,role:a.role},B:{id:b.id,role:b.role}},createdAt:options.now,deadlineAt:options.deadlineAt});
+      if (!created.ok) return created;
+      let state = created.state;
+      for (const turn of turns) {
+        const committed = lifecycle.execute(state,{commandId:options.battleId+":commit:"+turn.side,expectedVersion:state.version,type:"commit",actorId:turn.actorId,participantId:turn.actorId,selection:turn.selection},options.now);
+        if (!committed.ok) return committed;
+        state = committed.state;
+      }
+      const revealed = lifecycle.execute(state,{commandId:options.battleId+":reveal",expectedVersion:state.version,type:"reveal",actorId:"system"},options.now);
+      if (!revealed.ok) return revealed;
+      state = revealed.state;
+      if (state.socialVoteTrigger === "NONE") {
+        const finalized = lifecycle.execute(state,{commandId:options.battleId+":finalize",expectedVersion:state.version,type:"finalize",actorId:"system",recognizedOutcome:state.mechanicalOutcome},options.now);
+        if (!finalized.ok) return finalized;
+        state = finalized.state;
+      }
+      // Presentation is existing ready phrases, not an alternative result source.
+      const [A,B] = turns;
+      const lines = [{actorId:A.actorId,kind:"attack",text:A.attackText},{actorId:B.actorId,kind:"defense",text:B.defenseText},{actorId:B.actorId,kind:"attack",text:B.attackText},{actorId:A.actorId,kind:"defense",text:A.defenseText}];
+      return {ok:true,state,lines};
+    }
+
+    // Existing world event is the only owner of the ordinary NPC round.
+    // It is also the existing Events ballot when mechanical result is DRAW.
+    function appendCanonicalNpcChat(owner, phase) {
+      const st=getStateSafe(),state=owner?.canonicalFinalState,lines=owner?.canonicalRoundLines;
+      if(!owner||!state||!st?.events?.includes(owner)||owner.id!==state.battleId||!Array.isArray(lines)||lines.length!==4) return false;
+      const a=st.players?.[state.participants.A.id],b=st.players?.[state.participants.B.id];
+      if(!a||!b||a.npc!==true||b.npc!==true||a.role!=="crowd"||b.role!=="crowd"||a.id===b.id) return false;
+      const isDraw=state.mechanicalOutcome==="DRAW", eventId=owner.id,finalId=eventId+":final";
+      const key=phase==="reveal"?"canonicalNpcRevealChatReceipt":"canonicalNpcChatReceipt";
+      if(owner[key]) return owner[key].status==="published";
+      let messages=[];
+      if(phase==="reveal" || !isDraw) messages=lines.map((line,index)=>({id:eventId+":line:"+index,battleId:eventId,name:st.players[line.actorId]?.name,text:line.text,speakerId:line.actorId,sourceTag:"npc_canonical_exchange",preserveText:true,system:false}));
+      if(phase==="reveal") {
+        if(!isDraw||owner.state!=="open")return false;
+        const D=Game.Data,t=typeof D?.t==="function"?D.t:k=>k;
+        messages.push({id:eventId+":reveal",eventId,battleId:eventId,name:"Система",text:(String(t("tie_chat_start")||"")+" "+String(t("tie_call_to_action")||"")).trim(),system:true,action:"event"});
+      } else {
+        const receipt=owner.canonicalNpcDecisiveEffectsReceipt;
+        if(receipt?.status!=="applied"||receipt.eventId!==finalId||!Game.Data?.SYS) return false;
+        const recognized=receipt.recognizedOutcome;
+        if(isDraw && owner.canonicalNpcRevealChatReceipt?.status!=="published")return false;
+        const winner=recognized==="A_WIN"?a:b,loser=winner===a?b:a;
+        const text=recognized==="DRAW"?Game.Data.SYS.npcBattleEndDraw(a.name,b.name):Game.Data.SYS.npcBattleEndWin(winner.name,loser.name);
+        messages.push({id:finalId+":summary",battleId:eventId,name:"Система",text,system:true,sourceTag:"npc_canonical_exchange"});
+      }
+      if(messages.some(msg=>!msg.name||!msg.text||st.chat.some(old=>old?.id===msg.id)))return false;
+      owner[key]={eventId,status:"appending"};
+      for(const msg of messages){UI.pushChat(msg);if(st.chat.filter(old=>old?.id===msg.id&&old.text===msg.text).length!==1){owner[key].status="review_required";return false;}}
+      owner[key].status="published";return true;
+    }
+
+    function markCanonicalReview(owner,reason){
+      owner.canonicalNpcStage="review_required";owner.canonicalNpcFailure=String(reason||"uncertain");owner.closed=true;
+      owner.state="review_required";
+      return false;
+    }
+    UI.finishLocalCanonicalNpcRound = owner => {
+      if(!owner?.canonicalNpcRound || owner.canonicalNpcStage==="review_required")return false;
+      try {
+      const Econ=Game._ConflictEconomy,A=Game.__A;
+      if(typeof Econ?.applyCanonicalNpcFinalConsequencesOnce!=="function"||typeof A?.applyOrdinaryNpcRepConversion!=="function")return markCanonicalReview(owner,"existing_effect_owner_unavailable");
+      const result=Econ.applyCanonicalNpcFinalConsequencesOnce(owner.id,A.applyOrdinaryNpcRepConversion);
+      if(result?.ok!==true)return markCanonicalReview(owner,result?.reason);
+      if(!appendCanonicalNpcChat(owner,"final"))return markCanonicalReview(owner,"chat_not_confirmed");
+      owner.canonicalLocalTerminal={eventId:owner.id+":final",recognizedOutcome:owner.canonicalNpcDecisiveEffectsReceipt.recognizedOutcome,
+        mechanicalOutcome:owner.canonicalFinalState.mechanicalOutcome,source:owner.canonicalLocalRecognition?.source||"canonical_local_no_vote"};
+      owner.canonicalNpcStage="complete";return true;
+      } catch (_) { return markCanonicalReview(owner,"completion_uncertain"); }
+    };
+
+    function startLocalCanonicalNpcRound(a,b){
+      const st=getStateSafe();
+      if(st?.events?.some(e=>e?.canonicalNpcStage==="review_required"))return {ok:false,reason:"canonical_owner_review_required"};
+      if(![a,b].every(actor=>actor?.npc===true&&actor.role==="crowd"))return {ok:false,reason:"ordinary_pair_required"};
+      if(typeof Game.Data?.allowedColorsByInfluence!=="function")return {ok:false,reason:"round_dependencies_not_ready"};
+      if(![a,b].every(actor=>{const colors=Game.Data.allowedColorsByInfluence(actor.influence,actor.role);return Array.isArray(colors)&&colors.length===1&&colors[0]==="y";}))return {ok:false,reason:"rank_not_connected"};
+      const nowMs=Date.now(),id=`ed_npc_${nowMs}_${Math.floor(Math.random()*9999)}`;
+      if(!st||st.events?.some(e=>e?.id===id))return {ok:false,reason:"round_id_unavailable"};
+      const round=prepareCanonicalNpcExchange(a,b,{battleId:id,now:nowMs,deadlineAt:nowMs+3600000});
+      if(!round.ok)return round;
+      const draw=round.state.mechanicalOutcome==="DRAW";
+      let owner;
+      if(draw){
+        owner=Game.Events?.makeNpcEvent?.(a.id,b.id);
+        if(!owner)return {ok:false,reason:"existing_crowd_unavailable"};
+        owner.id=id;owner.refId=id;owner.endsAt=nowMs+60000;owner.crowd.endAt=owner.endsAt;
+        owner.crowd.cap=7;owner.crowd.ordinaryLocalBallot=true;owner.crowd.totalPlayers=Object.values(st.players||{}).length;
+        owner.skipSys=true;
+      }else owner={id,kind:"canonicalNpc",type:"canonicalNpc",state:"resolved",resolved:true,closed:true,aId:a.id,bId:b.id,createdAt:nowMs,resolveAt:nowMs};
+      owner.canonicalNpcRound=true;owner.canonicalFinalState=round.state;owner.canonicalRoundLines=round.lines;
+      if(draw){
+        Game.Events.addEvent(owner);if(!st.events.includes(owner))return {ok:false,reason:"event_owner_rejected"};
+        owner.canonicalNpcStage="voting";
+        let revealed=false;try{revealed=appendCanonicalNpcChat(owner,"reveal");}catch(_){}
+        if(!revealed){markCanonicalReview(owner,"reveal_chat_not_confirmed");return {ok:false,reason:"canonical_owner_review_required",ownerCreated:true,eventId:id};}
+      }else{
+        if(typeof Game.__A?.upsertEvent!=="function")return {ok:false,reason:"event_owner_unavailable"};const stored=Game.__A.upsertEvent(owner);if(stored!==owner)return {ok:false,reason:"event_owner_rejected"};
+        if(!UI.finishLocalCanonicalNpcRound(owner))return {ok:false,reason:"canonical_owner_review_required",ownerCreated:true,eventId:id};
+      }
+      return {ok:true,eventId:id,draw};
+    }
+
     function runNpcEventOnce(opts = {}) {
       logGenTick();
       const snapshot = getEconomySnapshot();
@@ -1051,6 +1186,22 @@ window.Game = window.Game || {};
       try {
         if (Game.Events && typeof Game.Events.makeNpcEvent === "function") {
           const useEscape = Math.random() < 0.35;
+          const ordinaryFlag = Game.SocialConfig?.read?.();
+          const ordinaryCanonical = ordinaryFlag?.enabled === false && ordinaryFlag.reason === "FLAG_OFF" && Game.__S?.flags?.stage715Demo !== true;
+          if (!useEscape && ordinaryCanonical) {
+            const canonical = startLocalCanonicalNpcRound(a,b);
+            if(canonical.ok){
+              markNpcEventAct();try{Game.__A?.markNpcAction?.();}catch(_){}
+              logGenCreated({type:"npc_canonical_round",costPoints:0,sourceId:a.id,targetId:b.id,lowEconomy:lowState.enabled});
+              return {created:true,type:"npc_canonical_round",eventId:canonical.eventId,sourceId:a.id,targetId:b.id,lowEconomy:lowState.enabled};
+            }
+            // Only unsupported ranks retain the pre-existing branch for now;
+            // a started/uncertain canonical path must never create another fight.
+            if(canonical.reason!=="rank_not_connected" && canonical.reason!=="ordinary_pair_required" && canonical.reason!=="round_dependencies_not_ready"){
+              if(canonical.ownerCreated)markNpcEventAct();
+              logGenSkip("npc_canonical_unavailable",snapshot);return {skipped:true,reason:canonical.reason,eventId:canonical.eventId||null,lowEconomy:lowState.enabled};
+            }
+          }
           let ev = null;
           if (useEscape && typeof Game.Events.makeNpcEscapeEvent === "function") {
             ev = Game.Events.makeNpcEscapeEvent(a.id, b.id);

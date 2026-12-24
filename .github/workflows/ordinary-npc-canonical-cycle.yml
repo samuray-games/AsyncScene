@@ -1,0 +1,70 @@
+name: Ordinary NPC canonical playable cycle
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  ordinary-npc-canonical-cycle:
+    name: Ordinary NPC canonical playable cycle (exact head)
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-npc-canonical-cycle-r1-20261224'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Exact native world and ordinary full-page cycle
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git hash-object docs/state.js)" = 3dc118c3027ee1d7a6d6640a17e3426b11769fbf
+          test "$(git hash-object docs/conflict/conflict-economy.js)" = bd364d50435cd5d6cb4b3806b3076f1ff5ed2507
+          test "$(git hash-object docs/ui/ui-loops.js)" = cebed029ed9365ee7b362f120bb26c2b78d635c3
+          test "$(git hash-object docs/events.js)" = 3b1afba51dd955d5d35321e5573f11c08ab58e3b
+          test "$(git hash-object docs/index.html)" = cfaf74288e0e50cb55625f38ce30fcc9c4e300b5
+          test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
+          test "$(git hash-object AsyncScene/Web/state.js)" = a4038cef22a313bbb375949eca549117262b269c
+          test "$(git hash-object AsyncScene/Web/conflict/conflict-economy.js)" = bd364d50435cd5d6cb4b3806b3076f1ff5ed2507
+          test "$(git hash-object AsyncScene/Web/ui/ui-loops.js)" = 7998a7f1795941ccaedd597060dbc443ec6408b0
+          test "$(git hash-object AsyncScene/Web/events.js)" = 3b1afba51dd955d5d35321e5573f11c08ab58e3b
+          test "$(git hash-object AsyncScene/Web/index.html)" = cfaf74288e0e50cb55625f38ce30fcc9c4e300b5
+          test "$(git hash-object AsyncScene/Web/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
+          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle.mjs)" = 670b264bf360ff3dd81a840a6f80e9dd0f12e56d
+          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle_browser.cjs)" = 735d4c37ac3a67511c32b40a5834a885bba79c4b
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for tree in docs AsyncScene/Web; do
+            POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_canonical_cycle.mjs | tee "$log"
+            grep -Fxq '# tests 12' "$log"
+            grep -Fxq '# pass 12' "$log"
+            grep -Fxq '# fail 0' "$log"
+            grep -Fxq '# skipped 0' "$log"
+            POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_npc_outcome_reaction.mjs | tee "$log"
+            grep -Fxq '# tests 10' "$log"
+            grep -Fxq '# pass 10' "$log"
+            grep -Fxq '# fail 0' "$log"
+            grep -Fxq '# skipped 0' "$log"
+          done
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          node tools/test_ordinary_npc_canonical_cycle_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ACTIVE_ORDINARY_NPC_CANONICAL_DECISIVE_VISIBLE" "$log"
+            grep -Fxq "$tree ACTIVE_ORDINARY_NPC_CANONICAL_DRAW_VISIBLE" "$log"
+          done

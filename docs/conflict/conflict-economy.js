@@ -1891,6 +1891,84 @@
     return myPower - oppPower;
   }
 
+  // One decisive points-transfer primitive for the existing battle economy.
+  // Its caller retains ownership of finalization, idempotency and progression.
+  function transferDecisiveBattlePoints(winnerId, loserId, battle) {
+    const transfers = [];
+    const D0 = getData();
+    const take = (D0 && Number.isFinite(D0.BATTLE_WIN_TAKE)) ? (D0.BATTLE_WIN_TAKE | 0) : 2;
+    const richAt = (D0 && Number.isFinite(D0.RICH_THRESHOLD)) ? (D0.RICH_THRESHOLD | 0) : 20;
+    const richExtra = (D0 && Number.isFinite(D0.RICH_LOSS_EXTRA)) ? (D0.RICH_LOSS_EXTRA | 0) : 1;
+    const loser = getAccount(loserId);
+    const before = loser ? (loser.points | 0) : 0;
+    if (loser && before > 0) {
+      let amount = take > 0 ? take : 1;
+      if (amount > before) amount = before;
+      transfers.push(E.transferPoints(loserId, winnerId, amount, "battle_win_take", { battleId: battle.id || battle.battleId || null, status: battle.status || null, result: battle.result || null }));
+      if (before >= richAt && richExtra > 0) {
+        const after = (loser.points | 0);
+        let extra = richExtra;
+        if (extra > after) extra = after;
+        if (extra > 0) {
+          transfers.push(E.transferPoints(loserId, winnerId, extra, "battle_rich_loss_extra", { battleId: battle.id || battle.battleId || null, status: battle.status || null, result: battle.result || null }));
+        }
+      }
+    }
+    return transfers;
+  }
+
+  // Local DRAFT only. The future ordinary canonical battle owner must provide
+  // the actual committed lifecycle state on an existing row. No UI entry point.
+  // The receipt lives on that same row, not another journal. This covers the
+  // ordinary equal-tone decisive points/REP/influence only; no cross-restart recovery.
+  function applyCanonicalNpcFinalConsequencesOnce(battleId, convertNpcRep) {
+    const S = Game && Game.__S;
+    const rows = Array.isArray(S && S.events) ? S.events.filter(row => row && row.id === battleId && row.canonicalNpcRound === true) : [];
+    if (rows.length !== 1) return { ok: false, reason: "owner_missing" };
+    const owner = rows[0], state = owner.canonicalFinalState;
+    if (!state || state.battleId !== battleId || state.rulesVersion !== "tactical_v1" || !Array.isArray(state.events)) return {ok:false,reason:"canonical_state_missing"};
+    const eventId = battleId + ":final";
+    let recognized;
+    if (state.phase === "final" && state.socialVoteTrigger === "NONE" && state.socialOutcome === "NONE" &&
+        ["A_WIN","B_WIN"].includes(state.recognizedOutcome) && state.mechanicalOutcome === state.recognizedOutcome) {
+      const finals = state.events.filter(e=>e?.type==="battle.finalized");
+      if (finals.length!==1 || finals[0].eventId!==eventId || finals[0].battleId!==battleId || finals[0].version!==state.version || finals[0].payload?.recognizedOutcome!==state.recognizedOutcome) return {ok:false,reason:"canonical_final_missing"};
+      recognized=state.recognizedOutcome;
+    } else if (state.phase === "revealed" && state.mechanicalOutcome === "DRAW" && state.socialVoteTrigger === "DRAW" && owner.state === "resolved" && owner.crowd?.decided === true) {
+      // Existing local crowd owner, NOT a signed server receipt. The mechanical
+      // record stays DRAW; the actual existing crowd decides local recognition.
+      const votes=Object.values(owner.crowd.voters||{}), aVotes=votes.filter(v=>v==="a").length, bVotes=votes.filter(v=>v==="b").length;
+      const winner=aVotes>bVotes?"a":bVotes>aVotes?"b":null;
+      if (owner.crowd.winner!==winner) return {ok:false,reason:"crowd_result_mismatch"};
+      recognized=winner==="a"?"A_WIN":winner==="b"?"B_WIN":"DRAW";
+      if (!owner.canonicalLocalRecognition) owner.canonicalLocalRecognition={eventId,recognizedOutcome:recognized,aVotes,bVotes,source:"existing_local_crowd"};
+      if(owner.canonicalLocalRecognition.eventId!==eventId||owner.canonicalLocalRecognition.recognizedOutcome!==recognized) return {ok:false,reason:"recognition_conflict"};
+    } else return {ok:false,reason:"not_decisive_or_closed_crowd"};
+    const a=state.participants?.A,b=state.participants?.B;
+    const valid=actor=>actor && typeof actor.id==="string" && actor.id!=="me" && actor.id!==S.me?.id && S.players?.[actor.id]?.npc===true && actor.role==="crowd" && S.players[actor.id].role===actor.role;
+    if(!valid(a)||!valid(b)||a.id===b.id||owner.economyApplied||owner._economyOutcomeApplied) return {ok:false,reason:"participants_or_legacy_owner"};
+    const colors=[state.commits?.A?.selection?.attackColor,state.commits?.A?.selection?.defenseColor,state.commits?.B?.selection?.attackColor,state.commits?.B?.selection?.defenseColor];
+    if(!colors.every(c=>c==="y")) return {ok:false,reason:"equal_yellow_only"};
+    const transferRep=Game.__A && Game.__A.transferRep;
+    if(typeof transferRep!=="function"||typeof convertNpcRep!=="function"||owner.canonicalNpcPointsReceipt) return {ok:false,reason:"effects_owner_unavailable"};
+    const receipt=owner.canonicalNpcDecisiveEffectsReceipt;
+    if(receipt) return receipt.eventId===eventId&&receipt.recognizedOutcome===recognized&&receipt.status==="applied"?{ok:true,replayed:true}:{ok:false,reason:"effects_receipt_locked"};
+    owner.canonicalNpcDecisiveEffectsReceipt={eventId,recognizedOutcome:recognized,status:"applying"};
+    if(recognized==="DRAW") {owner.canonicalNpcDecisiveEffectsReceipt.status="applied";return {ok:true,replayed:false};}
+    const winner=recognized==="A_WIN"?a:b,loser=winner===a?b:a;
+    try {
+      const transfers=transferDecisiveBattlePoints(winner.id,loser.id,{id:battleId,status:"finished",result:"win"});
+      if(!transfers.every(r=>r&&r.ok===true)) throw Error("points");
+      const award=transferRep("crowd_pool",winner.id,1,"rep_battle_win_delta",battleId,{actionId:eventId+":rep-winner"});
+      if(!award||award.ok!==true) throw Error("winner_rep");
+      if((S.players[loser.id].rep|0)>=1){const penalty=transferRep(loser.id,"crowd_pool",1,"rep_battle_lose_delta",battleId,{actionId:eventId+":rep-loser"});if(!penalty||penalty.ok!==true) throw Error("loser_rep");}
+      const converted=convertNpcRep(winner.id);if(!converted||converted.ok!==true) throw Error("influence");
+      owner.canonicalNpcDecisiveEffectsReceipt.status="applied";return {ok:true,replayed:false};
+    } catch (_) {owner.canonicalNpcDecisiveEffectsReceipt.status="review_required";return {ok:false,reason:"effects_uncertain"};}
+  }
+  // Internal ordinary local world entry only; looks up its existing event owner.
+  E.applyCanonicalNpcFinalConsequencesOnce=applyCanonicalNpcFinalConsequencesOnce;
+
   E.applyResult = function (battle) {
     if (!battle) return;
     if (battle.economyApplied) return;
@@ -1934,28 +2012,8 @@
 
     if (res === "win") {
       if (isCirculationEnabled()) {
-        const D0 = getData();
-        const take = (D0 && Number.isFinite(D0.BATTLE_WIN_TAKE)) ? (D0.BATTLE_WIN_TAKE | 0) : 2;
-        const richAt = (D0 && Number.isFinite(D0.RICH_THRESHOLD)) ? (D0.RICH_THRESHOLD | 0) : 20;
-        const richExtra = (D0 && Number.isFinite(D0.RICH_LOSS_EXTRA)) ? (D0.RICH_LOSS_EXTRA | 0) : 1;
         const oppId = battle.opponentId || null;
-        const winnerId = "me";
-        const loserId = oppId || "opponent";
-        const loser = getAccount(loserId);
-        const before = loser ? (loser.points | 0) : 0;
-        if (loser && before > 0) {
-          let amount = take > 0 ? take : 1;
-          if (amount > before) amount = before;
-          E.transferPoints(loserId, winnerId, amount, "battle_win_take", { battleId: battle.id || battle.battleId || null, status: battle.status || null, result: battle.result || null });
-          if (before >= richAt && richExtra > 0) {
-            const after = (loser.points | 0);
-            let extra = richExtra;
-            if (extra > after) extra = after;
-            if (extra > 0) {
-              E.transferPoints(loserId, winnerId, extra, "battle_rich_loss_extra", { battleId: battle.id || battle.battleId || null, status: battle.status || null, result: battle.result || null });
-            }
-          }
-        }
+        transferDecisiveBattlePoints("me", oppId || "opponent", battle);
         // Wins are progression; must increment in both economy modes.
         try {
           const beforeWins = (me.wins | 0);
@@ -2119,30 +2177,11 @@
 
     if (res === "lose") {
       if (isCirculationEnabled()) {
-        const D0 = getData();
-        const take = (D0 && Number.isFinite(D0.BATTLE_WIN_TAKE)) ? (D0.BATTLE_WIN_TAKE | 0) : 2;
-        const richAt = (D0 && Number.isFinite(D0.RICH_THRESHOLD)) ? (D0.RICH_THRESHOLD | 0) : 20;
-        const richExtra = (D0 && Number.isFinite(D0.RICH_LOSS_EXTRA)) ? (D0.RICH_LOSS_EXTRA | 0) : 1;
         const oppId = battle.opponentId || null;
         const winnerId = oppId || "opponent";
-        const loserId = "me";
         const winner = getAccount(winnerId);
         const winnerBefore = winner ? (winner.points | 0) : 0;
-        const loser = getAccount(loserId);
-        const before = loser ? (loser.points | 0) : 0;
-        if (loser && before > 0) {
-          let amount = take > 0 ? take : 1;
-          if (amount > before) amount = before;
-          E.transferPoints(loserId, winnerId, amount, "battle_win_take", { battleId: battle.id || battle.battleId || null, status: battle.status || null, result: battle.result || null });
-          if (before >= richAt && richExtra > 0) {
-            const after = (loser.points | 0);
-            let extra = richExtra;
-            if (extra > after) extra = after;
-            if (extra > 0) {
-              E.transferPoints(loserId, winnerId, extra, "battle_rich_loss_extra", { battleId: battle.id || battle.battleId || null, status: battle.status || null, result: battle.result || null });
-            }
-          }
-        }
+        transferDecisiveBattlePoints(winnerId, "me", battle);
         if (winner && (winner.npc === true || winner.type === "npc" || String(winnerId).startsWith("npc_"))) {
           applyNpcWealthTaxIfNeeded(winnerId, winnerBefore, {
             sourceReason: "battle_win_take",
