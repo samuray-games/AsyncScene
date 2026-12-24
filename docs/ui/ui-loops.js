@@ -691,6 +691,10 @@ window.Game = window.Game || {};
       const ids = Object.keys(players).filter(id => {
         if (!id || id === "me") return false;
         if (excludeIds && excludeIds.has(id)) return false;
+        // Use the same existing ordinary territory admission in both the
+        // normal and fallback candidate pools; the Core still rechecks.
+        const allowed=Game.OrdinaryTerritory?.checkPersonal(id,"npc",false);
+        if(allowed&&!allowed.ok)return false;
         return !villainInitiativePaused() || autoNpcAllowed(players[id]);
       });
       if (ids.length === 0) return null;
