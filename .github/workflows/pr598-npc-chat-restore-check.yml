@@ -134,3 +134,19 @@ jobs:
           trap 'rm -f "$log"' EXIT
           node tools/ordinary-npc-snapshot-fixture/ordinary-snapshot-lifecycle-browser.cjs | tee "$log"
           grep -Fxq 'FICTIONAL_ORIGIN_LOCALSTORAGE_TWO_RELOADS_AND_EXPLICIT_RESET_PASS' "$log"
+      - name: One vertical ordinary NPC history reload in disposable browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          test "$(git hash-object tools/ordinary-history-vertical/conflict-api-candidate.js)" = 15ab1216f8f6f98679354f2cbeae2ea441ac2503
+          test "$(git hash-object tools/ordinary-history-vertical/history.mjs)" = 80a124d0f45bdbeb4600618cec03a578c24431a8
+          test "$(git hash-object tools/ordinary-history-vertical/ui-chat-candidate.js)" = 22766b7e81d81a958f5dfa06908933d108f4c1de
+          test "$(git hash-object tools/ordinary-history-vertical/vertical-browser-proposal.cjs)" = d81a937773a68349e16603d42631e3fb480374d1
+          node --check tools/ordinary-history-vertical/history.mjs
+          node --check tools/ordinary-history-vertical/vertical-browser-proposal.cjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/ordinary-history-vertical/vertical-browser-proposal.cjs | tee "$log"
+          grep -Fxq 'ORDINARY_HISTORICAL_PRESENTATION_RELOAD_PASS_ONLY' "$log"
