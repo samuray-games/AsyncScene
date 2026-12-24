@@ -53,6 +53,27 @@ async function showRows(page,id,count){await page.clock.runFor(100);const observ
    const finalRows=await showRows(page,draw.id,6);assert.equal(finalRows.filter(r=>r.system).length,2);
    assert.deepEqual(errors,[]);console.log(tree+' '+color+' ACTIVE_ORDINARY_NPC_CANONICAL_DRAW_VISIBLE');
    await page.evaluate(()=>{const x=window.__fixtureNpcCycle;if(x){Game.NPC.getAll=x.originalAll;Game.Data.pick=x.originalPick;delete window.__fixtureNpcCycle;}});
+   if(color==='yr'){
+    const rows=await page.evaluate(ids=>{const archive=Game.OrdinaryHistory.forState(Game.__S)?.read();return archive?.npcRows?.filter(r=>ids.includes(r.id))??[];},[win.id,draw.id]);
+    assert.equal(rows.length,2);
+    for(const row of rows)assert.equal(await page.locator('details[data-archived-ordinary-duel="'+row.id+'"]').count(),0);
+    await page.reload({waitUntil:'domcontentloaded'});await normal(page);
+    for(const row of rows){
+     const card=page.locator('details[data-archived-ordinary-duel="'+row.id+'"]');
+     await card.waitFor({state:'visible',timeout:10000});assert.equal(await card.count(),1);
+     await card.locator('summary').click();assert.equal(await card.getAttribute('open'),'');
+     const title=row.result==='DRAW'?'Ничья':'Победил: '+(row.result==='A_WIN'?row.aName:row.bName);
+     assert.equal(await card.locator('summary').innerText(),'Прошлый спор: '+row.aName+' и '+row.bName+'. '+title);
+     const expectedLines=row.lines.map(([side,role,phrase])=>(side==='a'?row.aName:row.bName)+' · '+role+': '+phrase);
+     assert.deepEqual((await card.locator('p').allInnerTexts()).slice(1),expectedLines);
+     assert.equal(await page.evaluate(id=>Game.__S.events.some(e=>e.id===id)||Game.__S.battles.some(e=>e.id===id),row.id),false);
+    }
+    const before=await page.evaluate(()=>JSON.stringify({events:Game.__S.events,players:Game.__S.players}));
+    await page.evaluate(()=>Game.UI.renderChatSmart());
+    assert.equal(await page.evaluate(()=>JSON.stringify({events:Game.__S.events,players:Game.__S.players})),before);
+    for(const row of rows)assert.equal(await page.locator('details[data-archived-ordinary-duel="'+row.id+'"]').count(),1);
+    assert.deepEqual(errors,[]);console.log(tree+' ACTIVE_ORDINARY_NPC_CANONICAL_RELOAD_HISTORY_VISIBLE');
+   }
   }finally{await context.close();await new Promise(resolve=>server.close(resolve));}
  }
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

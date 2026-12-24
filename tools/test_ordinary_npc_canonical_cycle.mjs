@@ -1,18 +1,18 @@
 import fs from 'node:fs';import vm from 'node:vm';import test from 'node:test';import assert from 'node:assert/strict';
 const tree=process.env.POLEMIA_TEST_TREE||'docs';assert.ok(['docs','AsyncScene/Web'].includes(tree));
-const rel={'state.js':'state.js','util.js':'util.js','data.js':'data.js','npcs.js':'npcs.js','events.js':'events.js','ui-loops.js':'ui/ui-loops.js','ui-core.js':'ui/ui-core.js','local-draft-duel.js':'conflict/local-draft-duel.js','tactical-resolver.js':'conflict/tactical-resolver.js','tactical-lifecycle.js':'conflict/tactical-lifecycle.js','conflict-core.js':'conflict/conflict-core.js','conflict-economy.js':'conflict/conflict-economy.js','social-config.js':'social/social-config.js'};
+const rel={'state.js':'state.js','util.js':'util.js','data.js':'data.js','npcs.js':'npcs.js','events.js':'events.js','ui-loops.js':'ui/ui-loops.js','ui-core.js':'ui/ui-core.js','local-draft-duel.js':'conflict/local-draft-duel.js','ordinary-history.js':'ui/ordinary-history.js','tactical-resolver.js':'conflict/tactical-resolver.js','tactical-lifecycle.js':'conflict/tactical-lifecycle.js','conflict-core.js':'conflict/conflict-core.js','conflict-economy.js':'conflict/conflict-economy.js','social-config.js':'social/social-config.js'};
 const read=n=>fs.readFileSync(new URL('../'+tree+'/'+rel[n],import.meta.url),'utf8');
-function fresh(mode="ordinary"){let clock=1700000000000,q=[],fallback=0.5;class FixtureDate extends Date{constructor(...args){super(...(args.length?args:[clock]))}static now(){return clock;}}
+function fresh(mode="ordinary", existingStore, name="Fictional player"){let clock=1700000000000,q=[],fallback=0.5;class FixtureDate extends Date{constructor(...args){super(...(args.length?args:[clock]))}static now(){return clock;}}
  const math=Object.create(Math);math.random=()=>q.length?q.shift():fallback;
- const Game={},store=new Map(mode==="signed"?[["asynchronia.socialBattles.v1",JSON.stringify({enabled:true,apiOrigin:"http://127.0.0.1:4321"})]]:[]),ctx={Game,location:{origin:"http://127.0.0.1:1234",hostname:"127.0.0.1",pathname:"/AsyncScene/"},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)},Date:FixtureDate,Math:math,console:{log(){},warn(){},error(){}},URLSearchParams,setTimeout(){return 1},clearTimeout(){}};ctx.window=ctx;vm.createContext(ctx);
- for(const n of ['util.js','data.js','state.js','npcs.js','local-draft-duel.js','conflict-core.js','conflict-economy.js','events.js','tactical-resolver.js','tactical-lifecycle.js','social-config.js']) vm.runInContext(read(n),ctx,{filename:n});
- Game.__A.seedPlayers();const s=Game.__S;s.me.name='Fictional player';s.flags.started=true;if(mode==='demo')s.flags.stage715Demo=true;Game.UI={S:s,requestRenderAll(){}};
+ const Game={},store=existingStore||new Map(mode==="signed"?[["asynchronia.socialBattles.v1",JSON.stringify({enabled:true,apiOrigin:"http://127.0.0.1:4321"})]]:[]),ctx={Game,location:{origin:"http://127.0.0.1:1234",hostname:"127.0.0.1",pathname:"/AsyncScene/"},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)},Date:FixtureDate,Math:math,console:{log(){},warn(){},error(){}},URLSearchParams,setTimeout(){return 1},clearTimeout(){}};ctx.window=ctx;store.set("AsyncScene_direct_default_nickname_v1",name);vm.createContext(ctx);
+ for(const n of ['util.js','data.js','state.js','npcs.js','local-draft-duel.js','conflict-core.js','conflict-economy.js','events.js','tactical-resolver.js','tactical-lifecycle.js','social-config.js','ordinary-history.js']) vm.runInContext(read(n),ctx,{filename:n});
+ Game.__A.seedPlayers();const s=Game.__S;s.me.name=name;s.flags.started=true;if(mode==='demo')s.flags.stage715Demo=true;Game.UI={S:s,requestRenderAll(){}};
  const u=read('ui-core.js'),a=u.indexOf('  function pushChat({ name, text'),b=u.indexOf('  UI.pushChat = pushChat;',a)+'  UI.pushChat = pushChat;'.length;
  vm.runInContext('(function(){const S=Game.__S,UI=Game.UI;const nowHHMM=()=>"12:00";const getPlayerByName=name=>Object.values(S.players).find(p=>p.name===name);const isCopSpeaker=()=>false;const normalizePublic=x=>String(x);'+u.slice(a,b)+'})()',ctx,{filename:'exact-ui-pushChat-seam.js'});
  // The existing scheduler invocation is exposed only to simulate one timer tick;
  // no interception of its pair selection, canonical branch, effects or crowd.
  const loops=read('ui-loops.js').replace('    if (Game.__DEV && typeof Game.__DEV === "object") {','    UI.__fixtureRunEvent = runNpcEventOnce;\n    if (Game.__DEV && typeof Game.__DEV === "object") {');vm.runInContext(loops,ctx,{filename:'ui-loops.js'});
- return {Game,s,E:Game._ConflictEconomy,A:Game.__A,clock:()=>clock,advance(dt){clock+=dt;},random(values,otherwise=0.5){q=[...values];fallback=otherwise;}};
+ return {Game,s,store,E:Game._ConflictEconomy,A:Game.__A,clock:()=>clock,advance(dt){clock+=dt;},random(values,otherwise=0.5){q=[...values];fallback=otherwise;}};
 }
 const choices={A_WIN:[0.01,0.40,0.40,0.40],B_WIN:[0.40,0.40,0.01,0.40],DRAW:[0.01,0.01,0.01,0.01]};
 const me=f=>JSON.stringify({me:f.s.me,rep:f.s.rep,progress:f.s.progress});
@@ -141,4 +141,34 @@ test('two-step upset retains insufficient stronger REP rather than overdrawing',
  const log=f.Game.__D.moneyLog.filter(x=>x.battleId===owner.id&&x.currency==='rep'&&x.reason?.startsWith('rep_battle_'));
  assert.deepEqual(JSON.parse(JSON.stringify(log.map(x=>[x.sourceId,x.targetId,x.amount]))),[['crowd_pool',a.id,2]]);
  assert.equal(b.rep,1);assert.equal(owner.canonicalNpcStage,'complete');assert.equal(f.E.sumPointsSnapshot().total,world);
+});
+
+const archiveOf=f=>f.Game.OrdinaryHistory.forState(f.s), keyFor=name=>'AsyncScene_ordinary_npc_history_v1:'+encodeURIComponent(name);
+const personalCard={kind:'ordinary-card-history',cards:[{id:'personal-test',finished:true,resolved:true,opponentId:'npc_weak',result:'win',localDraftExchange:{verdict:'win',sequence:[['me','Атака','л1'],['npc','Защита','л2'],['npc','Ответ','л3'],['me','Защита','л4']]}}]};
+test('actual decisive NPC round immediately saves in the same archive; old personal row preserved, reload not a second battle',()=>{
+ const f=fresh(),arch=archiveOf(f);assert.ok(arch);assert.equal(arch.capture(personalCard,id=>f.s.players[id].name).kind,'saved-history');assert.equal(JSON.parse(f.store.get(keyFor(f.s.me.name))).version,1);
+ const created=start(f,'A_WIN'),owner=f.s.events.find(e=>e.id===created.eventId),archive=JSON.parse(f.store.get(keyFor(f.s.me.name)));
+ assert.equal(owner.canonicalNpcStage,'complete');assert.equal(archive.version,2);assert.equal(archive.rows.length,1);assert.equal(archive.npcRows.length,1);
+ const row=archive.npcRows[0];assert.equal(row.id,owner.id);assert.equal(row.aName,f.s.players[owner.aId].name);assert.equal(row.bName,f.s.players[owner.bId].name);assert.equal(row.result,'A_WIN');assert.deepEqual(row.lines.map(r=>r[2]),Array.from(owner.canonicalRoundLines,v=>v.text));
+ const before=f.store.get(keyFor(f.s.me.name));assert.equal(f.Game.UI.finishLocalCanonicalNpcRound(owner),true);assert.equal(f.store.get(keyFor(f.s.me.name)),before);
+ const reloaded=fresh('ordinary',new Map(f.store));const old=archiveOf(reloaded).read();assert.equal(old.rows.length,1);assert.equal(old.npcRows.length,1);assert.equal(old.npcRows[0].id,owner.id);assert.equal(reloaded.s.events.some(e=>e.id===owner.id),false);
+ const originalPoints=reloaded.E.sumPointsSnapshot().total;assert.equal(archiveOf(reloaded).read().npcRows[0].result,'A_WIN');assert.equal(reloaded.E.sumPointsSnapshot().total,originalPoints);
+});
+test('pending NPC draw never saved; after actual crowd final the recognized winner and all lines are saved once',()=>{
+ const f=fresh(),a=archiveOf(f),created=start(f,'DRAW'),owner=f.s.events.find(e=>e.id===created.eventId);
+ assert.equal(a.read().npcRows,undefined);assert.equal(a.captureNpcRound(owner,f.s).kind,'unchanged');finishCrowd(f,owner,0.9);
+ const row=a.read().npcRows[0];assert.equal(row.result,owner.canonicalLocalTerminal.recognizedOutcome);assert.equal(row.lines.length,4);
+ assert.equal(a.captureNpcRound(owner,f.s).kind,'unchanged');assert.equal(a.read().npcRows.length,1);
+ assert.equal(a.capture(personalCard,id=>f.s.players[id].name).kind,'saved-history');assert.equal(a.read().npcRows.length,1);
+});
+test('ordinary archive stays profile-scoped; signed/demo cannot read local NPC history',()=>{
+ const f=fresh();start(f,'B_WIN');assert.equal(archiveOf(f).read().npcRows.length,1);
+ assert.equal(archiveOf(fresh('ordinary',new Map(f.store),'Other profile')).read().kind,'missing');
+ assert.equal(archiveOf(fresh('demo',new Map(f.store))),null);
+ const signedStore=new Map(f.store);signedStore.set('asynchronia.socialBattles.v1',JSON.stringify({enabled:true,apiOrigin:'http://127.0.0.1:4321'}));assert.equal(archiveOf(fresh('signed',signedStore)),null);
+});
+test('failed archive write never changes the actual round result or replays economy',()=>{
+ const f=fresh();const fn=f.store.set.bind(f.store);f.store.set=(key,value)=>{if(key.startsWith('AsyncScene_ordinary_npc_history_v1:'))throw Error('fictional storage full');return fn(key,value);};
+ const world=f.E.sumPointsSnapshot().total,created=start(f,'A_WIN'),owner=f.s.events.find(e=>e.id===created.eventId);assert.equal(owner.canonicalNpcStage,'complete');assert.equal(owner.canonicalLocalTerminal.recognizedOutcome,'A_WIN');assert.equal(archiveOf(f).read().npcRows,undefined);
+ assert.equal(f.E.sumPointsSnapshot().total,world);const before=JSON.stringify(f.s.players);assert.equal(f.Game.UI.finishLocalCanonicalNpcRound(owner),true);assert.equal(JSON.stringify(f.s.players),before);
 });
