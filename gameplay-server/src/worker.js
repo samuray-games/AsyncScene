@@ -801,25 +801,18 @@ async function recoverCurrentSignedBattle(db, now, policy) {
   if (!current) return;
   if (current.phase === "committed") {
     try { await applySystem(db, current.battleId, "reveal", () => policy); }
-    catch (_) { /* retry this reveal later; do not strand other eligible IDs */ }
+    catch (_) { /* retry the current reveal later */ }
   } else if (["created", "waiting"].includes(current.phase) &&
       Number.isSafeInteger(current.deadlineAt) && current.deadlineAt <= now) {
     // Use the existing canonical timeout transition for the current pilot.
     try { await applySystem(db, current.battleId, "expire"); }
     catch (_) { /* next approved recovery pass retries */ }
   }
-  // Recover each eligible persisted signed pilot ID, not just the latest.
-  const pending = await db.prepare(`SELECT b.battle_id AS battleId ${signedPilotOriginSQL}
-    AND b.phase='revealed'
-    AND json_extract(b.state_json,'$.recognizedOutcome')='PENDING'
-    AND json_extract(b.state_json,'$.socialVoteTrigger')='NONE'
-    AND json_extract(b.state_json,'$.socialOutcome')='NONE'
-    AND json_extract(b.state_json,'$.mechanicalOutcome') IN ('A_WIN','B_WIN')
-    AND NOT EXISTS (SELECT 1 FROM gameplay_social_votes v WHERE v.battle_id=b.battle_id)
-    ORDER BY c.created_at_ms,c.battle_id`).all();
-  for (const row of pending.results || []) {
-    try { await finalizeSignedNoVote(db, row.battleId, now); }
-    catch (_) { /* a failed ID remains eligible on a later approved run */ }
+  // Recover the current signed pilot only. Older replay/history battles
+  // retain their stored state, as required by the existing lifecycle contract.
+  if (["committed", "revealed"].includes(current.phase)) {
+    try { await finalizeSignedNoVote(db, current.battleId, now); }
+    catch (_) { /* retry current completion on a later recovery pass */ }
   }
   const due = await db.prepare(
     `SELECT d.vote_id AS voteId FROM gameplay_social_votes v

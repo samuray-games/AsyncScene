@@ -30,10 +30,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git hash-object gameplay-server/src/worker.js)" = eaa5430375bb88ac875fc14239f01ac5bf41eb65
+          test "$(git hash-object gameplay-server/src/worker.js)" = 44462f342d1bf74584969c8921d48d1a54454343
           test "$(git hash-object gameplay-server/test/dot-combined-outcome-regression.probe.mjs)" = 262b1e8f8a4b219f30a0767a0a302372eda03594
           test "$(git hash-object gameplay-server/test/dot-ordinary-turn-expiry-candidate.probe.mjs)" = 88c97963499eb8a684084db733aeddfd24ad810f
           test "$(git hash-object gameplay-server/test/dot-ordinary-turn-expiry-valid-session.probe.mjs)" = f4d5875dffaeaf95985689dd86ce3976906d8356
+          test "$(git hash-object gameplay-server/test/rankless-first-battle.test.mjs)" = ce070221b830d588d57fd19197ca8597e4e5a38a
           test "$(git hash-object docs/social/social-battles-ui.js)" = e57d42486e33315048f40b5bee8aea5c20a7740e
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
