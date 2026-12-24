@@ -910,7 +910,7 @@ window.Game = window.Game || {};
           ordinaryEventLink.type = "button";
           ordinaryEventLink.className = "chatOrdinaryEventLink";
           ordinaryEventLink.textContent = "К событию";
-          ordinaryEventLink.style.cssText = "display:block;margin-top:4px;min-height:44px;padding:6px 12px";
+          ordinaryEventLink.style.cssText = "display:block;margin-top:4px;min-height:44px;padding:6px 12px;pointer-events:auto";
           ordinaryEventLink.onclick = event => {
             event?.stopPropagation?.();
             el.onclick?.(event);

@@ -33,7 +33,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           for tree in docs AsyncScene/Web; do
             test "$(git hash-object "$tree/ui/ui-core.js")" = 96d21cef3e54a1d466aed8e09ca03d5b5e002028
-            test "$(git hash-object "$tree/ui/ui-chat.js")" = 5cfdb0dc295290fee904771abaf0f27026df1660
+            test "$(git hash-object "$tree/ui/ui-chat.js")" = 20a0a3ad03aaad53939580e25dbb8249c2e2c834
             test "$(git hash-object "$tree/index.html")" = 192db46c18f52b3a599a84a616d1c9a388b8a8c2
             test "$(git hash-object "$tree/events.js")" = ed1e405ee02a608a86cf751cb2a92673e37b0929
           done
