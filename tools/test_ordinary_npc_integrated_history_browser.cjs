@@ -144,7 +144,30 @@ async function observedStableAfterReload(page,battleId){
    assert.deepEqual(errors,[]);
    console.log(tree+" NORMAL_ORDINARY_BATTLE_VISIBLE");
    // Ordinary UI owns capture; this test never writes a prepared record.
-   await page.waitForFunction(id=>Game.OrdinaryHistory.forState(Game.__S)?.read().rows.some(row=>row.id===id),battleId,{timeout:10000});
+   try {
+    await page.waitForFunction(id=>Game.OrdinaryHistory.forState(Game.__S)?.read().rows.some(row=>row.id===id),battleId,{timeout:10000});
+   } catch(error) {
+    // Record only structural state from this fictional disposable browser if the
+    // existing real archive assertion fails. Never force capture or retry it.
+    const diagnostic=await page.evaluate(id=>{
+      const S=Game.__S, owner=Game.OrdinaryHistory?.forState?.(S), archived=owner?.read?.();
+      const projected=Game.Conflict?.readOrdinaryLocalDraftCardHistory?.();
+      const targetProjection=Game.Conflict?.readOrdinaryLocalDraftCardHistory?.(id);
+      return {ownerPresent:!!owner,archiveKind:archived?.kind??null,archivedTarget:!!archived?.rows?.some(r=>String(r.id)===id),
+        projectionKind:projected?.kind??null,targetProjectionKind:targetProjection?.kind??null,projectedTarget:projected?.cards?.some(r=>String(r.id)===id&&r.finished&&r.resolved)===true,
+        profileMatches:S?.me?.name===localStorage.getItem("AsyncScene_direct_default_nickname_v1"),
+        localDrafts:(S.battles||[]).filter(b=>b?.localDraftMode==="two-role-v1").map(b=>{
+          const v=b.crowd, votes=Object.entries(v?.voters||{}), anchor=b.localChatAnchor, x=b.localDraftExchange;
+          return {target:String(b.id)===id,fromThem:b.fromThem,status:b.status,finished:!!b.finished,resolved:!!b.resolved,
+            anchorPresent:!!anchor,anchorMatches:anchor?.targetId===b.opponentId,opponentRole:S.players?.[b.opponentId]?.role,
+            mechanical:x?.verdict??null,result:b.result??null,authored:x?.authoredText===true,crowdDecided:v?.decided===true,
+            voters:votes.length,allVotersEligible:votes.every(([voter,side])=>voter!=="me"&&voter!==b.opponentId&&v?.votersIds?.includes(voter)&&["a","b"].includes(side)),
+            winnerMatches:b.result==="win"?v?.winnerId==="me":b.result==="lose"?v?.winnerId===b.opponentId:v?.winnerId==null};
+        })};
+    },battleId).catch(()=>({diagnosticUnavailable:true}));
+    console.error("ORDINARY_HISTORY_FAILURE_STATE",JSON.stringify(diagnostic));
+    throw error;
+   }
    assert.equal(await page.locator("#chatLog [data-archived-ordinary-duel]").count(),0);
    await page.reload({waitUntil:"domcontentloaded"});await enterNormal(page);
    await waitOrdinaryWorld(page);

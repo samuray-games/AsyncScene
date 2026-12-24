@@ -170,8 +170,9 @@ async function observedStableAfterReload(page,battleId){
     const diagnostic=await page.evaluate(id=>{
       const S=Game.__S, owner=Game.OrdinaryHistory?.forState?.(S), archived=owner?.read?.();
       const projected=Game.Conflict?.readOrdinaryLocalDraftCardHistory?.();
+      const targetProjection=Game.Conflict?.readOrdinaryLocalDraftCardHistory?.(id);
       return {ownerPresent:!!owner,archiveKind:archived?.kind??null,archivedTarget:!!archived?.rows?.some(r=>String(r.id)===id),
-        projectionKind:projected?.kind??null,projectedTarget:projected?.cards?.some(r=>String(r.id)===id&&r.finished&&r.resolved)===true,
+        projectionKind:projected?.kind??null,targetProjectionKind:targetProjection?.kind??null,projectedTarget:projected?.cards?.some(r=>String(r.id)===id&&r.finished&&r.resolved)===true,
         profileMatches:S?.me?.name===localStorage.getItem("AsyncScene_direct_default_nickname_v1"),
         localDrafts:(S.battles||[]).filter(b=>b?.localDraftMode==="two-role-v1").map(b=>{
           const v=b.crowd, votes=Object.entries(v?.voters||{}), anchor=b.localChatAnchor, x=b.localDraftExchange;

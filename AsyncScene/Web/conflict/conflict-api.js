@@ -801,11 +801,18 @@
 
      // Read-only ordinary NPC card history. No remote/social battle data and
      // no unrevealed exchange, settlements, or engine actions on read.
-     readOrdinaryLocalDraftCardHistory() {
+     readOrdinaryLocalDraftCardHistory(battleId) {
        const S = Game.__S;
        if (!S || !Array.isArray(S.battles) || !S.players) return {kind: "incomplete"};
+       let selected = S.battles;
+       if (battleId != null) {
+         if (typeof battleId !== "string" || !battleId) return {kind:"incomplete"};
+         selected = S.battles.filter(b => b && String(b.id) === battleId);
+         if (selected.length !== 1 || selected[0].id !== battleId ||
+             selected[0].localDraftMode !== "two-role-v1") return {kind:"incomplete"};
+       }
        const cards = [], seen = new Set();
-       for (const b of S.battles) {
+       for (const b of selected) {
          if (!b || b.localDraftMode !== "two-role-v1") continue;
          const opponent = S.players[b.opponentId];
          if (!opponent || opponent.npc !== true || opponent.role !== "crowd") return {kind: "incomplete"};
@@ -880,6 +887,26 @@
            ...(voted ? {ordinaryCrowdFinal:true} : {})});
        }
        return {kind:"ordinary-card-history",cards};
+     },
+
+     // Reuse the existing ordinary history owner and verified projection at the
+     // actual terminal result. A later chat render remains a fallback, not a
+     // prerequisite. This never stores an active or malformed battle.
+     captureOrdinaryLocalDraftHistory(battleId) {
+       try {
+         if (typeof battleId !== "string" || !battleId) return {kind:"incomplete"};
+         const S = Game.__S;
+         const archive = Game.OrdinaryHistory?.forState?.(S);
+         if (!archive) return {kind:"unavailable"};
+         const history = Game.Conflict.readOrdinaryLocalDraftCardHistory(battleId);
+         if (history.kind !== "ordinary-card-history" || history.cards.length !== 1 ||
+             history.cards[0].id !== battleId || !history.cards[0].finished || !history.cards[0].resolved)
+           return {kind:"incomplete"};
+         return archive.capture(history, id => {
+           const npc = S.players && S.players[id];
+           return npc?.npc === true && npc.role === "crowd" ? npc.name : null;
+         });
+       } catch (_) { return {kind:"unavailable"}; }
      },
 
      commitLocalDraftExchange(battleId, attack, defense, playerLines) {

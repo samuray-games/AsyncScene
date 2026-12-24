@@ -2495,6 +2495,7 @@
       b.draw = false;
       b.updatedAt = now();
       applyBattleCrowdEconomy(b, res);
+      captureOrdinaryTerminalResult(b);
       return {outcome:"TIE", crowdCapMeta};
     }
     if (res && res.outcome === "TIE") {
@@ -2599,6 +2600,7 @@
     }
     logBattleResolveDiagOnce(b, b.result, endedBy || null, statusBefore, b.status || null);
     b.resolved = true;
+    captureOrdinaryTerminalResult(b);
     announceBattleResult(b);
 
     return {
@@ -3608,6 +3610,13 @@
       : {attack: playerColor, defense: opponentColor};
   }
 
+  function captureOrdinaryTerminalResult(b) {
+    if (!b || b.localDraftMode !== "two-role-v1" || !b.finished || !b.resolved ||
+        b.status !== "finished" || typeof b.id !== "string") return;
+    // Archive existing historical presentation only; never change settlement.
+    try { Game.Conflict?.captureOrdinaryLocalDraftHistory?.(b.id); } catch (_) {}
+  }
+
   // Use the existing ordinary crowd timer, NPC actions and settlement. This
   // narrow local-draft path does not alter legacy or network voting.
   function startOrdinaryDraftCrowd(b) {
@@ -3675,6 +3684,7 @@
     b.resultLine = exchange.verdict === "win" ? "Победа" : exchange.verdict === "lose" ? "Поражение" : "Ничья";
     // Decisive ordinary exchanges retain the existing direct settlement.
     if (exchange.verdict !== "draw") applyEconomyForOutcome(exchange.verdict, b, settlementColors);
+    captureOrdinaryTerminalResult(b);
     return {ok: true, battle: b};
   };
 

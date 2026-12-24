@@ -182,10 +182,10 @@ test("own defense words open same crowd even without bystanders and settle neutr
 });
 
 test("unrelated incoming exchange still awaiting its chat anchor cannot block valid finished history",()=>{
- const {env,battle,state}=freshDecisive("finished-history");state.isStarted=true;
+ const {env,battle,state}=freshDecisive("finished-history");
  assert.equal(env.Game.Conflict.commitLocalDraftExchange(battle.id,0,0).ok,true);
  env.advance(60000);env.Game.Conflict.applyCrowdVote(battle.id);
- assert.equal(battle.finished,true);assert.equal(battle.resolved,true);
+ assert.equal(battle.finished,true);assert.equal(battle.resolved,true);state.isStarted=true;
  const pending={id:"incoming-without-anchor",opponentId:"npc_fixture",fromThem:true,localDraftMode:"two-role-v1",status:"pickDefense"};
  state.battles.unshift(pending);
  const projected=env.Game.Conflict.readOrdinaryLocalDraftCardHistory();
@@ -201,4 +201,29 @@ test("unrelated incoming exchange still awaiting its chat anchor cannot block va
  delete pending.localChatAnchor;pending.finished=true;pending.resolved=true;pending.status="finished";
  assert.equal(env.Game.Conflict.readOrdinaryLocalDraftCardHistory().kind,"incomplete");
  assert.equal(archive.read().rows.length,1);
+});
+
+test("verified direct result and crowd result persist without a chat render",()=>{
+ for(const mode of ["direct","authored","neutral"]){
+  const {env,battle,state}=freshDecisive("terminal-"+mode);state.isStarted=true;
+  const archive=env.Game.OrdinaryHistory.forState(state);assert.ok(archive);assert.equal(archive.read().kind,"missing");
+  if(mode==="authored")for(let i=0;i<14;i++)state.players["npc_s"+i]={id:"npc_s"+i,name:"Сосед "+i,npc:true,role:"crowd",influence:3,points:10};
+  const own=mode==="authored"?{attack:"Своя отдельная реплика."}:undefined;
+  assert.equal(env.Game.Conflict.commitLocalDraftExchange(battle.id,mode==="neutral"?0:2,0,own).ok,true);
+  if(mode!=="direct"){
+   assert.equal(battle.finished,false);assert.equal(archive.read().kind,"missing");
+   for(let i=0;i<60&&!battle.finished;i++){env.advance(1000);env.Game.Conflict.applyCrowdVote(battle.id);}
+  }
+  assert.equal(battle.finished,true);assert.equal(battle.resolved,true);
+  const stored=archive.read();assert.equal(stored.kind,"history",mode);assert.equal(stored.rows.length,1);assert.equal(stored.rows[0].id,battle.id);assert.equal(stored.rows[0].result,battle.result);
+  assert.equal(JSON.stringify(stored.rows[0].lines.map(row=>row[2])),JSON.stringify(Array.from(battle.localDraftExchange.sequence,row=>row[2])));
+  const before=JSON.stringify(stored);env.Game.Conflict.applyCrowdVote(battle.id);assert.equal(JSON.stringify(archive.read()),before);
+ }
+ // Duplicate IDs or an unavailable ordinary profile must never save a target.
+ const {env,battle,state}=freshDecisive("blocked-target");state.isStarted=true;
+ const owner=env.Game.OrdinaryHistory.forState(state);state.battles.push({...battle});
+ assert.equal(env.Game.Conflict.commitLocalDraftExchange(battle.id,2,0).ok,true);
+ assert.equal(owner.read().kind,"missing");assert.equal(env.Game.Conflict.readOrdinaryLocalDraftCardHistory(battle.id).kind,"incomplete");
+ state.battles.pop();env.Game.SocialConfig.read=()=>({enabled:true,reason:"SIGNED"});
+ assert.equal(env.Game.Conflict.captureOrdinaryLocalDraftHistory(battle.id).kind,"unavailable");assert.equal(owner.read().kind,"missing");
 });
