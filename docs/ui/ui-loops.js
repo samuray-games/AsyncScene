@@ -1028,7 +1028,7 @@ window.Game = window.Game || {};
       }, 25000 + Math.floor(Math.random() * 30001));
     }
 
-    function pickSafeEventNpc() {
+    function safeEventNpcPool() {
       // Prefer deterministic list if available
       if (Game.NPC && typeof Game.NPC.getAll === "function") {
         const all = Game.NPC.getAll() || [];
@@ -1045,15 +1045,54 @@ window.Game = window.Game || {};
           if (name === "cop" || name === "коп" || name.includes("коп")) return false;
           return true;
         });
-        if (safe.length >= 2) return safe[Math.floor(Math.random() * safe.length)];
-        if (safe.length === 1) return safe[0];
+        return safe;
       }
+      return [];
+    }
+
+    function pickSafeEventNpc() {
+      const safe=safeEventNpcPool();
+      if (safe.length >= 2) return safe[Math.floor(Math.random() * safe.length)];
+      if (safe.length === 1) return safe[0];
       // During the temporary pause, no ordinary candidate means no event.
       if (villainInitiativePaused()) return null;
       // Fallback
       if (Game.NPC && typeof Game.NPC.randomNonCop === "function") return Game.NPC.randomNonCop();
       if (Game.NPC && typeof Game.NPC.randomAny === "function") return Game.NPC.randomAny();
       return null;
+    }
+
+    // Only the target of an already scheduled ordinary round can change.
+    // Do not add timers, rounds, effects, or a second relationship store.
+    function ordinaryMemoryTarget(a,b) {
+      try {
+        if(!["npc_hot","npc_weak"].includes(a?.id))return b;
+        const st=getStateSafe(), npc=Game.NPC;
+        const ordinary=p=>p?.npc===true&&p.role==="crowd"&&st?.players?.[p.id]===p&&autoNpcAllowed(p)&&
+          ["y","o","r"].includes(Game.Data?.allowedColorsByInfluence?.(p.influence,p.role)?.[0])&&
+          Game.Data.allowedColorsByInfluence(p.influence,p.role).length===1;
+        if(!ordinary(a)||!ordinary(b)||typeof npc?.ordinaryPairMemory!=="function")return b;
+        const busy=p=>(st.events||[]).some(e=>e&&[e.aId,e.bId].includes(p.id)&&
+          (e.canonicalNpcRound===true?e.canonicalNpcStage!=="complete":e.state!=="resolved"))||
+          (st.battles||[]).some(battle=>battle?.opponentId===p.id&&!(battle.finished===true&&battle.resolved===true));
+        if(busy(a)||busy(b))return b;
+        const safe=safeEventNpcPool().filter(p=>p.id!==a.id&&ordinary(p)&&!busy(p));
+        if(!safe.includes(b))return b;
+        const memory=p=>npc.ordinaryPairMemory(a,p);
+        if(a.id==="npc_weak"){
+          if(memory(b)?.block!=="defeat")return b;
+          // No alternative? Do not change normal scheduler availability.
+          const alternatives=safe.filter(p=>p!==b&&memory(p)?.block!=="defeat");
+          return alternatives[0]||b;
+        }
+        const latest=npc.ownOrdinaryRoundFact?.(a);
+        if(!latest||!npc.ordinaryPairMemory(a,st.players[latest.opponentId]))return b;
+        // Prefer an older loss only after an intervening own round, so the
+        // remembered defeat cannot force an immediate chain of rematches.
+        const candidates=safe.filter(p=>p.id!==latest.opponentId&&memory(p)?.block==="defeat");
+        candidates.sort((p,q)=>memory(q).createdAt-memory(p).createdAt||p.id.localeCompare(q.id));
+        return candidates[0]||b;
+      }catch(_){return b;}
     }
 
     // Prospective ordinary NPC exchange, not active until the authoritative
@@ -1259,8 +1298,10 @@ window.Game = window.Game || {};
           const ordinaryFlag = Game.SocialConfig?.read?.();
           const ordinaryCanonical = ordinaryFlag?.enabled === false && ordinaryFlag.reason === "FLAG_OFF" && Game.__S?.flags?.stage715Demo !== true;
           if (!useEscape && ordinaryCanonical) {
-            const canonical = startLocalCanonicalNpcRound(a,b);
+            const selectedTarget=ordinaryMemoryTarget(a,b);
+            const canonical = startLocalCanonicalNpcRound(a,selectedTarget);
             if(canonical.ok){
+              b=selectedTarget;
               markNpcEventAct();try{Game.__A?.markNpcAction?.();}catch(_){}
               logGenCreated({type:"npc_canonical_round",costPoints:0,sourceId:a.id,targetId:b.id,lowEconomy:lowState.enabled});
               return {created:true,type:"npc_canonical_round",eventId:canonical.eventId,sourceId:a.id,targetId:b.id,lowEconomy:lowState.enabled};
