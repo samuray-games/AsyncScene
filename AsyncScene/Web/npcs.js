@@ -956,6 +956,41 @@ window.Game ||= {};
     });
   };
 
+  // First local-only judge subset of the existing CHAT06 line scoring:
+  // preferences × openly revealed tactical styles. Unverified facts and
+  // relationships contribute nothing. It is NOT semantic text evaluation.
+  const ordinaryStyleProfiles=Object.freeze({
+    npc_hot:Object.freeze([2,-1]),     // pressure, seriousness
+    npc_meme:Object.freeze([0,2]),     // humor
+    npc_troll:Object.freeze([1,2]),    // pressure and humor
+    npc_weak:Object.freeze([-2,0]),    // calm
+    npc_sad:Object.freeze([-1,0]),     // calm
+    npc_veteran:Object.freeze([-1,-1]) // calm, seriousness
+  });
+  const ordinaryStyleEnabled=()=>Game.SocialConfig?.read?.()?.reason==="FLAG_OFF"&&Game.__S?.flags?.stage715Demo!==true;
+  const ordinaryStyleScore=(profile,moves)=>{
+    const a=["N","P","T"].indexOf(moves?.attackType),d=["S","C","G"].indexOf(moves?.defenseType);
+    if(a<0||d<0)return null;
+    // Two revealed lines: the attack and defense style tags, not their prose.
+    const attackAggression=[2,0,0][a], defenseAggression=[-2,0,2][d], attackHumor=[0,0,2][a];
+    return profile[0]*attackAggression+profile[0]*defenseAggression+profile[1]*attackHumor;
+  };
+  NPC.ordinaryStyleJudgeSide=(npc,a,b)=>{
+    if(npc?.npc!==true||npc.role!=="crowd"||!Object.hasOwn(ordinaryStyleProfiles,npc.id))return null;
+    const profile=ordinaryStyleProfiles[npc.id],scoreA=ordinaryStyleScore(profile,a),scoreB=ordinaryStyleScore(profile,b);
+    return scoreA==null||scoreB==null||scoreA===scoreB?null:scoreA>scoreB?"a":"b";
+  };
+  function personalStyleJudgeSide(battle,npc){
+    const x=battle?.localDraftExchange,crowd=battle?.crowd;
+    if(!ordinaryStyleEnabled()||crowd?.ordinaryStyleJudgesVersion!=="ordinary_style_v1"||
+       battle?.localDraftMode!=="two-role-v1"||battle.status!=="crowd"||x?.rulesVersion!=="tactical_v1"||
+       !npc||npc.id===battle.opponentId||npc.id==="me"||!crowd.votersIds?.includes(npc.id))return null;
+    const attacks=["N","P","T"],defenses=["S","C","G"];
+    const me={attackType:attacks[x.attack],defenseType:defenses[x.defense]},
+      other={attackType:attacks[x.npcAttack],defenseType:defenses[x.npcDefense]};
+    return NPC.ordinaryStyleJudgeSide(npc,battle.fromThem?other:me,battle.fromThem?me:other);
+  }
+
   NPC.voteInDraw = (battle) => {
     try {
       if (!battle) return { voterId: null, voterName: null, side: null, weight: 0 };
@@ -979,7 +1014,8 @@ window.Game ||= {};
       const pAttacker = (NPC.VOTING.pAttackerByRole[role] != null)
         ? NPC.VOTING.pAttackerByRole[role]
         : NPC.VOTING.pAttackerByRole.crowd;
-      const side = (Math.random() < pAttacker) ? "attacker" : "defender";
+      const styleSide=personalStyleJudgeSide(battle,npc);
+      const side = styleSide==="a"?"attacker":styleSide==="b"?"defender":(Math.random() < pAttacker) ? "attacker" : "defender";
 
       // Compute vote weight.
       const baseWeight = NPC.VOTING.weightFromInfluence(npc.influence);

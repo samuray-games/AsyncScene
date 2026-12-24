@@ -1117,7 +1117,7 @@ window.Game = window.Game || {};
         owner=Game.Events?.makeNpcEvent?.(a.id,b.id);
         if(!owner)return {ok:false,reason:"existing_crowd_unavailable"};
         owner.id=id;owner.refId=id;owner.endsAt=nowMs+60000;owner.crowd.endAt=owner.endsAt;
-        owner.crowd.cap=7;owner.crowd.ordinaryLocalBallot=true;owner.crowd.totalPlayers=Object.values(st.players||{}).length;
+        owner.crowd.cap=7;owner.crowd.ordinaryLocalBallot=true;owner.crowd.ordinaryStyleJudgesVersion="ordinary_style_v1";owner.crowd.totalPlayers=Object.values(st.players||{}).length;
         owner.skipSys=true;
       }else owner={id,kind:"canonicalNpc",type:"canonicalNpc",state:"resolved",resolved:true,closed:true,aId:a.id,bId:b.id,createdAt:nowMs,resolveAt:nowMs};
       owner.canonicalNpcRound=true;owner.canonicalFinalState=round.state;owner.canonicalRoundLines=round.lines;
