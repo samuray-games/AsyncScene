@@ -24,6 +24,19 @@ function serve(tree){
    });
  });
 }
+async function observeOrdinaryArchiveOwner(page,tree,phase){
+ const snapshot=await page.evaluate(()=>{
+  const S=Game.__S;let config=null,configReadFailed=false,nickname=null,storageReadFailed=false,storageMethods=false,encoded=false;
+  try{config=Game.SocialConfig?.read?.()??null;}catch(_){configReadFailed=true;}
+  try{storageMethods=typeof localStorage.getItem==="function"&&typeof localStorage.setItem==="function";nickname=localStorage.getItem("AsyncScene_direct_default_nickname_v1");}catch(_){storageReadFailed=true;}
+  try{if(typeof nickname==="string")encoded=typeof encodeURIComponent(nickname)==="string";}catch(_){}
+  return {ownerPresent:!!Game.OrdinaryHistory?.forState?.(S),configReadFailed,configEnabled:config?.enabled??null,configReason:config?.reason??null,
+    flagsStarted:S?.flags?.started===true,isStarted:S?.isStarted===true,historicDemo:S?.flags?.stage715Demo===true,
+    nicknameNonempty:typeof nickname==="string"&&nickname.length>0,nicknameMatches:S?.me?.name===nickname,
+    storageReadFailed,storageMethods,encoded,uiStateIsCanonical:Game.UI?.S===S};
+ }).catch(()=>({diagnosticUnavailable:true}));
+ console.log("ORDINARY_ARCHIVE_OWNER",tree,phase,JSON.stringify(snapshot));
+}
 async function enterNormal(page){
  await page.waitForFunction(()=>typeof window.Game?.UI?.renderChatSmart==="function"&&typeof window.Game?.UI?.renderBattles==="function",null,{timeout:15000});
  const already=await page.evaluate(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true);
@@ -101,6 +114,7 @@ async function observedStableAfterReload(page,battleId){
    await page.goto(origin+"/AsyncScene/",{waitUntil:"domcontentloaded"});
    await enterNormal(page);
    await waitOrdinaryWorld(page);
+   await observeOrdinaryArchiveOwner(page,tree,"entry");
    const handle=await page.waitForFunction(()=>{
     const state=Game.__S;
     const bubbles=[...document.querySelectorAll("#chatLog .bubble[data-msg-id][data-speaker-id]")];
@@ -127,6 +141,11 @@ async function observedStableAfterReload(page,battleId){
    },cue,{timeout:10000});
    const battleId=await battleHandle.jsonValue();
    assert.ok(battleId);
+   const ordinaryRoute=await page.evaluate(id=>{const b=Game.__S.battles.find(row=>String(row.id)===id);return {weak:b?.opponentId==="npc_weak",historic:Game.__S.flags?.stage715Demo===true,tutorialActive:Game.Stage715Demo?.getState?.()?.active===true,tutorialMarked:b?.meta?.stage715FirstIndependentBattle===true};},battleId);
+   assert.equal(ordinaryRoute.historic,false,"ordinary challenge must not set old tutorial flag");
+   assert.equal(ordinaryRoute.tutorialActive,false,"ordinary challenge must not activate old tutorial");
+   assert.equal(ordinaryRoute.tutorialMarked,false,"ordinary challenge must not mark a tutorial battle");
+   console.log(tree+" ORDINARY_CHALLENGE_ROUTE",JSON.stringify(ordinaryRoute));
    const hostSelector=await page.evaluate(id=>"#chatLog .inlineNpcChatDuel[data-inline-npc-duel="+CSS.escape(id)+"]",battleId);
    const host=page.locator(hostSelector);
    await host.waitFor({state:"visible",timeout:10000});
@@ -143,8 +162,33 @@ async function observedStableAfterReload(page,battleId){
    assert.equal(before.cardCount,1);
    assert.deepEqual(errors,[]);
    console.log(tree+" NORMAL_ORDINARY_BATTLE_VISIBLE");
-   // Ordinary UI owns capture; this test never writes a prepared record.
-   await page.waitForFunction(id=>Game.OrdinaryHistory.forState(Game.__S)?.read().rows.some(row=>row.id===id),battleId,{timeout:10000});
+   // Ordinary runtime owns capture; this test never writes a prepared record.
+   await observeOrdinaryArchiveOwner(page,tree,"terminal");
+   try {
+    await page.waitForFunction(id=>Game.OrdinaryHistory.forState(Game.__S)?.read().rows.some(row=>row.id===id),battleId,{timeout:10000});
+   } catch(error) {
+    await observeOrdinaryArchiveOwner(page,tree,"failure");
+    // Record only structural state from this fictional disposable browser if the
+    // existing real archive assertion fails. Never force capture or retry it.
+    const diagnostic=await page.evaluate(id=>{
+      const S=Game.__S, owner=Game.OrdinaryHistory?.forState?.(S), archived=owner?.read?.();
+      const projected=Game.Conflict?.readOrdinaryLocalDraftCardHistory?.();
+      const targetProjection=Game.Conflict?.readOrdinaryLocalDraftCardHistory?.(id);
+      return {ownerPresent:!!owner,archiveKind:archived?.kind??null,archivedTarget:!!archived?.rows?.some(r=>String(r.id)===id),
+        projectionKind:projected?.kind??null,targetProjectionKind:targetProjection?.kind??null,projectedTarget:projected?.cards?.some(r=>String(r.id)===id&&r.finished&&r.resolved)===true,
+        profileMatches:S?.me?.name===localStorage.getItem("AsyncScene_direct_default_nickname_v1"),
+        localDrafts:(S.battles||[]).filter(b=>b?.localDraftMode==="two-role-v1").map(b=>{
+          const v=b.crowd, votes=Object.entries(v?.voters||{}), anchor=b.localChatAnchor, x=b.localDraftExchange;
+          return {target:String(b.id)===id,fromThem:b.fromThem,status:b.status,finished:!!b.finished,resolved:!!b.resolved,
+            anchorPresent:!!anchor,anchorMatches:anchor?.targetId===b.opponentId,opponentRole:S.players?.[b.opponentId]?.role,
+            mechanical:x?.verdict??null,result:b.result??null,authored:x?.authoredText===true,crowdDecided:v?.decided===true,
+            voters:votes.length,allVotersEligible:votes.every(([voter,side])=>voter!=="me"&&voter!==b.opponentId&&v?.votersIds?.includes(voter)&&["a","b"].includes(side)),
+            winnerMatches:b.result==="win"?v?.winnerId==="me":b.result==="lose"?v?.winnerId===b.opponentId:v?.winnerId==null};
+        })};
+    },battleId).catch(()=>({diagnosticUnavailable:true}));
+    console.error("ORDINARY_HISTORY_FAILURE_STATE",JSON.stringify(diagnostic));
+    throw error;
+   }
    assert.equal(await page.locator("#chatLog [data-archived-ordinary-duel]").count(),0);
    await page.reload({waitUntil:"domcontentloaded"});await enterNormal(page);
    await waitOrdinaryWorld(page);
