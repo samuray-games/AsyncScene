@@ -135,7 +135,7 @@
         const mechanical = {win:"победа",lose:"поражение",draw:"ничья"};
         result.append(el("p","Механический исход: " + mechanical[turn.verdict]),tally);
       }
-      if (turn.authoredText === true && battle.crowd) details.append(el("p", "Толпа оценивает собственную реплику."));
+      if (turn.authoredText === true && battle.crowd) details.append(el("p", battle.crowd.ordinaryStyleJudgesVersion==="ordinary_style_v1"?"Судьи учитывают выбранные приёмы и свои предпочтения. Смысл собственных слов отдельно не оценивается.":"Толпа оценивает собственную реплику."));
       else if (typeof turn.scene === "string" && turn.scene.trim()) details.append(el("p", turn.scene));
       const coach = el("details", null, "localDraftCoach");
       coach.open = openAnalysis.get(battle) === true;

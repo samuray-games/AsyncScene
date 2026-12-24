@@ -706,8 +706,17 @@ window.Game ||= {};
       return null;
     }
 
-    function decideSide(){
-      // Decide side: slight bias to higher influence, otherwise random
+    function decideSide(voter){
+      // Same local preference score as personal disputes, only after reveal.
+      const st=e.canonicalFinalState;
+      if(Game.SocialConfig?.read?.()?.reason==="FLAG_OFF"&&Game.__S?.flags?.stage715Demo!==true&&
+         e.canonicalNpcRound===true&&crowd.ordinaryStyleJudgesVersion==="ordinary_style_v1"&&
+         st?.mechanicalOutcome==="DRAW"&&st.participants?.A?.id===aId&&st.participants?.B?.id===bId&&
+         voter?.id!==aId&&voter?.id!==bId){
+        const side=Game.NPC?.ordinaryStyleJudgeSide?.(voter,st.commits?.A?.selection,st.commits?.B?.selection);
+        if(side==="a"||side==="b")return side;
+      }
+      // Equal style scores and neutral profiles keep the existing fallback.
       const aInf = Number(e.aInf ?? 0);
       const bInf = Number(e.bInf ?? 0);
       if (aInf === bInf) return (Math.random() < 0.5) ? "a" : "b";
@@ -779,7 +788,7 @@ window.Game ||= {};
         break;
       }
 
-      const side = decideSide();
+      const side = decideSide(voter);
       const w = npcVoteWeight(voter);
       const voterId = voter.id;
       const stateNpc = getPlayerById(voterId) || voter;

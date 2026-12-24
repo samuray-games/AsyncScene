@@ -3636,6 +3636,8 @@
       capSource:"ordinary_draft", totalPlayers:getTotalPlayersCount(),
       attackerId, defenderId, votersIds, eligibleVotersIds:votersIds.slice(),
       eligibleCount:votersIds.length, phaseState:"countdown", meta:b.meta || {} };
+    if(b.localDraftExchange?.rulesVersion==="tactical_v1"&&Game.SocialConfig?.read?.()?.reason==="FLAG_OFF"&&Game.__S?.flags?.stage715Demo!==true)
+      b.crowd.ordinaryStyleJudgesVersion="ordinary_style_v1";
     resetCrowdTimerState(b.crowd, startedAtMs);
     b.crowd.countdownStartMs = Math.max(1, Math.floor(startedAtMs));
     b.crowd.countdownEndMs = b.crowd.countdownStartMs + 60000;
