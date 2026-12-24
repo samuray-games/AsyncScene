@@ -149,8 +149,18 @@ async function reactAndObserve(page,ownerId,npcId,opponentId,expected){
   await witnessContext.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   try{
    const page=await witnessContext.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));await page.clock.install();await page.goto(origin+"/AsyncScene/",{waitUntil:"domcontentloaded"});await normal(page);
-   await controlledPairAndChoices(page,[0,0,0,0],"y");const first=await waitNewRound(page,"DRAW",null);assert.equal(first.stage,"voting");
-   await page.evaluate(()=>{const x=window.__fixtureNpcCycle;Game.NPC.getAll=x.originalAll;Game.Data.pick=x.originalPick;delete window.__fixtureNpcCycle;const S=Game.__S;S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;S.npc.lastEventAt=Date.now();S.npc.eventCooldownMs=1e9;});
+   await controlledPairAndChoices(page,[0,0,0,0],"y");
+   // Pin just the fictional pair/random pre-round choices. The native scheduler
+   // still creates, reveals and settles the real canonical round. An incidental
+   // escape event must not be able to consume the witness fixture's moves.
+   await page.evaluate(()=>{
+    const S=Game.__S,x=window.__fixtureNpcCycle;let slot=0;
+    x.originalRandom=Math.random;Math.random=()=>0.8;
+    Game.NPC.getAll=()=>[S.players[(slot++%2===0)?"npc_weak":"npc_sad"]];
+    Game.Data.pick=arr=>Array.isArray(arr)&&arr.length===3&&arr[0]===0&&arr[1]===1&&arr[2]===2?0:x.originalPick(arr);
+   });
+   const first=await waitNewRound(page,"DRAW",null);assert.equal(first.stage,"voting");
+   await page.evaluate(()=>{const x=window.__fixtureNpcCycle;Game.NPC.getAll=x.originalAll;Game.Data.pick=x.originalPick;Math.random=x.originalRandom;delete window.__fixtureNpcCycle;const S=Game.__S;S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;S.npc.lastEventAt=Date.now();S.npc.eventCooldownMs=1e9;});
    let actual=null;for(let i=0;i<80&&!actual;i++){
     await page.clock.runFor(1000);actual=await page.evaluate(id=>{const S=Game.__S,e=S.events.find(x=>x.id===id);if(e?.canonicalNpcStage!=="complete")return null;const c=e.crowd,ids=c.npcCountedIds.filter(x=>c.npcPaidOrder.includes(x)&&S.players[x]?.role==="crowd"&&["a","b"].includes(c.voters[x])&&![e.aId,e.bId].includes(x));return {ids,memoryIds:Object.values(S.players).filter(p=>p.ordinaryWitnessMemory?.eventId===id).map(p=>p.id),a:e.aId,b:e.bId,outcome:e.canonicalLocalTerminal.recognizedOutcome,side:c.voters[ids[0]],total:Game._ConflictEconomy.sumPointsSnapshot().total};},first.id);
    }
