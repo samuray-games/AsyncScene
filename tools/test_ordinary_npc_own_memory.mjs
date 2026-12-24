@@ -17,12 +17,12 @@ function fresh(mode="ordinary", existingStore, name="Fictional player", initialC
 }
 
 
-function create(f,kind="A_WIN"){
+function create(f,kind="A_WIN",allowEither=false){
  const map={A_WIN:[0.01,0.40,0.40,0.40],DRAW:[0.01,0.01,0.01,0.01]};
  f.random([0.01,0.13,0.9,0.4,...map[kind]],0.9);
  const r=f.Game.UI.__fixtureRunEvent({source:"fixture-active-draft"});
  assert.equal(r.type,"npc_canonical_round");const e=f.s.events.find(x=>x.id===r.eventId);
- assert.equal(e.canonicalFinalState.mechanicalOutcome,kind);return e;
+ if(allowEither)assert.ok(["A_WIN","B_WIN"].includes(e.canonicalFinalState.mechanicalOutcome));else assert.equal(e.canonicalFinalState.mechanicalOutcome,kind);return e;
 }
 function normalFresh(){return fresh("ordinary",undefined,"Fictional player",1700000000000,false,true);}
 test("winner and loser react to their own exact opponent once; unrelated NPC stays neutral; restore no duplication",()=>{
@@ -79,4 +79,80 @@ test("confirmed existing matching message without marker does not append twice; 
  const signed=fresh("signed",undefined,"Fictional player",1700000000000,false,true);
  signed.s.events.unshift(JSON.parse(JSON.stringify(e)));
  const sb=signed.s.players[b.id];assert.ok(sb);assert.equal(signed.Game.NPC.ownOrdinaryRoundFact(sb),null);assert.equal(signed.Game.UI.__fixtureEmitOwnMemory(sb),false);
+});
+
+
+test("a participant's last confirmed round survives the native event prune and reload",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s,first=create(f);const npc=S.players[first.aId];
+ assert.equal(G.NPC.ownOrdinaryRoundFact(npc).eventId,first.id);
+ const original=G.NPC.getAll;
+ G.NPC.getAll=()=>[S.players.npc_meme,S.players.npc_rin];
+ for(let i=0;i<12;i++){
+  f.advance(25000);f.random([0.01,0.13,0.9,0.4,0.01,0.01,0.01,0.01],0.9);
+  const r=G.UI.__fixtureRunEvent({source:"fixture-active-draft"});
+  if(r.type!=="npc_canonical_round"){for(let j=0;j<35;j++){f.advance(2000);G.Events.tick();}continue;}
+  const e=S.events.find(x=>x.id===r.eventId);assert.ok(![e.aId,e.bId].includes(npc.id));
+  if(e.state==="open")for(let j=0;j<35&&e.state==="open";j++){f.advance(2000);G.Events.tick();}
+  assert.equal(e.canonicalNpcStage,"complete");G.Events.tick();
+ }
+ G.NPC.getAll=original;f.advance(3000);G.Events.pruneResolved();
+ const archived=G.OrdinaryHistory.forState(S).read().npcRows.some(x=>x.id===first.id),
+  recent=S.events.some(x=>x.id===first.id),current=G.NPC.ownOrdinaryRoundFact(npc);
+ console.log("OWN_MEMORY_RETENTION",JSON.stringify({archived,recent,ownFact:current?.eventId||null,events:S.events.length}));
+ assert.equal(archived,true);assert.equal(recent,false);assert.equal(current.eventId,first.id);
+ assert.equal(G.UI.__fixtureEmitOwnMemory(npc),true);
+ assert.equal(G.UI.__fixtureEmitOwnMemory(npc),false);
+ assert.equal(f.hide().kind,"saved");const r=fresh("ordinary",f.store,S.me.name,f.clock()+1);
+ assert.equal(r.resume.kind,"ready");assert.equal(r.Game.NPC.ownOrdinaryRoundFact(r.s.players[npc.id]).eventId,first.id);
+ assert.equal(r.Game.UI.__fixtureEmitOwnMemory(r.s.players[npc.id]),false);
+});
+
+test("different opponents retain separate last outcomes; old record cannot replace newer same-pair outcome",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s,first=create(f),a=S.players[first.aId],b=S.players[first.bId];
+ assert.equal(a.ordinaryOwnMemory[b.id].eventId,first.id);
+ const c=S.players.npc_meme;G.NPC.getAll=()=>[a,c];
+ f.advance(25000);const second=create(f,"A_WIN",true);
+ assert.ok([second.aId,second.bId].includes(a.id));assert.ok([second.aId,second.bId].includes(c.id));
+ assert.equal(a.ordinaryOwnMemory[b.id].eventId,first.id);assert.equal(a.ordinaryOwnMemory[c.id].eventId,second.id);
+ assert.equal(G.NPC.ownOrdinaryRoundFact(a).eventId,second.id);
+ assert.equal(G.NPC.ownOrdinaryRoundFact(b).eventId,first.id);
+ G.NPC.getAll=()=>[a,b];f.advance(25000);const third=create(f,"A_WIN",true);
+ assert.equal(a.ordinaryOwnMemory[b.id].eventId,third.id);assert.equal(a.ordinaryOwnMemory[c.id].eventId,second.id);
+ assert.equal(G.NPC.rememberOwnOrdinaryRound(first),true);assert.equal(a.ordinaryOwnMemory[b.id].eventId,third.id);
+ assert.equal(f.hide().kind,"saved");const r=fresh("ordinary",f.store,S.me.name,f.clock()+1);
+ assert.equal(r.resume.kind,"ready");assert.equal(r.s.players[a.id].ordinaryOwnMemory[b.id].eventId,third.id);assert.equal(r.s.players[a.id].ordinaryOwnMemory[c.id].eventId,second.id);
+});
+test("a legacy event with no memory is retained on native prune; malformed stored memory remains untouched",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s,e=create(f),a=S.players[e.aId],b=S.players[e.bId];
+ delete a.ordinaryOwnMemory;delete b.ordinaryOwnMemory;
+ assert.equal(G.UI.__fixtureEmitOwnMemory(a),true);
+ delete a.ordinaryOwnMemory;delete b.ordinaryOwnMemory;
+ f.advance(3000);G.Events.pruneResolved();assert.equal(S.events.some(x=>x.id===e.id),false);
+ assert.equal(a.ordinaryOwnMemory[b.id].reactionId,e.id+":own-reaction:"+a.id);assert.equal(G.UI.__fixtureEmitOwnMemory(a),false);
+ assert.equal(f.hide().kind,"saved");const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(S.me.name),wrapper=JSON.parse(f.store.get(key));
+ wrapper.checkpoint.state.players[a.id].ordinaryOwnMemory[b.id].reactionId="invalid marker";const invalid=JSON.stringify(wrapper);f.store.set(key,invalid);
+ const r=fresh("ordinary",f.store,S.me.name,f.clock()+1);assert.equal(r.resume.kind,"unavailable");assert.equal(f.store.get(key),invalid);
+});
+
+test("inconsistent reciprocal memory, real owner outcome and marker conflicts are rejected without overwriting saved bytes",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s,e=create(f),a=S.players[e.aId],b=S.players[e.bId];
+ assert.equal(G.UI.__fixtureEmitOwnMemory(a),true);assert.equal(f.hide().kind,"saved");
+ const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(S.me.name),raw=f.store.get(key);
+ for(const damage of [
+  x=>delete x.players[b.id].ordinaryOwnMemory[a.id],
+  x=>{x.players[b.id].ordinaryOwnMemory[a.id].block="victory";},
+  x=>{x.players[a.id].ordinaryOwnMemory[b.id].block="defeat";x.players[b.id].ordinaryOwnMemory[a.id].block="victory";},
+  x=>{x.players[a.id].ordinaryOwnMemory[b.id].reactionId=null;},
+  x=>{x.players[b.id].ordinaryOwnMemory[a.id].reactionId=e.id+":own-reaction:"+b.id;},
+  x=>{x.players[b.id].ordinaryOwnMemory[a.id].createdAt+=1;}
+ ]){const wrapper=JSON.parse(raw);damage(wrapper.checkpoint.state);const invalid=JSON.stringify(wrapper);const store=new Map(f.store);store.set(key,invalid);
+  const r=fresh("ordinary",store,S.me.name,f.clock()+1);assert.equal(r.resume.kind,"unavailable");assert.equal(store.get(key),invalid);}
+ // A runtime marker conflict cannot be silently converted into a new reaction or forgotten by pruning.
+ e.ordinaryOwnReactionIds[a.id]="wrong";assert.equal(G.NPC.ownOrdinaryRoundFact(a),null);assert.equal(G.UI.__fixtureEmitOwnMemory(a),false);
+ f.advance(3000);G.Events.pruneResolved();assert.ok(S.events.includes(e));
+});
+test("a current pending encounter at the same timestamp cannot leak an older remembered fact",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s,old=create(f),a=S.players[old.aId];f.advance(25000);const pending=create(f,"DRAW");
+ pending.canonicalFinalState={...pending.canonicalFinalState,createdAt:old.canonicalFinalState.createdAt};
+ assert.equal(G.NPC.ownOrdinaryRoundFact(a),null);assert.equal(G.UI.__fixtureEmitOwnMemory(a),false);
 });

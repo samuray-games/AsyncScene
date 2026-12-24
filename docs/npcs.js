@@ -3112,36 +3112,78 @@ window.Game ||= {};
 
   // Generate a reaction line that always mentions the player (via @Name when possible).
   // Uses ideal punctuation for cop/mafia; npc-chat-style (lowercase, no dots) for others.
-  // A direct participant knows their own verified ordinary local result.
-  // Read the existing current-session battle, never another NPC's knowledge or
-  // any signed/profile archive record; no second memory or persistent store.
-  // Local ordinary participants may remember only their own latest verified
-  // NPC round. Historical display rows and unrelated events are not authority.
+  // The same ordinary world owns the latest confirmed encounter for each pair.
+  // A presentation archive, a witness or a pending round is never a fact source.
+  function ordinaryMemoryActor(npc){
+    const S=Game.__S;
+    return Game.SocialConfig?.read?.()?.reason==="FLAG_OFF"&&S?.flags?.stage715Demo!==true&&
+      (S?.flags?.started===true||S?.isStarted===true)&&npc?.npc===true&&npc.role==="crowd"&&S.players?.[npc.id]===npc;
+  }
+  function ownRoundRecord(npc,owner){
+    if(!ordinaryMemoryActor(npc)||!Game.__S.events?.includes(owner))return null;
+    const S=Game.__S,round=owner?.canonicalFinalState,final=owner?.canonicalLocalTerminal,receipt=owner?.canonicalNpcDecisiveEffectsReceipt,publication=owner?.canonicalNpcChatReceipt;
+    if(owner?.canonicalNpcRound!==true||owner.canonicalNpcStage!=="complete"||owner.state!=="resolved"||round?.battleId!==owner.id||
+       final?.eventId!==owner.id+":final"||receipt?.eventId!==final.eventId||receipt.status!=="applied"||
+       publication?.status!=="published"||publication.eventId!==owner.id||receipt.recognizedOutcome!==final.recognizedOutcome||
+       round.mechanicalOutcome!==final.mechanicalOutcome||!["A_WIN","B_WIN","DRAW"].includes(final.recognizedOutcome)||
+       !Number.isSafeInteger(round.createdAt)||round.createdAt<0)return null;
+    const aId=round.participants?.A?.id,bId=round.participants?.B?.id,a=S.players?.[aId],b=S.players?.[bId];
+    if(aId===bId||owner.aId!==aId||owner.bId!==bId||!ordinaryMemoryActor(a)||!ordinaryMemoryActor(b)||
+       (npc.id!==aId&&npc.id!==bId))return null;
+    const opponentId=npc.id===aId?bId:aId;
+    const won=final.recognizedOutcome==="A_WIN"?npc.id===aId:final.recognizedOutcome==="B_WIN"?npc.id===bId:false;
+    const block=final.recognizedOutcome==="DRAW"?"neutral":won?"victory":"defeat";
+    const id=owner.id+":own-reaction:"+npc.id,markers=owner.ordinaryOwnReactionIds;
+    if(markers!=null&&(typeof markers!=="object"||Array.isArray(markers)))return null;
+    if(markers&&Object.hasOwn(markers,npc.id)&&markers[npc.id]!==id)return null;
+    return {opponentId,record:{eventId:owner.id,createdAt:round.createdAt,block,reactionId:markers?.[npc.id]===id?id:null}};
+  }
+  const newerMemory=(a,b)=>a.createdAt>b.createdAt||(a.createdAt===b.createdAt&&a.eventId>b.eventId);
+  NPC.rememberOwnOrdinaryRound = owner => {
+    try{
+      const S=Game.__S,a=S?.players?.[owner?.aId],b=S?.players?.[owner?.bId];
+      const left=ownRoundRecord(a,owner),right=ownRoundRecord(b,owner);if(!left||!right)return false;
+      const ap=a.ordinaryOwnMemory?.[b.id],bp=b.ordinaryOwnMemory?.[a.id];
+      if(!!ap!==!!bp||ap&&(ap.eventId!==bp.eventId||ap.createdAt!==bp.createdAt||
+         ({victory:"defeat",defeat:"victory",neutral:"neutral"}[ap.block]!==bp.block)))return false;
+      if(ap?.eventId===owner.id){
+        if(ap.createdAt!==left.record.createdAt||ap.block!==left.record.block||bp.block!==right.record.block||
+           (ap.reactionId!==null&&ap.reactionId!==left.record.reactionId)||(bp.reactionId!==null&&bp.reactionId!==right.record.reactionId))return false;
+      }else if(ap){
+        const previousIndex=S.events.findIndex(e=>e.id===ap.eventId),currentIndex=S.events.indexOf(owner);
+        if(ap.createdAt>left.record.createdAt||(ap.createdAt===left.record.createdAt&&(previousIndex<0||previousIndex<currentIndex)))return true;
+      }
+      for(const [npc,fact] of [[a,left],[b,right]]){
+        const memory=npc.ordinaryOwnMemory||(npc.ordinaryOwnMemory={});
+        memory[fact.opponentId]=fact.record;
+      }
+      return true;
+    }catch(_){return false;}
+  };
   NPC.ownOrdinaryRoundFact = npc => {
-    try {
+    try{
+      if(!ordinaryMemoryActor(npc))return null;
       const S=Game.__S;
-      if(Game.SocialConfig?.read?.()?.reason!=="FLAG_OFF"||S?.flags?.stage715Demo===true||
-         !(S?.flags?.started===true||S?.isStarted===true)||npc?.npc!==true||npc.role!=="crowd"||S.players?.[npc.id]!==npc)return null;
-      // Native events are newest first. A newer pending own event blocks
-      // references to an older completed result.
+      let selected=null;
+      for(const [opponentId,record] of Object.entries(npc.ordinaryOwnMemory||{})){
+        if(!ordinaryMemoryActor(S.players?.[opponentId])||opponentId===npc.id||!record)continue;
+        if(!selected||newerMemory(record,selected.record))selected={opponentId,record};
+      }
       const owner=(S.events||[]).find(e=>e?.canonicalNpcRound===true&&(e.aId===npc.id||e.bId===npc.id));
-      const round=owner?.canonicalFinalState,final=owner?.canonicalLocalTerminal,receipt=owner?.canonicalNpcDecisiveEffectsReceipt,publication=owner?.canonicalNpcChatReceipt;
-      if(!owner||owner.canonicalNpcStage!=="complete"||owner.state!=="resolved"||round?.battleId!==owner.id||
-         final?.eventId!==owner.id+":final"||receipt?.eventId!==final.eventId||receipt.status!=="applied"||
-         publication?.status!=="published"||publication.eventId!==owner.id||
-         receipt.recognizedOutcome!==final.recognizedOutcome||round.mechanicalOutcome!==final.mechanicalOutcome||
-         !["A_WIN","B_WIN","DRAW"].includes(final.recognizedOutcome))return null;
-      const aId=round.participants?.A?.id,bId=round.participants?.B?.id;
-      const a=S.players?.[aId],b=S.players?.[bId];
-      if(!a||!b||aId===bId||owner.aId!==aId||owner.bId!==bId||
-         a.npc!==true||b.npc!==true||a.role!=="crowd"||b.role!=="crowd"||
-         (npc.id!==aId&&npc.id!==bId))return null;
-      const opponent=npc.id===aId?b:a;
-      if(typeof opponent.name!=="string"||!opponent.name.trim())return null;
-      const won=final.recognizedOutcome==="A_WIN"?npc.id===aId:final.recognizedOutcome==="B_WIN"?npc.id===bId:false;
-      const block=final.recognizedOutcome==="DRAW"?"neutral":won?"victory":"defeat";
+      const at=owner?.canonicalFinalState?.createdAt??owner?.createdAt;
+      // A current pending or invalid newer encounter still blocks an older fact.
+      if(owner&&(!selected||!Number.isSafeInteger(at)||at>selected.record.createdAt||
+          at===selected.record.createdAt)){
+        const current=ownRoundRecord(npc,owner);if(!current)return null;
+        if(selected?.record.eventId===current.record.eventId&&(selected.record.block!==current.record.block||
+            selected.record.createdAt!==current.record.createdAt||selected.record.reactionId!==current.record.reactionId))return null;
+        selected=current;
+      }
+      if(!selected)return null;
+      const {opponentId,record}=selected,opponent=S.players?.[opponentId],{eventId,block,reactionId}=record;
+      if(typeof opponent?.name!=="string"||!opponent.name.trim())return null;
       const statement=nameMention(opponent)+", наш прошлый спор "+(block==="neutral"?"закончился вничью":block==="victory"?"остался за мной":"остался за тобой");
-      return Object.freeze({eventId:owner.id,messageId:owner.id+":own-reaction:"+npc.id,speakerId:npc.id,opponentId:opponent.id,block,statement});
+      return Object.freeze({eventId,messageId:eventId+":own-reaction:"+npc.id,speakerId:npc.id,opponentId,block,statement,reactionId});
     }catch(_){return null;}
   };
 

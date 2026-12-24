@@ -96,6 +96,24 @@ async function reactAndObserve(page,ownerId,npcId,opponentId,expected){
    assert.equal(await page.evaluate(id=>Game.__S.chat.filter(m=>m.id===id).length,winner.id),1);
    assert.equal(await page.evaluate(id=>Game.__S.chat.filter(m=>m.id===id).length,loser.id),1);
    assert.deepEqual(errors,[]);console.log(tree+" OWN_NPC_MEMORY_RELOAD_NO_DUPLICATE");
+   // Real native pruning removes old events; the two ordinary participants
+   // keep their own last result and their emitted marker in the existing world.
+   await page.evaluate(()=>Game.UI.stopLoops());
+   await page.clock.runFor(3000);
+   const durableBefore=await page.evaluate(({ownerId,a,b})=>{
+    const S=Game.__S;Game.Events.pruneResolved();
+    const memory=[S.players[a].ordinaryOwnMemory?.[b],S.players[b].ordinaryOwnMemory?.[a]];
+    return {memory,removed:!S.events.some(e=>e.id===ownerId),capture:Game.OrdinaryWorld.captureConfirmed(),total:Game._ConflictEconomy.sumPointsSnapshot().total};
+   },{ownerId:owner.id,a:owner.a,b:owner.b});
+   assert.equal(durableBefore.removed,true);assert.equal(durableBefore.capture.kind,"saved");
+   assert.deepEqual(durableBefore.memory.map(x=>x.reactionId),[winner.id,loser.id]);
+   await page.reload({waitUntil:"domcontentloaded"});await normal(page);
+   const durableAfter=await page.evaluate(({ownerId,a,b})=>{
+    const S=Game.__S;return {memory:[S.players[a].ordinaryOwnMemory?.[b],S.players[b].ordinaryOwnMemory?.[a]],removed:!S.events.some(e=>e.id===ownerId),fact:Game.NPC.ownOrdinaryRoundFact(S.players[a]),total:Game._ConflictEconomy.sumPointsSnapshot().total};
+   },{ownerId:owner.id,a:owner.a,b:owner.b});
+   assert.equal(durableAfter.removed,true);assert.deepEqual(durableAfter.memory,durableBefore.memory);assert.equal(durableAfter.fact.eventId,owner.id);assert.equal(durableAfter.fact.reactionId,winner.id);assert.equal(durableAfter.total,durableBefore.total);
+   assert.deepEqual(errors,[]);console.log(tree+" OWN_NPC_MEMORY_PRUNED_RELOAD");
+
   }finally{await context.close();await new Promise(resolve=>server.close(resolve));}
  }
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

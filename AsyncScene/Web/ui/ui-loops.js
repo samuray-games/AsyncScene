@@ -512,10 +512,10 @@ window.Game = window.Game || {};
     // latest round, using the same event and local settled checkpoint owner.
     function emitOwnOrdinaryRoundReaction(npc){
       const st=getStateSafe(),fact=Game.NPC?.ownOrdinaryRoundFact?.(npc);
-      if(!st||!fact)return false;
+      if(!st||!fact||fact.reactionId)return false;
       const owner=st.events?.find(e=>e.id===fact.eventId);
-      if(!owner)return false;
-      let reactions=owner.ordinaryOwnReactionIds;
+      if(owner&&!Game.NPC?.rememberOwnOrdinaryRound?.(owner))return false;
+      let reactions=owner?.ordinaryOwnReactionIds;
       if(reactions!=null&&(typeof reactions!=="object"||Array.isArray(reactions)))return false;
       if(reactions&&Object.hasOwn(reactions,npc.id))return false;
       const matching=()=>st.chat.filter(row=>row?.id===fact.messageId);
@@ -538,8 +538,13 @@ window.Game = window.Game || {};
         const after=matching();
         if(after.length!==1||!accepted(after[0])||after[0].text!==text)return false;
       }
-      reactions=owner.ordinaryOwnReactionIds||(owner.ordinaryOwnReactionIds={});
-      reactions[npc.id]=fact.messageId;
+      if(owner){
+        reactions=owner.ordinaryOwnReactionIds||(owner.ordinaryOwnReactionIds={});
+        reactions[npc.id]=fact.messageId;
+        Game.NPC?.rememberOwnOrdinaryRound?.(owner);
+      }
+      const memory=npc.ordinaryOwnMemory?.[fact.opponentId];
+      if(memory?.eventId===fact.eventId)memory.reactionId=fact.messageId;
       try{Game.OrdinaryWorld?.captureConfirmed?.();}catch(_){}
       return true;
     }
@@ -1132,6 +1137,7 @@ window.Game = window.Game || {};
       owner.canonicalLocalTerminal={eventId:owner.id+":final",recognizedOutcome:owner.canonicalNpcDecisiveEffectsReceipt.recognizedOutcome,
         mechanicalOutcome:owner.canonicalFinalState.mechanicalOutcome,source:owner.canonicalLocalRecognition?.source||"canonical_local_no_vote"};
       owner.canonicalNpcStage="complete";
+      Game.NPC?.rememberOwnOrdinaryRound?.(owner);
       // Presentation only: preserve the completed exchange in the existing
       // ordinary profile archive without replaying effects during restoration.
       try{Game.OrdinaryHistory?.forState?.(getStateSafe())?.captureNpcRound?.(owner,getStateSafe());}catch(_){}
