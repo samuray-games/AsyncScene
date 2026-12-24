@@ -793,6 +793,67 @@
        return { ok: false, reason: reason || "unknown" };
      },
 
+     // Read-only ordinary NPC card history. No remote/social battle data and
+     // no unrevealed exchange, settlements, or engine actions on read.
+     readOrdinaryLocalDraftCardHistory() {
+       const S = Game.__S;
+       if (!S || !Array.isArray(S.battles) || !S.players) return {kind: "incomplete"};
+       const cards = [], seen = new Set();
+       for (const b of S.battles) {
+         if (!b || b.localDraftMode !== "two-role-v1") continue;
+         const opponent = S.players[b.opponentId];
+         if (!opponent || opponent.npc !== true || opponent.role !== "crowd") return {kind: "incomplete"};
+         const anchor = b.localChatAnchor;
+         if (typeof b.id !== "string" || !b.id || seen.has(b.id) ||
+             typeof b.fromThem !== "boolean" || !anchor ||
+             typeof anchor.messageId !== "string" || !anchor.messageId ||
+             anchor.targetId !== b.opponentId) return {kind: "incomplete"};
+         seen.add(b.id);
+         const card = {id:b.id, opponentId:b.opponentId, fromThem:b.fromThem,
+           localDraftMode:"two-role-v1", status:b.status,
+           localChatAnchor:{messageId:anchor.messageId,targetId:anchor.targetId}};
+         if (b.status === (b.fromThem ? "pickDefense" : "pickAttack") &&
+             b.finished !== true && b.resolved !== true && b.result == null && b.localDraftExchange == null) {
+           cards.push({...card,finished:false,resolved:false,result:null});
+           continue;
+         }
+         const x = b.localDraftExchange;
+         if (b.status !== "finished" || b.finished !== true || b.resolved !== true ||
+             !["win","lose","draw"].includes(b.result) || !x || x.verdict !== b.result ||
+             !Array.isArray(x.sequence) || x.sequence.length !== 4 ||
+             x.sequence.some(row => !Array.isArray(row) || row.length !== 3 ||
+               row.some(value => typeof value !== "string"))) return {kind:"incomplete"};
+         const expectedRoles = b.fromThem
+           ? [["npc","Атака"],["me","Защита"],["me","Ответ"],["npc","Защита"]]
+           : [["me","Атака"],["npc","Защита"],["npc","Ответ"],["me","Защита"]];
+         if (typeof x.ours !== "boolean" || typeof x.theirs !== "boolean" ||
+             (x.ours === x.theirs ? "draw" : x.ours ? "win" : "lose") !== x.verdict ||
+             x.sequence.some((row,i)=>row[0]!==expectedRoles[i][0]||row[1]!==expectedRoles[i][1]))
+           return {kind:"incomplete"};
+         const exchange = {verdict:x.verdict,ours:x.ours,theirs:x.theirs,
+           sequence:x.sequence.map(row=>row.slice())};
+         for (const name of ["attack","defense","npcAttack","npcDefense"]) {
+           if (!Number.isInteger(x[name]) || x[name] < 0 || x[name] > 2) return {kind:"incomplete"};
+           exchange[name]=x[name];
+         }
+         for (const name of ["attackWhy","defenseWhy","alternative","scene"]) {
+           if (typeof x[name] !== "string") return {kind:"incomplete"};
+           exchange[name]=x[name];
+         }
+         if (Object.hasOwn(x,"actorRanks")) {
+           if (x.actorRanks === null) exchange.actorRanks = null;
+           else {
+             const validRank=rank=>["y","o","r","k"].includes(rank);
+             if (!x.actorRanks || typeof x.actorRanks !== "object" || Array.isArray(x.actorRanks) ||
+                 !validRank(x.actorRanks.me)||!validRank(x.actorRanks.npc)) return {kind:"incomplete"};
+             exchange.actorRanks={me:x.actorRanks.me,npc:x.actorRanks.npc};
+           }
+         }
+         cards.push({...card,finished:true,resolved:true,result:b.result,localDraftExchange:exchange});
+       }
+       return {kind:"ordinary-card-history",cards};
+     },
+
      commitLocalDraftExchange(battleId, attack, defense, playerLines) {
        if (typeof Core.resolveLocalDraftExchange !== "function") return {ok:false};
        const outcome = Core.resolveLocalDraftExchange(battleId, attack, defense, playerLines);

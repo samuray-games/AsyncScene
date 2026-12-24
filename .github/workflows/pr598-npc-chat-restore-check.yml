@@ -39,16 +39,21 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git hash-object docs/ui/ui-chat.js)" = 109bd126c82ec48ce78c18c1627c5e373b880950
-          test "$(git hash-object AsyncScene/Web/ui/ui-chat.js)" = 109bd126c82ec48ce78c18c1627c5e373b880950
+          test "$(git hash-object docs/ui/ui-chat.js)" = 0691204796549b5c3d80fbfb97fd7cb277c09156
+          test "$(git hash-object AsyncScene/Web/ui/ui-chat.js)" = 0691204796549b5c3d80fbfb97fd7cb277c09156
           test "$(git hash-object tools/test_ordinary_npc_chat_restore.mjs)" = d2ec584ef0ae814ba83c0df969563649f482a3ca
           test "$(git hash-object tools/test_chat_focused_message_append.mjs)" = 733ea971fa15112eba9768cc26fd1a30aad11d50
           test "$(git hash-object tools/test_ordinary_npc_chat_restore_browser.cjs)" = 111ed3f4ee689ff4e7bff48ba84fd7d51ea503e8
           test "$(git hash-object tools/test_ordinary_npc_game_reload_browser.cjs)" = 40ba439e4c6249f86e8f3c4623f100e6e19f1988
           test "$(git hash-object tools/ordinary-npc-snapshot-fixture/ordinary-snapshot-contract.mjs)" = ed92c80daf5f9a60029c6481f7df7a5842466d17
           test "$(git hash-object tools/ordinary-npc-snapshot-fixture/ordinary-snapshot-lifecycle-browser.cjs)" = 2b2d04c84e716a8a54b65f4b7a7371ac4bc8d203
-          test "$(git hash-object docs/index.html)" = 7be4ec7b78357283d29ffe0f17529785473e2285
-          test "$(git hash-object AsyncScene/Web/index.html)" = 7be4ec7b78357283d29ffe0f17529785473e2285
+          test "$(git hash-object docs/index.html)" = 2de11aca6e84ae5deefdd6895f43d6c5362124f7
+          test "$(git hash-object AsyncScene/Web/index.html)" = 2de11aca6e84ae5deefdd6895f43d6c5362124f7
+          test "$(git hash-object docs/conflict/conflict-api.js)" = 15ab1216f8f6f98679354f2cbeae2ea441ac2503
+          test "$(git hash-object AsyncScene/Web/conflict/conflict-api.js)" = cc46f34e83bfe45a51aca3fa6ec838ec434fa463
+          test "$(git hash-object docs/ui/ordinary-history.js)" = ba9642cd2c7e5a772a501f46f39971b9f395e369
+          test "$(git hash-object AsyncScene/Web/ui/ordinary-history.js)" = ba9642cd2c7e5a772a501f46f39971b9f395e369
+          test "$(git hash-object tools/test_ordinary_npc_integrated_history_browser.cjs)" = c077d714dfde7687b05257154cb343f43c203798
           test "$(git hash-object docs/ui/ui-boot.js)" = 8250571c16b443f7a737ba18041ba1cc2d4d2641
           test "$(git hash-object AsyncScene/Web/ui/ui-boot.js)" = 97bba528aaa1d9c1aa1c1db8cf4a8ff774332fa1
           test "$(git hash-object docs/ui/ui-core.js)" = 865eb69553037fb0164e7e0fbfc6f35aead5c3bb
@@ -150,3 +155,19 @@ jobs:
           trap 'rm -f "$log"' EXIT
           node tools/ordinary-history-vertical/vertical-browser-proposal.cjs | tee "$log"
           grep -Fxq 'ORDINARY_HISTORICAL_PRESENTATION_RELOAD_PASS_ONLY' "$log"
+
+      - name: Integrated ordinary NPC history in standard game entry
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          node --check docs/ui/ordinary-history.js
+          node --check AsyncScene/Web/ui/ordinary-history.js
+          node --check tools/test_ordinary_npc_integrated_history_browser.cjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/test_ordinary_npc_integrated_history_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_HISTORICAL_PRESENTATION_RELOAD_PASS_ONLY" "$log"
+          done

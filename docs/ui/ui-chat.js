@@ -1060,8 +1060,29 @@ window.Game = window.Game || {};
     const focused = document.activeElement?.closest?.("#socialBattlesBlock, #socialSpectatorRoot");
     const offset = focused?.getBoundingClientRect().top;
     const restoredInlineHosts = restoreInlineNpcDuelHosts(S);
+    const archivedOpen = new Set(Array.from(box.children).filter(row => row.dataset?.archivedOrdinaryDuel && row.open === true).map(row => row.dataset.archivedOrdinaryDuel));
     const insertRow = prepareChatRows(box, S.chat);
     const presentBattleIds = new Set((S.battles || []).map(b => String(b.id)));
+    // Ordinary archived cards are historical presentation, never active battles.
+    // Use the ordinary profile owner only; signed social mode never reads this archive.
+    const archive = Game.OrdinaryHistory?.forState?.(S) || null;
+    if (archive && typeof Game.Conflict?.readOrdinaryLocalDraftCardHistory === "function") {
+      try {
+        archive.capture(Game.Conflict.readOrdinaryLocalDraftCardHistory(), id => {
+          const npc = S.players && S.players[id];
+          return npc?.npc === true && npc.role === "crowd" ? npc.name : null;
+        });
+        const historical = archive.read();
+        if (historical.kind === "history") for (const row of historical.rows) {
+          if (!presentBattleIds.has(row.id)) {
+            const card = archive.renderCard(row);
+            card.open = archivedOpen.has(row.id);
+            insertRow(card, 0);
+          }
+        }
+      } catch (_) { /* Unavailable historical projection must not stop ordinary play. */ }
+    }
+
     for (const [id, item] of chatDuels) {
       if (!presentBattleIds.has(id)) {
         chatDuels.delete(id);
