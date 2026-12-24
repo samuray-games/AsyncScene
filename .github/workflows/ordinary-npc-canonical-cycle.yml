@@ -44,7 +44,7 @@ jobs:
           test "$(git hash-object AsyncScene/Web/index.html)" = 066c0e90f8e10ac8f411766023eb7cd8d50bb612
           test "$(git hash-object AsyncScene/Web/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
           test "$(git hash-object tools/test_ordinary_npc_canonical_cycle.mjs)" = 4e4c86cc41d7c39ad43013155d412456d8a454d7
-          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle_browser.cjs)" = 3e041f03a2505cdb2a0ac29f486cc7abcae183a3
+          test "$(git hash-object tools/test_ordinary_npc_canonical_cycle_browser.cjs)" = b20044126dee2942008f7c7e3215ced17f48051b
           test "$(git hash-object docs/ui/ordinary-history.js)" = e41ce35109c3725646a4520973e511aaa57990f7
           test "$(git hash-object docs/ui/ui-chat.js)" = dfd4e3edf7320c5aeab29bde29b845fb8bfe2860
           test "$(git hash-object AsyncScene/Web/ui/ordinary-history.js)" = e41ce35109c3725646a4520973e511aaa57990f7

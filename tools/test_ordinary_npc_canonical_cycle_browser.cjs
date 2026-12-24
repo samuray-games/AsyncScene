@@ -58,6 +58,22 @@ async function showRows(page,id,count){await page.clock.runFor(100);const observ
     assert.equal(rows.length,2);
     for(const row of rows)assert.equal(await page.locator('details[data-archived-ordinary-duel="'+row.id+'"]').count(),0);
     await page.reload({waitUntil:'domcontentloaded'});await normal(page);
+    // Existing ordinary-reload test waits for the world render to settle.
+    // This fixture owns virtual browser time, so advance the normal startup
+    // timers rather than forcing a render or using wall-time-only waiting.
+    let observed=null;
+    for(let i=0;i<10;i++){
+     await page.clock.runFor(1000);
+     observed=await page.evaluate(ids=>{
+      const S=Game.__S,history=Game.OrdinaryHistory.forState(S)?.read();
+      const shown=[...document.querySelectorAll('#chatLog [data-archived-ordinary-duel]')].map(x=>x.dataset.archivedOrdinaryDuel);
+      return {history:history?.kind||null,storedIds:(history?.npcRows||[]).map(x=>x.id).filter(id=>ids.includes(id)),liveIds:S.chat.filter(x=>ids.includes(x.battleId)).map(x=>x.battleId),shown:shown.filter(id=>ids.includes(id)),queued:!!Game.UI.__renderQueued,running:!!Game.UI.__renderAllRunning,bubbles:document.querySelectorAll('#chatLog .bubble').length};
+     },rows.map(r=>r.id));
+     if(observed.shown.length===rows.length&&!observed.queued&&!observed.running)break;
+    }
+    console.log(tree+' NPC_HISTORY_RELOAD_OBSERVED '+JSON.stringify(observed));
+    assert.equal(observed.history,'history');assert.equal(observed.storedIds.length,rows.length);
+    assert.equal(observed.shown.length,rows.length,'archive not projected after ordinary startup timers');
     for(const row of rows){
      const card=page.locator('details[data-archived-ordinary-duel="'+row.id+'"]');
      await card.waitFor({state:'visible',timeout:10000});assert.equal(await card.count(),1);
