@@ -12,7 +12,7 @@ function fresh(mode="ordinary", existingStore, name="Fictional player", initialC
  vm.runInContext('(function(){const S=Game.__S,UI=Game.UI;const nowHHMM=()=>"12:00";const getPlayerByName=name=>Object.values(S.players).find(p=>p.name===name);const isCopSpeaker=()=>false;const normalizePublic=x=>String(x);'+u.slice(a,b)+'})()',ctx,{filename:'exact-ui-pushChat-seam.js'});
  // The existing scheduler invocation is exposed only to simulate one timer tick;
  // no interception of its pair selection, canonical branch, effects or crowd.
- const loops=read('ui-loops.js').replace('    if (Game.__DEV && typeof Game.__DEV === "object") {','    UI.__fixtureRunEvent = runNpcEventOnce;UI.__fixtureEmitOwnMemory = emitOwnOrdinaryRoundReaction;\n    if (Game.__DEV && typeof Game.__DEV === "object") {');vm.runInContext(loops,ctx,{filename:'ui-loops.js'});
+ const loops=read('ui-loops.js').replace('    if (Game.__DEV && typeof Game.__DEV === "object") {','    UI.__fixtureRunEvent = runNpcEventOnce;UI.__fixtureEmitOwnMemory = emitOwnOrdinaryRoundReaction;UI.__fixtureEmitWitnessMemory = emitOrdinaryWitnessReaction;\n    if (Game.__DEV && typeof Game.__DEV === "object") {');vm.runInContext(loops,ctx,{filename:'ui-loops.js'});
  return {Game,s,store,ctx,resume,hide:(persisted=false)=>listeners.get("pagehide")?.({persisted}),E:Game._ConflictEconomy,A:Game.__A,clock:()=>clock,advance(dt){clock+=dt;},random(values,otherwise=0.5){q=[...values];fallback=otherwise;}};
 }
 
@@ -183,4 +183,39 @@ test("new pending encounter suspends relationship line, a real draw earns Vetera
  for(const p of Object.values(S.players))if(p.npc===true&&p.role==="crowd"&&![next.aId,next.bId].includes(p.id)&&p.points>0)assert.ok(f.E.transferPoints(p.id,"worldBank",p.points,"fixture_prepare").ok);
  f.advance(60000);G.Events.tick();G.Data.pick=original;assert.equal(next.canonicalLocalTerminal.recognizedOutcome,"DRAW");
  assert.ok(["достойный был спор","уважаю твой ход в прошлом споре"].includes(G.NPC.ordinaryRelationshipLine(npc,opponent)));
+});
+
+test("only actual paid counted ordinary voter gets exact witness memory, one visible source row after prune/reload",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s,absent=S.players.npc_veteran;
+ const e=create(f,"DRAW");assert.equal(e.state,"open");
+ assert.ok(f.E.transferPoints(absent.id,"worldBank",absent.points,"fixture_prepare").ok);assert.equal(absent.points,0);absent.balance=0;assert.equal(G.NPC.ordinaryWitnessFact(absent),null);
+ for(let i=0;i<40&&e.state==="open";i++){f.advance(2000);G.Events.tick();}delete absent.balance;assert.equal(e.canonicalNpcStage,"complete");
+ const witnesses=e.crowd.npcCountedIds.filter(id=>S.players[id]?.role==="crowd"&&e.crowd.npcPaidOrder.includes(id));assert.ok(witnesses.length>0);assert.ok(!witnesses.includes(absent.id));
+ for(const p of Object.values(S.players)){if(witnesses.includes(p.id)){assert.equal(p.ordinaryWitnessMemory.eventId,e.id);assert.equal(p.ordinaryWitnessMemory.side,e.crowd.voters[p.id]);assert.equal(p.ordinaryWitnessMemory.outcome,e.canonicalLocalTerminal.recognizedOutcome);}else assert.equal(p.ordinaryWitnessMemory,undefined);}
+ const voter=S.players[witnesses[0]],fact=G.NPC.ordinaryWitnessFact(voter),others=Object.values(S.players).filter(p=>!witnesses.includes(p.id));
+ assert.equal(fact.eventId,e.id);for(const p of others)assert.equal(G.UI.__fixtureEmitWitnessMemory(p),false);
+ const sum=f.E.sumPointsSnapshot().total,ledger=JSON.stringify(G.__D.moneyLog);f.advance(3000);G.Events.pruneResolved();assert.equal(S.events.some(x=>x.id===e.id),false);
+ assert.equal(G.UI.__fixtureEmitWitnessMemory(voter),true);assert.equal(G.UI.__fixtureEmitWitnessMemory(voter),false);assert.equal(S.chat.filter(x=>x.id===fact.messageId).length,1);
+ const row=S.chat.find(x=>x.id===fact.messageId);assert.equal(row.speakerId,voter.id);assert.equal(row.text,fact.statement);assert.equal(row.battleId,null);assert.equal(f.E.sumPointsSnapshot().total,sum);assert.equal(JSON.stringify(G.__D.moneyLog),ledger);
+ assert.equal(f.hide().kind,"saved");const r=fresh("ordinary",f.store,S.me.name,f.clock()+1);assert.equal(r.resume.kind,"ready");assert.equal(r.Game.NPC.ordinaryWitnessFact(r.s.players[voter.id]).eventId,e.id);assert.equal(r.Game.UI.__fixtureEmitWitnessMemory(r.s.players[voter.id]),false);assert.equal(r.s.chat.filter(x=>x.id===fact.messageId).length,1);
+});
+test("a decisive fight without crowd creates no witness memory; conflicting saved witness side cannot load",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s;const first=create(f);assert.ok(Object.values(S.players).every(p=>p.ordinaryWitnessMemory===undefined));
+ f.advance(25000);const e=create(f,"DRAW");for(let i=0;i<40&&e.state==="open";i++){f.advance(2000);G.Events.tick();}assert.equal(e.canonicalNpcStage,"complete");
+ const voter=e.crowd.npcCountedIds[0];assert.ok(voter);assert.equal(f.hide().kind,"saved");const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(S.me.name),raw=f.store.get(key);
+ for(const change of [x=>{x.side=x.side==="a"?"b":"a";},x=>{x.aId=voter;},x=>{x.reactionId="wrong";}]){
+  const wrapper=JSON.parse(raw);change(wrapper.checkpoint.state.players[voter].ordinaryWitnessMemory);const invalid=JSON.stringify(wrapper),store=new Map(f.store);store.set(key,invalid);const r=fresh("ordinary",store,S.me.name,f.clock()+1);assert.equal(r.resume.kind,"unavailable");assert.equal(store.get(key),invalid);
+ }
+ S.flags.stage715Demo=true;assert.equal(G.NPC.ordinaryWitnessFact(S.players[voter]),null);
+});
+
+test("retained witness source conflict cannot be forgotten or produce a reaction",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s,e=create(f,"DRAW");for(let i=0;i<40&&e.state==="open";i++){f.advance(2000);G.Events.tick();}assert.equal(e.canonicalNpcStage,"complete");
+ const voter=S.players[e.crowd.npcCountedIds[0]],originalSide=e.crowd.voters[voter.id],record=JSON.stringify(voter.ordinaryWitnessMemory);assert.ok(G.NPC.ordinaryWitnessFact(voter));
+ delete e.crowd.voters[voter.id];assert.equal(G.NPC.ordinaryWitnessFact(voter),null);assert.equal(G.UI.__fixtureEmitWitnessMemory(voter),false);assert.equal(G.NPC.rememberOrdinaryWitnesses(e),false);
+ f.advance(3000);G.Events.pruneResolved();assert.ok(S.events.includes(e));assert.equal(JSON.stringify(voter.ordinaryWitnessMemory),record);
+ e.crowd.voters[voter.id]=originalSide;voter.ordinaryWitnessMemory.reactionId="wrong";assert.equal(G.NPC.ordinaryWitnessFact(voter),null);assert.equal(G.NPC.rememberOrdinaryWitnesses(e),false);
+ G.Events.pruneResolved();assert.ok(S.events.includes(e));voter.ordinaryWitnessMemory=JSON.parse(record);
+ const source=e.canonicalLocalRecognition.source;e.canonicalLocalRecognition.source="wrong";assert.equal(G.NPC.ordinaryWitnessFact(voter),null);assert.equal(G.OrdinaryWorld.captureConfirmed().kind,"unavailable");e.canonicalLocalRecognition.source=source;
+ assert.equal(G.NPC.rememberOrdinaryWitnesses(e),true);G.Events.pruneResolved();assert.equal(S.events.includes(e),false);assert.equal(G.NPC.ordinaryWitnessFact(voter).eventId,e.id);
 });

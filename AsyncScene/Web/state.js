@@ -4806,7 +4806,7 @@ window.Game = window.Game || {};
       if(Object.keys(data.players.me).some(k=>!mirrorKeys.includes(k))||(Object.hasOwn(data.players.me,"wins")&&data.players.me.wins!==data.me.wins))return null;
     }
     checkpointStateIssue="resident-fields";
-    const npcKeys=["id","name","npc","role","sex","points","wins","meta","rep","influence","influenceProgress","ordinaryOwnMemory"];
+    const npcKeys=["id","name","npc","role","sex","points","wins","meta","rep","influence","influenceProgress","ordinaryOwnMemory","ordinaryWitnessMemory"];
     let total=data.me.points;
     for(const template of catalog){
       const p=data.players[template.id];
@@ -4835,6 +4835,19 @@ window.Game = window.Game || {};
                (markers&&Object.hasOwn(markers,p.id)?markers[p.id]!==fact.reactionId||fact.reactionId===null:fact.reactionId!==null))return null;
           }
         }
+      }
+      if(Object.hasOwn(p,"ordinaryWitnessMemory")){
+        const fact=p.ordinaryWitnessMemory,a=data.players[fact?.aId],b=data.players[fact?.bId];
+        if(p.role!=="crowd"||!fact||Object.keys(fact).length!==7||typeof fact.eventId!=="string"||!fact.eventId||!worldInt(fact.createdAt)||
+           a?.npc!==true||b?.npc!==true||a.role!=="crowd"||b.role!=="crowd"||a.id===b.id||[a.id,b.id].includes(p.id)||
+           !["a","b"].includes(fact.side)||!["A_WIN","B_WIN","DRAW"].includes(fact.outcome)||
+           !(fact.reactionId===null||fact.reactionId===fact.eventId+":witness-reaction:"+p.id))return null;
+        const e=data.events.find(e=>e.id===fact.eventId);
+        if(e&&(e.canonicalNpcRound!==true||e.canonicalFinalState?.mechanicalOutcome!=="DRAW"||e.canonicalFinalState?.createdAt!==fact.createdAt||
+           e.aId!==fact.aId||e.bId!==fact.bId||e.canonicalLocalTerminal?.source!=="existing_local_crowd"||e.canonicalLocalTerminal?.recognizedOutcome!==fact.outcome||
+           e.canonicalLocalRecognition?.eventId!==e.id+":final"||e.canonicalLocalRecognition?.recognizedOutcome!==fact.outcome||e.canonicalLocalRecognition?.source!=="existing_local_crowd"||e.crowd?.decided!==true||
+           !Array.isArray(e.crowd.npcCountedIds)||!e.crowd.npcCountedIds.includes(p.id)||!Array.isArray(e.crowd.npcPaidOrder)||!e.crowd.npcPaidOrder.includes(p.id)||
+           e.crowd.voters?.[p.id]!==fact.side||e.crowd.excludedNpcVotes?.[p.id]))return null;
       }
       if(p.influenceProgress&&(!worldInt(p.influenceProgress.weeklyInfluenceGained)||!worldInt(p.influenceProgress.weekStartAt)))return null;
       total+=p.points;

@@ -3195,6 +3195,67 @@ window.Game ||= {};
     }catch(_){return null;}
   };
 
+  // Witnesses are not everyone in the chat: only the ordinary NPCs whose
+  // paid ballot was actually counted in this confirmed local crowd outcome.
+  function countedOwnWitness(npc,owner){
+    const c=owner?.crowd;
+    if(!ordinaryMemoryActor(npc)||!owner||[owner.aId,owner.bId].includes(npc.id)||
+       !Array.isArray(c?.npcCountedIds)||!Array.isArray(c?.npcPaidOrder)||!c.npcCountedIds.includes(npc.id)||
+       !c.npcPaidOrder.includes(npc.id)||!["a","b"].includes(c.voters?.[npc.id]))return null;
+    if(c.excludedNpcVotes?.[npc.id])return null;
+    return c.voters[npc.id];
+  }
+  function verifiedWitnessRecord(npc,owner){
+    const side=countedOwnWitness(npc,owner),S=Game.__S;
+    if(!side||owner.canonicalLocalTerminal?.source!=="existing_local_crowd"||owner.crowd?.decided!==true||
+       owner.canonicalFinalState?.mechanicalOutcome!=="DRAW"||!ownRoundRecord(S.players[owner.aId],owner)||!ownRoundRecord(S.players[owner.bId],owner))return null;
+    const outcome=owner.canonicalLocalTerminal.recognizedOutcome,recognition=owner.canonicalLocalRecognition;
+    if(recognition?.eventId!==owner.id+":final"||recognition.recognizedOutcome!==outcome||recognition.source!=="existing_local_crowd")return null;
+    return {eventId:owner.id,createdAt:owner.canonicalFinalState.createdAt,aId:owner.aId,bId:owner.bId,side,outcome,reactionId:null};
+  }
+  function sameWitnessFact(npc,record,current){
+    return !!(record&&current&&record.eventId===current.eventId&&record.createdAt===current.createdAt&&
+      record.aId===current.aId&&record.bId===current.bId&&record.side===current.side&&record.outcome===current.outcome&&
+      (record.reactionId===null||record.reactionId===record.eventId+":witness-reaction:"+npc.id));
+  }
+  NPC.rememberOrdinaryWitnesses=owner=>{
+    try{
+      const S=Game.__S;
+      if(!S?.events?.includes(owner)||owner.canonicalNpcRound!==true||owner.canonicalNpcStage!=="complete")return false;
+      if(owner.canonicalLocalTerminal?.source!=="existing_local_crowd")return !Object.values(S.players||{}).some(npc=>npc.ordinaryWitnessMemory?.eventId===owner.id);
+      const staged=[];
+      for(const npc of Object.values(S.players||{})){
+        const record=verifiedWitnessRecord(npc,owner),old=npc.ordinaryWitnessMemory;
+        if(old?.eventId===owner.id){if(!sameWitnessFact(npc,old,record))return false;continue;}
+        if(!record)continue;
+        if(old){const previousIndex=S.events.findIndex(e=>e.id===old.eventId),currentIndex=S.events.indexOf(owner);
+          if(old.createdAt>record.createdAt||(old.createdAt===record.createdAt&&(previousIndex<0||previousIndex<currentIndex)))continue;}
+
+        staged.push([npc,record]);
+      }
+      for(const [npc,record] of staged)npc.ordinaryWitnessMemory=record;
+      return true;
+    }catch(_){return false;}
+  };
+  NPC.ordinaryWitnessFact=npc=>{
+    try{
+      if(!ordinaryMemoryActor(npc))return null;
+      const S=Game.__S,record=npc.ordinaryWitnessMemory;if(!record||!(record.reactionId===null||record.reactionId===record.eventId+":witness-reaction:"+npc.id))return null;
+      const retained=S.events?.find(e=>e.id===record.eventId);
+      if(retained&&!sameWitnessFact(npc,record,verifiedWitnessRecord(npc,retained)))return null;
+      const latest=(S.events||[]).find(e=>e?.canonicalNpcRound===true&&countedOwnWitness(npc,e));
+      const at=latest?.canonicalFinalState?.createdAt??latest?.createdAt;
+      if(latest&&(!Number.isSafeInteger(at)||at>=record.createdAt)){
+        const current=verifiedWitnessRecord(npc,latest);if(!sameWitnessFact(npc,record,current))return null;
+      }
+      const a=S.players[record.aId],b=S.players[record.bId];if(!ordinaryMemoryActor(a)||!ordinaryMemoryActor(b)||a.id===b.id||[a.id,b.id].includes(npc.id))return null;
+      const voted=record.side==="a"?a:b;
+      const end=record.outcome==="DRAW"?"спор закончился вничью":"итог — победа "+nameMention(record.outcome==="A_WIN"?a:b);
+      const statement="мой голос был за "+nameMention(voted)+", "+end;
+      return Object.freeze({eventId:record.eventId,messageId:record.eventId+":witness-reaction:"+npc.id,speakerId:npc.id,statement,reactionId:record.reactionId});
+    }catch(_){return null;}
+  };
+
   // A small character-specific consequence, derived from the existing
   // confirmed own encounter. No numeric relationship or extra action loop.
   const directRelationProfiles=Object.freeze({
