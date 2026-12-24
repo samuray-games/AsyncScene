@@ -35,13 +35,13 @@ jobs:
           test "$(git hash-object docs/conflict/conflict-economy.js)" = e408a389dd6d2a98033606017346a733131adbc0
           test "$(git hash-object docs/ui/ui-loops.js)" = 99c07047b4cc93a83914101c16cb7cacb774c908
           test "$(git hash-object docs/events.js)" = 1d725543e28a924e9945003d2a8cfec9e820400f
-          test "$(git hash-object docs/index.html)" = 69ba9acb21b78310ff7991adaaa17c52dfb72393
+          test "$(git hash-object docs/index.html)" = 68b1992c8f91dd3b61ced6189d487cf91dd551e7
           test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
           test "$(git hash-object AsyncScene/Web/state.js)" = bc1aa1c95b2cfbf9ea54454a63d6a4e1dba55a37
           test "$(git hash-object AsyncScene/Web/conflict/conflict-economy.js)" = e408a389dd6d2a98033606017346a733131adbc0
           test "$(git hash-object AsyncScene/Web/ui/ui-loops.js)" = b37015eba419f222d284f85a494f18de0b1a23ed
           test "$(git hash-object AsyncScene/Web/events.js)" = 1d725543e28a924e9945003d2a8cfec9e820400f
-          test "$(git hash-object AsyncScene/Web/index.html)" = 69ba9acb21b78310ff7991adaaa17c52dfb72393
+          test "$(git hash-object AsyncScene/Web/index.html)" = 68b1992c8f91dd3b61ced6189d487cf91dd551e7
           test "$(git hash-object AsyncScene/Web/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
           test "$(git hash-object tools/test_ordinary_npc_canonical_cycle.mjs)" = d1f1dd1bf7dc5c2e379aa90717c5d3105ef92f4a
           test "$(git hash-object tools/test_ordinary_npc_canonical_cycle_browser.cjs)" = fe7b38c7d33af5a33200673130b4ece9e5b41fd1
@@ -64,7 +64,7 @@ jobs:
           test "$(git hash-object AsyncScene/Web/conflict/conflict-api.js)" = 89c74bf58edfae352941e536d34a4bf47d000a55
           test "$(git hash-object AsyncScene/Web/ui/ui-local-draft-duel.js)" = ff86e1fcf243cebd64c5337631724d824f215e4f
           test "$(git hash-object tools/test_ordinary_personal_canonical.mjs)" = 650122de21e234acf865bd4a8a431c806060815e
-          test "$(git hash-object tools/test_ordinary_personal_canonical_browser.cjs)" = a2b5f761cbd5cda0ee7b95716462c4d7dfa1e51e
+          test "$(git hash-object tools/test_ordinary_personal_canonical_browser.cjs)" = 9069bd62f91ad76bf8d381cc343328ddad0d3fc4
           test "$(git hash-object tools/test_ordinary_personal_world.mjs)" = 4aee507db888cf7851fb3b2a3530e6875db8c832
           test "$(git hash-object docs/npcs.js)" = 5f14b20d1c6235bf2f0ee50a6c1aeb886aa1aafc
           test "$(git hash-object docs/conflict/conflict-arguments.js)" = 131ef5440aba2e919099ff5e0451bd99225e0a2b
@@ -76,12 +76,12 @@ jobs:
           test "$(git hash-object tools/test_ordinary_npc_own_memory.mjs)" = 2355668ef165d779b3a4491462ad28a5caaeba4d
           test "$(git hash-object tools/test_ordinary_npc_own_memory_browser.cjs)" = 2c7641bed76763dff06837eb8884ad0cf806438e
           test "$(git hash-object docs/ui/ui-core.js)" = ab67553a342dc23058789fd77705b7963e0c151f
-          test "$(git hash-object docs/ui/ui-dm.js)" = f00ed09d77b73b877194f8eb49868061b1b33c0b
-          test "$(git hash-object docs/ui/ordinary-trophies.js)" = 441ba762e741ee65f610cd839188aeb2513bab61
+          test "$(git hash-object docs/ui/ui-dm.js)" = e74d0b346d9cf931d5caba88ade1d9f4dc9bc21c
+          test "$(git hash-object docs/ui/ordinary-trophies.js)" = 823cf6bac5c8b7af3fb894837fb0fe4b763385c2
           test "$(git hash-object docs/ui/ordinary-trophies.css)" = 1545da037ebe2b072acdfded72f115a471877401
           test "$(git hash-object AsyncScene/Web/ui/ui-core.js)" = ab67553a342dc23058789fd77705b7963e0c151f
-          test "$(git hash-object AsyncScene/Web/ui/ui-dm.js)" = f00ed09d77b73b877194f8eb49868061b1b33c0b
-          test "$(git hash-object AsyncScene/Web/ui/ordinary-trophies.js)" = 441ba762e741ee65f610cd839188aeb2513bab61
+          test "$(git hash-object AsyncScene/Web/ui/ui-dm.js)" = e74d0b346d9cf931d5caba88ade1d9f4dc9bc21c
+          test "$(git hash-object AsyncScene/Web/ui/ordinary-trophies.js)" = 823cf6bac5c8b7af3fb894837fb0fe4b763385c2
           test "$(git hash-object AsyncScene/Web/ui/ordinary-trophies.css)" = 1545da037ebe2b072acdfded72f115a471877401
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT

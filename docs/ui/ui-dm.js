@@ -690,14 +690,19 @@ console.warn("UI_RESPECT_HOOKS_READY", {
     if(!S.dm.trophyOpen)Game.OrdinaryTrophies?.restoreDmChrome?.();
 
     // Source of truth: activeId
-    const withId = S.dm.activeId;
+    let withId = S.dm.activeId;
     if (isHiddenSystemDmId(withId)) {
-      S.dm.open = false;
       S.dm.activeId = null;
       S.dm.withId = null;
-      const hiddenDmBlock = $("dmBlock");
-      if (hiddenDmBlock) hiddenDmBlock.classList.add("hidden");
-      return;
+      withId = null;
+      // Hidden system conversations remain hidden. They must not close the
+      // separate, explicitly opened ordinary trophy inbox after a reload.
+      if(!S.dm.trophyOpen){
+        S.dm.open = false;
+        const hiddenDmBlock = $("dmBlock");
+        if (hiddenDmBlock) hiddenDmBlock.classList.add("hidden");
+        return;
+      }
     }
     if (withId&&!S.dm.trophyOpen) {
       S.dm.unread = S.dm.unread || {};

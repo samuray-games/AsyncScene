@@ -118,7 +118,7 @@
   }
   function refresh(document=root.document){
     const S=Game.__S,isEligible=eligible(S),rows=isEligible?trophies():[];
-    for(const id of ["ordinaryTrophyInboxBtn","ordinaryTrophyDmBtn"]){const b=document?.getElementById?.(id);if(b){b.hidden=!isEligible;b.textContent="🏆 Трофеи"+(rows.length?" · "+rows.length:"");}}
+    for(const id of ["ordinaryTrophyInboxBtn","ordinaryTrophyDmBtn"]){const b=document?.getElementById?.(id);if(b){b.hidden=!isEligible;b.textContent="🏆 Трофеи"+(rows.length?" · "+rows.length:"");b.onclick=e=>{e.stopPropagation();openInbox(document);};}}
     if(S?.dm?.trophyOpen&&S.dm.open&&isEligible)renderInbox(document);
   }
   function openInbox(document=root.document){
@@ -126,12 +126,12 @@
     S.dm=S.dm||{open:false,openIds:[],activeId:null,logs:{}};S.dm.trophyOpen=true;S.dm.open=true;
     const block=document?.getElementById?.("dmBlock");block?.classList.remove("hidden");
     Game.UI?.setPanelSize?.("dm","medium");Game.UI?.selectMobilePanel?.("dm");
+    // A restored layout can run its ordinary closed-DM renderer while panel
+    // selection changes. Reassert only this explicit system-inbox view.
+    S.dm.trophyOpen=true;S.dm.open=true;block?.classList.remove("hidden");
     Game.UI?.renderDM?.();Game.UI?.requestRenderAll?.();return true;
   }
-  function bind(document=root.document){
-    for(const id of ["ordinaryTrophyInboxBtn","ordinaryTrophyDmBtn"]){const b=document?.getElementById?.(id);if(!b||b.dataset.trophyBound)continue;b.dataset.trophyBound="1";b.addEventListener("click",e=>{e.stopPropagation();openInbox(document);});}
-    refresh(document);
-  }
+  function bind(document=root.document){refresh(document);}
   Game.OrdinaryTrophies=Object.freeze({list:trophies,get,sharedCard,renderCard,shareText,png,publish,shareImage,refresh,eligible,renderInbox,restoreDmChrome,openInbox});
   if(root.document?.readyState==="loading")root.addEventListener?.("DOMContentLoaded",()=>bind());else bind();
 })(window);
