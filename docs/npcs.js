@@ -3115,6 +3115,36 @@ window.Game ||= {};
   // A direct participant knows their own verified ordinary local result.
   // Read the existing current-session battle, never another NPC's knowledge or
   // any signed/profile archive record; no second memory or persistent store.
+  // Local ordinary participants may remember only their own latest verified
+  // NPC round. Historical display rows and unrelated events are not authority.
+  NPC.ownOrdinaryRoundFact = npc => {
+    try {
+      const S=Game.__S;
+      if(Game.SocialConfig?.read?.()?.reason!=="FLAG_OFF"||S?.flags?.stage715Demo===true||
+         !(S?.flags?.started===true||S?.isStarted===true)||npc?.npc!==true||npc.role!=="crowd"||S.players?.[npc.id]!==npc)return null;
+      // Native events are newest first. A newer pending own event blocks
+      // references to an older completed result.
+      const owner=(S.events||[]).find(e=>e?.canonicalNpcRound===true&&(e.aId===npc.id||e.bId===npc.id));
+      const round=owner?.canonicalFinalState,final=owner?.canonicalLocalTerminal,receipt=owner?.canonicalNpcDecisiveEffectsReceipt,publication=owner?.canonicalNpcChatReceipt;
+      if(!owner||owner.canonicalNpcStage!=="complete"||owner.state!=="resolved"||round?.battleId!==owner.id||
+         final?.eventId!==owner.id+":final"||receipt?.eventId!==final.eventId||receipt.status!=="applied"||
+         publication?.status!=="published"||publication.eventId!==owner.id||
+         receipt.recognizedOutcome!==final.recognizedOutcome||round.mechanicalOutcome!==final.mechanicalOutcome||
+         !["A_WIN","B_WIN","DRAW"].includes(final.recognizedOutcome))return null;
+      const aId=round.participants?.A?.id,bId=round.participants?.B?.id;
+      const a=S.players?.[aId],b=S.players?.[bId];
+      if(!a||!b||aId===bId||owner.aId!==aId||owner.bId!==bId||
+         a.npc!==true||b.npc!==true||a.role!=="crowd"||b.role!=="crowd"||
+         (npc.id!==aId&&npc.id!==bId))return null;
+      const opponent=npc.id===aId?b:a;
+      if(typeof opponent.name!=="string"||!opponent.name.trim())return null;
+      const won=final.recognizedOutcome==="A_WIN"?npc.id===aId:final.recognizedOutcome==="B_WIN"?npc.id===bId:false;
+      const block=final.recognizedOutcome==="DRAW"?"neutral":won?"victory":"defeat";
+      const statement=nameMention(opponent)+", наш прошлый спор "+(block==="neutral"?"закончился вничью":block==="victory"?"остался за мной":"остался за тобой");
+      return Object.freeze({eventId:owner.id,messageId:owner.id+":own-reaction:"+npc.id,speakerId:npc.id,opponentId:opponent.id,block,statement});
+    }catch(_){return null;}
+  };
+
   function ordinaryParticipantReactionBlock(npc) {
     try {
       const S = Game.__S;
