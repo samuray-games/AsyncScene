@@ -871,16 +871,22 @@ window.Game = window.Game || {};
         if (messageText) messageText.append(document.createTextNode(" "), hint);
       }
 
-      // Source-defined ordinary events have canonical ordinary_* identities.
+      // Source-defined ordinary and generated NPC events have canonical identities.
       // Preserve old public messages, but do not navigate to an event that left the list.
       let ordinaryEventHint = null;
       let ordinaryEventLink = null;
       const refreshOrdinaryEventHint = () => {
-        if (!sys || typeof m.eventId !== "string" || !m.eventId.startsWith("ordinary_")) return false;
+        if (!sys || typeof m.eventId !== "string") return false;
+        const genericOrdinary = m.eventId.startsWith("ordinary_");
+        const generatedDraw = /^ed_npc_[0-9]+_[0-9]+$/.test(m.eventId);
+        const generatedEscape = /^ed_escape_[0-9]+_[0-9]+$/.test(m.eventId);
+        if (!genericOrdinary && !generatedDraw && !generatedEscape) return false;
         const currentEvents = getS()?.events;
         if (!Array.isArray(currentEvents)) return false;
         const missing = !currentEvents.some(entry => entry && entry.id === m.eventId
-          && entry.type === "ordinary" && entry.category === "ordinary");
+          && (genericOrdinary ? entry.type === "ordinary" && entry.category === "ordinary"
+            : generatedDraw ? entry.type === "draw" && entry.kind === "draw"
+            : entry.type === "escape" && entry.kind === "escape"));
         const lostFocusedLink = missing && ordinaryEventLink && document.activeElement === ordinaryEventLink;
         if (missing && ordinaryEventLink) {
           ordinaryEventLink.remove();
@@ -904,7 +910,7 @@ window.Game = window.Game || {};
           ordinaryEventLink.type = "button";
           ordinaryEventLink.className = "chatOrdinaryEventLink";
           ordinaryEventLink.textContent = "К событию";
-          ordinaryEventLink.style.cssText = "display:block;margin-top:4px;min-height:44px;padding:6px 12px";
+          ordinaryEventLink.style.cssText = "display:block;margin-top:4px;min-height:44px;padding:6px 12px;pointer-events:auto";
           ordinaryEventLink.onclick = event => {
             event?.stopPropagation?.();
             el.onclick?.(event);
@@ -970,6 +976,15 @@ window.Game = window.Game || {};
             SS.flags.activeEventId = evId;
             SS.flags.selectedEventId = evId;
             SS.flags.highlightEventId = evId;
+          } catch (_) {}
+
+          // On mobile the event tab must be visible before its card can scroll.
+          // Leave the expanded chat only as part of this explicit navigation.
+          try {
+            if (UI.isMobilePanelMode?.()) {
+              if ($("app")?.hasAttribute("data-chat-focus")) $("chatFocusToggle")?.click();
+              UI.selectMobilePanel?.("events");
+            }
           } catch (_) {}
 
           // Prefer explicit UI helpers if present
