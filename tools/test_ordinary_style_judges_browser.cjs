@@ -14,6 +14,14 @@ async function runCase(browser,tree,mode){
  await context.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
  try{
   const page=await context.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));page.on("console",m=>{if(m.text().startsWith("PERSONAL_PAGEHIDE"))console.log(tree+" "+mode+" "+m.text());});await page.clock.install();await page.goto(origin+"/AsyncScene/",{waitUntil:"domcontentloaded"});await normal(page);
+  // Fixture controls ONLY which existing ordinary NPC appears naturally.
+  // Its real scheduler still emits the message; no DOM or message injection.
+  await page.evaluate(()=>{
+    const S=Game.__S;window.__styleOriginalRandomForChat=Game.NPC.randomForChat;
+    Game.NPC.randomForChat=()=>S.players.npc_sad;
+    S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;
+    S.npc.lastEventAt=Date.now();S.npc.eventCooldownMs=1e9;
+  });
   // Use a real visible ambient bubble and its ordinary challenge confirmation.
   let cue=null;for(let i=0;i<60&&!cue;i++){await page.clock.runFor(1000);cue=await page.evaluate(()=>{
     const S=Game.__S;for(const el of document.querySelectorAll("#chatLog .bubble[data-msg-id][data-speaker-id]")){
@@ -25,6 +33,7 @@ async function runCase(browser,tree,mode){
     }return null;
   });}
   assert.ok(cue,"ordinary visible NPC cue missing");
+  await page.evaluate(()=>{Game.NPC.randomForChat=window.__styleOriginalRandomForChat;});
   const npcChoices=[2,0];
   const selector=await page.evaluate(({id,messageId})=>"#chatLog .bubble[data-speaker-id="+CSS.escape(id)+"][data-msg-id="+CSS.escape(messageId)+"]",cue);
   await page.locator(selector).first().click();
