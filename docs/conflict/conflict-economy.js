@@ -1948,7 +1948,7 @@
     const valid=actor=>actor && typeof actor.id==="string" && actor.id!=="me" && actor.id!==S.me?.id && S.players?.[actor.id]?.npc===true && actor.role==="crowd" && S.players[actor.id].role===actor.role;
     if(!valid(a)||!valid(b)||a.id===b.id||owner.economyApplied||owner._economyOutcomeApplied) return {ok:false,reason:"participants_or_legacy_owner"};
     const colors=[state.commits?.A?.selection?.attackColor,state.commits?.A?.selection?.defenseColor,state.commits?.B?.selection?.attackColor,state.commits?.B?.selection?.defenseColor];
-    if(!colors.every(c=>c==="y")) return {ok:false,reason:"equal_yellow_only"};
+    if(!["y","o","r"].includes(colors[0])||!colors.every(c=>c===colors[0])) return {ok:false,reason:"equal_ordinary_color_only"};
     const transferRep=Game.__A && Game.__A.transferRep;
     if(typeof transferRep!=="function"||typeof convertNpcRep!=="function"||owner.canonicalNpcPointsReceipt) return {ok:false,reason:"effects_owner_unavailable"};
     const receipt=owner.canonicalNpcDecisiveEffectsReceipt;

@@ -86,3 +86,18 @@ test('draw closure with missing completion hook marks owner incomplete, no false
 test('decisive exception during final chat does not masquerade as created or repeat consequences',()=>{
  const f=fresh();f.Game.UI.pushChat=()=>{throw Error('fictional render interruption');};const created=start(f,'A_WIN');assert.equal(created.skipped,true);const owner=f.s.events.find(e=>e.id===created.eventId);assert.equal(owner.state,'review_required');assert.equal(owner.canonicalNpcStage,'review_required');assert.equal(owner.closed,true);assert.equal(owner.canonicalLocalTerminal,undefined);const points=JSON.stringify(f.s.players);assert.equal(f.Game.UI.finishLocalCanonicalNpcRound(owner),false);assert.equal(JSON.stringify(f.s.players),points);
 });
+
+for(const [color,influence] of [['o',7],['r',15]])for(const outcome of ['A_WIN','B_WIN','DRAW'])test(`equal ${color} ${outcome}: real scheduler uses existing rank and effects`,()=>{
+ const f=fresh(),world=f.E.sumPointsSnapshot().total,player=me(f);
+ const a=f.s.players.npc_weak,b=f.s.players.npc_sad;a.influence=influence;b.influence=influence+1;
+ assert.equal(f.Game.Data.allowedColorsByInfluence(a.influence,a.role)[0],color);
+ assert.equal(f.Game.Data.allowedColorsByInfluence(b.influence,b.role)[0],color);
+ const created=start(f,outcome);assert.equal(created.type,'npc_canonical_round',JSON.stringify(created));
+ const owner=f.s.events.find(e=>e.id===created.eventId);assert.equal(owner.canonicalFinalState.mechanicalOutcome,outcome);
+ for(const role of ['A','B']){assert.equal(owner.canonicalFinalState.commits[role].selection.attackColor,color);assert.equal(owner.canonicalFinalState.commits[role].selection.defenseColor,color);}
+ if(outcome==='DRAW'){finishCrowd(f,owner);assert.equal(Object.keys(owner.crowd.voters).length,7);}
+ else {assert.equal(owner.canonicalNpcDecisiveEffectsReceipt.recognizedOutcome,outcome);const w=outcome==='A_WIN'?a:b,l=w===a?b:a;assert.equal(w.points,12);assert.equal(l.points,8);}
+ assert.equal(owner.canonicalNpcStage,'complete');assert.equal(owner.canonicalNpcDecisiveEffectsReceipt.status,'applied');assert.equal(f.s.chat.filter(m=>m.battleId===owner.id).length,outcome==='DRAW'?6:5);
+ assert.equal(f.E.sumPointsSnapshot().total,world);assert.equal(me(f),player);const after=JSON.stringify(f.s.players);assert.equal(f.Game.UI.finishLocalCanonicalNpcRound(owner),true);assert.equal(JSON.stringify(f.s.players),after);
+});
+test('mixed rank retains pre-existing branch',()=>{const f=fresh();f.s.players.npc_sad.influence=7;const created=start(f,'A_WIN');assert.equal(created.created,true);assert.notEqual(created.type,'npc_canonical_round');assert.equal(f.s.events.some(e=>e.canonicalNpcRound===true),false);});

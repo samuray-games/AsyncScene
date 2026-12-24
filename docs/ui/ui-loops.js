@@ -1010,9 +1010,8 @@ window.Game = window.Game || {};
         return { ok: false, reason: "round_dependencies_not_ready" };
       }
       const colors = [a,b].map(actor => D.allowedColorsByInfluence(actor.influence,actor.role));
-      // The currently reviewed effect fixture covers yellow only; never force
-      // stronger NPCs down a rank or claim other ranks are wired.
-      if (!colors.every(x=>Array.isArray(x)&&x.length===1&&x[0]==="y")) return { ok: false, reason: "rank_not_connected" };
+      const color=colors[0]?.[0];
+      if (!["y","o","r"].includes(color) || !colors.every(x=>Array.isArray(x)&&x.length===1&&x[0]===color)) return { ok: false, reason: "rank_not_connected" };
       const choose = typeof options.pick === "function" ? options.pick : values=>D.pick(values);
       const attacks = ["N","P","T"], defenses = ["S","C","G"];
       const turns = [];
@@ -1021,7 +1020,7 @@ window.Game = window.Game || {};
         if (![0,1,2].includes(attackIndex) || ![0,1,2].includes(defenseIndex)) return { ok: false, reason: "choice_not_in_catalog" };
         const attackText = draft.playerLine("attack",attackIndex,side==="B"), defenseText = draft.playerLine("defense",defenseIndex,side==="B");
         if (!attackText || !defenseText) return { ok: false, reason: "missing_existing_offer" };
-        turns.push({side,actorId:actor.id,selection:{attackColor:"y",defenseColor:"y",attackType:attacks[attackIndex],defenseType:defenses[defenseIndex],role:actor.role},attackText,defenseText});
+        turns.push({side,actorId:actor.id,selection:{attackColor:color,defenseColor:color,attackType:attacks[attackIndex],defenseType:defenses[defenseIndex],role:actor.role},attackText,defenseText});
       }
       const lifecycle = lifecycleApi.createLifecycle(resolver);
       const created = lifecycle.createBattle({battleId:options.battleId,participants:{A:{id:a.id,role:a.role},B:{id:b.id,role:b.role}},createdAt:options.now,deadlineAt:options.deadlineAt});
@@ -1101,7 +1100,8 @@ window.Game = window.Game || {};
       if(st?.events?.some(e=>e?.canonicalNpcStage==="review_required"))return {ok:false,reason:"canonical_owner_review_required"};
       if(![a,b].every(actor=>actor?.npc===true&&actor.role==="crowd"))return {ok:false,reason:"ordinary_pair_required"};
       if(typeof Game.Data?.allowedColorsByInfluence!=="function")return {ok:false,reason:"round_dependencies_not_ready"};
-      if(![a,b].every(actor=>{const colors=Game.Data.allowedColorsByInfluence(actor.influence,actor.role);return Array.isArray(colors)&&colors.length===1&&colors[0]==="y";}))return {ok:false,reason:"rank_not_connected"};
+      const colors=[a,b].map(actor=>Game.Data.allowedColorsByInfluence(actor.influence,actor.role)),color=colors[0]?.[0];
+      if(!["y","o","r"].includes(color)||!colors.every(x=>Array.isArray(x)&&x.length===1&&x[0]===color))return {ok:false,reason:"rank_not_connected"};
       const nowMs=Date.now(),id=`ed_npc_${nowMs}_${Math.floor(Math.random()*9999)}`;
       if(!st||st.events?.some(e=>e?.id===id))return {ok:false,reason:"round_id_unavailable"};
       const round=prepareCanonicalNpcExchange(a,b,{battleId:id,now:nowMs,deadlineAt:nowMs+3600000});
