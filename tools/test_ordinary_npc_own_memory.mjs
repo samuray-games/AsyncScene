@@ -12,7 +12,7 @@ function fresh(mode="ordinary", existingStore, name="Fictional player", initialC
  vm.runInContext('(function(){const S=Game.__S,UI=Game.UI;const nowHHMM=()=>"12:00";const getPlayerByName=name=>Object.values(S.players).find(p=>p.name===name);const isCopSpeaker=()=>false;const normalizePublic=x=>String(x);'+u.slice(a,b)+'})()',ctx,{filename:'exact-ui-pushChat-seam.js'});
  // The existing scheduler invocation is exposed only to simulate one timer tick;
  // no interception of its pair selection, canonical branch, effects or crowd.
- const loops=read('ui-loops.js').replace('    if (Game.__DEV && typeof Game.__DEV === "object") {','    UI.__fixtureRunEvent = runNpcEventOnce;UI.__fixtureEmitOwnMemory = emitOwnOrdinaryRoundReaction;UI.__fixtureEmitWitnessMemory = emitOrdinaryWitnessReaction;\n    if (Game.__DEV && typeof Game.__DEV === "object") {');vm.runInContext(loops,ctx,{filename:'ui-loops.js'});
+ const loops=read('ui-loops.js').replace('    if (Game.__DEV && typeof Game.__DEV === "object") {','    UI.__fixtureRunEvent = runNpcEventOnce;UI.__fixtureMemoryTarget = ordinaryMemoryTarget;UI.__fixtureEmitOwnMemory = emitOwnOrdinaryRoundReaction;UI.__fixtureEmitWitnessMemory = emitOrdinaryWitnessReaction;\n    if (Game.__DEV && typeof Game.__DEV === "object") {');vm.runInContext(loops,ctx,{filename:'ui-loops.js'});
  return {Game,s,store,ctx,resume,hide:(persisted=false)=>listeners.get("pagehide")?.({persisted}),E:Game._ConflictEconomy,A:Game.__A,clock:()=>clock,advance(dt){clock+=dt;},random(values,otherwise=0.5){q=[...values];fallback=otherwise;}};
 }
 
@@ -254,4 +254,54 @@ test("integrated ordinary world, witnesses, personal trophy, reload, and next ro
  const RS=resumed.s,R= resumed.Game;for(const [id,m] of Object.entries(own))assert.equal(JSON.stringify(RS.players[id].ordinaryOwnMemory),JSON.stringify(m));for(const [id,m] of Object.entries(witness))assert.equal(JSON.stringify(RS.players[id].ordinaryWitnessMemory),JSON.stringify(m));
  assert.ok(R.OrdinaryTrophies.get(b.id));assert.equal(RS.chat.filter(m=>m.trophyId===b.id).length,1);assert.equal(R.OrdinaryTrophies.sharedCard(RS.chat.find(m=>m.trophyId===b.id)).id,b.id);assert.equal(resumed.E.sumPointsSnapshot().total,points);assert.equal(JSON.stringify(R.__D.moneyLog),log);assert.equal(JSON.stringify(R.__D.moneyLogByBattle),byBattle);
  resumed.advance(65000);resumed.random([0.01,0.13,0.9,0.4,0.01,0.4,0.4,0.4],0.9);let next=R.UI.__fixtureRunEvent({source:"integrated-smoke-continue"});assert.ok(next.created);console.log("INTEGRATED_ORDINARY_SMOKE",JSON.stringify({...totals,recentCount,personal:b.result,trophy:1,pairMemoryNPCs:Object.keys(own).length,witnessNPCs:Object.keys(witness).length,resume:resumed.resume.kind,next:next.type}));
+});
+
+test("ordinary scheduled target respects confirmed character memory without extra rounds or immediate forced rematches",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s;const hot=S.players.npc_hot,weak=S.players.npc_weak,opponent=S.players.npc_meme,other=S.players.npc_rin,third=S.players.npc_veteran;
+ for(const p of [hot,weak,opponent,other,third])p.influence=2;
+ const original=G.Data.pick;
+ function scheduled(a,b,pool=[a,b],escape=false){
+  G.NPC.getAll=()=>pool;const idx=pool.indexOf(b);assert.equal(pool[0],a);assert.ok(idx>0);
+  f.advance(65000);f.random([0.01,(idx+0.1)/pool.length,escape?0.01:0.9,0.4],0.9);
+  let choices=[0,1,1,1];G.Data.pick=arr=>Array.isArray(arr)&&arr.length===3&&arr.every((x,i)=>x===i)&&choices.length?choices.shift():original(arr);
+  const before=S.events.length,points=f.E.sumPointsSnapshot().total,r=G.UI.__fixtureRunEvent({source:"fixture-memory-selection"});G.Data.pick=original;
+  assert.equal(r.created,true);
+  if(!escape){assert.equal(r.type,"npc_canonical_round");assert.equal(S.events.length,before+1);assert.equal(r.sourceId,a.id);assert.equal(f.E.sumPointsSnapshot().total,points);assert.equal(S.events.find(e=>e.id===r.eventId).canonicalNpcStage,"complete");}
+  return r;
+ }
+ const loss=scheduled(opponent,hot);assert.equal(hot.ordinaryOwnMemory[opponent.id].block,"defeat");assert.equal(G.NPC.ordinaryPairMemory(hot,opponent).eventId,loss.eventId);
+ // A newly defeated Hot does not force the most recent opponent immediately.
+ assert.equal(scheduled(hot,other,[hot,opponent,other,third]).targetId,other.id);
+ // After an intervening round, the existing scheduled selection favors the old loss.
+ const rematch=scheduled(hot,third,[hot,opponent,other,third]);assert.equal(rematch.targetId,opponent.id);
+ assert.equal(scheduled(hot,third,[hot,opponent,third]).targetId,third.id);
+ scheduled(opponent,weak);assert.equal(weak.ordinaryOwnMemory[opponent.id].block,"defeat");
+ assert.equal(scheduled(weak,opponent,[weak,opponent,other]).targetId,other.id);
+ // If the only other eligible NPC is the former opponent, normal availability wins.
+ assert.equal(scheduled(weak,opponent).targetId,opponent.id);
+ // A legacy escape retains the original target and never uses memory selection.
+ const escape=scheduled(hot,third,[hot,opponent,third],true);assert.equal(escape.type,"npc_escape");assert.equal(escape.targetId,third.id);
+ console.log("ORDINARY_MEMORY_TARGET_NATIVE",JSON.stringify({hot:rematch.targetId,weak:other.id,escape:escape.targetId}));
+});
+
+
+test("memory preference never redirects into an existing open legacy event or personal battle",()=>{
+ for(const mode of ["legacy","personal"]){
+  const f=normalFresh(),G=f.Game,S=f.s,hot=S.players.npc_hot,opponent=S.players.npc_meme,other=S.players.npc_rin,third=S.players.npc_veteran;
+  for(const p of [hot,opponent,other,third])p.influence=2;
+  const original=G.Data.pick;
+  function round(a,b){G.NPC.getAll=()=>[a,b];f.advance(65000);f.random([0.01,0.6,0.9,0.4],0.9);const q=[0,1,1,1];G.Data.pick=arr=>Array.isArray(arr)&&arr.length===3&&arr.every((x,i)=>x===i)&&q.length?q.shift():original(arr);const r=G.UI.__fixtureRunEvent({source:"busy-fixture"});G.Data.pick=original;assert.equal(r.type,"npc_canonical_round");return r;}
+  round(opponent,hot);assert.equal(hot.ordinaryOwnMemory[opponent.id].block,"defeat");
+  round(hot,other);G.NPC.getAll=()=>[hot,opponent,other,third];
+  assert.equal(G.UI.__fixtureMemoryTarget(hot,third).id,opponent.id);
+  if(mode==="legacy"){
+   const legacy=G.Events.makeNpcEscapeEvent(opponent.id,other.id);assert.ok(legacy);G.Events.addEvent(legacy);assert.equal(legacy.state,"open");
+  }else{
+   G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};
+   opponent.influence=S.me.influence;f.advance(181000);const started=G.Conflict.startWith(opponent.id,{inlineDraftExchange:true});assert.ok(started.ok);assert.equal(started.battle.opponentId,opponent.id);assert.notEqual(started.battle.resolved,true);
+  }
+  const before=S.events.length,ledger=JSON.stringify(G.__D.moneyLog);
+  assert.equal(G.UI.__fixtureMemoryTarget(hot,third).id,third.id);
+  assert.equal(S.events.length,before);assert.equal(JSON.stringify(G.__D.moneyLog),ledger);
+ }
 });

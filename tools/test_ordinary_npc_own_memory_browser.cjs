@@ -176,6 +176,38 @@ async function reactAndObserve(page,ownerId,npcId,opponentId,expected){
    await page.evaluate(()=>Game.UI.stopLoops());await page.clock.runFor(3000);
    const saved=await page.evaluate(({eventId,witnessId})=>{const S=Game.__S;Game.Events.pruneResolved();return {absent:!S.events.some(e=>e.id===eventId),memory:S.players[witnessId].ordinaryWitnessMemory,capture:Game.OrdinaryWorld.captureConfirmed()};},{eventId:first.id,witnessId});assert.equal(saved.absent,true);assert.equal(saved.capture.kind,"saved");assert.equal(saved.memory.reactionId,msgId);
    await page.reload({waitUntil:"domcontentloaded"});await normal(page);const recovered=await page.evaluate(({eventId,witnessId,msgId})=>{const S=Game.__S;return {absent:!S.events.some(e=>e.id===eventId),memory:S.players[witnessId].ordinaryWitnessMemory,count:S.chat.filter(m=>m.id===msgId).length};},{eventId:first.id,witnessId,msgId});assert.equal(recovered.absent,true);assert.deepEqual(recovered.memory,saved.memory);assert.equal(recovered.count,1);assert.deepEqual(errors,[]);console.log(tree+" OWN_NPC_WITNESS_PRUNED_RELOAD");
-  }finally{await witnessContext.close();await new Promise(resolve=>server.close(resolve));}
+  }finally{await witnessContext.close();}
+  // A fresh ordinary profile: call the existing scheduler smoke tick at
+  // normal elapsed cooldown intervals; all results and visible cards are native.
+  const selectionContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"});
+  await selectionContext.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  try{
+   const page=await selectionContext.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));await page.clock.install();await page.goto(origin+"/AsyncScene/",{waitUntil:"domcontentloaded"});await normal(page);
+   await page.evaluate(()=>{Game.UI.stopLoops();for(const id of ["npc_hot","npc_weak","npc_meme","npc_rin","npc_veteran"])Game.__S.players[id].influence=2;});
+   async function tick(ids,baseline){
+    await page.clock.runFor(65000);
+    const result=await page.evaluate(({ids,baseline})=>{
+     const S=Game.__S,oldAll=Game.NPC.getAll,oldPick=Game.Data.pick,oldRandom=Math.random;
+     const pool=ids.map(id=>S.players[id]),idx=ids.indexOf(baseline);
+     let randoms=[0.01,(idx+0.1)/pool.length,0.9,0.4],choices=[0,1,1,1];
+     S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;
+     const before=S.events.length,total=Game._ConflictEconomy.sumPointsSnapshot().total;
+     try{
+      Game.NPC.getAll=()=>pool;Math.random=()=>randoms.length?randoms.shift():0.9;
+      Game.Data.pick=arr=>Array.isArray(arr)&&arr.length===3&&arr.every((x,i)=>x===i)&&choices.length?choices.shift():oldPick(arr);
+      const result=Game.__DEV.__eventGenTickOnce(),e=S.events.find(e=>e.id===result.event?.eventId);
+      return {result,eventCount:S.events.length-before,delta:Game._ConflictEconomy.sumPointsSnapshot().total-total,stage:e?.canonicalNpcStage,winner:e?.canonicalLocalTerminal?.recognizedOutcome};
+     }finally{Game.NPC.getAll=oldAll;Game.Data.pick=oldPick;Math.random=oldRandom;}
+    },{ids,baseline});
+    assert.equal(result.result.event?.type,"npc_canonical_round",JSON.stringify(result));assert.equal(result.result.event.sourceId,ids[0]);assert.equal(result.eventCount,1);assert.equal(result.delta,0);assert.equal(result.stage,"complete");assert.equal(result.winner,"A_WIN");
+    return result.result.event;
+   }
+   const first=await tick(["npc_meme","npc_hot"],"npc_hot");assert.equal(first.targetId,"npc_hot");
+   const intervening=await tick(["npc_hot","npc_meme","npc_rin","npc_veteran"],"npc_rin");assert.equal(intervening.targetId,"npc_rin");
+   const revenge=await tick(["npc_hot","npc_meme","npc_rin","npc_veteran"],"npc_veteran");assert.equal(revenge.targetId,"npc_meme");await showRows(page,revenge.eventId,5);
+   const weakLoss=await tick(["npc_meme","npc_weak"],"npc_weak");assert.equal(weakLoss.targetId,"npc_weak");
+   const avoidance=await tick(["npc_weak","npc_meme","npc_rin"],"npc_meme");assert.equal(avoidance.targetId,"npc_rin");await showRows(page,avoidance.eventId,5);
+   assert.deepEqual(errors,[]);console.log(tree+" OWN_NPC_MEMORY_TARGET_VISIBLE");
+  }finally{await selectionContext.close();await new Promise(resolve=>server.close(resolve));}
  }
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

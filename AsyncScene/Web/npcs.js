@@ -3263,22 +3263,28 @@ window.Game ||= {};
     npc_weak:Object.freeze({defeat:Object.freeze(["не хочу снова с тобой спорить","ладно с тобой лучше не спорить"]) }),
     npc_veteran:Object.freeze({defeat:Object.freeze(["за тот спор тебе уважение","сильный был ответ в том споре"]),neutral:Object.freeze(["достойный был спор","уважаю твой ход в прошлом споре"]) })
   });
-  NPC.ordinaryRelationshipLine=(npc,opponent)=>{
+  NPC.ordinaryPairMemory=(npc,opponent)=>{
     try{
-      if(!ordinaryMemoryActor(npc)||!ordinaryMemoryActor(opponent)||npc.id===opponent.id)return "";
-      const record=npc.ordinaryOwnMemory?.[opponent.id];if(!record)return "";
+      if(!ordinaryMemoryActor(npc)||!ordinaryMemoryActor(opponent)||npc.id===opponent.id)return null;
+      const record=npc.ordinaryOwnMemory?.[opponent.id];if(!record||typeof record.eventId!=="string"||!record.eventId||
+        !Number.isSafeInteger(record.createdAt)||record.createdAt<0||!["victory","defeat","neutral"].includes(record.block)||
+        !(record.reactionId===null||record.reactionId===record.eventId+":own-reaction:"+npc.id))return null;
       const current=(Game.__S.events||[]).find(e=>e?.canonicalNpcRound===true&&
         ((e.aId===npc.id&&e.bId===opponent.id)||(e.bId===npc.id&&e.aId===opponent.id)));
       const at=current?.canonicalFinalState?.createdAt??current?.createdAt;
       if(current&&(!Number.isSafeInteger(at)||at>=record.createdAt)){
         const fact=ownRoundRecord(npc,current);
-        if(!fact||fact.record.eventId!==record.eventId||fact.record.block!==record.block||fact.record.reactionId!==record.reactionId)return "";
+        if(!fact||fact.record.eventId!==record.eventId||fact.record.block!==record.block||fact.record.reactionId!==record.reactionId)return null;
       }
       const reciprocal=opponent.ordinaryOwnMemory?.[npc.id];
       if(!reciprocal||reciprocal.eventId!==record.eventId||reciprocal.createdAt!==record.createdAt||
-         ({victory:"defeat",defeat:"victory",neutral:"neutral"}[record.block]!==reciprocal.block))return "";
-      return pickOne(directRelationProfiles[npc.id]?.[record.block]||[]);
-    }catch(_){return "";}
+         ({victory:"defeat",defeat:"victory",neutral:"neutral"}[record.block]!==reciprocal.block))return null;
+      return Object.freeze({...record});
+    }catch(_){return null;}
+  };
+  NPC.ordinaryRelationshipLine=(npc,opponent)=>{
+    const record=NPC.ordinaryPairMemory(npc,opponent);
+    return record?pickOne(directRelationProfiles[npc.id]?.[record.block]||[]):"";
   };
 
   function ordinaryParticipantReactionBlock(npc) {
