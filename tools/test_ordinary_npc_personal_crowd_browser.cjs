@@ -7,6 +7,7 @@ const fs=require("node:fs"),path=require("node:path"),http=require("node:http");
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright");
 const root=process.env.POLEMIA_REPO||path.resolve(__dirname,"..");
 const authored=process.env.POLEMIA_TEST_AUTHORED==="1";
+const reaction=process.env.POLEMIA_TEST_REACTION==="1";
 const ownText="Давай обсудим то, что произошло.";
 const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json; charset=utf-8",".ico":"image/x-icon",".png":"image/png",".svg":"image/svg+xml"};
 function serve(tree){
@@ -208,6 +209,31 @@ async function observedStableAfterReload(page,battleId){
     throw error;
    }
    assert.equal(await page.locator("#chatLog [data-archived-ordinary-duel]").count(),0);
+   if(reaction){
+    // One deterministic NPC selection in the disposable fixture. The real
+    // ordinary player chat send, scheduler, reaction and visible chat are used.
+    const fixture=await page.evaluate(id=>{
+      const b=Game.__S.battles.find(row=>String(row.id)===id),npc=Game.__S.players[b.opponentId];
+      const previous=Game.NPC.pickReactingNpc, speech=Game.NPCSpeech.generateRuntimeNpcLine;
+      window.__ordinaryReactionFixture={seen:[],npcId:npc.id,restore:()=>{Game.NPC.pickReactingNpc=previous;Game.NPCSpeech.generateRuntimeNpcLine=speech;}};
+      const oldIds=(Game.__S.chat||[]).filter(m=>m.sourceTag==="player_reaction"&&m.speakerId===npc.id).map(m=>String(m.id));
+      Game.NPC.pickReactingNpc=()=>{Game.NPC.pickReactingNpc=previous;return npc;};
+      Game.NPCSpeech.generateRuntimeNpcLine=function(ctx,fallback){const line=speech.call(this,ctx,fallback);if(ctx.source==="battle_reply")window.__ordinaryReactionFixture.seen.push({block:ctx.block,line});return line;};
+      return {npcId:npc.id,oldIds};
+    },battleId);
+    try{
+      await page.locator("#chatInput").fill("Что теперь?");await page.locator("#btnSend").click();
+      const response=await page.waitForFunction(({npcId,oldIds})=>{
+        const row=(Game.__S.chat||[]).find(m=>m.sourceTag==="player_reaction"&&m.speakerId===npcId&&!oldIds.includes(String(m.id)));
+        if(!row)return false;const visible=[...document.querySelectorAll("#chatLog .bubble[data-msg-id]")].find(e=>e.dataset.msgId===String(row.id));
+        if(!visible||!visible.getBoundingClientRect().height)return false;
+        return {text:row.text,visible:visible.textContent,seen:window.__ordinaryReactionFixture.seen};
+      },fixture,{timeout:10000});
+      const observed=await response.jsonValue();const expected={win:"defeat",lose:"victory",draw:"neutral"}[before.verdict];
+      assert.ok(observed.seen.some(r=>r.block===expected&&r.line&&observed.text.toLowerCase().includes(r.line.toLowerCase())&&observed.visible.toLowerCase().includes(r.line.toLowerCase())),"existing generated outcome reaction reached actual visible chat");
+      console.log(tree+" ORDINARY_NPC_RESULT_REACTION_VISIBLE_PASS");
+    }finally{await page.evaluate(()=>window.__ordinaryReactionFixture?.restore?.());}
+   }
    await page.reload({waitUntil:"domcontentloaded"});await enterNormal(page);
    await waitOrdinaryWorld(page);
    const archived=page.locator("#chatLog [data-archived-ordinary-duel]").filter({hasText:"Прошлый спор"});
