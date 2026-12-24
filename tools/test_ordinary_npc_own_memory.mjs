@@ -1,11 +1,11 @@
 import fs from 'node:fs';import vm from 'node:vm';import test from 'node:test';import assert from 'node:assert/strict';
 const tree=process.env.POLEMIA_TEST_TREE||'docs';assert.ok(['docs','AsyncScene/Web'].includes(tree));
-const rel={'state.js':'state.js','util.js':'util.js','data.js':'data.js','npcs.js':'npcs.js','events.js':'events.js','ui-loops.js':'ui/ui-loops.js','ui-core.js':'ui/ui-core.js','local-draft-duel.js':'conflict/local-draft-duel.js','ordinary-history.js':'ui/ordinary-history.js','ordinary-world.js':'ordinary-world.js','tactical-resolver.js':'conflict/tactical-resolver.js','tactical-lifecycle.js':'conflict/tactical-lifecycle.js','conflict-core.js':'conflict/conflict-core.js','conflict-economy.js':'conflict/conflict-economy.js','social-config.js':'social/social-config.js'};
+const rel={'state.js':'state.js','util.js':'util.js','data.js':'data.js','npcs.js':'npcs.js','events.js':'events.js','ui-loops.js':'ui/ui-loops.js','ui-core.js':'ui/ui-core.js','local-draft-duel.js':'conflict/local-draft-duel.js','ordinary-history.js':'ui/ordinary-history.js','ordinary-world.js':'ordinary-world.js','ordinary-trophies.js':'ui/ordinary-trophies.js','tactical-resolver.js':'conflict/tactical-resolver.js','tactical-lifecycle.js':'conflict/tactical-lifecycle.js','conflict-core.js':'conflict/conflict-core.js','conflict-economy.js':'conflict/conflict-economy.js','social-config.js':'social/social-config.js'};
 const read=n=>fs.readFileSync(new URL('../'+tree+'/'+rel[n],import.meta.url),'utf8');
 function fresh(mode="ordinary", existingStore, name="Fictional player", initialClock=1700000000000, failApply=false, earlyRoster=false){let clock=initialClock,q=[],fallback=0.5;class FixtureDate extends Date{constructor(...args){super(...(args.length?args:[clock]))}static now(){return clock;}}
  const math=Object.create(Math);math.random=()=>q.length?q.shift():fallback;const listeners=new Map();
  const Game={},store=existingStore||new Map(mode==="signed"?[["asynchronia.socialBattles.v1",JSON.stringify({enabled:true,apiOrigin:"http://127.0.0.1:4321"})]]:[]),ctx={Game,addEventListener:(name,fn)=>listeners.set(name,fn),location:{origin:"http://127.0.0.1:1234",hostname:"127.0.0.1",pathname:"/AsyncScene/"},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},Date:FixtureDate,Math:math,console:{log(){},warn(){},error(){}},URLSearchParams,setTimeout(){return 1},clearTimeout(){},setInterval(){return 1},clearInterval(){}};ctx.window=ctx;store.set("AsyncScene_direct_default_nickname_v1",name);vm.createContext(ctx);
- for(const n of ['util.js','social-config.js','ordinary-world.js','data.js','state.js','npcs.js','local-draft-duel.js','conflict-core.js','conflict-economy.js','events.js','tactical-resolver.js','tactical-lifecycle.js','ordinary-history.js']) {let source=read(n);if(failApply&&n==="conflict-economy.js"){const needle='const S=Game.__S;if(S?.isStarted||S?.flags?.started)throw Error("ordinary economy restore after start");';assert.equal(source.split(needle).length,2);source=source.replace(needle,needle+'throw Error("fictional second owner failure");');}vm.runInContext(source,ctx,{filename:n});}
+ for(const n of ['util.js','social-config.js','ordinary-world.js','data.js','state.js','npcs.js','local-draft-duel.js','conflict-core.js','conflict-economy.js','events.js','tactical-resolver.js','tactical-lifecycle.js','ordinary-history.js','ordinary-trophies.js']) {let source=read(n);if(failApply&&n==="conflict-economy.js"){const needle='const S=Game.__S;if(S?.isStarted||S?.flags?.started)throw Error("ordinary economy restore after start");';assert.equal(source.split(needle).length,2);source=source.replace(needle,needle+'throw Error("fictional second owner failure");');}vm.runInContext(source,ctx,{filename:n});}
  vm.runInContext(fs.readFileSync(new URL('../'+tree+'/conflict/conflict-api.js',import.meta.url),'utf8'),ctx,{filename:'conflict-api.js'});
  const s=Game.__S;if(mode==='demo')s.flags.stage715Demo=true;let resume=Game.OrdinaryWorld.resumeAtBoot(name);if(['ready','missing'].includes(resume.kind)&&Game.OrdinaryWorld.beginSession(name).kind!=='saved')resume={kind:'unavailable'};if(!['ready','unavailable','recovery','new-recovery'].includes(resume.kind)&&!earlyRoster)Game.__A.seedPlayers();s.me.name=name;if(!['unavailable','recovery','new-recovery'].includes(resume.kind))s.flags.started=true;Game.UI={S:s,requestRenderAll(){}};
  const u=read('ui-core.js'),a=u.indexOf('  function pushChat({ name, text'),b=u.indexOf('  UI.pushChat = pushChat;',a)+'  UI.pushChat = pushChat;'.length;
@@ -218,4 +218,40 @@ test("retained witness source conflict cannot be forgotten or produce a reaction
  G.Events.pruneResolved();assert.ok(S.events.includes(e));voter.ordinaryWitnessMemory=JSON.parse(record);
  const source=e.canonicalLocalRecognition.source;e.canonicalLocalRecognition.source="wrong";assert.equal(G.NPC.ordinaryWitnessFact(voter),null);assert.equal(G.OrdinaryWorld.captureConfirmed().kind,"unavailable");e.canonicalLocalRecognition.source=source;
  assert.equal(G.NPC.rememberOrdinaryWitnesses(e),true);G.Events.pruneResolved();assert.equal(S.events.includes(e),false);assert.equal(G.NPC.ordinaryWitnessFact(voter).eventId,e.id);
+});
+
+
+test("integrated ordinary world, witnesses, personal trophy, reload, and next round",()=>{
+ const f=normalFresh(),G=f.Game,S=f.s;
+ let seed=0x24122026;f.ctx.Math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+ const totals={attempts:0,canonical:0,decisive:0,draw:0,legacy:0,witnesses:0};
+ for(let i=0;i<20;i++){
+  f.advance(65000);const before=f.E.sumPointsSnapshot().total,r=G.UI.__fixtureRunEvent({source:"integrated-smoke"});totals.attempts++;
+  if(r.type!=="npc_canonical_round"){if(r.created)totals.legacy++;for(let j=0;j<40;j++){f.advance(2000);G.Events.tick();}G.Events.pruneResolved();continue;}
+  const e=S.events.find(x=>x.id===r.eventId);assert.ok(e);assert.ok([e.aId,e.bId].every(id=>S.players[id]?.role==="crowd"));
+  for(let j=0;j<40&&e.state==="open";j++){f.advance(2000);G.Events.tick();}
+  assert.equal(e.canonicalNpcStage,"complete");assert.ok(["A_WIN","B_WIN","DRAW"].includes(e.canonicalLocalTerminal.recognizedOutcome));totals.canonical++;
+  if(e.canonicalFinalState.mechanicalOutcome==="DRAW")totals.draw++;else totals.decisive++;
+  for(const id of [e.aId,e.bId]){const p=S.players[id];assert.ok(p.ordinaryOwnMemory[id===e.aId?e.bId:e.aId]);G.UI.__fixtureEmitOwnMemory(p);}
+  const voters=(e.crowd?.npcCountedIds||[]).filter(id=>S.players[id]?.ordinaryWitnessMemory?.eventId===e.id);totals.witnesses+=voters.length;
+  if(voters.length){const p=S.players[voters[0]];G.UI.__fixtureEmitWitnessMemory(p);assert.equal(G.UI.__fixtureEmitWitnessMemory(p),false);}
+  assert.equal(f.E.sumPointsSnapshot().total,before);f.advance(3000);G.Events.pruneResolved();
+ }
+ assert.ok(totals.canonical>=5);assert.ok(totals.draw>0);assert.ok(totals.witnesses>0);
+ // Complete a real ordinary personal fight with the existing local UI owner.
+ G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};
+ f.advance(181000);const npc=Object.values(S.players).find(p=>p.npc===true&&p.role==="crowd"&&p.points>1);assert.ok(npc);npc.influence=S.me.influence;
+ const original=G.Data.pick,q=[0,1];G.Data.pick=arr=>Array.isArray(arr)&&arr.length===3&&arr.every((x,i)=>x===i)&&q.length?q.shift():original(arr);
+ const started=G.Conflict.startWith(npc.id,{inlineDraftExchange:true});G.Data.pick=original;assert.equal(started.ok,true);const b=started.battle;b.localChatAnchor={messageId:"integrated-smoke-1",targetId:npc.id};
+ assert.equal(G.Conflict.commitLocalDraftExchange(b.id,0,0).ok,true);if(!b.finished){for(let i=0;i<65&&!b.finished;i++){f.advance(1000);G.Conflict.applyCrowdVote(b.id);}}assert.ok(b.finished&&b.resolved);
+ const T=G.OrdinaryTrophies,t=T.get(b.id);assert.ok(t);assert.equal(t.result,b.result);assert.equal(S.chat.filter(m=>m.trophyId===b.id).length,0);assert.ok(T.publish(b.id).ok);assert.equal(T.publish(b.id).existing,true);
+ const own=Object.fromEntries(Object.values(S.players).filter(p=>p.ordinaryOwnMemory).map(p=>[p.id,p.ordinaryOwnMemory])),witness=Object.fromEntries(Object.values(S.players).filter(p=>p.ordinaryWitnessMemory).map(p=>[p.id,p.ordinaryWitnessMemory])),points=f.E.sumPointsSnapshot().total;
+ for(let j=0;j<40;j++){f.advance(2000);G.Events.tick();}G.Events.pruneResolved();const log=JSON.stringify(G.__D.moneyLog),byBattle=JSON.stringify(G.__D.moneyLogByBattle),recentCount=G.__D.moneyLog.length;
+ assert.ok(recentCount>200,"actual native long session must exceed old checkpoint limit");const captured=f.hide();assert.equal(captured.kind,"saved");
+ const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(S.me.name),raw=f.store.get(key),wrapper=JSON.parse(raw);assert.equal(wrapper.checkpoint.economy.recent.length,recentCount);
+ const invalid=JSON.parse(raw);invalid.checkpoint.economy.recent[0]=invalid.checkpoint.economy.journal.length+1;const malformed=JSON.stringify(invalid);const badStore=new Map(f.store);badStore.set(key,malformed);const denied=fresh("ordinary",badStore,S.me.name,f.clock()+1);assert.equal(denied.resume.kind,"unavailable");assert.equal(badStore.get(key),malformed);
+ const resumed=fresh("ordinary",f.store,S.me.name,f.clock()+1);assert.equal(resumed.resume.kind,"ready");
+ const RS=resumed.s,R= resumed.Game;for(const [id,m] of Object.entries(own))assert.equal(JSON.stringify(RS.players[id].ordinaryOwnMemory),JSON.stringify(m));for(const [id,m] of Object.entries(witness))assert.equal(JSON.stringify(RS.players[id].ordinaryWitnessMemory),JSON.stringify(m));
+ assert.ok(R.OrdinaryTrophies.get(b.id));assert.equal(RS.chat.filter(m=>m.trophyId===b.id).length,1);assert.equal(R.OrdinaryTrophies.sharedCard(RS.chat.find(m=>m.trophyId===b.id)).id,b.id);assert.equal(resumed.E.sumPointsSnapshot().total,points);assert.equal(JSON.stringify(R.__D.moneyLog),log);assert.equal(JSON.stringify(R.__D.moneyLogByBattle),byBattle);
+ resumed.advance(65000);resumed.random([0.01,0.13,0.9,0.4,0.01,0.4,0.4,0.4],0.9);let next=R.UI.__fixtureRunEvent({source:"integrated-smoke-continue"});assert.ok(next.created);console.log("INTEGRATED_ORDINARY_SMOKE",JSON.stringify({...totals,recentCount,personal:b.result,trophy:1,pairMemoryNPCs:Object.keys(own).length,witnessNPCs:Object.keys(witness).length,resume:resumed.resume.kind,next:next.type}));
 });

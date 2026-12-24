@@ -130,6 +130,18 @@ async function runCase(browser,tree,mode){
    // Require the actual usable composer, exact peer identity and no trophy view.
    await page.locator("#dmInputRow").waitFor({state:"visible",timeout:10000});
    assert.ok(!(await page.locator("#dmTitle").textContent()).includes("Трофеи"));assert.equal(await page.evaluate(id=>{const S=Game.__S,b=S.battles.find(x=>x.id===id);return !S.dm.trophyOpen&&S.dm.open&&S.dm.activeId===b.opponentId;},id),true);console.log(tree+" PERSONAL_TROPHY_RELOAD_NO_DUPLICATE");
+   // Isolate the exact native recent-view boundary in a real browser. Zero-valued
+   // fictional journal markers exercise serialization only; no money transfer.
+   const long=await page.evaluate(()=>{
+    Game.UI.stopLoops();const S=Game.__S,D=Game.__D,total=Game._ConflictEconomy.sumPointsSnapshot().total;
+    for(let i=0;i<205;i++)D.pushMoneyLogRow({time:Date.now(),reason:"fixture_long_view",amount:0,sourceId:"fixture",targetId:"fixture",txId:"fixture-long-"+i});
+    const count=D.moneyLog.length,fixture=D.moneyLog.filter(x=>x.reason==="fixture_long_view").map(x=>x.txId),capture=Game.OrdinaryWorld.captureConfirmed();
+    const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(S.me.name),saved=JSON.parse(localStorage.getItem(key));return {count,fixture,total,capture,stored:saved.checkpoint.economy.recent.length};
+   });assert.ok(long.count>200);assert.equal(long.fixture.length,205);assert.equal(long.capture.kind,"saved");assert.equal(long.stored,long.count);
+   await page.reload({waitUntil:"domcontentloaded"});await normal(page);
+   const longRestored=await page.evaluate(id=>{const S=Game.__S,D=Game.__D;return {fixture:D.moneyLog.filter(x=>x.reason==="fixture_long_view").map(x=>x.txId),total:Game._ConflictEconomy.sumPointsSnapshot().total,trophy:!!Game.OrdinaryTrophies.get(id)};},id);
+   assert.deepEqual(longRestored.fixture,long.fixture);assert.equal(longRestored.total,long.total);assert.equal(longRestored.trophy,true);assert.deepEqual(errors,[]);console.log(tree+" ORDINARY_WORLD_LONG_JOURNAL_RELOAD");
+
   }
 
   if(mode==="authored"){
