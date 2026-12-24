@@ -602,7 +602,7 @@ window.Game = window.Game || {};
                 if(emitOwnOrdinaryRoundReaction(npc)){
                   try { if (Game.__A && typeof Game.__A.markNpcChat === "function") Game.__A.markNpcChat(); } catch (_) {}
                 }else{
-                  const text = Game.NPC.generateChatLine(npc);
+                  const text = Game.NPC.generateChatLine(npc,{ordinaryAddressedAmbient:true});
                   if (text != null && String(text).trim().length > 0) {
                     UI.pushChat({ name: npc.name, text: String(text), system: false, speakerId: npc.id, sourceTag: "ambient_npc_chat" });
                     try { if (Game.__A && typeof Game.__A.markNpcChat === "function") Game.__A.markNpcChat(); } catch (_) {}

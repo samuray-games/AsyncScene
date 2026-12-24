@@ -785,7 +785,11 @@ window.Game ||= {};
 
     if (r < 0.45) {
       const other = randomOtherNpc(n.id);
-      if (other) prefix = nameMention(other) + ", ";
+      if (other) {
+        const relation=opts.ordinaryAddressedAmbient===true?NPC.ordinaryRelationshipLine?.(n,other):"";
+        if(relation)return normalizeLineKeepPunct(nameMention(other)+", "+relation);
+        prefix = nameMention(other) + ", ";
+      }
     } else if (r < 0.63) {
       prefix = meNameMention() + ", ";
     }
@@ -3185,6 +3189,31 @@ window.Game ||= {};
       const statement=nameMention(opponent)+", наш прошлый спор "+(block==="neutral"?"закончился вничью":block==="victory"?"остался за мной":"остался за тобой");
       return Object.freeze({eventId,messageId:eventId+":own-reaction:"+npc.id,speakerId:npc.id,opponentId,block,statement,reactionId});
     }catch(_){return null;}
+  };
+
+  // A small character-specific consequence, derived from the existing
+  // confirmed own encounter. No numeric relationship or extra action loop.
+  const directRelationProfiles=Object.freeze({
+    npc_hot:Object.freeze({defeat:Object.freeze(["не забыл наш прошлый спор","до сих пор бесит тот спор"]) }),
+    npc_weak:Object.freeze({defeat:Object.freeze(["не хочу снова с тобой спорить","ладно с тобой лучше не спорить"]) }),
+    npc_veteran:Object.freeze({defeat:Object.freeze(["за тот спор тебе уважение","сильный был ответ в том споре"]),neutral:Object.freeze(["достойный был спор","уважаю твой ход в прошлом споре"]) })
+  });
+  NPC.ordinaryRelationshipLine=(npc,opponent)=>{
+    try{
+      if(!ordinaryMemoryActor(npc)||!ordinaryMemoryActor(opponent)||npc.id===opponent.id)return "";
+      const record=npc.ordinaryOwnMemory?.[opponent.id];if(!record)return "";
+      const current=(Game.__S.events||[]).find(e=>e?.canonicalNpcRound===true&&
+        ((e.aId===npc.id&&e.bId===opponent.id)||(e.bId===npc.id&&e.aId===opponent.id)));
+      const at=current?.canonicalFinalState?.createdAt??current?.createdAt;
+      if(current&&(!Number.isSafeInteger(at)||at>=record.createdAt)){
+        const fact=ownRoundRecord(npc,current);
+        if(!fact||fact.record.eventId!==record.eventId||fact.record.block!==record.block||fact.record.reactionId!==record.reactionId)return "";
+      }
+      const reciprocal=opponent.ordinaryOwnMemory?.[npc.id];
+      if(!reciprocal||reciprocal.eventId!==record.eventId||reciprocal.createdAt!==record.createdAt||
+         ({victory:"defeat",defeat:"victory",neutral:"neutral"}[record.block]!==reciprocal.block))return "";
+      return pickOne(directRelationProfiles[npc.id]?.[record.block]||[]);
+    }catch(_){return "";}
   };
 
   function ordinaryParticipantReactionBlock(npc) {
