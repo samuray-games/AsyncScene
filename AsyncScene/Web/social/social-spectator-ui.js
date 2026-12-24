@@ -204,6 +204,25 @@
         row.append(button);
         nav.append(row);
       }
+      for (const [id, { proj, slot }] of shownCards) {
+        if (!slot.isConnected || (proj.phase !== "final" && proj.phase !== "expired")) continue;
+        const names = proj.participantNames;
+        const o = proj.recognizedOutcome;
+        const winner = (o === "A_WIN" || o === "B_WIN") ? names?.[o[0]] : null;
+        const termLabel = proj.phase === "expired" ? "Время вышло"
+          : o === "DRAW" ? "Ничья"
+          : winner ? winnerText(winner) : "Завершён";
+        const trow = el("div", "sp-event-final");
+        trow.append(el("span", "", (names ? names.A + " и " + names.B + " · " : "") + termLabel));
+        const tbtn = el("button", "sp-jump", "Показать");
+        tbtn.type = "button";
+        tbtn.addEventListener("click", () => {
+          if (disposed || shownCards.get(id)?.slot !== slot) return;
+          root.Game.UI?.focusSignedChatCard?.(slot, ".sp-recognized, .sp-status");
+        });
+        trow.append(tbtn);
+        nav.append(trow);
+      }
       root.Game.UI?.updateMobileCounters?.();
     }
 
