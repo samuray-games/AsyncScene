@@ -63,6 +63,30 @@ async function runTree(browser,tree){
   assert.deepEqual(await page.evaluate(peer=>Game.__S.dm.logs[peer],peer),expected);
   assert.deepEqual(await stats(page),before);
   console.log(tree+' ORDINARY_OWN_DM_TEXT_EDIT_RELOAD_PASS');
+  // Delete the same now-restored private row. The actual native confirmation
+  // must allow cancellation without changing any neighbor or the original.
+  await button.tap();await dialog.waitFor({state:'visible'});
+  const remove=dialog.getByRole('button',{name:'Удалить сообщение',exact:true});
+  let pending=page.waitForEvent('dialog'),click=remove.tap();
+  let confirm=await pending;assert.equal(confirm.type(),'confirm');assert.ok(confirm.message().includes('Сообщение удалено'));await confirm.dismiss();await click;
+  assert.equal(await dialog.isVisible(),true);assert.deepEqual(await page.evaluate(peer=>Game.__S.dm.logs[peer],peer),expected);
+  pending=page.waitForEvent('dialog');click=remove.tap();
+  confirm=await pending;assert.equal(confirm.type(),'confirm');await confirm.accept();await click;
+  await dialog.waitFor({state:'hidden'});
+  await row.locator('.ordinaryOwnDmTextDeleted').waitFor({state:'visible'});
+  assert.equal(await row.locator('.ordinaryOwnDmTextDeleted').innerText(),'Сообщение удалено');
+  assert.equal(await row.getByRole('button',{name:'Изменить',exact:true}).count(),0);
+  const terminal=expected.map(m=>{if(m.id!==original.id)return m;const next={...m,text:'Сообщение удалено',deleted:true};delete next.edited;return next;});
+  assert.deepEqual(await page.evaluate(peer=>Game.__S.dm.logs[peer],peer),terminal);
+  assert.deepEqual(await page.evaluate(peer=>JSON.parse(localStorage.getItem('AsyncScene_ordinary_world_v1:'+encodeURIComponent(Game.__S.me.name))).checkpoint.state.ordinaryDmHistory[peer],peer),terminal);
+  assert.deepEqual(await stats(page),before);
+  await page.reload({waitUntil:'domcontentloaded'});await normal(page);await page.evaluate(peer=>Game.UI.openDM(peer),peer);
+  await row.locator('.ordinaryOwnDmTextDeleted').waitFor({state:'visible'});
+  assert.equal(await row.count(),1);assert.equal(await row.locator('.ordinaryOwnDmTextDeleted').innerText(),'Сообщение удалено');
+  assert.equal(await row.getByRole('button',{name:'Изменить',exact:true}).count(),0);
+  assert.deepEqual(await page.evaluate(peer=>Game.__S.dm.logs[peer],peer),terminal);
+  assert.deepEqual(await stats(page),before);
+  console.log(tree+' ORDINARY_OWN_DM_TOMBSTONE_RELOAD_PASS');
  }finally{await context.close();await new Promise(res=>server.close(res));}
 }
 (async()=>{const browser=process.env.BROWSER_ENGINE==='webkit'?await webkit.launch({headless:true}):await chromium.launch({executablePath:process.env.CHROMIUM||'/usr/bin/chromium',headless:true,args:['--no-sandbox']});try{for(const tree of ['docs','AsyncScene/Web'])await runTree(browser,tree);}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1});

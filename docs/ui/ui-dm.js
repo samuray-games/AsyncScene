@@ -437,7 +437,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
     const thread = S.dm.logs?.[peerId];
     if (!Array.isArray(thread)) return null;
     const matches = thread.filter(row => row?.id === messageId);
-    if (matches.length !== 1 || !thread.slice(-120).includes(matches[0])) return null;
+    if (matches.length !== 1 || !thread.slice(-120).includes(matches[0]) || Object.hasOwn(matches[0], "deleted")) return null;
     return Game.OrdinaryStickers?.validOwnDmText?.(matches[0], S.me.name) ? matches[0] : null;
   }
   function editOrdinaryOwnDmText(S, peerId, messageId, expectedText, rawText) {
@@ -456,6 +456,30 @@ console.warn("UI_RESPECT_HOOKS_READY", {
     if (!saved) {
       row.text = previous;
       if (!hadEdited) delete row.edited;
+      return "not-saved";
+    }
+    UI.requestRenderAll?.();
+    return "saved";
+  }
+  function deleteOrdinaryOwnDmText(S, peerId, messageId, expectedText) {
+    const row = findEditableOwnDmText(S, peerId, messageId);
+    if (!row || row.text !== expectedText) return "unavailable";
+    const thread = S.dm.logs[peerId];
+    // Make a terminal private row, not a removed slot. Refuse a projection
+    // that would truncate or discard existing neighbors when this DM becomes saved.
+    if (thread.length > 120) return "unsupported-thread";
+    const candidate = { ...row, text: "Сообщение удалено", deleted: true };
+    delete candidate.edited;
+    const projected = thread.map(line => line === row ? candidate : line);
+    if (!Game.OrdinaryStickers?.validDmHistory?.({ [peerId]: projected }, S.players, S.me.name))
+      return "unsupported-thread";
+    const previous = row.text, hadEdited = Object.hasOwn(row, "edited");
+    row.text = candidate.text; row.deleted = true; delete row.edited;
+    let saved = false;
+    try { saved = Game.OrdinaryWorld.captureConfirmed().kind === "saved"; } catch (_) {}
+    if (!saved) {
+      row.text = previous; delete row.deleted;
+      if (hadEdited) row.edited = true;
       return "not-saved";
     }
     UI.requestRenderAll?.();
@@ -480,6 +504,18 @@ console.warn("UI_RESPECT_HOOKS_READY", {
       const cancel = document.createElement("button");
       cancel.type = "button"; cancel.className = "btn"; cancel.textContent = "Отмена";
       cancel.onclick = () => dialog.close();
+      const remove = document.createElement("button");
+      remove.type = "button"; remove.className = "btn"; remove.textContent = "Удалить сообщение";
+      remove.onclick = () => {
+        const selected = ordinaryDmEditSelection;
+        if (!selected || !findEditableOwnDmText(getS(), selected.peerId, selected.id)) return;
+        if (!window.confirm("Удалить сообщение в личке? Вместо текста останется отметка «Сообщение удалено».")) return;
+        const result = deleteOrdinaryOwnDmText(getS(), selected.peerId, selected.id, selected.text);
+        if (result === "saved") dialog.close();
+        else status.textContent = result === "unsupported-thread" ? "Не удалось сохранить всю переписку. Удаление не выполнено." :
+          result === "not-saved" ? "Не удалось сохранить удаление. Исходное сообщение сохранено." :
+          "Это сообщение больше нельзя удалить.";
+      };
       save.onclick = () => {
         const selected = ordinaryDmEditSelection;
         if (!selected) return;
@@ -496,7 +532,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
           Array.from(document.querySelectorAll("#dmLog [data-own-dm-msg-id]"))
             .find(el => el.dataset.ownDmMsgId === selected.id)?.querySelector(".ordinaryOwnDmTextEdit")?.focus();
       });
-      dialog.append(input, status, save, cancel);
+      dialog.append(input, status, save, remove, cancel);
       document.body.appendChild(dialog);
       ordinaryDmEditDialog = { dialog, input, status };
     }
@@ -1130,6 +1166,15 @@ console.warn("UI_RESPECT_HOOKS_READY", {
       d.innerHTML = `<b>${fromLabel}:</b> ${textHtml}`;
       const sticker=Game.OrdinaryStickers?.renderDmSticker?.(document,l,withId);
       if(sticker)d.appendChild(sticker);
+      if (l.deleted === true && boundOrdinaryDmTextOwner(S, withId) &&
+          Game.OrdinaryStickers?.validOwnDmText?.(l, S.me.name)) {
+        d.dataset.ownDmMsgId = l.id;
+        d.innerHTML = `<b>${fromLabel}:</b> `;
+        const deleted = document.createElement("span");
+        deleted.className = "ordinaryOwnDmTextDeleted";
+        deleted.textContent = "Сообщение удалено";
+        d.appendChild(deleted);
+      }
       if (findEditableOwnDmText(S, withId, l.id) === l) {
         d.dataset.ownDmMsgId = l.id;
         if (l.originallyPublished === true) {

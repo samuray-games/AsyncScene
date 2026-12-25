@@ -28,10 +28,15 @@ function fresh(tree,existing,generatedName=name){
 
  assert.ok(a>=0&&b>a&&c>=0&&e>c);
  vm.runInContext('(function(){const S=Game.__S,UI=Game.UI;const nowHHMM=()=>UI.nowHHMM();const getPlayerByName=name=>Object.values(S.players).find(p=>p.name===name);const isCopSpeaker=()=>false;const normalizePublic=x=>String(x);'+chat.slice(a,b)+'})()',context,{filename:'exact-public-append.js'});
- vm.runInContext('(function(){const UI=Game.UI,getS=()=>Game.__S,refreshDmHeader=()=>{},requestAll=()=>{},withId=null;'+dm.slice(c,e)+dm.slice(own,ownEnd)+dm.slice(send,sendEnd)+';window.fixtureOwnDm={findEditableOwnDmText,editOrdinaryOwnDmText};})()',context,{filename:'exact-dm-composer.js'});
+ vm.runInContext('(function(){const UI=Game.UI,getS=()=>Game.__S,refreshDmHeader=()=>{},requestAll=()=>{},withId=null;'+dm.slice(c,e)+dm.slice(own,ownEnd)+dm.slice(send,sendEnd)+';window.fixtureOwnDm={findEditableOwnDmText,editOrdinaryOwnDmText,deleteOrdinaryOwnDmText};})()',context,{filename:'exact-dm-composer.js'});
  // Existing complete loop owner installs its actual player-reaction wrapper.
  vm.runInContext(read(tree,'ui/ui-loops.js'),context,{filename:'ui-loops.js'});
- return {Game,S,store,resume,fixture:context.fixtureOwnDm,input:context.dmInput,send:()=>context.dmSend.onclick(),hide:()=>listeners.get('pagehide')?.({persisted:false})};
+ // Existing public provenance/move owner, for a genuine moved-row delete fixture.
+ const publicSource=read(tree,'ui/ui-chat.js'),pub=publicSource.indexOf('  const OWN_ORDINARY_TEXT ='),pubEnd=publicSource.indexOf('  let ownEditDialog',pub),pubSend=publicSource.indexOf('  UI.sendChat = () => {'),pubSendEnd=publicSource.indexOf('  };',pubSend)+'  };'.length;
+ assert.ok(pub>=0&&pubEnd>pub&&pubSend>=0&&pubSendEnd>pubSend);
+ context.chatInput={value:""};
+ vm.runInContext('(function(){const UI=Game.UI,getS=()=>Game.__S,$=()=>chatInput;'+publicSource.slice(pub,pubEnd)+publicSource.slice(pubSend,pubSendEnd)+';window.fixtureMove=moveOrdinaryOwnTextToDm;})()',context,{filename:'exact-public-move.js'});
+ return {Game,S,store,resume,fixture:context.fixtureOwnDm,move:context.fixtureMove,chatInput:context.chatInput,input:context.dmInput,send:()=>context.dmSend.onclick(),hide:()=>listeners.get('pagehide')?.({persisted:false})};
 }
 const stats=({Game,S})=>copy({points:S.me.points,rep:S.rep,wins:S.me.wins,influence:S.me.influence,ledger:Game.__D.moneyLog,battles:S.battles.length,events:S.events.length,reward:S.points.lastChatRewardAt,total:Game._ConflictEconomy.sumPointsSnapshot().total});
 function openOrdinary(f){const {S}=f,peer=Object.values(S.players).find(p=>p.npc===true&&p.role==='crowd');assert.ok(peer);
@@ -90,4 +95,63 @@ for(const tree of ['docs','AsyncScene/Web'])test(tree+' ordinary DM native check
  assert.equal(fixture.editOrdinaryOwnDmText(S,peer.id,row.id,row.text,'Исправление'),'saved');
  assert.equal(row.edited,true);assert.equal(row.text,'Исправление');
  assert.equal(rows.length,before.length);
+});
+
+
+for(const tree of ['docs','AsyncScene/Web'])test(tree+' first plain-only DM delete saves same row and all neighbors, actual reopen not editable',()=>{
+ const f=fresh(tree),peer=openOrdinary(f),{Game,S,fixture}=f;
+ Game.UI.dmPushLine(peer.id,name,'Старая обычная реплика');
+ Game.__A.pushDm(peer.id,peer.name,'Старый обычный ответ',{playerId:peer.id});
+ f.input.value='Новая личная реплика';f.send();
+ const rows=S.dm.logs[peer.id],row=rows.find(m=>m.ownOrdinaryText===true),i=rows.indexOf(row);assert.ok(row);
+ assert.equal(Game.OrdinaryWorld.captureConfirmed().kind,'saved');
+ assert.equal(Object.hasOwn(JSON.parse(f.store.get(key)).checkpoint.state,'ordinaryDmHistory'),false);
+ const previous=copy(rows),before=stats(f),oldAt=S.lastPlayerMessageAt,reward=S.points.lastChatRewardAt;
+ assert.equal(fixture.deleteOrdinaryOwnDmText(S,peer.id,row.id,row.text),'saved');
+ const expected={...previous[i],text:'Сообщение удалено',deleted:true};
+ assert.equal(S.dm.logs[peer.id],rows);assert.equal(rows.indexOf(row),i);
+ assert.deepEqual(copy(rows),previous.map((line,j)=>j===i?expected:line));
+ assert.equal(fixture.findEditableOwnDmText(S,peer.id,row.id),null);
+ assert.equal(fixture.editOrdinaryOwnDmText(S,peer.id,row.id,row.text,'другой текст'),'unavailable');
+ assert.equal(fixture.deleteOrdinaryOwnDmText(S,peer.id,row.id,row.text),'unavailable');
+ assert.equal(Game.OrdinaryStickers.validOwnDmText({...row,text:'не tombstone'},name),false);
+ assert.equal(Game.OrdinaryStickers.validOwnDmText({...row,edited:true},name),false);
+ assert.deepEqual(stats(f),before);assert.equal(S.lastPlayerMessageAt,oldAt);assert.equal(S.points.lastChatRewardAt,reward);
+ assert.deepEqual(JSON.parse(f.store.get(key)).checkpoint.state.ordinaryDmHistory[peer.id],copy(rows));
+ assert.equal(f.hide().kind,'saved');
+ const restored=fresh(tree,f.store);assert.equal(restored.resume.kind,'ready');assert.deepEqual(copy(restored.S.dm.logs[peer.id]),copy(rows));assert.deepEqual(stats(restored),before);
+ restored.S.dm.open=true;restored.S.dm.activeId=peer.id;restored.S.dm.withId=peer.id;
+ assert.equal(restored.fixture.findEditableOwnDmText(restored.S,peer.id,row.id),null);
+});
+
+for(const tree of ['docs','AsyncScene/Web'])test(tree+' genuine public-moved DM delete retains origin only and failed save restores exact edited row',()=>{
+ const f=fresh(tree),{Game,S,fixture}=f;
+ f.chatInput.value='Вымышленный публичный текст';Game.UI.sendChat();
+ const publicRow=S.chat.find(m=>m.sourceTag==='ordinary_player_text');assert.ok(publicRow);
+ const peer=Object.values(S.players).find(p=>p.npc===true&&p.role==='crowd'&&!Object.hasOwn(S.dm.logs,p.id));assert.ok(peer);
+ assert.equal(f.move(S,publicRow.id,publicRow.text,peer.id),'saved');
+ S.dm.open=true;S.dm.activeId=peer.id;S.dm.withId=peer.id;
+ const row=S.dm.logs[peer.id][0];assert.equal(row.originallyPublished,true);
+ assert.equal(fixture.editOrdinaryOwnDmText(S,peer.id,row.id,row.text,'Исправленный текст'),'saved');
+ const original=copy(row),raw=f.store.get(key),publicTombstone=copy(publicRow),before=stats(f);
+ f.store.set(key,raw+' ');
+ assert.equal(fixture.deleteOrdinaryOwnDmText(S,peer.id,row.id,row.text),'not-saved');
+ assert.deepEqual(copy(row),original);assert.equal(f.store.get(key),raw+' ');
+ f.store.set(key,raw);
+ assert.equal(fixture.deleteOrdinaryOwnDmText(S,peer.id,row.id,row.text),'saved');
+ const expected={...original,text:'Сообщение удалено',deleted:true};delete expected.edited;
+ assert.deepEqual(copy(row),expected);assert.equal(row.originallyPublished,true);
+ assert.deepEqual(copy(publicRow),publicTombstone);
+ assert.deepEqual(stats(f),before);
+ assert.equal(f.hide().kind,'saved');const restored=fresh(tree,f.store);assert.equal(restored.resume.kind,'ready');
+ assert.deepEqual(copy(restored.S.dm.logs[peer.id]),[expected]);
+});
+
+for(const tree of ['docs','AsyncScene/Web'])test(tree+' DM delete refuses a thread outside history bound without loss of adjacent rows',()=>{
+ const f=fresh(tree),peer=openOrdinary(f),{Game,S,fixture}=f;
+ for(let i=0;i<121;i++)Game.UI.dmPushLine(peer.id,name,'Предыдущая реплика '+i);
+ f.input.value='Новая собственная реплика';f.send();
+ const thread=S.dm.logs[peer.id],row=thread.find(m=>m.ownOrdinaryText===true),before=copy(thread),raw=f.store.get(key);assert.ok(row);
+ assert.equal(fixture.deleteOrdinaryOwnDmText(S,peer.id,row.id,row.text),'unsupported-thread');
+ assert.equal(S.dm.logs[peer.id],thread);assert.deepEqual(copy(thread),before);assert.equal(f.store.get(key),raw);
 });
