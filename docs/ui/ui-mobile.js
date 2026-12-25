@@ -534,6 +534,11 @@ window.Game = window.Game || {};
   if (Game.UI) {
     Game.UI.updateMobileCounters = updateCounters;
     Game.UI.selectMobilePanel = (key) => initialized && isMobile() && selectTab(key, false);
+    Game.UI.focusMobileChat = () => {
+      if (!initialized || !isMobile()) return false;
+      setChatFocus(true);
+      return true;
+    };
   }
 
   Game.__DEV = Game.__DEV || {};
