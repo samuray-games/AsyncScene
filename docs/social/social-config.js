@@ -70,6 +70,18 @@
   // override a real new invitation or auto-switch a user without a choice.
   if (canOpenLocalPlay() && /(?:^|[?&])play=local(?:&|$)/.test(root.location.search || "")) rememberLocalPlay();
 
+  // Only the user's explicit forget link in the local game can identify
+  // the old configured endpoint. This does not enable network access.
+  function legacyApiForLocalForget() {
+    if (!canOpenLocalPlay() || !/(?:^|[?&])forgetPilot=1(?:&|$)/.test(root.location.search || "") ||
+        read().reason !== "FLAG_OFF") return null;
+    let raw = null;
+    try { raw = JSON.parse(root.localStorage.getItem(STORAGE_KEY) || "null"); } catch (_) { return null; }
+    if (isPublishedGame() && raw?.apiOrigin === GAME_API) return GAME_API;
+    const api = parseOrigin(raw?.apiOrigin);
+    return isLoopback(api) && pageIsLoopback() ? api.origin : null;
+  }
+
   function read() {
     if (!invitedEntryConfirmed && !hasInvite()) {
       let savedLocal = false;
@@ -92,5 +104,5 @@
   }
 
   root.Game = root.Game || {};
-  root.Game.SocialConfig = Object.freeze({ STORAGE_KEY, read, confirmInvitedEntry, isPublishedGame, canOpenLocalPlay, openLocalPlay });
+  root.Game.SocialConfig = Object.freeze({ STORAGE_KEY, read, confirmInvitedEntry, isPublishedGame, canOpenLocalPlay, openLocalPlay, legacyApiForLocalForget });
 })(typeof window === "object" ? window : globalThis);

@@ -180,6 +180,28 @@
     return { sessionId: session.sessionId };
   }
 
+  // Explicit device-local forget, never automatic and never a server revoke.
+  // The snapshot fence avoids deleting a newer login from another tab.
+  async function forgetLocalInvitedEntry({ apiOrigin, snapshot, isCurrent }) {
+    const allowed = () => typeof isCurrent === "function" && isCurrent() &&
+      root.Game?.SocialConfig?.legacyApiForLocalForget?.() === apiOrigin;
+    if (!snapshot || !Number.isSafeInteger(snapshot.revision) || !allowed()) return false;
+    const stored = await kv("readwrite", async store => {
+      const [session, revision, key] = await Promise.all([
+        readInStore(store, "session"), readInStore(store, "sessionRevision"), readInStore(store, "deviceKey"),
+      ]);
+      if (session?.apiOrigin !== apiOrigin || session.sessionId !== snapshot.previousSessionId ||
+          sessionRevision(revision) !== snapshot.revision || !sameDevice(key?.publicJwk, snapshot.publicJwk) ||
+          !allowed()) return false;
+      bumpRevision(store, revision);
+      store.delete("session");
+      store.delete("deviceKey");
+      return true;
+    });
+    if (stored) { dropAllDrafts(); announce(); }
+    return stored;
+  }
+
   async function clearSession() {
     await kv("readwrite", async store => {
       const revision = await readInStore(store, "sessionRevision");
@@ -229,6 +251,6 @@
   root.Game.SocialSession = Object.freeze({
     SIGNATURE_SCHEME, SESSION_EVENT, canonicalString, ensureDeviceKey, setSession, getSession, clearSession, signRequest,
     firstInvitedSessionRevision, signInvitedDeviceChallenge, storeFirstInvitedSession,
-    returningInvitedSessionSnapshot, storeReturningInvitedSession
+    returningInvitedSessionSnapshot, storeReturningInvitedSession, forgetLocalInvitedEntry
   });
 })(typeof window === "object" ? window : globalThis);
