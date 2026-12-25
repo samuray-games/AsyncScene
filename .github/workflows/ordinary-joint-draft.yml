@@ -387,6 +387,8 @@ jobs:
           ORDINARY_BROWSER_REPEAT_VOTER=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           grep -Fxq 'docs ORDINARY_REPEAT_VIEWER_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_REPEAT_VIEWER_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_AUTHORIZED_HISTORY_UI_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_AUTHORIZED_HISTORY_UI_BROWSER_PASS' "$log"
 
       - name: Actual ordinary shared public chat in both game copies
         env:

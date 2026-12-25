@@ -182,9 +182,13 @@
     const confirmedVotes = new Map();
     const unknownVotes = new Set();
     const shownCards = new Map();
-    let ordinaryDirectory=new Map(),ordinaryFocus=null;
+    let ordinaryDirectory=new Map(),ordinaryFocus=null,ordinaryHistory=new Map();
 
     // Navigation only. Never put a second ballot in the legacy NPC events store.
+    function historyPlaceTime(item){
+      const zone=root.Game?.OrdinaryTerritory?.zones?.[item.territoryId]?.name||"Территория";
+      return zone+" · "+new Date(item.completedAt).toLocaleString("ru-RU");
+    }
     function updateEvents() {
       const nav = mount.events;
       if (!nav) return;
@@ -192,7 +196,10 @@
       if(mount.ordinary){
         if(result&&isVoteId(result.voteId)){
           const final=el("p","sp-event-final",winnerText(result.winnerName)+" · "+result.winnerVotes+":"+result.otherVotes);
-          final.dataset.voteId=result.voteId;nav.append(final);
+          final.dataset.voteId=result.voteId;
+          const savedHistory=[...ordinaryHistory.values()].find(item=>item.battleId===result.battleId);
+          if(savedHistory){final.dataset.eventId=savedHistory.eventId;final.append(el("span",""," · "+historyPlaceTime(savedHistory)));}
+          nav.append(final);
         }
         for(const [id,row] of ordinaryDirectory){
           if(!isVoteId(row.voteId))continue;
@@ -208,6 +215,12 @@
             poll();
           });
           event.append(jump);nav.append(event);
+        }
+        for(const item of ordinaryHistory.values()){
+          if(item.battleId===result?.battleId||ordinaryDirectory.has(item.battleId))continue;
+          const names=item.participants,summary=OUTCOME_LABEL(item.recognizedOutcome,names);
+          const row=el("p","sp-event-final",names.A+" и "+names.B+" · "+summary+" · "+historyPlaceTime(item));
+          row.dataset.eventId=item.eventId;if(item.voteId)row.dataset.voteId=item.voteId;nav.append(row);
         }
         return;
       }
@@ -312,7 +325,7 @@
       mount.events?.replaceChildren();
       root.Game.UI?.updateMobileCounters?.();
       shownCards.clear();
-      ordinaryDirectory.clear();ordinaryFocus=null;
+      ordinaryDirectory.clear();ordinaryHistory.clear();ordinaryFocus=null;
       slots.clear();
       confirmedVotes.clear();
       pendingVotes.clear();
@@ -330,7 +343,7 @@
       try {
         const result = await api.listPublicBattles();
         if (disposed || pollGen !== gen) return; // stale: a newer poll was started
-        renderDirectory(Array.isArray(result?.battles) ? result.battles : [], result?.chatResult);
+        renderDirectory(Array.isArray(result?.battles) ? result.battles : [], result?.chatResult,result?.ordinaryHistory);
       } catch (error) {
         if (disposed || pollGen !== gen) return;
         if (error?.status === 401 || error?.status === 403 || error?.code === "UNAUTHORIZED") return dispose();
@@ -365,7 +378,7 @@
       resultSlot.append(card);
     }
 
-    function renderDirectory(list, saved) {
+    function renderDirectory(list, saved, history=[]) {
       // The full K2 directory names public disputes. The signed pilot only
       // returns IDs of open draws. Never discover additional IDs or infer eligibility.
       const items = new Map();
@@ -379,12 +392,22 @@
       }
       if (!items.has(expandedId)) expandedId = null;
       if(mount.ordinary){ordinaryDirectory=new Map([...items].map(([id,item])=>[id,item.row]));if(!items.has(ordinaryFocus))ordinaryFocus=null;}
+      if(mount.ordinary){
+        ordinaryHistory=new Map();
+        for(const row of Array.isArray(history)?history.slice(0,50):[]){
+          if(!row||!isId(row.battleId)||row.eventId!=="ordinary-result:"+row.battleId||ordinaryHistory.has(row.eventId)||
+             row.voteId!==null&&!isVoteId(row.voteId)||typeof row.participants?.A!=="string"||typeof row.participants?.B!=="string"||
+             !["A_WIN","B_WIN","DRAW"].includes(row.recognizedOutcome)||!Number.isSafeInteger(row.completedAt)||row.completedAt<0||
+             typeof row.territoryId!=="string")continue;
+          ordinaryHistory.set(row.eventId,row);
+        }
+      }
       result = !items.size && isId(saved?.battleId) &&
         typeof saved.winnerName === "string" && saved.winnerName.trim() &&
         Number.isSafeInteger(saved.winnerVotes) && Number.isSafeInteger(saved.otherVotes) &&
         saved.winnerVotes > saved.otherVotes && saved.otherVotes >= 0 && (!mount.ordinary||isVoteId(saved.voteId)) ? saved : null;
 
-      const key = JSON.stringify([[...items.values()], expandedId, result]);
+      const key = JSON.stringify([[...items.values()], expandedId, result,mount.ordinary?[...ordinaryHistory.values()]:null]);
       if (key !== lastList) {
         if(result)root.Game.SocialBattles?.controller?.refreshAfterOrdinaryViewerVote?.(sessionId);
         lastList = key;

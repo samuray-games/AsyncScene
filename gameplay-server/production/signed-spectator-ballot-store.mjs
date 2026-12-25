@@ -330,7 +330,7 @@ export function createSignedSpectatorBallotStore({
 export function createSignedSpectatorVoteHandler(options) {
   const { db, expectedDestinationOrigin, approvedSettings,
     now = () => Date.now(), cryptoProvider = globalThis.crypto, requireVoteWindow = false,
-    readOrdinaryViewerResult = null, readOrdinaryViewerNames = null, readOrdinaryViewerDialogue = null, ordinaryOnly=false } = options;
+    readOrdinaryViewerResult = null, readOrdinaryViewerNames = null, readOrdinaryViewerDialogue = null, readOrdinaryEventHistory=null, ordinaryOnly=false } = options;
   const voteTransaction = createSignedSpectatorBallotStore(options);
   function verifyProof(request, { expectedMethod, expectedPath }) {
     const seam = {
@@ -383,7 +383,9 @@ export function createSignedSpectatorVoteHandler(options) {
       // The same verified person is passed, never a client-supplied identity.
       const chatResult = requireVoteWindow && !battles.length
         ? (typeof readOrdinaryViewerResult === "function" ? await readOrdinaryViewerResult(actorId) : ordinaryOnly?null:await readChatResult(db, actorId)) : null;
-      return Response.json(chatResult ? { battles, chatResult } : { battles }, { headers });
+      const ordinaryHistory=ordinaryOnly&&typeof readOrdinaryEventHistory==="function"
+        ? await readOrdinaryEventHistory(actorId):null;
+      return Response.json({battles,...(chatResult?{chatResult}:{}),...(Array.isArray(ordinaryHistory)?{ordinaryHistory}:{})},{headers});
     }
     const eligible = await readSpectatorVoteEligibility(db, { battleId, actorId, nowMs, requireVoteWindow,ordinaryOnly });
     if (battlePath[2]) return Response.json({ eligible }, { headers });

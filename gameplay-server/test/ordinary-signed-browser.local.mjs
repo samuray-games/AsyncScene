@@ -113,7 +113,7 @@ async function run(browser,tree,tls){
    signedChatStart:profileOwner.readOwn,signedChatBattle:challenge,
    signedChatCommit:prepareSignedChatCommitForWorker(env,()=>clock,()=>({quorum:7,durationMs:60000}),null,loader),
    readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,()=>clock,loader),
-   signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,...(process.env.ORDINARY_EXPLICIT_MODE==='1'?{ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db,{includeVoteId:true}),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db),readOrdinaryViewerDialogue:createOrdinarySpectatorDialogueDraft(db),...(repeatVoter?{prepareOrdinaryViewerEffect:createOrdinaryRepeatViewerEffect(db,config)}:{})}:{})})});
+   signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,...(process.env.ORDINARY_EXPLICIT_MODE==='1'?{ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db,{includeVoteId:true}),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db),readOrdinaryViewerDialogue:createOrdinarySpectatorDialogueDraft(db),readOrdinaryEventHistory:createOrdinaryEventHistoryDraft(db),...(repeatVoter?{prepareOrdinaryViewerEffect:createOrdinaryRepeatViewerEffect(db,config)}:{})}:{})})});
   const pages=[];const errors=[];const localSaves=[];const explicit=process.env.ORDINARY_EXPLICIT_MODE==='1';
   if(mixed)assert.ok(explicit);
   if(publicChatEnabled)assert.ok(explicit&&!mixed);
@@ -426,6 +426,17 @@ async function run(browser,tree,tls){
   assert.equal(event.voteId,sqlite.prepare('SELECT vote_id FROM gameplay_social_votes WHERE battle_id=?').get(id).vote_id);
   assert.equal(Object.keys(event).some(key=>['selections','resolution','committedTexts','personId','text'].includes(key)),false);
   assert.deepEqual(await history(c),mixed?ownHistory:[]);
+  if(C&&!mixed){
+   await C.reload({waitUntil:'domcontentloaded'});
+   await C.locator('#ordinaryNetworkEvents').waitFor({state:'attached',timeout:15000});
+   const remote=await C.evaluate(async ()=>{
+    const cfg=Game.SocialConfig.ordinaryDraftConfig(),session=await Game.SocialSession.getSession(cfg.apiOrigin);
+    const api=Game.SocialApi.create({apiOrigin:cfg.apiOrigin,sessionId:session.sessionId});
+    try{return (await api.listPublicBattles()).ordinaryHistory;}finally{api.dispose();}
+   });
+   assert.deepEqual(remote,[]);
+   assert.equal(await C.locator('#ordinaryNetworkEvents [data-event-id="ordinary-result:'+id+'"]').count(),0);
+  }
   await worker.scheduled({},env);assert.deepEqual(await history(a),ownHistory);
   if(mixed)console.log(tree+' ORDINARY_TERMINAL_EVENT_HISTORY_PASS');
   if(mixed){
@@ -468,6 +479,9 @@ async function run(browser,tree,tls){
    await finalEvent.waitFor({state:'visible',timeout:15000});
    assert.match(await finalEvent.innerText(),/Fictional Bravo/);
    assert.equal(await finalEvent.getByRole('button').count(),0);
+   assert.equal(await finalEvent.getAttribute('data-event-id'),'ordinary-result:'+id);
+   assert.match(await finalEvent.innerText(),/Лягушатник/);
+   assert.equal(await C.locator('#ordinaryNetworkEvents [data-event-id="ordinary-result:'+id+'"]').count(),1);
    console.log(tree+' ORDINARY_NETWORK_VOTE_EVENTS_BROWSER_PASS');
    await C.waitForFunction(want=>{const p=window.Game?.SocialBattles?.controller?.state?.me?.ordinaryProgress?.progress;return p?.points===10&&p?.rep===want.rep&&p?.influence===want.influence;},repeatVoter?{rep:2,influence:1}:{rep:3,influence:0},{timeout:15000});
    await C.waitForFunction(rep=>/^10$/.test(document.getElementById('mePoints')?.textContent)&&document.getElementById('meRep')?.textContent===String(rep),repeatVoter?2:3,{timeout:15000});
@@ -503,6 +517,12 @@ async function run(browser,tree,tls){
     await C.reload({waitUntil:'domcontentloaded'});
     await C.waitForFunction(want=>{const p=Game.SocialBattles?.controller?.state?.me?.ordinaryProgress?.progress;return p?.points===want.points&&p?.rep===want.rep&&p?.influence===1;},expected,{timeout:15000});
     assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_viewer_vote_charge WHERE person_id=?').get(c).n,2);
+    const previousEvent=C.locator('#ordinaryNetworkEvents [data-event-id="ordinary-result:'+id+'"]');
+    const newEvent=C.locator('#ordinaryNetworkEvents [data-event-id="ordinary-result:'+nextId+'"]');
+    await previousEvent.waitFor({state:'visible',timeout:15000});await newEvent.waitFor({state:'visible',timeout:15000});
+    assert.equal(await previousEvent.count(),1);assert.equal(await newEvent.count(),1);
+    assert.equal(await previousEvent.getByRole('button').count(),0);assert.equal(await newEvent.getByRole('button').count(),0);
+    console.log(tree+' ORDINARY_AUTHORIZED_HISTORY_UI_BROWSER_PASS');
     const repeatSaved=await readOrdinaryProgressSnapshot(db);assert.equal(repeatSaved.snapshot.settled.length,2);await worker.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),repeatSaved);
     console.log(tree+' ORDINARY_REPEAT_VIEWER_BROWSER_PASS');
    }
