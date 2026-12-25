@@ -273,6 +273,78 @@
     let starting = false;
     let pollingList = false;
     const requests = new Map();
+    // Draft ordinary product response extension. The current me record is the
+    // only client progress view; no local wallet or second economy/cache owner.
+    let ownsOrdinaryProgress = false;
+    let ownProgressDirty = false;
+    let ownProgressRequest = null;
+    let ownProgressPresentation = null;
+    let ownPresentationLoading = null;
+    const ownSource = { source: "social-own-progress-draft", read: () =>
+      ownProgressPresentation ? ownProgressPresentation("server-owned", state.me?.ordinaryProgress) : {kind:"canonical_unavailable"} };
+    const ordinaryOwned = me => me?.ordinaryProgressMode === "server-owned" && me.ranklessFirstBattle !== true;
+    function redrawOwnProgress(){ root.Game?.UI?.requestRenderAll?.(); }
+    function installOwnProgress(me){
+      if (!ordinaryOwned(me)) return;
+      ownsOrdinaryProgress = true;
+      root.Game.OrdinaryProgressMode = "server-owned";
+      root.Game.OrdinaryProgressTopbar = ownSource;
+      redrawOwnProgress();
+      if (!ownPresentationLoading) ownPresentationLoading = import("../ui/ordinary-progress-topbar.local.mjs")
+        .then(module => {
+          ownProgressPresentation = module.ordinaryTopbarPresentation;
+          if (!disposed && root.Game.OrdinaryProgressTopbar === ownSource) {
+            if (ownSource.read().kind !== "canonical") ownProgressDirty = true;
+            redrawOwnProgress();
+          }
+        })
+        .catch(() => { if (!disposed && root.Game.OrdinaryProgressTopbar === ownSource) redrawOwnProgress(); });
+    }
+    function acceptOwnProfile(me){
+      const wasOwn = ownsOrdinaryProgress && state.me?.actorId === me?.actorId;
+      state.me = me;
+      if (ordinaryOwned(me)) {
+        ownProgressDirty = me.ordinaryProgress?.kind !== "available";
+        installOwnProgress(me); return;
+      }
+      if (wasOwn) {
+        // A successful but incomplete refresh of this established ordinary
+        // profile is not evidence that local ownership has returned.
+        state.me = {...me, ordinaryProgress:{kind:"unavailable"}};
+        ownProgressDirty = true;
+        redrawOwnProgress(); return;
+      }
+      if (root.Game.OrdinaryProgressTopbar?.source === "social-own-progress-draft") {
+        delete root.Game.OrdinaryProgressTopbar;
+        root.Game.OrdinaryProgressMode = "ordinary-local";
+        redrawOwnProgress();
+      }
+      ownsOrdinaryProgress = false;
+    }
+    function refreshOrdinaryOwnProgress(){
+      if (!ownsOrdinaryProgress || !ownProgressDirty || disposed || accessRevoked || ownProgressRequest) return;
+      ownProgressDirty = false;
+      const ownActor = state.me.actorId;
+      state.me = {...state.me, ordinaryProgress:{kind:"unavailable"}};
+      redrawOwnProgress();
+      ownProgressRequest = api.me().then(me => {
+        if (disposed || accessRevoked || root.Game.OrdinaryProgressTopbar !== ownSource || state.me?.actorId !== ownActor) return;
+        // Another confirmed terminal arrived during this read. Its result may
+        // be absent from this response; keep unavailable until the next
+        // existing refresh obtains the newest ordinary snapshot.
+        if (ownProgressDirty) return;
+        if (ordinaryOwned(me) && me.actorId === ownActor) {
+          state.me = {...state.me, ordinaryProgress:me.ordinaryProgress};
+          ownProgressDirty = ownProgressDirty || me.ordinaryProgress?.kind !== "available" ||
+            (ownProgressPresentation && ownSource.read().kind !== "canonical");
+        } else { ownProgressDirty = true; }
+        redrawOwnProgress();
+      }).catch(() => {
+        if (!disposed && !accessRevoked && root.Game.OrdinaryProgressTopbar === ownSource && state.me?.actorId === ownActor) {
+          ownProgressDirty = true; redrawOwnProgress();
+        }
+      }).finally(() => { ownProgressRequest = null; });
+    }
     const drafts = new Map(); // Safari may deny sessionStorage. Never fall back to shared storage.
     const load = (view) => {
       // An open editor can outlive its view when the other player commits.
@@ -424,6 +496,12 @@
           previous.socialOutcome === view.socialOutcome && previous.recognizedOutcome === view.recognizedOutcome &&
           previous.readyTextOffers?.catalogVersion === view.readyTextOffers?.catalogVersion) return previous;
       state.views.set(battleId, view);
+      if (ownsOrdinaryProgress && view.phase === "final" &&
+          ["A_WIN","B_WIN","DRAW"].includes(view.recognizedOutcome) &&
+          !(previous?.phase === "final" && ["A_WIN","B_WIN","DRAW"].includes(previous.recognizedOutcome))) {
+        ownProgressDirty = true;
+        refreshOrdinaryOwnProgress();
+      }
       return view;
     }
 
@@ -439,6 +517,9 @@
         setError(error);
       }
       render(before !== state.expanded);
+      // Existing ordinary refresh loop retries a failed own-profile read; no
+      // second polling timer or requests in legacy/rankless mode.
+      refreshOrdinaryOwnProgress();
     }
 
     async function start() {
@@ -449,7 +530,7 @@
       try {
         const me = await api.me();
         if (disposed || accessRevoked) return;
-        state.me = me;
+        acceptOwnProfile(me);
         purgeForeignDrafts(scope());
         const players = await api.players();
         if (disposed || accessRevoked) return;
@@ -968,6 +1049,7 @@
     function dispose() {
       disposed = true;
       clearProtectedState();
+      if (ownsOrdinaryProgress && root.Game.OrdinaryProgressTopbar === ownSource) redrawOwnProgress();
       if (typeof rawApi.dispose === "function") rawApi.dispose();
     }
 

@@ -84,7 +84,7 @@ jobs:
           set -euo pipefail
           test "$(git hash-object docs/conflict/tactical-resolver.js)" = be66af4ca1075653261d37d7384108a48fe9de1a
           test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
-          test "$(git hash-object docs/social/social-battles-ui.js)" = e57d42486e33315048f40b5bee8aea5c20a7740e
+          test "$(git hash-object docs/social/social-battles-ui.js)" = b90b98c2410f109793c1060f8414daf1b8f14e23
           test "$(git hash-object docs/social/social-battles.css)" = d9e20099f7bd57cdba739f49e034cd699e658279
           npm ci --ignore-scripts --no-audit --no-fund
           export CHROMIUM="$(command -v chromium || command -v google-chrome)"
@@ -138,3 +138,17 @@ jobs:
           node tests/ordinary-live-progress-delivery.browser.test.mjs | tee "$log"
           grep -Fxq 'docs NATIVE_PERSISTED_ORDINARY_PROGRESS_DELIVERY_VISIBLE PASS' "$log"
           grep -Fxq 'AsyncScene/Web NATIVE_PERSISTED_ORDINARY_PROGRESS_DELIVERY_VISIBLE PASS' "$log"
+      - name: Refresh native ordinary own profile through existing client
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          node --test tests/ordinary-own-client.local.test.mjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tests/ordinary-own-client.browser.test.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_OWN_ME_NATIVE_SERVICE_REFRESH PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_ME_NATIVE_SERVICE_REFRESH PASS' "$log"
