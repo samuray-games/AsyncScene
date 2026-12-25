@@ -41,3 +41,21 @@ export async function applyOrdinaryD1Batch(binding,plan){
  await binding.batch(plan.steps.map(({sql,args})=>binding.prepare(sql).bind(...args)));
  return "saved";
 }
+
+// Explicit new fictional citizen admission in the same ordinary draft owner.
+// A missing row is not proof that a real profile is new. This local-only
+// caller supplies a new fictional identifier; no real identity/import path.
+export function planOrdinaryNewFictionalCitizen(previous,revision,actorId){
+ if(typeof actorId!=='string'||!actorId.startsWith('fictional_')||actorId.length<=10)throw Error('fictional new citizen required');
+ if(!Array.isArray(previous?.players))throw Error('ordinary fixture snapshot unavailable');
+ const existing=previous.players.find(p=>p.actorId===actorId);
+ if(existing)return {kind:existing.role==='citizen'?'already_present':'role_conflict'};
+ if(!Number.isSafeInteger(revision)||revision<0)throw Error('ordinary fixture revision unavailable');
+ // Same new-profile values as the ordinary game. Initial balance is a
+ // baseline, not a fabricated battle or journal transfer. The empty known
+ // win-award history uses the existing awards_known field.
+ return {kind:'planned',steps:[
+  {sql:"UPDATE ordinary_draft_revision SET revision=CASE WHEN revision=? THEN revision+1 ELSE NULL END WHERE singleton=1",args:[revision]},
+  {sql:"INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence,weekly,awards_known,week_start) VALUES (?,?,?,?,?,?,?,?,?)",args:[actorId,'citizen',10,0,0,0,0,1,0]}
+ ]};
+}
