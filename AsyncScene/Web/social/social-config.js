@@ -4,10 +4,12 @@
   "use strict";
 
   const STORAGE_KEY = "asynchronia.socialBattles.v1";
+  const LOCAL_PLAY_KEY = "asynchronia.localPlay.v1";
   const GAME_ORIGIN = "https://samuray-games.github.io";
   const GAME_PATH = "/AsyncScene/";
   const GAME_API = "https://polemia-gameplay-prod.raykhalit.workers.dev";
   let invitedEntryConfirmed = false;
+  let localPlaySelected = false;
 
   function isPublishedGame() {
     return root.location?.origin === GAME_ORIGIN && root.location?.pathname === GAME_PATH;
@@ -16,6 +18,8 @@
   function confirmInvitedEntry(apiOrigin) {
     if (!isPublishedGame() || apiOrigin !== GAME_API) return;
     invitedEntryConfirmed = true;
+    localPlaySelected = false;
+    try { root.localStorage.removeItem(LOCAL_PLAY_KEY); } catch (_) {}
     try { root.localStorage.setItem(STORAGE_KEY, JSON.stringify({ enabled: true, apiOrigin: GAME_API })); } catch (_) {}
   }
   const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -40,7 +44,38 @@
     try { return LOOPBACK_HOSTS.has(root.location.hostname); } catch (_) { return false; }
   }
 
+  function hasInvite() {
+    return isPublishedGame() && /^#invite=[A-Za-z0-9_-]{43}$/u.test(root.location.hash);
+  }
+
+  function canOpenLocalPlay() {
+    return (isPublishedGame() || pageIsLoopback()) && !root.location?.hash;
+  }
+
+  // This preference is presentation/game-mode only. Never clear the old
+  // session, device key, local-world save, or original invitation flag.
+  function rememberLocalPlay() {
+    localPlaySelected = true;
+    try { root.localStorage.setItem(LOCAL_PLAY_KEY, "1"); } catch (_) {}
+  }
+
+  function openLocalPlay() {
+    if (!canOpenLocalPlay()) return;
+    rememberLocalPlay();
+    const url = root.location.origin + root.location.pathname + "?play=local&v=safari-local-20261225";
+    root.location.assign(url);
+  }
+
+  // An explicit URL also works if Safari refuses localStorage. It must not
+  // override a real new invitation or auto-switch a user without a choice.
+  if (canOpenLocalPlay() && /(?:^|[?&])play=local(?:&|$)/.test(root.location.search || "")) rememberLocalPlay();
+
   function read() {
+    if (!invitedEntryConfirmed && !hasInvite()) {
+      let savedLocal = false;
+      try { savedLocal = root.localStorage.getItem(LOCAL_PLAY_KEY) === "1"; } catch (_) {}
+      if (localPlaySelected || savedLocal) return { enabled: false, reason: "FLAG_OFF" };
+    }
     let raw = null;
     try { raw = JSON.parse(root.localStorage.getItem(STORAGE_KEY) || "null"); } catch (_) { raw = null; }
     if (isPublishedGame() && (invitedEntryConfirmed || /^#invite=[A-Za-z0-9_-]{43}$/u.test(root.location.hash)
@@ -57,5 +92,5 @@
   }
 
   root.Game = root.Game || {};
-  root.Game.SocialConfig = Object.freeze({ STORAGE_KEY, read, confirmInvitedEntry, isPublishedGame });
+  root.Game.SocialConfig = Object.freeze({ STORAGE_KEY, read, confirmInvitedEntry, isPublishedGame, canOpenLocalPlay, openLocalPlay });
 })(typeof window === "object" ? window : globalThis);
