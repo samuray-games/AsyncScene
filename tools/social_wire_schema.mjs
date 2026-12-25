@@ -10,7 +10,7 @@ export const SCHEMA_PATH = path.join(ROOT, "contracts", "social-battle-api-v1.sc
 export const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, "utf8"));
 
 const KNOWN = new Set(["$schema", "$id", "title", "description", "$defs", "$ref", "type", "required", "properties",
-  "additionalProperties", "enum", "const", "pattern", "minLength", "maxLength", "minimum", "items", "minItems",
+  "additionalProperties", "enum", "const", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems",
   "maxItems", "if", "then", "else", "not", "anyOf"]);
 
 const typeOk = (t, v) => t === "object" ? v !== null && typeof v === "object" && !Array.isArray(v)
@@ -32,6 +32,7 @@ function check(s, v, at, errors) {
     if (s.maxLength !== undefined && len > s.maxLength) errors.push(at + ": too long");
   }
   if (typeof v === "number" && s.minimum !== undefined && v < s.minimum) errors.push(at + ": below minimum");
+  if (typeof v === "number" && s.maximum !== undefined && v > s.maximum) errors.push(at + ": above maximum");
   if (Array.isArray(v)) {
     if (s.minItems !== undefined && v.length < s.minItems) errors.push(at + ": too few items");
     if (s.maxItems !== undefined && v.length > s.maxItems) errors.push(at + ": too many items");

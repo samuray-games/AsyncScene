@@ -4,14 +4,19 @@
 // the prior rankless pilot and browser-local game are not input sources.
 import { createOrdinaryProgressStore } from './ordinary-progress-store.mjs';
 
-export function createOrdinaryNetworkEntry(db, establishedPerson) {
+// Same ordinary identity mapping for entry and future battle owner. Result
+// fits the existing wire id syntax/length; no legacy draft rows are migrated.
+// The namespace is reserved for this separate ordinary gameplay profile.
+export function ordinaryNetworkActorId(establishedPerson) {
   const personId = establishedPerson?.personId;
-  if (typeof personId !== 'string' || !personId || personId !== personId.trim()) {
+  if (typeof personId !== 'string' || !/^[A-Za-z0-9_-]{1,47}$/.test(personId)) {
     throw new Error('Established game person required');
   }
-  // Stable, distinct ordinary gameplay namespace. This is a game profile ID,
-  // not a credential; the server owner must resolve the person beforehand.
-  const actorId = 'ordinary-network:' + personId;
+  return 'ordinary-network-' + personId;
+}
+
+export function createOrdinaryNetworkEntry(db, establishedPerson) {
+  const actorId = ordinaryNetworkActorId(establishedPerson);
   const store = createOrdinaryProgressStore(db);
   const profile = ordinaryProgress => ({
     actorId,

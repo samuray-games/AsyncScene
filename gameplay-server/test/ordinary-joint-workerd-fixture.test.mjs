@@ -99,7 +99,7 @@ for(const c of cases.filter(x=>x.kind==='direct'))test(`local workerd joint draf
   // On the same already-settled ordinary world, admit one explicitly new
   // fictional citizen using the current canonical draft snapshot/revision.
   // This must neither reset existing progress nor create a battle receipt.
-  const personId=c.state.participants.A.id,actorId='ordinary-network:'+personId;
+  const personId=c.state.participants.A.id,actorId='ordinary-network-'+personId;
   const receipts=async()=> (await db.prepare('SELECT * FROM ordinary_draft_result ORDER BY sequence').all()).results;
   const beforeReceipts=await receipts(),beforeBattle=await battleRow(db,c);
   const store=createOrdinaryProgressStore(db),entry=createOrdinaryNetworkEntry(db,{personId});

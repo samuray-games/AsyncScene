@@ -2,6 +2,7 @@
 // transition and reusable profile business service sharing its snapshot reader.
 // No HTTP, account lifecycle, app bindings or real profile import.
 import test from 'node:test';
+import {assertValid} from '../../tools/social_wire_schema.mjs';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
@@ -16,7 +17,7 @@ await import('../../docs/conflict/tactical-lifecycle.js');
 const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
 const seed=JSON.parse(readFileSync(new URL('./ordinary-new-fictional-world.seed.json',import.meta.url),'utf8'));
 const config=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8')).config;
-const nowMs=1798000000000,A='fictional_new_citizen',C='ordinary-network:fictional_new_citizen',B='npc_weak';
+const nowMs=1798000000000,A='fictional_new_citizen',C='ordinary-network-fictional_new_citizen',B='npc_weak';
 const revisionSql=readFileSync(new URL('./fixtures/ordinary-progress/ordinary-d1-revision-draft.sql',import.meta.url),'utf8');
 function connect(path){
  const sqlite=new DatabaseSync(path);sqlite.exec('PRAGMA foreign_keys=ON');
@@ -60,10 +61,14 @@ test('server-owned ordinary business service reads missing without creation, adm
   assert.deepEqual(await readOrdinaryProgressSnapshot(h.db),before);
   const existing=await service.readExistingOrdinaryCitizen(A);
   assert.equal(existing.progress.points,12);assert.equal(existing.progress.rep,1);
+  const wireProfile = profile => ({displayName:'Fictional Citizen',allowedColors:['y','o','r'],...profile});
+  assertValid('meResponse',{actorId:A,displayName:'Fictional Legacy',role:'citizen',allowedColors:['y'],progress:{points:10,rep:0,wins:0}});
   const missing=await entry.readOwnOrdinaryProfile();
+  assertValid('meResponse',wireProfile(missing));
   assert.deepEqual(missing,{actorId:C,role:'citizen',ordinaryProgressMode:'server-owned',ordinaryProgress:{kind:'unavailable'}});
   assert.deepEqual(await readOrdinaryProgressSnapshot(h.db),before);
   const result=await entry.enterNewOrdinaryProfile();
+  assertValid('meResponse',wireProfile(result.profile));
   const admitted={kind:result.kind,view:result.profile.ordinaryProgress};
   assert.equal(result.profile.actorId,C);assert.equal(result.profile.ordinaryProgressMode,'server-owned');
   assert.equal(admitted.kind,'saved');assert.deepEqual(admitted.view.progress,{points:10,rep:0,wins:0,influence:0,weekly:{gained:0,startAt:0}});
@@ -75,6 +80,8 @@ test('server-owned ordinary business service reads missing without creation, adm
   await writeNative(h.db,persistence,nativeWin('fictional-admitted-service-battle',C));
   const won=await service.readExistingOrdinaryCitizen(C);
   assert.deepEqual(await entry.readOwnOrdinaryProfile(),{...result.profile,ordinaryProgress:won});
+  assertValid('meResponse',wireProfile(await entry.readOwnOrdinaryProfile()));
+  assertValid('meResponse',wireProfile({...result.profile,ordinaryProgress:{kind:'available',progress:{...won.progress,weekly:null}}}));
   assert.equal(won.progress.points,12);assert.equal(won.progress.rep,1);assert.equal(won.progress.wins,1);
   const saved=await readOrdinaryProgressSnapshot(h.db);assert.equal(saved.revision,3);assert.equal(saved.snapshot.settled.length,2);
   assert.deepEqual(await service.readExistingOrdinaryCitizen(A),existing);
