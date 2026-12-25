@@ -18,15 +18,38 @@ async function normal(page){
 }
 const stats=page=>page.evaluate(()=>{const s=Game.__S;return {points:s.me.points,rep:s.rep,wins:s.me.wins,influence:s.me.influence,battles:s.battles.length,events:s.events.length,reward:s.points.lastChatRewardAt||0,total:Game._ConflictEconomy.sumPointsSnapshot().total,ledger:JSON.stringify(Game.__D.moneyLog)};});
 async function fullImage(locator){
- await locator.waitFor({state:'visible',timeout:8000});
- await locator.scrollIntoViewIfNeeded();
- await locator.evaluate(img=>new Promise((resolve,reject)=>{
-  if(img.complete){if(img.naturalWidth===512&&img.naturalHeight===512)resolve();else reject(Error('wrong or missing original PNG'));return;}
-  img.addEventListener('load',()=>img.naturalWidth===512&&img.naturalHeight===512?resolve():reject(Error('wrong PNG dimensions')),{once:true});
-  img.addEventListener('error',()=>reject(Error('original PNG unavailable')),{once:true});
- }));
- assert.equal(await locator.evaluate(img=>img.naturalWidth),512);
- assert.equal(await locator.evaluate(img=>img.naturalHeight),512);
+ // The normal DM renderer replaces its rows on a queued render. Never wait
+ // for a load event on an obsolete DOM node: observe the current locator.
+ const deadline=Date.now()+8000,remaining=()=>Math.max(1,deadline-Date.now());
+ let detached=0,scrolled=false,last=null;
+ while(Date.now()<deadline){
+  try{
+   await locator.waitFor({state:'visible',timeout:remaining()});
+   if(!scrolled){await locator.scrollIntoViewIfNeeded({timeout:remaining()});scrolled=true;}
+   last=await locator.evaluate(img=>{
+    const r=img.getBoundingClientRect(),style=getComputedStyle(img);
+    return {connected:img.isConnected,complete:img.complete,width:img.naturalWidth,height:img.naturalHeight,
+     visible:r.width>0&&r.height>0&&style.visibility!=='hidden'&&style.display!=='none',
+     inViewport:r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth};
+   },undefined,{timeout:remaining()});
+   if(!last.connected){
+    if(++detached>3)assert.fail('Sticker image repeatedly detached');
+    scrolled=false;continue;
+   }
+   if(last.complete){
+    assert.equal(last.width,512,'wrong or missing original PNG width');
+    assert.equal(last.height,512,'wrong or missing original PNG height');
+    if(last.visible&&last.inViewport)return;
+   }
+  }catch(error){
+   // Recover only this exact redraw race, never a missing image, failed
+   // assertion, hidden panel, or arbitrary timeout.
+   if(!/not attached to (?:the )?DOM|element (?:was )?detached/i.test(String(error?.message||error))||++detached>3)throw error;
+   scrolled=false;
+  }
+  await new Promise(resolve=>setTimeout(resolve,40));
+ }
+ assert.fail('Current sticker image did not become loaded and visible: '+JSON.stringify(last));
 }
 async function picker(page,channel,title,checkAll=false){
  await page.locator(channel==='chat'?'#ordinaryChatStickerBtn':'#ordinaryDmStickerBtn').tap();
