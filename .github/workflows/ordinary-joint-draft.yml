@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          node --test gameplay-server/test/dot-combined-outcome-regression.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-candidate.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-valid-session.probe.mjs gameplay-server/test/ordinary-progress-plan.test.mjs gameplay-server/test/ordinary-storage-draft.local.test.mjs gameplay-server/test/ordinary-d1-batch-plan.local.test.mjs gameplay-server/test/ordinary-first-fictional-battle.test.mjs gameplay-server/test/ordinary-incremental-fictional-citizen.test.mjs gameplay-server/test/ordinary-progress-view.local.test.mjs gameplay-server/test/ordinary-progress-store.local.test.mjs
+          node --test gameplay-server/test/dot-combined-outcome-regression.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-candidate.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-valid-session.probe.mjs gameplay-server/test/ordinary-progress-plan.test.mjs gameplay-server/test/ordinary-storage-draft.local.test.mjs gameplay-server/test/ordinary-d1-batch-plan.local.test.mjs gameplay-server/test/ordinary-first-fictional-battle.test.mjs gameplay-server/test/ordinary-incremental-fictional-citizen.test.mjs gameplay-server/test/ordinary-progress-view.local.test.mjs gameplay-server/test/ordinary-progress-store.local.test.mjs gameplay-server/test/ordinary-profile-admission-draft.test.mjs
       - name: Explicit ordinary mode and actual native NPC-only scheduler (local fixtures)
         shell: bash
         run: |
@@ -84,6 +84,8 @@ jobs:
           grep -Fxq 'ORDINARY_NATIVE_PERSON_WORKERD_INSUFFICIENT_PASS' "$log"
           ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_PAID_PERSONAL_D1_PASS' "$log"
+          ORDINARY_SIGNED_ADMISSION=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_SIGNED_ADMISSION_D1_PASS' "$log"
           ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_NAMED_INSUFFICIENT=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_PAID_PERSONAL_D1_INSUFFICIENT_PASS' "$log"
           ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_PAID_PERSONAL_FAULT=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"

@@ -16,6 +16,9 @@ import { readOrdinaryProgressSnapshot } from '../src/ordinary-progress/ordinary-
 import { createOrdinaryScopedBattlePersistence } from '../src/ordinary-progress/ordinary-scoped-battle-persistence.mjs';
 const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
 const {config}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8'));
+import {createOrdinaryProfileAdmissionDraft} from '../src/ordinary-progress/ordinary-profile-admission-draft.mjs';
+import {insertFictionalProfileSession,signedProfileFixtureRequest} from './fixtures/ordinary-progress/ordinary-profile-signing-fixture.mjs';
+const signedAdmission=process.env.ORDINARY_SIGNED_ADMISSION==='1';
 const useD1=process.env.ORDINARY_NAMED_WORKERD==='1';
 const insufficient=process.env.ORDINARY_NAMED_INSUFFICIENT==='1';
 const paidPersonal=process.env.ORDINARY_PAID_PERSONAL==='1';
@@ -27,6 +30,7 @@ const migrations=new URL('../migrations/',import.meta.url);
 try{
  const files=[...readdirSync(migrations).sort().map(f=>new URL(f,migrations)),
  ...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-named-judge-fixture.sql'].map(f=>new URL('./fixtures/ordinary-progress/'+f,import.meta.url))];
+ if(signedAdmission)files.push(new URL('../production/identity-session-schema.sql',import.meta.url),new URL('./fixtures/ordinary-progress/ordinary-profile-admission-draft.sql',import.meta.url));
  function bind(sql,args=[]){return {sql,args,bind(...v){return bind(sql,v)},run(){const r=sqlite.prepare(sql).run(...args);return {success:true,meta:{changes:Number(r.changes)}}},all(){return {success:true,results:sqlite.prepare(sql).all(...args).map(row=>({...row}))}},first(){const r=sqlite.prepare(sql).get(...args);return r?{...r}:null}}}
  let db;
  if(useD1){
@@ -64,7 +68,25 @@ print(json.dumps(out))
  }
  const personA='a2000000-0000-4000-8000-000000000001',personB='a2000000-0000-4000-8000-000000000002';
  const a=createOrdinaryNetworkEntry(db,{personId:personA}),b=createOrdinaryNetworkEntry(db,{personId:personB});
- const A=(await a.enterNewOrdinaryProfile()).profile.actorId,B=(await b.enterNewOrdinaryProfile()).profile.actorId;
+ let signedOwner=null,sessions=null,sign=null;
+ let A,B;
+ if(signedAdmission){
+  assert.equal(process.env.ORDINARY_NATIVE_PERSON_STATE,'1');
+  const origin='https://ordinary-admission.example';
+  sessions=await Promise.all([personA,personB].map((personId,i)=>insertFictionalProfileSession(db,{personId,tag:'battle_'+i,now:clock,origin})));
+  const eligible=new Map([personA,personB].map((personId,i)=>[personId,{personId,role:'citizen',displayName:'Fictional '+i}]));
+  signedOwner=createOrdinaryProfileAdmissionDraft({db,expectedDestinationOrigin:origin,approvedSettings:{maxClockSkewMs:60000,maxBodyBytes:1024},now:()=>clock,resolveOrdinaryAdmission:id=>eligible.get(id)});
+  sign=(i,n,method)=>signedProfileFixtureRequest(sessions[i],{n,method,now:clock,origin});
+  for(const i of [0,1]){
+   assert.equal((await signedOwner.readOwn(await sign(i,1,'GET'))).status,503);
+   const response=await signedOwner.enter(await sign(i,2));
+   assert.equal(response.status,200);
+   assert.equal((await response.json()).ordinaryProgress.progress.points,10);
+  }
+  A=(await a.readOwnOrdinaryProfile()).actorId;B=(await b.readOwnOrdinaryProfile()).actorId;
+ }else{
+  A=(await a.enterNewOrdinaryProfile()).profile.actorId;B=(await b.enterNewOrdinaryProfile()).profile.actorId;
+ }
  const rawPersonState=process.env.ORDINARY_NATIVE_PERSON_STATE==='1';
  const nativeA=rawPersonState?personA:A,nativeB=rawPersonState?personB:B;
  const persistence=createOrdinaryScopedBattlePersistence(db,config);
@@ -83,7 +105,7 @@ print(json.dumps(out))
  let state=lc.createBattle({battleId,createdAt:clock,deadlineAt:clock+600000,participants:{A:{id:nativeA,role:'citizen'},B:{id:nativeB,role:'citizen'}}}).state;
  // Existing native creation statement + both fictional person rows in
  // the same ordinary genesis batch; no HTTP or remote account operation.
- for(const id of [personA,personB]) await db.prepare('INSERT INTO gameplay_persons(person_id,created_at_ms) VALUES (?,?)').bind(id,clock).run();
+ if(!signedAdmission)for(const id of [personA,personB]) await db.prepare('INSERT INTO gameplay_persons(person_id,created_at_ms) VALUES (?,?)').bind(id,clock).run();
  await persistence.runOrdinaryCreation([
    db.prepare('INSERT INTO gameplay_create_battle (battle_id,initial_state_json,creation_event_json,trusted_now_ms) VALUES (?,?,?,?)').bind(battleId,JSON.stringify(state),JSON.stringify(state.events[0]),clock),
    db.prepare('INSERT INTO gameplay_battle_persons (battle_id,side,person_id) VALUES (?,?,?)').bind(battleId,'A',personA),
@@ -147,6 +169,18 @@ print(json.dumps(out))
  assert.equal((await db.prepare('SELECT winner_id FROM ordinary_draft_result WHERE battle_id=?').bind(battleId).first()).winner_id,close.final_choice==='A'?A:B);
  assert.ok(saved.snapshot.players.every(p=>![personA,personB].includes(p.actorId)));
  await worker.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+ if(signedAdmission){
+  for(const i of [0,1]){
+   const expected=([personA,personB][i]=== (close.final_choice==='A'?personA:personB))?expectedWinner:expectedLoser;
+   const profileResponse=await signedOwner.readOwn(await sign(i,3,'GET'));
+   assert.equal(profileResponse.status,200);const profile=await profileResponse.json();
+   assert.equal(profile.actorId,[personA,personB][i]);assert.equal(profile.ordinaryProgress.progress.points,expected);
+   const reentered=await signedOwner.enter(await sign(i,4));assert.equal(reentered.status,200);
+   assert.deepEqual(await reentered.json(),profile);
+  }
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+  console.log(useD1?'ORDINARY_SIGNED_ADMISSION_D1_PASS':'ORDINARY_SIGNED_ADMISSION_SQLITE_PASS');
+ }
  assert.deepEqual((await db.prepare('SELECT ordinary_npc_id,ordinary_judge_version,choice FROM gameplay_social_npc_ballots WHERE vote_id=? ORDER BY fixture_slot').bind(vote.vote_id).all()).results,named.results);
  console.log('ORDINARY_NAMED_FIXTURE_ROWS',JSON.stringify(named.results));
  console.log(useD1?'ORDINARY_NAMED_WORKERD_D1_PASS':'ORDINARY_NAMED_SQLITE_PASS');
