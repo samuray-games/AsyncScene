@@ -4,16 +4,19 @@ const candidate=fileURLToPath(new URL('../',import.meta.url)),fallback=process.e
 const read=(tree,file)=>{const f=path.join(candidate,tree,file);return fs.readFileSync(fs.existsSync(f)?f:path.join(fallback,tree,file),'utf8');};
 const name='Fictional sticker player',key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(name);
 const copy=v=>JSON.parse(JSON.stringify(v));
-function fresh(tree,existing){
+function fresh(tree,existing,generatedName=name){
  const store=existing||new Map(),listeners=new Map(),Game={};
- store.set('AsyncScene_direct_default_nickname_v1',name);
+ if(generatedName===null)store.delete('AsyncScene_direct_default_nickname_v1');else store.set('AsyncScene_direct_default_nickname_v1',generatedName);
  const context={Game,addEventListener:(n,fn)=>listeners.set(n,fn),location:{origin:'http://127.0.0.1:1234',hostname:'127.0.0.1',pathname:'/AsyncScene/'},localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},Date,Math,console:{log(){},warn(){},error(){}},URLSearchParams,setTimeout(){return 1},clearTimeout(){},setInterval(){return 1},clearInterval(){}};
  context.window=context;vm.createContext(context);
  for(const file of ['util.js','social/social-config.js','ordinary-world.js','ui/ordinary-stickers.js','data.js','state.js','npcs.js','conflict/local-draft-duel.js','conflict/conflict-core.js','conflict/conflict-economy.js','events.js','conflict/tactical-resolver.js','conflict/tactical-lifecycle.js','ui/ordinary-history.js','ordinary-territory.js'])vm.runInContext(read(tree,file),context,{filename:file});
  const S=Game.__S,resume=Game.OrdinaryWorld.resumeAtBoot(name);
- assert.ok(['missing','ready'].includes(resume.kind),JSON.stringify(resume));
- assert.equal(Game.OrdinaryWorld.beginSession(name).kind,'saved');
- if(resume.kind==='missing')Game.__A.seedPlayers();
+ const matching=generatedName===name;
+ if(matching){
+  assert.ok(['missing','ready'].includes(resume.kind),JSON.stringify(resume));
+  assert.equal(Game.OrdinaryWorld.beginSession(name).kind,'saved');
+ }else assert.equal(resume.kind,'not-eligible');
+ if(resume.kind!=='ready')Game.__A.seedPlayers();
  S.me.name=name;S.flags.started=true;
  Game.UI={S,requestRenderAll(){},nowHHMM(){return '12:00'}};
  // Exact append implementations, not fake data writers.
@@ -106,4 +109,28 @@ for(const tree of ['docs','AsyncScene/Web'])test(tree+' actual existing chat rea
   assert.equal(S.chat.filter(row=>row.id===id).length,1);
   assert.equal(S.chat.filter(row=>row.sourceTag==='player_reaction').length,1);
  }finally{Game.NPC.pickReactingNpc=oldPicker;Game.NPC.generateReactionToMe=oldGenerate;}
+});
+
+
+// The exact ordinary boot owner does not open a checkpoint for a manually
+// chosen name without the matching generated-name key. The same normal local
+// append seams still deliver messages in this active fictional session.
+for(const tree of ['docs','AsyncScene/Web'])test(tree+' manually named local play sends stickers with missing or different generated nickname, no save attempt',()=>{
+ const original=fresh(tree);assert.equal(original.Game.OrdinaryWorld.captureConfirmed().kind,'saved');assert.equal(original.hide().kind,'saved');
+ const previous=new Map(original.store),foreignKey='AsyncScene_ordinary_world_v1:'+encodeURIComponent('Fictional older save');
+ for(const generatedName of [null,'Fictional older save']){
+  const f=fresh(tree,new Map(previous),generatedName),peer=openOrdinary(f),{Game,S}=f;
+  assert.equal(f.resume.kind,'not-eligible');assert.equal(Game.OrdinaryHistory.forState(S),null);
+  const owner=Game.OrdinaryWorld;let captures=0;
+  Game.OrdinaryWorld={...owner,captureConfirmed(){captures++;return owner.captureConfirmed();}};
+  const before=stats(f),storage=[...f.store],chat=S.chat.length,at=S.lastPlayerMessageAt,nonces=copy(S.chatAutoReplyNonceByMessageId||{});
+  assert.equal(Game.OrdinaryStickers.eligible(S),true);
+  assert.equal(Game.OrdinaryStickers.send('chat',null,'046-0001'),true);
+  assert.equal(Game.OrdinaryStickers.send('dm',peer.id,'046-0002'),true);
+  assert.equal(S.chat.length,chat+1);assert.equal(S.chat.at(-1).stickerId,'046-0001');assert.equal(S.chat.at(-1).text,'');
+  assert.equal(S.dm.logs[peer.id].at(-1).stickerId,'046-0002');assert.equal(S.dm.logs[peer.id].at(-1).text,'');
+  assert.equal(captures,0);assert.deepEqual([...f.store],storage);assert.equal(f.store.get(key),previous.get(key));assert.equal(f.store.has(foreignKey),false);
+  assert.deepEqual(stats(f),before);assert.equal(S.lastPlayerMessageAt,at);assert.deepEqual(copy(S.chatAutoReplyNonceByMessageId||{}),nonces);
+  assert.equal(f.hide(),undefined);assert.deepEqual([...f.store],storage);
+ }
 });

@@ -147,24 +147,42 @@ async function runTree(browser,tree){
   assert.equal(await page.locator('#dmLog img[data-sticker-id="046-0002"]').count(),1);
   assert.ok((await page.locator('#dmLog').innerText()).includes('обычная реплика'));
   assert.deepEqual(await stats(page),dmBefore);
-  // An older/mismatched local save is not a server mode. Emulate only the
-  // missing ordinary nickname binding in this disposable active profile.
-  // The actual send gate must remain closed and explain the missing owner.
+  // Manually named ordinary local play remains usable without a generated
+  // nickname binding. Exercise both missing and different keys in this
+  // disposable active profile; no actual save key or checkpoint can change.
   await page.locator('#mobileTabDm').tap();
   await page.locator('#ordinaryChatStickerBtn').waitFor({state:'visible'});
-  const profileBefore=await page.evaluate(()=>({name:Game.__S.me.name,key:localStorage.getItem('AsyncScene_direct_default_nickname_v1'),chat:Game.__S.chat,dm:Game.__S.dm.logs}));
-  await page.evaluate(()=>{localStorage.setItem('AsyncScene_direct_default_nickname_v1','Fictional older save');Game.UI.renderAll();});
-  assert.equal(await page.evaluate(()=>Game.SocialConfig.read().reason),'FLAG_OFF');
-  assert.equal(await page.evaluate(()=>Game.OrdinaryStickers.eligible()),false);
-  assert.equal(await page.locator('#ordinaryChatStickerBtn').getAttribute('title'),'Стикеры недоступны для текущего сохранения');
-  await page.locator('#ordinaryChatStickerBtn').tap();
-  const unavailable=page.locator('#ordinaryStickerDialog');await unavailable.waitFor({state:'visible'});
-  assert.equal(await unavailable.getByRole('status').innerText(),'Стикеры недоступны: не удалось подтвердить локальное сохранение.');
-  assert.equal(await unavailable.locator('.card').count(),0);
-  await unavailable.getByRole('button',{name:'Закрыть',exact:true}).tap();
-  await page.evaluate(key=>{if(key===null)localStorage.removeItem('AsyncScene_direct_default_nickname_v1');else localStorage.setItem('AsyncScene_direct_default_nickname_v1',key);Game.UI.renderAll();},profileBefore.key);
-  assert.deepEqual(await page.evaluate(()=>({name:Game.__S.me.name,key:localStorage.getItem('AsyncScene_direct_default_nickname_v1'),chat:Game.__S.chat,dm:Game.__S.dm.logs})),profileBefore);
-  assert.deepEqual(await stats(page),dmBefore);
+  const nickKey='AsyncScene_direct_default_nickname_v1';
+  for(const [other,chatTitle,chatId,dmTitle,dmId] of [[null,'О, свои!','046-0001','АХАХА!','046-0002'],['Fictional older save','О, свои!','046-0001','АХАХА!','046-0002']]){
+   await page.evaluate(({key,other})=>{if(other===null)localStorage.removeItem(key);else localStorage.setItem(key,other);Game.UI.renderAll();},{key:nickKey,other});
+   assert.equal(await page.evaluate(()=>Game.SocialConfig.read().reason),'FLAG_OFF');
+   assert.equal(await page.evaluate(()=>Game.OrdinaryHistory.forState(Game.__S)),null);
+   assert.equal(await page.evaluate(()=>Game.OrdinaryStickers.eligible()),true);
+   const before=await stats(page);
+   const prior=await page.evaluate(peer=>{const S=Game.__S;return {chat:S.chat,dm:S.dm.logs[peer],name:S.me.name,at:S.lastPlayerMessageAt??null,nonces:S.chatAutoReplyNonceByMessageId||{},worldKeys:Object.keys(localStorage).filter(k=>k.startsWith('AsyncScene_ordinary_world_v1:')).sort().map(k=>[k,localStorage.getItem(k)]),nick:localStorage.getItem('AsyncScene_direct_default_nickname_v1')};},peer);
+   assert.equal(prior.nick,other);
+   const chatButton=page.locator('#ordinaryChatStickerBtn');assert.equal(await chatButton.getAttribute('title'),'Стикеры · сохранение не подтверждено');
+   await chatButton.tap();
+   const temporary=page.locator('#ordinaryStickerDialog');await temporary.waitFor({state:'visible'});
+   assert.equal(await temporary.locator(':scope > p[role="status"]').innerText(),'Стикеры появятся в текущей игре. Сохранение после перезагрузки не подтверждено.');
+   const card=temporary.locator('.card').filter({has:page.locator('.name',{hasText:chatTitle})});await card.waitFor({state:'visible'});await card.getByRole('button',{name:'Отправить',exact:true}).tap();
+   await temporary.waitFor({state:'hidden'});
+   await fullImage(page.locator('#chatLog img[data-sticker-id="'+chatId+'"]').last());
+   await page.evaluate(peer=>Game.UI.openDM(peer),peer);
+   await page.locator('#ordinaryDmStickerBtn').waitFor({state:'visible'});
+   await picker(page,'dm',dmTitle);
+   await fullImage(page.locator('#dmLog img[data-sticker-id="'+dmId+'"]').last());
+   const after=await page.evaluate(peer=>{const S=Game.__S;return {chat:S.chat,dm:S.dm.logs[peer],name:S.me.name,at:S.lastPlayerMessageAt??null,nonces:S.chatAutoReplyNonceByMessageId||{},worldKeys:Object.keys(localStorage).filter(k=>k.startsWith('AsyncScene_ordinary_world_v1:')).sort().map(k=>[k,localStorage.getItem(k)]),nick:localStorage.getItem('AsyncScene_direct_default_nickname_v1')};},peer);
+   assert.equal(after.name,name);assert.equal(after.nick,other);
+   assert.deepEqual(after.worldKeys,prior.worldKeys);assert.deepEqual(after.chat.slice(0,-1),prior.chat);assert.deepEqual(after.dm.slice(0,-1),prior.dm);
+   assert.equal(after.chat.at(-1).stickerId,chatId);assert.equal(after.chat.at(-1).sourceTag,'ordinary_sticker');assert.equal(after.chat.at(-1).text,'');
+   assert.equal(after.dm.at(-1).stickerId,dmId);assert.equal(after.dm.at(-1).text,'');assert.equal(after.dm.at(-1).from,name);
+   assert.equal(after.at,prior.at);assert.deepEqual(after.nonces,prior.nonces);assert.deepEqual(await stats(page),before);
+   await page.locator('#mobileTabDm').tap();await page.locator('#ordinaryChatStickerBtn').waitFor({state:'visible'});
+  }
+  // Keep the fictional binding unavailable until this disposable context closes.
+  // Restoring the fixture key here would let normal pagehide save temporary rows.
+  console.log(tree+' ORDINARY_STICKER_MANUAL_NAME_PASS');
   console.log(tree+' ORDINARY_STICKER_RETRY_PASS');
   console.log(tree+' ORDINARY_LOCAL_STICKERS_PASS');
  }finally{releaseInitial();await context.close();await new Promise(r=>server.close(r));}
