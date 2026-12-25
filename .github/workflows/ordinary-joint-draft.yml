@@ -110,3 +110,17 @@ jobs:
           grep -Fxq 'A REAL_LOCAL_PRODUCT_DRAW_RENDER_RELOAD PASS' "$log"
           grep -Fxq 'B REAL_LOCAL_PRODUCT_DRAW_RENDER_RELOAD PASS' "$log"
           grep -Fq 'BOTH_ORIGINAL_COMPLETE_VIEWS_RENDERED_UNCHANGED PASS' "$log"
+      - name: Verify explicit ordinary progress topbar in both game copies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          node --test tests/topbar-entry.local.test.mjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tests/topbar-entry.browser.test.mjs | tee "$log"
+          grep -Fxq 'docs EXPLICIT_ORDINARY_PROGRESS_TOPBAR_VISIBLE PASS' "$log"
+          grep -Fxq 'AsyncScene/Web EXPLICIT_ORDINARY_PROGRESS_TOPBAR_VISIBLE PASS' "$log"

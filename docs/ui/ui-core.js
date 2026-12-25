@@ -664,11 +664,45 @@ window.Game = window.Game || {};
     return `<span style="color:${c};font-weight:900;">${escapeHtml(word)}</span>`;
   }
 
+  // Isolated draft: explicit product mode owns the four counters independently
+  // of transport availability; absent mode preserves the original local game.
+  function readOwnProgressPresentation(){
+    const mode=Game.OrdinaryProgressMode;
+    if (mode == null || mode === "ordinary-local") return {kind:"delegate_local"};
+    if (mode === "server-owned") try {
+      const result=Game.OrdinaryProgressTopbar?.read();
+      if (result?.kind === "canonical" && ["mePoints","meRep","meWins","meInfluence"].every(id=>typeof result.textById?.[id]==="string"&&/^\d+$/.test(result.textById[id]))) return result;
+    } catch (_) {}
+    return {kind:"canonical_unavailable",textById:{mePoints:"—",meRep:"—",meWins:"—",meInfluence:"—"}};
+  }
+  function renderCanonicalOwnTopbar(){
+    const view=readOwnProgressPresentation();
+    if (view.kind === "delegate_local") return false;
+    for(const id of ["mePoints","meRep","meWins","meInfluence"]){
+      const el=$(id); if(!el)continue;
+      el.textContent=view.textById[id];el.removeAttribute("title");
+    }
+    const mp=$("mePoints"), mn=$("meRepNeed");
+    if(mp){mp.classList.remove("points-softcap");mp.style.color="";mp.closest(".pointsWrap")?.removeAttribute("data-stat-cap-hint");}
+    if(mn){mn.textContent="—";mn.classList.remove("is-cap");mn.style.color="";mn.removeAttribute("title");mn.closest('[data-profile-stat="rep"]')?.removeAttribute("data-stat-cap-hint");}
+    for(const id of ["mePointsOverflow","pointsCapNote","weeklyCapNote","weeklyCapLine"]){const el=$(id);if(el){el.textContent="";el.removeAttribute("title");if(id==="mePointsOverflow"||id==="pointsCapNote")el.style.display="none";}}
+    hideStatHoverHint();
+    for (const kind of ["points","rep","wins","influence"]) {
+      const toast=$("statToast_"+kind); if(toast)toast.style.display="none";
+    }
+    for (const key of Object.keys(activeDeltaToasts)) dismissDeltaToast(key);
+    return true;
+  }
   UI.updateArgStrengthPills = function(){
     if (!S.me) return;
     const dom = ensureArgPillsDOM();
     if (!dom) return;
 
+    // Never derive a network player's tone from the local influence mirror.
+    if(readOwnProgressPresentation().kind !== "delegate_local"){
+      dom.tier.textContent="Твой тон: —";dom.next.textContent="";
+      dom.next.hidden=true;dom.next.setAttribute("aria-hidden","true");return;
+    }
     const inf = Number(S.me.influence || 0);
     const tier = argTierByInfluence(inf);
     let subKey = _argSubKeyByInfluence(inf);
@@ -1210,6 +1244,7 @@ window.Game = window.Game || {};
   };
 
   UI.showStatToast = (kind, text) => {
+    if (["points","rep","wins","influence"].includes(kind) && readOwnProgressPresentation().kind !== "delegate_local") return;
     if (isDeltaToast(kind, text)) {
       return;
     }
@@ -1258,6 +1293,7 @@ window.Game = window.Game || {};
   };
 
   UI.emitStatDelta = (kind, delta, opts) => {
+    if (["points","rep","wins","influence"].includes(kind) && readOwnProgressPresentation().kind !== "delegate_local") return;
     if (!kind || !Number.isFinite(Number(delta || 0)) || (delta | 0) === 0) return;
     // Must be immediate: same tick as the stat mutation, without batching/aggregation.
     showDeltaToastInstant(kind, (delta | 0), opts || null);
@@ -1951,6 +1987,7 @@ window.Game = window.Game || {};
 
       syncTopbarStatTitles();
 
+      if (!renderCanonicalOwnTopbar()) {
       if (mi) mi.textContent = String(S.me.influence || 0);
       if (mp) {
         const cap = (Game.Data && Number.isFinite(Game.Data.POINTS_SOFT_CAP))
@@ -2063,6 +2100,7 @@ window.Game = window.Game || {};
         points: (S.me && Number.isFinite(S.me.points)) ? (S.me.points | 0) : 0,
         wins: (S.me && Number.isFinite(S.me.wins)) ? (S.me.wins | 0) : 0,
       });
+      }
       Game.OrdinaryTerritory?.ensureInitial?.();
       Game.OrdinaryTerritory?.renderOffer?.();
       UI.updateMeNamePill();
