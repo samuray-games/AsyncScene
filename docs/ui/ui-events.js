@@ -832,7 +832,16 @@ window.Game = window.Game || {};
     // events. Keep the same eligibility result for both the empty marker and
     // the rendered card so the mobile layout cannot clip actionable content.
     const firstEventEligible = isFirstEventEntryEligible(S);
-    const emptyEventsState = open.length === 0 && !scriptedOlegBattle && !firstEventEligible;
+    // The same existing history used by the chat supplies archived NPC rows.
+    // Live chat cards and open events remain authoritative and are not duplicated.
+    let archivedNpcRows = [];
+    try {
+      const history = Game.OrdinaryHistory?.forState?.(S)?.read();
+      const liveIds = new Set(open.map(e => e.id || e.battleId).filter(Boolean));
+      const liveNpcIds = new Set((S.chat || []).filter(m => m?.battleId && m?.sourceTag === "npc_canonical_exchange").map(m => String(m.battleId)));
+      if (history?.kind === "history") archivedNpcRows = (history.npcRows || []).filter(row => !liveIds.has(row.id) && !liveNpcIds.has(row.id));
+    } catch (_) {}
+    const emptyEventsState = open.length === 0 && !scriptedOlegBattle && !firstEventEligible && archivedNpcRows.length === 0;
     if (rootBlock) rootBlock.classList.toggle("mobile-empty-events", emptyEventsState);
     body.classList.toggle("mobile-empty-events-body", emptyEventsState);
 
@@ -1340,11 +1349,47 @@ window.Game = window.Game || {};
 
     if (open.length) {
       open.forEach(renderOne);
-    } else if (!scriptedOlegBattle && !firstEventEligible) {
+    } else if (emptyEventsState) {
       const empty = document.createElement("div");
       empty.className = "pill";
       empty.textContent = t("events_empty");
       body.appendChild(empty);
+    }
+
+    // Archive cards are a navigation index, not live events or a second journal.
+    for (const row of archivedNpcRows) {
+      const card = document.createElement("div");
+      card.className = "eventCard";
+      card.dataset.archivedEventFor = row.id;
+      const top = document.createElement("div");
+      top.className = "eventTop";
+      const title = document.createElement("span");
+      title.className = "title";
+      title.textContent = row.aName + " — " + row.bName + " · История";
+      top.appendChild(title);
+      card.appendChild(top);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Показать в истории";
+      button.style.minHeight = "44px";
+      button.addEventListener("click", () => {
+        const selector = '[data-archived-ordinary-duel="' + CSS.escape(row.id) + '"]';
+        const target = document.querySelector(selector);
+        if (!target) {
+          button.disabled = true;
+          button.textContent = "История недоступна";
+          return;
+        }
+        // Use the existing native mobile chat-focus transition, not panel flags.
+        UI.focusMobileChat?.();
+        target.open = true;
+        window.requestAnimationFrame(() => {
+          const current = document.querySelector(selector);
+          if (current) { current.open = true; current.scrollIntoView({ block: "nearest" }); }
+        });
+      });
+      card.appendChild(button);
+      body.appendChild(card);
     }
 
     try { if (UI && typeof UI.updateRightScroll === "function") UI.updateRightScroll(); } catch (_) {}
