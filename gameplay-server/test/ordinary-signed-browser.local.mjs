@@ -109,7 +109,7 @@ async function run(browser,tree,tls){
    signedChatStart:profileOwner.readOwn,signedChatBattle:challenge,
    signedChatCommit:prepareSignedChatCommitForWorker(env,()=>clock,()=>({quorum:7,durationMs:60000}),null,loader),
    readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,()=>clock,loader),
-   signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,...(process.env.ORDINARY_EXPLICIT_MODE==='1'?{ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db),readOrdinaryViewerDialogue:createOrdinarySpectatorDialogueDraft(db)}:{})})});
+   signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,...(process.env.ORDINARY_EXPLICIT_MODE==='1'?{ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db,{includeVoteId:true}),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db),readOrdinaryViewerDialogue:createOrdinarySpectatorDialogueDraft(db)}:{})})});
   const pages=[];const errors=[];const localSaves=[];const explicit=process.env.ORDINARY_EXPLICIT_MODE==='1';
   if(mixed)assert.ok(explicit);
   if(publicChatEnabled)assert.ok(explicit&&!mixed);
@@ -378,8 +378,13 @@ async function run(browser,tree,tls){
    await item.waitFor({state:'visible',timeout:15000});
    assert.match(await item.innerText(),/Fictional Alpha и Fictional Bravo/);
    assert.equal(await viewer.count(),0);
-   await item.click();
+   const voteId=sqlite.prepare('SELECT vote_id FROM gameplay_social_votes WHERE battle_id=?').get(id).vote_id;
+   const event=C.locator('#ordinaryNetworkEvents [data-vote-id="'+voteId+'"]');
+   await event.getByRole('button',{name:'Показать в чате',exact:true}).waitFor({state:'visible',timeout:15000});
+   await event.getByRole('button',{name:'Показать в чате',exact:true}).click();
    await viewer.waitFor({state:'visible',timeout:15000});
+   assert.equal(await viewer.getAttribute('data-vote-id'),voteId);
+   await C.waitForFunction(id=>document.activeElement?.dataset.forBattleId===id,id,{timeout:15000});
    const four=sqlite.prepare('SELECT side,attack_text,defense_text FROM gameplay_battle_text_commits WHERE battle_id=? ORDER BY side').all(id);
    assert.equal(four.length,2);
    assert.deepEqual(await viewer.locator('.sp-dialogue .sp-plate').allTextContents(),[four[0].attack_text,four[1].defense_text,four[1].attack_text,four[0].defense_text]);
@@ -420,6 +425,12 @@ async function run(browser,tree,tls){
    const resultCard=C.locator('#ordinaryNetworkBattleMount #socialSpectatorRoot .sp-recognized');
    await resultCard.waitFor({state:'visible',timeout:15000});
    assert.match(await resultCard.innerText(),new RegExp('Fictional Bravo.*'+result.count_b+':'+(7-result.count_b)));
+   const finalVoteId=sqlite.prepare('SELECT vote_id FROM gameplay_social_votes WHERE battle_id=?').get(id).vote_id;
+   const finalEvent=C.locator('#ordinaryNetworkEvents [data-vote-id="'+finalVoteId+'"]');
+   await finalEvent.waitFor({state:'visible',timeout:15000});
+   assert.match(await finalEvent.innerText(),/Fictional Bravo/);
+   assert.equal(await finalEvent.getByRole('button').count(),0);
+   console.log(tree+' ORDINARY_NETWORK_VOTE_EVENTS_BROWSER_PASS');
    await C.waitForFunction(()=>window.Game?.SocialBattles?.controller?.state?.me?.ordinaryProgress?.progress?.points===10&&window.Game?.SocialBattles?.controller?.state?.me?.ordinaryProgress?.progress?.rep===3,null,{timeout:15000});
    await C.waitForFunction(()=>/^10$/.test(document.getElementById('mePoints')?.textContent)&&/^3$/.test(document.getElementById('meRep')?.textContent),null,{timeout:15000});
    assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);

@@ -1,11 +1,12 @@
 // Isolated ordinary product projection. No new route, capability grant,
 // admission, production data, or general battle enumeration. The existing
 // signed spectator owner calls the reader only after native verification.
-export function createOrdinarySpectatorResultDraft(db){
+export function createOrdinarySpectatorResultDraft(db,{includeVoteId=false}={}){
  return async function readVerifiedOrdinaryViewerResult(actorId){
   if(typeof actorId!=='string'||!actorId||actorId.length>64)return null;
   const row=await db.prepare(`
-   SELECT b.battle_id AS battleId,w.display_name AS winnerName,
+   SELECT b.battle_id AS battleId,
+     ${includeVoteId?"d.vote_id AS voteId,":""}w.display_name AS winnerName,
      CASE d.final_choice WHEN 'A' THEN d.count_a ELSE d.count_b END AS winnerVotes,
      CASE d.final_choice WHEN 'A' THEN d.count_b ELSE d.count_a END AS otherVotes
    FROM ordinary_draft_battle_scope s

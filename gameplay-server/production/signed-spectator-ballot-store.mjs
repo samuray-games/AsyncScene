@@ -362,13 +362,13 @@ export function createSignedSpectatorVoteHandler(options) {
     if (directory) {
       // Only open draw ballots for this verified viewer and existing authorized spectators.
       // Never enumerate the general battle table.
-      const found = await db.prepare(`SELECT v.battle_id AS battleId ${openSpectatorVoteFrom(requireVoteWindow,ordinaryOnly)}
+      const found = await db.prepare(`SELECT v.battle_id AS battleId,v.vote_id AS voteId ${openSpectatorVoteFrom(requireVoteWindow,ordinaryOnly)}
         ORDER BY v.battle_id LIMIT 2`).bind(nowMs, actorId).all();
       const battles = await Promise.all(found.results.map(async row => {
         const projected={battleId:row.battleId,phase:"revealed"};
         if(ordinaryOnly&&typeof readOrdinaryViewerDialogue==="function"&&typeof readOrdinaryViewerNames==="function"){
           const names=await readOrdinaryViewerNames(actorId,row.battleId);
-          return {...projected,participantNames:names||{A:"Сторона А",B:"Сторона Б"},voteStatus:"open"};
+          return {...projected,participantNames:names||{A:"Сторона А",B:"Сторона Б"},voteStatus:"open",voteId:row.voteId};
         }
         return projected;
       }));
@@ -381,7 +381,7 @@ export function createSignedSpectatorVoteHandler(options) {
     }
     const eligible = await readSpectatorVoteEligibility(db, { battleId, actorId, nowMs, requireVoteWindow,ordinaryOnly });
     if (battlePath[2]) return Response.json({ eligible }, { headers });
-    const row = await db.prepare(`SELECT
+    const row = await db.prepare(`SELECT v.vote_id AS voteId,
       (SELECT choice FROM gameplay_social_ballots
        WHERE vote_id = v.vote_id AND person_id = c.person_id) AS myBallot
       ${openSpectatorVoteFrom(requireVoteWindow,ordinaryOnly)} AND v.battle_id = ? LIMIT 1`).bind(nowMs, actorId, battleId).first();
@@ -397,6 +397,7 @@ export function createSignedSpectatorVoteHandler(options) {
       ? await readOrdinaryViewerDialogue(actorId,battleId):null;
     return Response.json({ battleId, phase: "revealed",
       participantNames: participantNames || { A: "Сторона А", B: "Сторона Б" }, vote,
+      ...(ordinaryOnly&&typeof readOrdinaryViewerDialogue==="function"?{voteId:row.voteId}:{}),
       ...(dialogue?{dialogue}:{}) }, { headers });
   };
 }

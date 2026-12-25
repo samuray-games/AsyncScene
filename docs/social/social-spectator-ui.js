@@ -79,6 +79,7 @@
     const names = proj.participantNames || { A: "Сторона А", B: "Сторона Б" };
     const card = el("article", "sp-card");
     card.setAttribute("data-battle-id", proj.battleId);
+    if(typeof proj.voteId==="string"&&/^sv1_[0-9a-f]{64}$/.test(proj.voteId))card.setAttribute("data-vote-id",proj.voteId);
 
     const head = el("div", "sp-card-head");
     head.append(el("span", "sp-names", names.A + " и " + names.B));
@@ -181,12 +182,35 @@
     const confirmedVotes = new Map();
     const unknownVotes = new Set();
     const shownCards = new Map();
+    let ordinaryDirectory=new Map(),ordinaryFocus=null;
 
     // Navigation only. Never put a second ballot in the legacy NPC events store.
     function updateEvents() {
       const nav = mount.events;
       if (!nav) return;
       nav.replaceChildren();
+      if(mount.ordinary){
+        if(result&&isVoteId(result.voteId)){
+          const final=el("p","sp-event-final",winnerText(result.winnerName)+" · "+result.winnerVotes+":"+result.otherVotes);
+          final.dataset.voteId=result.voteId;nav.append(final);
+        }
+        for(const [id,row] of ordinaryDirectory){
+          if(!isVoteId(row.voteId))continue;
+          const event=el("div","sp-event");event.dataset.voteId=row.voteId;
+          const names=row.participantNames;
+          event.append(el("span","",(confirmedVotes.has(id)?"Голос учтён":"Голосование")+(names?" · "+names.A+" и "+names.B:"")));
+          const jump=el("button","sp-jump","Показать в чате");jump.type="button";
+          jump.addEventListener("click",()=>{
+            if(disposed||ordinaryDirectory.get(id)?.voteId!==row.voteId)return;
+            expandedId=id;ordinaryFocus=id;
+            const shown=shownCards.get(id);
+            if(shown?.slot.isConnected){focusOrdinary(shown.slot,id);return;}
+            poll();
+          });
+          event.append(jump);nav.append(event);
+        }
+        return;
+      }
       if (result) {
         nav.append(el("p", "sp-event-final", winnerText(result.winnerName) + " · " +
           result.winnerVotes + ":" + result.otherVotes));
@@ -230,6 +254,11 @@
       root.Game.UI?.updateMobileCounters?.();
     }
 
+    function focusOrdinary(slot,id){
+      if(!mount.ordinary||ordinaryFocus!==id||!slot.isConnected)return;
+      ordinaryFocus=null;slot.scrollIntoView({block:"nearest"});slot.focus({preventScroll:true});
+    }
+
     function repaintCard(battleId, proj, slot) {
       if (disposed || !slot.isConnected) return;
       shownCards.set(battleId, { proj, slot });
@@ -239,7 +268,7 @@
         unknown: unknownVotes.has(battleId),
         onVote: choice => submitVote(battleId, proj, choice, slot)
       }));
-      updateEvents();
+      updateEvents();focusOrdinary(slot,battleId);
     }
 
     async function submitVote(battleId, proj, choice, slot) {
@@ -283,6 +312,7 @@
       mount.events?.replaceChildren();
       root.Game.UI?.updateMobileCounters?.();
       shownCards.clear();
+      ordinaryDirectory.clear();ordinaryFocus=null;
       slots.clear();
       confirmedVotes.clear();
       pendingVotes.clear();
@@ -311,6 +341,7 @@
     }
 
     const isId = value => typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+    const isVoteId=value=>typeof value==="string"&&/^sv1_[0-9a-f]{64}$/.test(value);
     let result = null;
     let resultSlot = null;
     let lastList = "";
@@ -347,10 +378,11 @@
         items.set(row.battleId, { row, direct: mount.inline && !directory });
       }
       if (!items.has(expandedId)) expandedId = null;
+      if(mount.ordinary){ordinaryDirectory=new Map([...items].map(([id,item])=>[id,item.row]));if(!items.has(ordinaryFocus))ordinaryFocus=null;}
       result = !items.size && isId(saved?.battleId) &&
         typeof saved.winnerName === "string" && saved.winnerName.trim() &&
         Number.isSafeInteger(saved.winnerVotes) && Number.isSafeInteger(saved.otherVotes) &&
-        saved.winnerVotes > saved.otherVotes && saved.otherVotes >= 0 ? saved : null;
+        saved.winnerVotes > saved.otherVotes && saved.otherVotes >= 0 && (!mount.ordinary||isVoteId(saved.voteId)) ? saved : null;
 
       const key = JSON.stringify([[...items.values()], expandedId, result]);
       if (key !== lastList) {
@@ -408,7 +440,7 @@
       try {
         const proj = await api.getBattle(battleId);
         if (!current()) return;
-        if (!spectatorView(proj, battleId)) {
+        if (!spectatorView(proj, battleId)||mount.ordinary&&(!isVoteId(proj.voteId)||ordinaryDirectory.get(battleId)?.voteId!==proj.voteId)) {
           shownCards.delete(battleId);
           updateEvents();
           slot.replaceChildren();
@@ -454,6 +486,16 @@
         chatVoteHost.id = "socialSpectatorRoot";
       }
       reattachChatCard(chat);
+      if(isolated){
+        let events=isolated.querySelector("#ordinaryNetworkEvents");
+        if(!events){
+          const panel=el("section","sp-ordinary-events");
+          panel.append(el("h3","","События"));
+          events=el("nav","sp-links");events.id="ordinaryNetworkEvents";events.setAttribute("aria-label","Сетевые события");
+          panel.append(events);isolated.prepend(panel);
+        }
+        return {body:chatVoteHost,inline:true,events,ordinary:true};
+      }
       const panel = isolated?null:doc.getElementById("eventsBlock");
       let events = doc.getElementById("socialVoteLinks");
       if (panel && !events) {
