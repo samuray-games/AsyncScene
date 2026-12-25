@@ -1,8 +1,8 @@
 -- Disposable fixture proposal ONLY, not a numbered migration or production
 -- permission change. Exact existing DRAW recognition path is preserved.
--- A mechanical draw with a real authored edit follows the same confirmed
--- majority only for an explicitly scoped ordinary battle. Other authored
--- results remain outside this narrow proposal. No new outcome writer/table.
+-- The existing ordinary local rule sends any actual word edit to the crowd,
+-- including decisive mechanical results. The same confirmed majority is
+-- used only in an explicitly scoped ordinary battle. No new outcome writer/table.
 DROP TRIGGER gameplay_closed_draw_recognition_insert_guard;
 DROP TRIGGER gameplay_save_closed_draw_recognition;
 
@@ -17,9 +17,9 @@ WHEN EXISTS (SELECT 1 FROM gameplay_closed_draw_recognition
    WHERE d.vote_id=NEW.vote_id AND v.battle_id=NEW.battle_id
      AND d.status='closed' AND b.version=NEW.battle_version
      AND b.phase='revealed'
-     AND json_extract(b.state_json,'$.mechanicalOutcome')='DRAW'
-     AND (json_extract(b.state_json,'$.socialVoteTrigger')='DRAW'
-       OR (json_extract(b.state_json,'$.socialVoteTrigger')='BOTH' AND v.trigger_reason='BOTH'
+     AND ((json_extract(b.state_json,'$.mechanicalOutcome')='DRAW' AND json_extract(b.state_json,'$.socialVoteTrigger')='DRAW')
+       OR (((json_extract(b.state_json,'$.mechanicalOutcome')='DRAW' AND json_extract(b.state_json,'$.socialVoteTrigger')='BOTH' AND v.trigger_reason='BOTH')
+          OR (json_extract(b.state_json,'$.mechanicalOutcome') IN ('A_WIN','B_WIN') AND json_extract(b.state_json,'$.socialVoteTrigger')='AUTHORED_TEXT' AND v.trigger_reason='AUTHORED_TEXT'))
            AND EXISTS (SELECT 1 FROM ordinary_draft_battle_scope s WHERE s.battle_id=b.battle_id)
            AND (SELECT COUNT(*) FROM gameplay_battle_text_commits t WHERE t.battle_id=b.battle_id)=2
            AND EXISTS (SELECT 1 FROM gameplay_battle_text_commits t WHERE t.battle_id=b.battle_id
@@ -43,9 +43,9 @@ BEGIN
          CASE NEW.final_choice WHEN 'A' THEN 'A_SUPPORT' WHEN 'B' THEN 'B_SUPPORT' END
   FROM gameplay_social_votes v JOIN gameplay_battles b ON b.battle_id=v.battle_id
   WHERE v.vote_id=NEW.vote_id AND b.phase='revealed'
-    AND json_extract(b.state_json,'$.mechanicalOutcome')='DRAW'
-    AND (json_extract(b.state_json,'$.socialVoteTrigger')='DRAW'
-       OR (json_extract(b.state_json,'$.socialVoteTrigger')='BOTH' AND v.trigger_reason='BOTH'
+    AND ((json_extract(b.state_json,'$.mechanicalOutcome')='DRAW' AND json_extract(b.state_json,'$.socialVoteTrigger')='DRAW')
+       OR (((json_extract(b.state_json,'$.mechanicalOutcome')='DRAW' AND json_extract(b.state_json,'$.socialVoteTrigger')='BOTH' AND v.trigger_reason='BOTH')
+          OR (json_extract(b.state_json,'$.mechanicalOutcome') IN ('A_WIN','B_WIN') AND json_extract(b.state_json,'$.socialVoteTrigger')='AUTHORED_TEXT' AND v.trigger_reason='AUTHORED_TEXT'))
            AND EXISTS (SELECT 1 FROM ordinary_draft_battle_scope s WHERE s.battle_id=b.battle_id)
            AND (SELECT COUNT(*) FROM gameplay_battle_text_commits t WHERE t.battle_id=b.battle_id)=2
            AND EXISTS (SELECT 1 FROM gameplay_battle_text_commits t WHERE t.battle_id=b.battle_id

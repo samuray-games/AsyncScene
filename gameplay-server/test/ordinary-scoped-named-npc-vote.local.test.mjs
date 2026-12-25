@@ -23,6 +23,7 @@ import {playerLine} from '../production/first-battle-existing-lines.mjs';
 const authoredFixture=process.env.ORDINARY_AUTHORED_FIXTURE==='1';
 const authoredBaseline=process.env.ORDINARY_AUTHORED_BASELINE==='1';
 const authoredOverlay=process.env.ORDINARY_AUTHORED_OVERLAY==='1';
+const authoredDecisive=process.env.ORDINARY_AUTHORED_DECISIVE==='1';
 const signedAdmission=process.env.ORDINARY_SIGNED_ADMISSION==='1';
 const useD1=process.env.ORDINARY_NAMED_WORKERD==='1';
 const insufficient=process.env.ORDINARY_NAMED_INSUFFICIENT==='1';
@@ -142,7 +143,7 @@ print(json.dumps(out))
   const pinned=await post('/v1/admin/battles/'+battleId+'/text-offers',env.ADMIN_CONTROL_TOKEN,catalog);
   assert.equal(pinned.status,201,await pinned.clone().text());
   const authored='Я готов обсудить факты и ответить за свои слова.';
-  for(const [side,attackType,defenseType] of [['A','N','C'],['B','T','S']]){
+  for(const [side,attackType,defenseType] of [['A','N','C'],['B','T',authoredDecisive?'C':'S']]){
    const body={commandId:'fixture-authored-'+side,selection:{attackColor:'y',defenseColor:'y',attackType,defenseType,role:'citizen'},
     textIntent:{attack:{offerId:'attack_'+attackType,...(side==='A'?{finalText:authored}:{})},defense:{offerId:'defense_'+defenseType}}};
    const response=await post('/v1/battles/'+battleId+'/commit',capTokens.get(side),body);
@@ -162,7 +163,8 @@ print(json.dumps(out))
   const rows=(await db.prepare('SELECT side,attack_text,attack_words_edited,defense_text FROM gameplay_battle_text_commits WHERE battle_id=? ORDER BY side').bind(battleId).all()).results;
   assert.equal(rows.length,2);assert.equal(rows[0].attack_text,authored);assert.equal(rows[0].attack_words_edited,1);assert.equal(rows[1].attack_words_edited,0);
   const savedState=JSON.parse((await db.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first()).state_json);
-  assert.equal(savedState.socialVoteTrigger,'BOTH');
+  assert.equal(savedState.socialVoteTrigger,authoredDecisive?'AUTHORED_TEXT':'BOTH');
+  assert.equal(savedState.mechanicalOutcome,authoredDecisive?'A_WIN':'DRAW');
  }else{
   for(const id of [nativeA,nativeB]){
    const result=lc.execute(state,{type:'commit',commandId:id+'-move',actorId:id,participantId:id,selection:{attackColor:'y',defenseColor:'y',attackType:id===nativeA?'N':'T',defenseType:id===nativeA?'C':'S',role:'citizen'},expectedVersion:state.version},clock+1);
@@ -198,7 +200,7 @@ print(json.dumps(out))
  const recognized=await db.prepare('SELECT recognized_outcome FROM gameplay_closed_draw_recognition WHERE battle_id=?').bind(battleId).first();
  assert.equal(recognized?.recognized_outcome,close.final_choice+"_WIN");
  const winner=close.final_choice==='A'?a:b,loser=close.final_choice==='A'?b:a;
- const expectedWinner=paidPersonal?15:12,expectedLoser=paidPersonal?7:8;
+ const expectedWinner=paidPersonal?(authoredDecisive?14+Math.ceil((7-close.count_b)/2):15):12,expectedLoser=paidPersonal?(authoredDecisive?6+Math.floor((7-close.count_b)/2):7):8;
  assert.equal((await winner.readOwnOrdinaryProfile()).ordinaryProgress.progress.points,expectedWinner);
  assert.equal((await loser.readOwnOrdinaryProfile()).ordinaryProgress.progress.points,expectedLoser);
  assert.equal(saved.snapshot.settled.length,1);assert.equal(saved.snapshot.settled[0],battleId);
@@ -211,7 +213,7 @@ print(json.dumps(out))
   assert.equal(saved.snapshot.players.reduce((n,p)=>n+p.points,0),preClose.snapshot.players.reduce((n,p)=>n+p.points,0));
   const ledger=saved.snapshot.ledger;
   assert.equal(ledger.filter(x=>x.reason==='crowd_vote_cost').length,7);
-  assert.equal(ledger.filter(x=>x.reason==='crowd_vote_refund_majority').length,5);
+  assert.equal(ledger.filter(x=>x.reason==='crowd_vote_refund_majority').length,authoredDecisive?close.count_b:5);
   assert.equal(ledger.filter(x=>x.reason==='crowd_vote_loser_penalty').length,1);
   console.log(useD1?'ORDINARY_PAID_PERSONAL_D1_PASS':'ORDINARY_PAID_PERSONAL_SQLITE_PASS');
  }
@@ -243,7 +245,7 @@ print(json.dumps(out))
     views.push(view.committedTexts);
    }
    assert.deepEqual(views[0],views[1]);
-   console.log(useD1?'ORDINARY_AUTHORED_NATIVE_D1_PASS':'ORDINARY_AUTHORED_NATIVE_SQLITE_PASS');
+   console.log(authoredDecisive?(useD1?'ORDINARY_AUTHORED_DECISIVE_D1_PASS':'ORDINARY_AUTHORED_DECISIVE_SQLITE_PASS'):(useD1?'ORDINARY_AUTHORED_NATIVE_D1_PASS':'ORDINARY_AUTHORED_NATIVE_SQLITE_PASS'));
   }
  }
  assert.deepEqual((await db.prepare('SELECT ordinary_npc_id,ordinary_judge_version,choice FROM gameplay_social_npc_ballots WHERE vote_id=? ORDER BY fixture_slot').bind(vote.vote_id).all()).results,named.results);
