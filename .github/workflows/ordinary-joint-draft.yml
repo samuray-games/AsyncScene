@@ -106,6 +106,12 @@ jobs:
           grep -Fxq 'ORDINARY_PAID_PERSONAL_D1_INSUFFICIENT_PASS' "$log"
           ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_PAID_PERSONAL_FAULT=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_PAID_PERSONAL_D1_FAULT_PASS' "$log"
+          ORDINARY_SIGNED_ADMISSION=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_MIXED_VOTE_FIXTURE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_MIXED_QUORUM_D1_PASS' "$log"
+          ORDINARY_SIGNED_ADMISSION=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_MIXED_VOTE_FIXTURE=1 ORDINARY_PAID_VIEWER_CAST=1 ORDINARY_PAID_VIEWER_CLOSE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_PAID_MIXED_CLOSE_D1_PASS' "$log"
+          ORDINARY_SIGNED_ADMISSION=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_MIXED_VOTE_FIXTURE=1 ORDINARY_PAID_VIEWER_CAST=1 ORDINARY_PAID_VIEWER_CLOSE=1 ORDINARY_VIEWER_MINORITY=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_PAID_MIXED_MINORITY_D1_PASS' "$log"
       - name: Local workerd D1 storage and joint wrapper (no remote bindings)
         env:
           WRANGLER_SEND_METRICS: 'false'
@@ -279,17 +285,3 @@ jobs:
           grep -Fxq 'docs ORDINARY_EXPLICIT_MODE_BROWSER_CYCLE_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_EXPLICIT_MODE_BROWSER_CYCLE_PASS' "$log"
 
-      - name: Mixed native seven-vote quorum on fictional local D1
-        env:
-          WRANGLER_SEND_METRICS: 'false'
-          ORDINARY_NAMED_WORKERD: '1'
-          ORDINARY_SIGNED_ADMISSION: '1'
-          ORDINARY_NATIVE_PERSON_STATE: '1'
-          ORDINARY_MIXED_VOTE_FIXTURE: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          log="$(mktemp)"
-          trap 'rm -f "$log"' EXIT
-          node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
-          grep -Fxq 'ORDINARY_MIXED_QUORUM_D1_PASS' "$log"

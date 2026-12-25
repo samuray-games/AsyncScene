@@ -38,11 +38,20 @@ async function runNativeVoteClose(nativeStatements,voteId,winner,paidPersonalRow
  const confirmation=db.prepare(`UPDATE ordinary_draft_revision SET revision=CASE WHEN EXISTS(
    SELECT 1 FROM gameplay_closed_draw_recognition WHERE battle_id=? AND battle_version=? AND recognized_outcome=?
  ) THEN revision ELSE NULL END WHERE singleton=1`).bind(state.battleId,state.version,outcome);
- const namedConfirmation=paidPersonalRows===null?[]:[db.prepare(`UPDATE ordinary_draft_revision SET revision=CASE WHEN
-   (SELECT COUNT(*) FROM gameplay_social_npc_ballots WHERE vote_id=?)=7 AND
+ const mixed=paidPersonalRows!==null&&!Array.isArray(paidPersonalRows),named=mixed?paidPersonalRows.namedRows:paidPersonalRows;
+ const namedConfirmation=named===null?[]:[db.prepare(`UPDATE ordinary_draft_revision SET revision=CASE WHEN
+   (SELECT COUNT(*) FROM gameplay_social_npc_ballots WHERE vote_id=?)=? AND
    (SELECT COUNT(*) FROM gameplay_social_npc_ballots n JOIN json_each(?) r
     ON n.fixture_slot=json_extract(r.value,'$.slot') AND n.ordinary_npc_id=json_extract(r.value,'$.npcId') AND n.choice=json_extract(r.value,'$.choice')
-    WHERE n.vote_id=?)=7 THEN revision ELSE NULL END WHERE singleton=1`).bind(voteId,JSON.stringify(paidPersonalRows),voteId)];
+    WHERE n.vote_id=?)=? THEN revision ELSE NULL END WHERE singleton=1`).bind(voteId,named.length,JSON.stringify(named),voteId,named.length)];
+ if(mixed){
+  const viewers=paidPersonalRows.viewerRows;
+  namedConfirmation.push(db.prepare(`UPDATE ordinary_draft_revision SET revision=CASE WHEN
+    (SELECT COUNT(*) FROM gameplay_social_ballots WHERE vote_id=?)=? AND
+    (SELECT COUNT(*) FROM ordinary_draft_viewer_vote_charge c JOIN gameplay_social_ballots b ON b.vote_id=c.vote_id AND b.person_id=c.person_id AND b.choice=c.choice
+     JOIN json_each(?) r ON c.person_id=json_extract(r.value,'$.personId') AND c.actor_id=json_extract(r.value,'$.viewerId') AND c.choice=json_extract(r.value,'$.choice') AND c.gross=json_extract(r.value,'$.gross') AND c.participation_rep=json_extract(r.value,'$.participationRep')
+     WHERE c.vote_id=?)=? THEN revision ELSE NULL END WHERE singleton=1`).bind(voteId,viewers.length,JSON.stringify(viewers),voteId,viewers.length));
+ }
  return db.batch([...nativeStatements,confirmation,...namedConfirmation,...prepared(db,p)]);
 }
  return Object.freeze({runNativeTransition,runNativeVoteClose});

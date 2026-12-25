@@ -6,9 +6,10 @@ import {planOrdinaryClosedVoteProgress} from './ordinary-progress-plan.mjs';
 import {npcSoftCapP90,npcTaxAmount} from './ordinary-tax-core.local.mjs';
 export function planOrdinaryPersonalPaidVote(state,recorded,previous,config,votes){
  const unavailable=()=>({kind:'unavailable'});
- if(!Array.isArray(votes)||votes.length!==7||!['A_WIN','B_WIN'].includes(recorded?.recognizedOutcome)||state.participants.A.role!=='citizen'||state.participants.B.role!=='citizen')return unavailable();
+ const mixed=!Array.isArray(votes),named=mixed?votes?.namedRows:votes,viewers=mixed?votes?.viewerRows:[];
+ if(!Array.isArray(named)||!Array.isArray(viewers)||named.length+viewers.length!==7||mixed&&viewers.length!==1||!['A_WIN','B_WIN'].includes(recorded?.recognizedOutcome)||state.participants.A.role!=='citizen'||state.participants.B.role!=='citizen')return unavailable();
  const a=state.participants.A.id,b=state.participants.B.id,w=recorded.recognizedOutcome==='A_WIN'?'A':'B',seen=new Set();
- if(votes.filter(v=>v.choice===w).length<4)return unavailable();
+ if([...named,...viewers].filter(v=>v.choice===w).length<4)return unavailable();
  const pool=`crowd:${state.battleId}`,rows=new Map(previous.players.map(p=>[p.actorId,{...p}]));
  if(rows.has(pool)||rows.get('sink')?.role!=='fixture-pool'||rows.get('worldBank')?.role!=='fixture-pool'||rows.size!==previous.players.length)return unavailable();
  const log=[];
@@ -17,7 +18,19 @@ export function planOrdinaryPersonalPaidVote(state,recorded,previous,config,vote
   if(!amount)return true;f.points-=amount;t.points+=amount;
   log.push({battleId:state.battleId,sourceId:from,targetId:to,amount,reason,currency:'points'});return true;
  };
- for(const v of votes){
+ // Existing native signed ballot charge has already moved coins and +1 REP.
+ // Its receipt is immutable; record both effects in the final canonical
+ // journal without applying a second balance change.
+ for(const v of viewers){
+  const p=rows.get(v.viewerId);
+  if(!p||p.role!=='citizen'||p.rep!==1||p.influence!==0||previous.localWeekly[v.viewerId]!==0||previous.localWeekStart?.[v.viewerId]!==0||v.viewerId!=='ordinary-network-'+v.personId||
+     seen.has(v.viewerId)||[a,b].includes(v.viewerId)||!['A','B'].includes(v.choice)||
+     ![1,2].includes(v.gross)||v.participationRep!==1)return unavailable();
+  seen.add(v.viewerId);
+  log.push({battleId:state.battleId,sourceId:v.viewerId,targetId:'sink',amount:v.gross,reason:'crowd_vote_cost',currency:'points',alreadyApplied:true});
+  log.push({battleId:state.battleId,sourceId:'rep_emitter',targetId:v.viewerId,amount:1,reason:'rep_crowd_vote_participation',currency:'rep',alreadyApplied:true});
+ }
+ for(const v of named){
   const p=rows.get(v.npcId);if(!p||p.role!=='crowd'||seen.has(v.npcId)||[a,b].includes(v.npcId)||!['A','B'].includes(v.choice))return unavailable();
   seen.add(v.npcId);const cost=p.points>20?2:1;
   if(!transfer(v.npcId,'sink',cost,'crowd_vote_cost'))return unavailable();
@@ -28,7 +41,7 @@ export function planOrdinaryPersonalPaidVote(state,recorded,previous,config,vote
  for(const p of base.result.nativeProgress)Object.assign(rows.get(p.actorId),p);
  log.push(...base.result.nativeLog);
  rows.set(pool,{actorId:pool,role:'fixture-pool',points:0,rep:0,wins:0,influence:0});
- if(!transfer('sink',pool,votes.length,'crowd_vote_pool_init'))return unavailable();
+ if(!transfer('sink',pool,named.length+viewers.length,'crowd_vote_pool_init'))return unavailable();
  const payout=(id,amount,reason)=>{
   const p=rows.get(id),before=p?.points;
   const cap=npcSoftCapP90([...rows.values()].filter(p=>p.actorId.startsWith('npc_')).map(p=>p.points),config.taxRules.fallback);
@@ -36,7 +49,13 @@ export function planOrdinaryPersonalPaidVote(state,recorded,previous,config,vote
   const tax=amount>0&&p.role==='crowd'?npcTaxAmount(before,cap,config.taxRules.rate):0;
   return !tax||transfer(id,'worldBank',tax,'npc_activity_tax');
  };
- for(const v of votes)if(v.choice===w&&!payout(v.npcId,1,'crowd_vote_refund_majority'))return unavailable();
+ for(const v of named)if(v.choice===w&&!payout(v.npcId,1,'crowd_vote_refund_majority'))return unavailable();
+ for(const v of viewers){
+  if(v.choice===w&&!payout(v.viewerId,1,'crowd_vote_refund_majority'))return unavailable();
+  const p=rows.get(v.viewerId),delta=v.choice===w?2:-2;
+  p.rep=Math.max(0,p.rep+delta);
+  log.push({battleId:state.battleId,sourceId:'rep_emitter',targetId:v.viewerId,amount:delta,reason:delta>0?'rep_crowd_vote_majority':'rep_crowd_vote_minority',currency:'rep'});
+ }
  const remainder=rows.get(pool).points;
  if(w==='A'){
   if(!payout(a,remainder,'crowd_vote_remainder_win'))return unavailable();
