@@ -1132,6 +1132,13 @@ console.warn("UI_RESPECT_HOOKS_READY", {
       if(sticker)d.appendChild(sticker);
       if (findEditableOwnDmText(S, withId, l.id) === l) {
         d.dataset.ownDmMsgId = l.id;
+        if (l.originallyPublished === true) {
+          const origin = document.createElement("span");
+          origin.className = "ordinaryOwnDmOriginallyPublished";
+          origin.textContent = "Опубликовано ранее";
+          origin.style.cssText = "margin-inline-start:8px;font-size:0.8em;opacity:.8";
+          d.appendChild(origin);
+        }
         if (l.edited === true) {
           const marker = document.createElement("span");
           marker.className = "ordinaryOwnDmTextEdited";

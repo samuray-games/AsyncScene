@@ -657,6 +657,8 @@ window.Game = window.Game || {};
   // Only messages from the actual ordinary bound local composer are marked.
   // Legacy rows without that provenance are not guessed from their display name.
   const OWN_ORDINARY_TEXT = "ordinary_player_text";
+  const DELETED_ORDINARY_TEXT = "ordinary_player_text_deleted";
+  const DELETED_ORDINARY_LABEL = "Сообщение удалено";
   function boundOrdinaryTextOwner(state) {
     try {
       const cfg = Game.SocialConfig?.read?.();
@@ -707,6 +709,75 @@ window.Game = window.Game || {};
     UI.requestRenderAll?.();
     return "saved";
   }
+  function deleteOrdinaryOwnText(state, id, expectedText) {
+    const row = findEditableOwnText(state, id);
+    if (!row || row.text !== expectedText) return "unavailable";
+    const previous = row.text, hadEdited = Object.hasOwn(row, "edited");
+    // A terminal ordinary row, not a removed array slot. The former text is
+    // replaced, never copied elsewhere. Even the previous edit-only reader
+    // cannot mistake this distinct source tag for an editable message.
+    row.text = DELETED_ORDINARY_LABEL;
+    row.sourceTag = DELETED_ORDINARY_TEXT;
+    delete row.edited;
+    let saved = false;
+    try { saved = Game.OrdinaryWorld.captureConfirmed().kind === "saved"; } catch (_) {}
+    if (!saved) {
+      row.text = previous;
+      row.sourceTag = OWN_ORDINARY_TEXT;
+      if (hadEdited) row.edited = true;
+      return "not-saved";
+    }
+    UI.requestRenderAll?.();
+    return "saved";
+  }
+  function ordinaryMovePeers(state) {
+    if (!boundOrdinaryTextOwner(state)) return [];
+    return Object.entries(state.players || {}).filter(([id, p]) =>
+      id !== "me" && p?.id === id && p.npc === true && p.role === "crowd" &&
+      typeof p.name === "string" && p.name.length > 0).map(([, p]) => p);
+  }
+  function moveOrdinaryOwnTextToDm(state, id, expectedText, peerId) {
+    const row = findEditableOwnText(state, id);
+    if (!row || row.text !== expectedText ||
+        !ordinaryMovePeers(state).some(peer => peer.id === peerId) ||
+        !Game.Util?.safeId || typeof UI.nowHHMM !== "function") return "unavailable";
+    const logs = state.dm?.logs;
+    if (!logs || typeof logs !== "object" || Array.isArray(logs)) return "unavailable";
+    const existed = Object.hasOwn(logs, peerId);
+    const thread = existed ? logs[peerId] : [];
+    if (!Array.isArray(thread)) return "unavailable";
+    // The current visible private history bound is 120. No neighbor is
+    // silently trimmed by moving an additional message into this thread.
+    if (thread.length >= 120) return "full";
+    const nextId = "ordinary-dm-own:" + Game.Util.safeId();
+    if (Object.values(logs).some(log => Array.isArray(log) && log.some(line => line?.id === nextId))) return "unavailable";
+    const moved = { t: UI.nowHHMM(), from: state.me.name, text: row.text,
+      id: nextId, ownOrdinaryText: true, originallyPublished: true };
+    const previousThread = thread.slice();
+    // The actual existing DM history schema must retain every neighbor. Do
+    // not call the ordinary send path, which would involve reply/UI effects.
+    if (!Game.OrdinaryStickers?.validDmHistory?.({ [peerId]: [...thread, moved] }, state.players, state.me.name))
+      return "unsupported-thread";
+    const previousText = row.text, hadEdited = Object.hasOwn(row, "edited");
+    if (!existed) logs[peerId] = thread;
+    thread.push(moved);
+    row.text = DELETED_ORDINARY_LABEL;
+    row.sourceTag = DELETED_ORDINARY_TEXT;
+    delete row.edited;
+    // Both changes are committed by exactly one existing settled-world save.
+    // The public terminal row never contains a recipient or private row ID.
+    let saved = false;
+    try { saved = Game.OrdinaryWorld.captureConfirmed().kind === "saved"; } catch (_) {}
+    if (!saved) {
+      row.text = previousText; row.sourceTag = OWN_ORDINARY_TEXT;
+      if (hadEdited) row.edited = true;
+      if (existed) thread.splice(0, thread.length, ...previousThread);
+      else delete logs[peerId];
+      return "not-saved";
+    }
+    UI.requestRenderAll?.();
+    return "saved";
+  }
   let ownEditDialog = null, ownEditSelection = null;
   function openOwnTextEditor(id) {
     const row = findEditableOwnText(getS(), id);
@@ -727,6 +798,40 @@ window.Game = window.Game || {};
       const cancel = document.createElement("button");
       cancel.type = "button"; cancel.className = "btn"; cancel.textContent = "Отмена";
       cancel.onclick = () => dialog.close();
+      const remove = document.createElement("button");
+      remove.type = "button"; remove.className = "btn"; remove.textContent = "Удалить сообщение";
+      remove.onclick = () => {
+        const selected = ownEditSelection;
+        if (!selected || !findEditableOwnText(getS(), selected.id)) return;
+        if (!window.confirm("Удалить сообщение? Вместо текста останется отметка «Сообщение удалено».")) return;
+        const result = deleteOrdinaryOwnText(getS(), selected.id, selected.text);
+        if (result === "saved") dialog.close();
+        else status.textContent = result === "not-saved"
+          ? "Не удалось сохранить удаление. Исходное сообщение сохранено."
+          : "Это сообщение больше нельзя удалить.";
+      };
+      const recipientLabel = document.createElement("label");
+      recipientLabel.textContent = "Кому в личку";
+      const recipient = document.createElement("select");
+      recipient.setAttribute("aria-label", "Кому в личку");
+      recipient.style.cssText = "display:block;max-width:100%";
+      recipientLabel.appendChild(recipient);
+      const move = document.createElement("button");
+      move.type = "button"; move.className = "btn"; move.textContent = "Перенести в личку";
+      move.disabled = true;
+      recipient.onchange = () => { move.disabled = !recipient.value; };
+      move.onclick = () => {
+        const selected = ownEditSelection, peerId = recipient.value;
+        const peer = ordinaryMovePeers(getS()).find(p => p.id === peerId);
+        if (!selected || !peer || !findEditableOwnText(getS(), selected.id)) return;
+        if (!window.confirm("Перенести сообщение в личку? Публичный текст будет заменён отметкой «Сообщение удалено». Это не отменяет того, что его уже могли прочитать.")) return;
+        const result = moveOrdinaryOwnTextToDm(getS(), selected.id, selected.text, peerId);
+        if (result === "saved") { dialog.close(); UI.openDM?.(peerId); }
+        else status.textContent = result === "full" ? "Переписка заполнена. Перенос не выполнен." :
+          result === "unsupported-thread" ? "Не удалось сохранить всю переписку. Перенос не выполнен." :
+          result === "not-saved" ? "Не удалось сохранить перенос. Исходное сообщение сохранено." :
+          "Это сообщение больше нельзя перенести.";
+      };
       save.onclick = () => {
         const selected = ownEditSelection;
         if (!selected) return;
@@ -742,15 +847,26 @@ window.Game = window.Game || {};
         if (selected) Array.from(document.querySelectorAll("#chatLog [data-msg-id]"))
           .find(el => el.dataset.msgId === selected.id)?.querySelector(".ordinaryOwnTextEdit")?.focus();
       });
-      dialog.append(input, status, save, cancel);
+      dialog.append(input, status, save, remove, recipientLabel, move, cancel);
       document.body.appendChild(dialog);
-      ownEditDialog = { dialog, input, status };
+      ownEditDialog = { dialog, input, status, recipient, move };
     }
-    const { dialog, input, status } = ownEditDialog;
+    const { dialog, input, status, recipient, move } = ownEditDialog;
     if (dialog.open) return;
     ownEditSelection = { id, text: row.text };
     input.value = row.text;
     status.textContent = "";
+    recipient.replaceChildren();
+    const empty = document.createElement("option");
+    empty.value = ""; empty.textContent = "Выбери собеседника";
+    recipient.appendChild(empty);
+    for (const peer of ordinaryMovePeers(getS())) {
+      const option = document.createElement("option");
+      option.value = peer.id; option.textContent = peer.name;
+      recipient.appendChild(option);
+    }
+    recipient.value = "";
+    move.disabled = true;
     try { dialog.showModal(); input.focus(); } catch (_) { ownEditSelection = null; }
   }
 
@@ -761,7 +877,7 @@ window.Game = window.Game || {};
     && message.id != null && String(message.id).trim() !== ""
     && message.speakerId != null && String(message.speakerId).trim() !== ""
     && message.action == null && message.battleId == null && message.eventId == null
-    && (message.sourceTag == null || message.sourceTag === "" || message.sourceTag === "ambient_npc_chat" || message.sourceTag === OWN_ORDINARY_TEXT);
+    && (message.sourceTag == null || message.sourceTag === "" || message.sourceTag === "ambient_npc_chat" || message.sourceTag === OWN_ORDINARY_TEXT || message.sourceTag === DELETED_ORDINARY_TEXT);
 
   const appendMissingFocusedOrdinaryChatRows = (box, state) => {
     const active = document.activeElement;
@@ -962,6 +1078,14 @@ window.Game = window.Game || {};
         <div class="txt">${rendered}</div>
       `;
 
+      if (m.sourceTag === DELETED_ORDINARY_TEXT && m.speakerId === "me" &&
+          m.text === DELETED_ORDINARY_LABEL && !sys) {
+        const deleted = el.querySelector(".txt");
+        if (deleted) {
+          deleted.textContent = DELETED_ORDINARY_LABEL;
+          deleted.classList.add("ordinaryOwnTextDeleted");
+        }
+      }
       if (findEditableOwnText(S, m.id) === m) {
         if (m.edited === true) {
           const marker = document.createElement("span");

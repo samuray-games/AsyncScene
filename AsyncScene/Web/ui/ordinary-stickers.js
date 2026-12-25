@@ -22,9 +22,10 @@ function validOwnDmText(row,name){
    typeof row.id!=="string"||!row.id.startsWith("ordinary-dm-own:")||row.id.length>128||row.id.length<=16)return false;
  const keys=["id","t","from","text","ownOrdinaryText"];
  if(own(row,"edited")){if(row.edited!==true)return false;keys.push("edited");}
+ if(own(row,"originallyPublished")){if(row.originallyPublished!==true)return false;keys.push("originallyPublished");}
  return Object.keys(row).length===keys.length&&keys.every(key=>own(row,key));
 }
-const dmHistoryMaterial=row=>own(row,"stickerId")||(row?.ownOrdinaryText===true&&row.edited===true);
+const dmHistoryMaterial=row=>own(row,"stickerId")||(row?.ownOrdinaryText===true&&(row.edited===true||row.originallyPublished===true));
 const ownDmIdsUnique=rows=>rows.filter(row=>own(row,"ownOrdinaryText")).every(row=>rows.filter(other=>other?.id===row.id).length===1);
 function validDmRow(row,name,peer){
  if(!row||typeof row!=="object"||Array.isArray(row)||!str(row.t,32)||!str(row.text,MAX_WORLD_TEXT))return false;

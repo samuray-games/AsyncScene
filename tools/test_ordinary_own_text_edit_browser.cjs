@@ -51,6 +51,72 @@ async function runTree(browser,tree){
   assert.deepEqual(await page.evaluate(id=>Game.__S.chat.find(m=>m.id===id),id),actual.row);
   assert.deepEqual(await stats(page),before);
   console.log(tree+' ORDINARY_OWN_TEXT_EDIT_RELOAD_PASS');
+  // Use the real existing edit action, then the explicit delete confirmation.
+  // Cancel first: the exact native row must remain unchanged.
+  await bubble.getByRole('button',{name:'Изменить',exact:true}).tap();
+  const editDialog=page.locator('#ordinaryOwnTextEditDialog');await editDialog.waitFor({state:'visible'});
+  let pending=page.waitForEvent('dialog'),click=editDialog.getByRole('button',{name:'Удалить сообщение',exact:true}).tap();
+  let confirm=await pending;assert.equal(confirm.type(),'confirm');assert.ok(confirm.message().includes('Сообщение удалено'));await confirm.dismiss();await click;
+  assert.equal(await editDialog.isVisible(),true);
+  assert.deepEqual(await page.evaluate(id=>Game.__S.chat.find(m=>m.id===id),id),actual.row);
+  pending=page.waitForEvent('dialog');click=editDialog.getByRole('button',{name:'Удалить сообщение',exact:true}).tap();
+  confirm=await pending;assert.equal(confirm.type(),'confirm');await confirm.accept();await click;
+  await editDialog.waitFor({state:'hidden'});
+  await bubble.locator('.ordinaryOwnTextDeleted').waitFor({state:'visible'});
+  assert.equal(await bubble.locator('.txt').innerText(),'Сообщение удалено');
+  assert.equal(await bubble.getByRole('button',{name:'Изменить',exact:true}).count(),0);
+  const expected={...actual.row,text:'Сообщение удалено',sourceTag:'ordinary_player_text_deleted'};delete expected.edited;
+  assert.deepEqual(await page.evaluate(id=>Game.__S.chat.find(m=>m.id===id),id),expected);
+  assert.deepEqual(await page.evaluate(id=>JSON.parse(localStorage.getItem('AsyncScene_ordinary_world_v1:'+encodeURIComponent(Game.__S.me.name))).checkpoint.state.chat.find(m=>m.id===id),id),expected);
+  assert.deepEqual(await stats(page),before);
+  await page.reload({waitUntil:'domcontentloaded'});await normal(page);await showChat(page);
+  await bubble.locator('.ordinaryOwnTextDeleted').waitFor({state:'visible'});assert.equal(await bubble.count(),1);
+  assert.equal(await bubble.locator('.txt').innerText(),'Сообщение удалено');
+  assert.equal(await bubble.getByRole('button',{name:'Изменить',exact:true}).count(),0);
+  assert.deepEqual(await page.evaluate(id=>Game.__S.chat.find(m=>m.id===id),id),expected);
+  assert.deepEqual(await stats(page),before);
+  console.log(tree+' ORDINARY_OWN_TEXT_TOMBSTONE_RELOAD_PASS');
+  // A second actual public composer message moves, rather than sending it
+  // again. Pick an explicitly available ordinary peer without a prior thread.
+  await page.locator('#chatInput').fill('Отдельное вымышленное сообщение для переноса.');
+  await page.locator('#btnSend').tap();await showChat(page);
+  const moveHandle=await page.waitForFunction(()=>Game.__S.chat.find(m=>m.sourceTag==='ordinary_player_text'&&m.text==='отдельное вымышленное сообщение для переноса')?.id||false);
+  const moveId=await moveHandle.jsonValue();await moveHandle.dispose();
+  const peer=await page.evaluate(()=>Object.values(Game.__S.players).find(p=>p.npc===true&&p.role==='crowd'&&!Object.hasOwn(Game.__S.dm.logs,p.id))?.id);assert.ok(peer);
+  const source=page.locator('#chatLog .bubble[data-msg-id='+JSON.stringify(moveId)+']');
+  const moveBefore=await page.evaluate(({moveId,peer})=>{const S=Game.__S;return {row:S.chat.find(m=>m.id===moveId),others:S.chat.filter(m=>m.id!==moveId),thread:S.dm.logs[peer]||null,at:S.lastPlayerMessageAt??null,nonces:S.chatAutoReplyNonceByMessageId||{},reward:S.points.lastChatRewardAt||0};},{moveId,peer}),moveStats=await stats(page);
+  await source.getByRole('button',{name:'Изменить',exact:true}).tap();await editDialog.waitFor({state:'visible'});
+  const choose=editDialog.getByRole('combobox',{name:'Кому в личку'}),moveButton=editDialog.getByRole('button',{name:'Перенести в личку',exact:true});
+  assert.equal(await moveButton.isEnabled(),false);await choose.selectOption(peer);assert.equal(await moveButton.isEnabled(),true);
+  pending=page.waitForEvent('dialog');click=moveButton.tap();
+  confirm=await pending;assert.ok(confirm.message().includes('уже могли прочитать'));await confirm.dismiss();await click;
+  assert.equal(await editDialog.isVisible(),true);
+  assert.deepEqual(await page.evaluate(({moveId,peer})=>({row:Game.__S.chat.find(m=>m.id===moveId),thread:Game.__S.dm.logs[peer]||null}),{moveId,peer}),{row:moveBefore.row,thread:null});
+  pending=page.waitForEvent('dialog');click=moveButton.tap();
+  confirm=await pending;await confirm.accept();await click;
+  await editDialog.waitFor({state:'hidden'});
+  const dmRow=page.locator('#dmLog [data-own-dm-msg-id]').filter({has:page.locator('.ordinaryOwnDmOriginallyPublished')});
+  await dmRow.waitFor({state:'visible'});assert.equal(await dmRow.count(),1);
+  assert.ok((await dmRow.innerText()).includes(moveBefore.row.text));
+  assert.equal(await dmRow.locator('.ordinaryOwnDmOriginallyPublished').innerText(),'Опубликовано ранее');
+  assert.equal(await dmRow.locator('.ordinaryOwnDmTextEdited').count(),0);
+  const moved=await page.evaluate(({moveId,peer})=>{const S=Game.__S,w=JSON.parse(localStorage.getItem('AsyncScene_ordinary_world_v1:'+encodeURIComponent(S.me.name)));return {row:S.chat.find(m=>m.id===moveId),others:S.chat.filter(m=>m.id!==moveId),thread:S.dm.logs[peer],savedThread:w.checkpoint.state.ordinaryDmHistory[peer],savedRow:w.checkpoint.state.chat.find(m=>m.id===moveId),active:S.dm.activeId,at:S.lastPlayerMessageAt??null,nonces:S.chatAutoReplyNonceByMessageId||{},reward:S.points.lastChatRewardAt||0};},{moveId,peer});
+  const moveTerminal={...moveBefore.row,text:'Сообщение удалено',sourceTag:'ordinary_player_text_deleted'};delete moveTerminal.edited;
+  assert.deepEqual(moved.row,moveTerminal);assert.deepEqual(moved.savedRow,moveTerminal);assert.deepEqual(moved.others,moveBefore.others);
+  assert.equal(moved.active,peer);assert.equal(moved.thread.length,1);assert.deepEqual(moved.savedThread,moved.thread);
+  assert.equal(moved.thread[0].text,moveBefore.row.text);assert.equal(moved.thread[0].originallyPublished,true);assert.equal(Object.hasOwn(moved.thread[0],'edited'),false);
+  assert.equal(moved.at,moveBefore.at);assert.deepEqual(moved.nonces,moveBefore.nonces);assert.equal(moved.reward,moveBefore.reward);assert.deepEqual(await stats(page),moveStats);
+  await showChat(page);await source.locator('.ordinaryOwnTextDeleted').waitFor({state:'visible'});
+  assert.equal(await source.locator('.txt').innerText(),'Сообщение удалено');
+  await page.reload({waitUntil:'domcontentloaded'});await normal(page);await showChat(page);
+  await source.locator('.ordinaryOwnTextDeleted').waitFor({state:'visible'});
+  assert.deepEqual(await page.evaluate(moveId=>Game.__S.chat.find(m=>m.id===moveId),moveId),moveTerminal);
+  await page.evaluate(peer=>Game.UI.openDM(peer),peer);
+  await dmRow.waitFor({state:'visible'});assert.equal(await dmRow.count(),1);
+  assert.equal(await dmRow.locator('.ordinaryOwnDmOriginallyPublished').innerText(),'Опубликовано ранее');
+  assert.deepEqual(await page.evaluate(peer=>Game.__S.dm.logs[peer],peer),moved.thread);
+  assert.deepEqual(await stats(page),moveStats);
+  console.log(tree+' ORDINARY_OWN_PUBLIC_TO_DM_RELOAD_PASS');
  }finally{await context.close();await new Promise(res=>server.close(res));}
 }
 (async()=>{const browser=process.env.BROWSER_ENGINE==='webkit'?await webkit.launch({headless:true}):await chromium.launch({executablePath:process.env.CHROMIUM||'/usr/bin/chromium',headless:true,args:['--no-sandbox']});try{for(const tree of ['docs','AsyncScene/Web'])await runTree(browser,tree);}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1});

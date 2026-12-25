@@ -29,13 +29,13 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git hash-object docs/index.html)" = ff0f6d41e546aa31daf441e0696d4d26ea7151d1
-          test "$(git hash-object docs/ui/ui-chat.js)" = eb9b14206cc261168a20a6d1bf20ae0ceb6d2f81
+          test "$(git hash-object docs/index.html)" = 31f58cc4f4c6654da4a6e228740a046579aaf988
+          test "$(git hash-object docs/ui/ui-chat.js)" = f9d8522384dca9860e4f7f23dc6f72195cadb235
           test "$(git hash-object docs/ui/ui-core.js)" = a90fc264791867b936bb993f04d08b95ee26a92a
-          test "$(git hash-object tools/test_ordinary_own_text_edit.mjs)" = 56d9c4e65015029fd08bf452a32b8dc8bf8ffc31
-          test "$(git hash-object tools/test_ordinary_own_text_edit_browser.cjs)" = 38a7e78cd2b206a960c82a02a7c9d6b2c253c0ac
-          test "$(git hash-object docs/ui/ui-dm.js)" = d9bfb2963abb4d5d71ab036521066782b632a116
-          test "$(git hash-object docs/ui/ordinary-stickers.js)" = 2fac846973f65c9e6f0cab9bcf313201b09f1f7f
+          test "$(git hash-object tools/test_ordinary_own_text_edit.mjs)" = 20fb81070ad96934908f80844ef9240d377b7036
+          test "$(git hash-object tools/test_ordinary_own_text_edit_browser.cjs)" = bd2d38bae35aeb8cd9723dad09e1d5c23fb87c1a
+          test "$(git hash-object docs/ui/ui-dm.js)" = 7a714cd1691507392d1219d349d333b28e41e801
+          test "$(git hash-object docs/ui/ordinary-stickers.js)" = 96c5875f65fd905ed1e48b35c657c4b88be4bb1c
           test "$(git hash-object tools/test_ordinary_own_dm_text_edit.mjs)" = 882e89e9bf56039c4c3f710c94477e8f7447bdd1
           test "$(git hash-object tools/test_ordinary_own_dm_text_edit_browser.cjs)" = cee2c80e510e632d778e14fd8ec9450af264359a
           cmp docs/index.html AsyncScene/Web/index.html
@@ -59,6 +59,10 @@ jobs:
           node tools/test_ordinary_own_text_edit_browser.cjs | tee "$log"
           grep -Fxq 'docs ORDINARY_OWN_TEXT_EDIT_RELOAD_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_OWN_TEXT_EDIT_RELOAD_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_OWN_TEXT_TOMBSTONE_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_TEXT_TOMBSTONE_RELOAD_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_OWN_PUBLIC_TO_DM_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_PUBLIC_TO_DM_RELOAD_PASS' "$log"
           node tools/test_ordinary_own_dm_text_edit_browser.cjs | tee "$log"
           grep -Fxq 'docs ORDINARY_OWN_DM_TEXT_EDIT_RELOAD_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_OWN_DM_TEXT_EDIT_RELOAD_PASS' "$log"
@@ -72,6 +76,10 @@ jobs:
           BROWSER_ENGINE=webkit node tools/test_ordinary_own_text_edit_browser.cjs | tee "$log"
           grep -Fxq 'docs ORDINARY_OWN_TEXT_EDIT_RELOAD_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_OWN_TEXT_EDIT_RELOAD_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_OWN_TEXT_TOMBSTONE_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_TEXT_TOMBSTONE_RELOAD_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_OWN_PUBLIC_TO_DM_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_PUBLIC_TO_DM_RELOAD_PASS' "$log"
           BROWSER_ENGINE=webkit node tools/test_ordinary_own_dm_text_edit_browser.cjs | tee "$log"
           grep -Fxq 'docs ORDINARY_OWN_DM_TEXT_EDIT_RELOAD_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_OWN_DM_TEXT_EDIT_RELOAD_PASS' "$log"
