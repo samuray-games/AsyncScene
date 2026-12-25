@@ -774,7 +774,11 @@ window.Game = window.Game || {};
         return policy;
       }
       if (policy.toast && currentUI && typeof currentUI.showStatToast === "function") {
-        currentUI.showStatToast(policy.statKind, policy.text);
+        const routeKind = String(kind || "").trim();
+        const actionFeedback = /^(errors?|warnings?)$/.test(routeKind) ||
+          (/^(notifications?)$/.test(routeKind) &&
+            (code === "escapePaid" || code === "escapeVoteCost"));
+        currentUI.showStatToast(policy.statKind, policy.text, { actionFeedback });
         return policy;
       }
       if (policy.chat && currentUI && typeof currentUI.pushSystem === "function") {
@@ -1244,6 +1248,8 @@ window.Game = window.Game || {};
   }
 
   function queueDeltaToast(kind, delta) {
+    // Ordinary wallet/REP changes already appear in the stat panel.
+    if (kind === "points" || kind === "rep") return null;
     const entry = getDeltaToastState(kind);
     const value = Number(delta || 0) | 0;
     if (!value) return null;
@@ -1827,17 +1833,46 @@ window.Game = window.Game || {};
     return value.replace(/\s{2,}/g, " ").trim();
   }
 
+  // Suppress routine stat commentary, not transaction effects or actionable
+  // messages. Match the active profile vocabulary, not a substring in chat.
+  const QUIET_STAT_MESSAGE_KEYS = Object.freeze({
+    points: Object.freeze([
+      "money_received", "money_spent", "money_changed_positive", "money_changed_negative",
+      "income_event", "expense_event", "economy_neutral", "poverty_state", "rich_state"
+    ]),
+    rep: Object.freeze([
+      "reputation_increased", "reputation_decreased", "reputation_unchanged",
+      "reputation_high", "reputation_low", "reputation_recovered", "reputation_damaged"
+    ])
+  });
+  const ACTION_STAT_MESSAGE_KEYS = Object.freeze([
+    "not_enough_money", "not_enough_stars", "generic_error", "purchase_success",
+    "sale_success", "reward_received", "penalty_received", "respect_gained", "respect_lost", "disrespect_event"
+  ]);
+
+  function matchesStatProfileMessage(kind, value, keys) {
+    if (!keys || !value || !Game.System || typeof Game.System.profileText !== "function") return false;
+    return keys.some((key) => canonicalNonDeltaToast(kind, Game.System.profileText(key)) === value);
+  }
+
   function installUnifiedToastOwner() {
     neutralizeLegacyStatToasts();
     bindDeltaChipTaps();
     window.addEventListener("stage7:player-entered-game", requestStartupNameToasts);
 
-    const show = function stage6UnifiedShowStatToastV4(kind, text) {
+    const show = function stage6UnifiedShowStatToastV4(kind, text, options) {
       const key = STAT_KINDS.includes(String(kind || "")) ? String(kind) : "points";
-      const candidate = parseDeltaCandidate(key, text);
+      const value = canonicalNonDeltaToast(key, text);
+      const actionFeedback = options?.actionFeedback === true ||
+        matchesStatProfileMessage(key, value, ACTION_STAT_MESSAGE_KEYS);
+      if (!value || (!actionFeedback &&
+        matchesStatProfileMessage(key, value, QUIET_STAT_MESSAGE_KEYS[key]))) return null;
+      const candidate = actionFeedback ? null : parseDeltaCandidate(key, text);
       if (candidate) queueDeltaToast(key, candidate);
-      else addUniqueMessage(toastState.pending.messages, canonicalNonDeltaToast(key, text));
-      if (!candidate) scheduleToastFlush();
+      else {
+        addUniqueMessage(toastState.pending.messages, value);
+        scheduleToastFlush();
+      }
       return null;
     };
     show.__stage6UnifiedToastV4 = true;
