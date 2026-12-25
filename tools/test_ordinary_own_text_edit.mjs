@@ -4,19 +4,19 @@ const candidate=fileURLToPath(new URL('../',import.meta.url)),fallback=process.e
 const read=(tree,file)=>{const f=path.join(candidate,tree,file);return fs.readFileSync(fs.existsSync(f)?f:path.join(fallback,tree,file),'utf8');};
 const name='Fictional sticker player',key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(name);
 const copy=v=>JSON.parse(JSON.stringify(v));
-function fresh(tree,existing,generatedName=name){
+function fresh(tree,existing,generatedName=name,earlyRoster=false){
  const store=existing||new Map(),listeners=new Map(),Game={};
  if(generatedName===null)store.delete('AsyncScene_direct_default_nickname_v1');else store.set('AsyncScene_direct_default_nickname_v1',generatedName);
  const context={Game,addEventListener:(n,fn)=>listeners.set(n,fn),location:{origin:'http://127.0.0.1:1234',hostname:'127.0.0.1',pathname:'/AsyncScene/'},localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},Date,Math,console:{log(){},warn(){},error(){}},URLSearchParams,setTimeout(){return 1},clearTimeout(){},setInterval(){return 1},clearInterval(){}};
  context.window=context;vm.createContext(context);
- for(const file of ['util.js','social/social-config.js','ordinary-world.js','ui/ordinary-stickers.js','data.js','state.js','npcs.js','conflict/local-draft-duel.js','conflict/conflict-core.js','conflict/conflict-economy.js','events.js','conflict/tactical-resolver.js','conflict/tactical-lifecycle.js','ui/ordinary-history.js','ordinary-territory.js'])vm.runInContext(read(tree,file),context,{filename:file});
+ for(const file of ['util.js','social/social-config.js','ordinary-world.js','ui/ordinary-stickers.js','data.js','state.js','npcs.js','conflict/local-draft-duel.js','conflict/conflict-core.js','conflict/conflict-economy.js','events.js','conflict/tactical-resolver.js','conflict/tactical-lifecycle.js','ui/ordinary-history.js','ordinary-territory.js','conflict/conflict-api.js'])vm.runInContext(read(tree,file),context,{filename:file});
  const S=Game.__S,resume=Game.OrdinaryWorld.resumeAtBoot(name);
  const matching=generatedName===name;
  if(matching){
   assert.ok(['missing','ready'].includes(resume.kind),JSON.stringify(resume));
   assert.equal(Game.OrdinaryWorld.beginSession(name).kind,'saved');
  }else assert.equal(resume.kind,'not-eligible');
- if(resume.kind!=='ready')Game.__A.seedPlayers();
+ if(resume.kind!=='ready'&&!earlyRoster)Game.__A.seedPlayers();
  S.me.name=name;S.flags.started=true;
  Game.UI={S,requestRenderAll(){},nowHHMM(){return '12:00'}};
  // Exact append implementations, not fake data writers.
@@ -31,9 +31,14 @@ function fresh(tree,existing,generatedName=name){
  // module. A single fictional input is the only DOM substitute.
  const source=read(tree,'ui/ui-chat.js'),own=source.indexOf('  const OWN_ORDINARY_TEXT ='),ownEnd=source.indexOf('  let ownEditDialog',own),send=source.indexOf('  UI.sendChat = () => {'),sendEnd=source.indexOf('  };',send)+'  };'.length;
  assert.ok(own>=0&&ownEnd>own&&send>=0&&sendEnd>send);
+ // Execute the stock UI render's derived mirror synchronization only when
+ // the battle fixture needs it; no new state/account owner or rule.
+ const mirrorFrom=chat.indexOf('      if (S.me && S.players && S.players["me"]) {',chat.indexOf('UI.renderAll =')),mirrorTo=chat.indexOf('      const mi =',mirrorFrom);
+ assert.ok(mirrorFrom>=0&&mirrorTo>mirrorFrom);
+ const syncMirror=()=>vm.runInContext('(function(){const S=Game.__S;'+chat.slice(mirrorFrom,mirrorTo)+'})()',context);
  context.input={value:""};
  vm.runInContext('(function(){const UI=Game.UI,getS=()=>Game.__S,$=()=>input;'+source.slice(own,ownEnd)+';'+source.slice(send,sendEnd)+';window.fixtureOwnText={findEditableOwnText,editOrdinaryOwnText,deleteOrdinaryOwnText,moveOrdinaryOwnTextToDm};})()',context,{filename:'exact-ui-chat-own-edit.js'});
- return {Game,S,store,resume,fixture:context.fixtureOwnText,input:context.input,hide:()=>listeners.get('pagehide')?.({persisted:false})};
+ return {Game,S,store,resume,syncMirror,fixture:context.fixtureOwnText,input:context.input,hide:()=>listeners.get('pagehide')?.({persisted:false})};
 }
 const stats=({Game,S})=>copy({points:S.me.points,rep:S.rep,wins:S.me.wins,influence:S.me.influence,ledger:Game.__D.moneyLog,battles:S.battles.length,events:S.events.length,reward:S.points.lastChatRewardAt,total:Game._ConflictEconomy.sumPointsSnapshot().total});
 function openOrdinary(f){const {S}=f,peer=Object.values(S.players).find(p=>p.npc===true&&p.role==='crowd');assert.ok(peer);
@@ -203,5 +208,112 @@ for(const tree of ['docs','AsyncScene/Web'])test(tree+' failed public move resto
   assert.equal(fixture.moveOrdinaryOwnTextToDm(S,row.id,row.text,peer.id),'full');
   assert.equal(captures,1);assert.equal(S.dm.logs[peer.id],full);assert.deepEqual(copy(full),fullCopy);assert.deepEqual(copy(row),prior);
   assert.equal(f.store.get(key),raw);
+ }
+});
+
+
+for(const tree of ['docs','AsyncScene/Web'])test(tree+' actual bound public composer saves own text and synchronous NPC reply once, native reopen',()=>{
+ const f=fresh(tree),{Game,S,fixture}=f,peer=openOrdinary(f);
+ // Existing core precomputes a reply and the loop emits one actual reaction.
+ // Preserve that native behavior; count both generator calls, not two rows.
+ const oldPicker=Game.NPC.pickReactingNpc,oldGenerate=Game.NPC.generateReactionToMe;
+ Game.NPC.pickReactingNpc=()=>peer;
+ let reactions=0;Game.NPC.generateReactionToMe=(...args)=>{reactions++;return oldGenerate(...args);};
+ const owner=Game.OrdinaryWorld;let captures=0,observed=null;
+ Game.OrdinaryWorld={...owner,captureConfirmed(){captures++;observed={chat:copy(S.chat),reward:S.points.lastChatRewardAt};return owner.captureConfirmed();}};
+ const baseline=stats(f),initial=S.chat.length;
+ try{
+  f.input.value='Обычная вымышленная реплика';Game.UI.sendChat();
+  assert.equal(reactions,2);assert.equal(captures,1);assert.equal(owner.captureStatus().kind,'saved');
+  assert.equal(S.chat.length,initial+2);
+  const row=S.chat[initial],reaction=S.chat[initial+1];
+  assert.equal(row.sourceTag,'ordinary_player_text');assert.equal(row.speakerId,'me');assert.equal(row.text,'обычная вымышленная реплика');
+  assert.equal(reaction.sourceTag,'player_reaction');assert.equal(reaction.speakerId,peer.id);
+  const checkpoint=JSON.parse(f.store.get(key)).checkpoint.state;
+  assert.deepEqual(checkpoint.chat,observed.chat);assert.deepEqual(checkpoint.chat,copy(S.chat));
+  assert.equal(checkpoint.points.lastChatRewardAt,S.points.lastChatRewardAt);assert.equal(observed.reward,S.points.lastChatRewardAt);
+  const {reward:unused,...after}=stats(f),{reward:oldReward,...before}=baseline;assert.deepEqual(after,before);
+  const saved=copy(S.chat);assert.equal(f.hide().kind,'saved');const restored=fresh(tree,f.store);
+  assert.equal(restored.resume.kind,'ready');assert.deepEqual(copy(restored.S.chat),saved);
+  assert.deepEqual(stats(restored),stats(f));assert.equal(fixture.findEditableOwnText(S,row.id),row);
+ }finally{Game.NPC.pickReactingNpc=oldPicker;Game.NPC.generateReactionToMe=oldGenerate;}
+});
+
+for(const tree of ['docs','AsyncScene/Web'])test(tree+' public autosave leaves pending/conflict prior save and actual local send intact, no old/unbound autosave',()=>{
+ for(const pending of [true,false]){
+  const f=fresh(tree),{Game,S}=f,peer=openOrdinary(f);
+  assert.equal(Game.OrdinaryWorld.captureConfirmed().kind,'saved');
+  const raw=f.store.get(key),owner=Game.OrdinaryWorld;let captures=0;
+  Game.OrdinaryWorld={...owner,captureConfirmed(){captures++;return owner.captureConfirmed();}};
+  // Generic old append has no new composer provenance or autosave.
+  Game.UI.pushChat({id:'old-public',name,speakerId:'me',text:'Старая реплика'});
+  assert.equal(captures,0);
+  assert.equal(S.chat.find(m=>m.id==='old-public').sourceTag,null);
+  if(pending){Game.__A.markNpcJailed(peer.id,60_000,'crowd');assert.equal(Game.__A.isNpcJailed(peer.id),true);}
+  else f.store.set(key,raw+' ');
+  const expectedRaw=f.store.get(key);
+  f.input.value='Обычная локальная реплика';Game.UI.sendChat();
+  assert.equal(captures,1);assert.equal(owner.captureStatus().kind,pending?'pending':'conflict');
+  assert.equal(f.store.get(key),expectedRaw);assert.ok(S.chat.some(m=>m.sourceTag==='ordinary_player_text'&&m.text==='обычная локальная реплика'));
+  assert.equal(S.chat.find(m=>m.id==='old-public').sourceTag,null);
+ }
+ const unbound=fresh(tree,undefined,null),owner=unbound.Game.OrdinaryWorld;let attempts=0;
+ unbound.Game.OrdinaryWorld={...owner,captureConfirmed(){attempts++;return owner.captureConfirmed();}};
+ const oldStore=[...unbound.store];unbound.input.value='Ручное имя';unbound.Game.UI.sendChat();
+ assert.equal(attempts,0);assert.equal(unbound.S.chat.some(m=>m.sourceTag==='ordinary_player_text'),false);assert.deepEqual([...unbound.store],oldStore);
+});
+
+
+for(const tree of ['docs','AsyncScene/Web'])test(tree+' actual public composer saves newest native 200 at 199, 200, and overbound live feed',()=>{
+ for(const count of [199,200,205]){
+  const f=fresh(tree),{Game,S}=f,peer=openOrdinary(f);
+  // All fixture rows use the real ordinary append owner. Deliberately
+  // reproduce the formerly unbounded UI feed, not a malformed disk record.
+  for(let i=0;i<count;i++)Game.UI.pushChat({id:'ordinary-fixture-feed-'+i,name:peer.name,speakerId:peer.id,sourceTag:'ambient_npc_chat',text:'Предыдущая реплика '+i});
+  assert.equal(S.chat.length,count);
+  const existing=copy(S.chat),owner=Game.OrdinaryWorld;let captures=0;
+  Game.OrdinaryWorld={...owner,captureConfirmed(){captures++;return owner.captureConfirmed();}};
+  Game.NPC.pickReactingNpc=()=>peer;
+  f.input.value='Новая обычная реплика';Game.UI.sendChat();
+  assert.equal(captures,1);assert.equal(owner.captureStatus().kind,'saved');assert.equal(S.chat.length,200);
+  const own=S.chat.at(-2),reply=S.chat.at(-1);assert.equal(own.sourceTag,'ordinary_player_text');assert.equal(reply.sourceTag,'player_reaction');assert.equal(own.text,'новая обычная реплика');
+  assert.deepEqual(copy(S.chat),[...existing.slice(-198),copy(own),copy(reply)]);
+  assert.deepEqual(JSON.parse(f.store.get(key)).checkpoint.state.chat,copy(S.chat));
+  assert.equal(f.hide().kind,'saved');const restored=fresh(tree,f.store);assert.equal(restored.resume.kind,'ready');
+  assert.deepEqual(copy(restored.S.chat),copy(S.chat));
+ }
+});
+
+for(const tree of ['docs','AsyncScene/Web'])test(tree+' completed ordinary battle anchor ages out while native result and existing archive remain; active anchor is not removed',()=>{
+ for(const pending of [false,true]){
+  const f=fresh(tree,undefined,name,true),{Game,S}=f,peer=openOrdinary(f);
+  Game.Stage7FirstExperience={isPending:()=>false};Game.Stage715Demo={isActive:()=>false};
+  peer.influence=S.me.influence;
+  Game.UI.pushChat({id:'ordinary-battle-anchor',name:peer.name,speakerId:peer.id,text:'Реплика для спора',sourceTag:'ambient_npc_chat'});
+  const original=Game.Data.pick,q=[0,1];Game.Data.pick=arr=>Array.isArray(arr)&&arr.length===3&&arr.every((x,i)=>x===i)&&q.length?q.shift():original(arr);
+  const started=Game.Conflict.startWith(peer.id,{inlineDraftExchange:true});Game.Data.pick=original;assert.equal(started.ok,true,JSON.stringify(started));
+  const b=started.battle;b.localChatAnchor={messageId:'ordinary-battle-anchor',targetId:peer.id};
+  if(!pending){
+   const committed=Game.Conflict.commitLocalDraftExchange(b.id,0,0);assert.equal(committed.ok,true,JSON.stringify({committed,status:b.status,mode:b.localDraftMode,fromThem:b.fromThem}));
+   assert.ok(b.finished&&b.resolved);assert.equal(b.result,'win');f.syncMirror();
+   const history=Game.OrdinaryHistory.forState(S).read();assert.equal(history.kind,'history');assert.ok(history.rows.some(row=>row.id===b.id));
+  }
+  const archiveKey='AsyncScene_ordinary_npc_history_v1:'+encodeURIComponent(name);
+  const archive=f.store.get(archiveKey),battle=copy(b),initial=S.chat.length;
+  for(let i=initial;i<200;i++)Game.UI.pushChat({id:'ordinary-cap-after-battle-'+i,name:peer.name,speakerId:peer.id,sourceTag:'ambient_npc_chat',text:'Старая реплика '+i});
+  assert.equal(S.chat.length,200);const priorRaw=f.store.get(key);
+  Game.NPC.pickReactingNpc=()=>peer;f.input.value='Новая обычная реплика';Game.UI.sendChat();
+  assert.equal(f.store.get(archiveKey),archive);assert.deepEqual(copy(b),battle);
+  if(pending){
+   assert.ok(S.chat.some(m=>m.id==='ordinary-battle-anchor'));assert.ok(S.chat.length>200);assert.equal(f.store.get(key),priorRaw);
+  }else{
+   assert.equal(S.chat.length,200);assert.equal(S.chat.some(m=>m.id==='ordinary-battle-anchor'),false);
+   assert.equal(Game.OrdinaryWorld.captureStatus().kind,'saved',JSON.stringify(Game.OrdinaryWorld.captureStatus()));
+   assert.deepEqual(JSON.parse(f.store.get(key)).checkpoint.state.battles.find(x=>x.id===b.id),battle);
+   assert.equal(f.hide().kind,'saved');const restored=fresh(tree,f.store);assert.equal(restored.resume.kind,'ready');
+   assert.deepEqual(copy(restored.S.battles.find(x=>x.id===b.id)),battle);
+   assert.ok(restored.Game.OrdinaryHistory.forState(restored.S).read().rows.some(row=>row.id===b.id));
+   assert.equal(restored.store.get(archiveKey),archive);
+  }
  }
 });
