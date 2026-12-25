@@ -778,6 +778,30 @@ window.Game = window.Game || {};
     UI.requestRenderAll?.();
     return "saved";
   }
+  function boundOrdinaryPublicFeedForSave(state) {
+    if (!boundOrdinaryTextOwner(state) || !Array.isArray(state.chat)) return false;
+    if (state.chat.length <= 200) return true;
+    const removeCount = state.chat.length - 200, prefix = state.chat.slice(0, removeCount);
+    // Same existing recent-feed boundary as native State chat and typed
+    // stickers. Never age out an unresolved conflict's active cue.
+    if ((state.battles || []).some(b => (!b.finished || !b.resolved) &&
+        prefix.some(m => m && (m.id === b.localChatAnchor?.messageId || m.battleId === b.id)))) return false;
+    if ((state.events || []).some(e =>
+        (e.canonicalNpcRound === true ? e.canonicalNpcStage !== "complete" : e.state !== "resolved") &&
+        prefix.some(m => m && (m.eventId === e.id || m.battleId === e.id)))) return false;
+    // Completed personal cards already own their durable anchor and phrases
+    // independently of the public feed. Canonical NPC exchange lines must
+    // have their existing confirmed archive before aging out here.
+    const npcLines = prefix.filter(m => m?.sourceTag === "npc_canonical_exchange");
+    if (npcLines.length) {
+      let archive;
+      try { archive = Game.OrdinaryHistory?.forState?.(state)?.read?.(); } catch (_) { return false; }
+      if (archive?.kind !== "history" || !Array.isArray(archive.npcRows) ||
+          npcLines.some(m => !m.battleId || !archive.npcRows.some(row => row.id === m.battleId))) return false;
+    }
+    state.chat.splice(0, removeCount);
+    return true;
+  }
   let ownEditDialog = null, ownEditSelection = null;
   function openOwnTextEditor(id) {
     const row = findEditableOwnText(getS(), id);
@@ -1524,6 +1548,8 @@ window.Game = window.Game || {};
         coreResult = null;
       }
     }
+    const ownOrdinarySend = boundOrdinaryTextOwner(S) &&
+      !S.chat.some(row => row?.id === playerMessageId);
     const playerMsg = UI.pushChat({
       id: playerMessageId,
       name: playerName,
@@ -1531,7 +1557,7 @@ window.Game = window.Game || {};
       system: false,
       playerId,
       isMe: true,
-      ...(boundOrdinaryTextOwner(S) ? { speakerId: "me", sourceTag: OWN_ORDINARY_TEXT } : {})
+      ...(ownOrdinarySend ? { speakerId: "me", sourceTag: OWN_ORDINARY_TEXT } : {})
     });
     if (playerMsg && Game.__A && typeof Game.__A.handleNpcAutoReply === "function") {
       try {
@@ -1558,6 +1584,12 @@ window.Game = window.Game || {};
       S.points = S.points || { lastChatRewardAt: 0 };
       S.points.lastChatRewardAt = now;
     } catch (_) {}
+    // Capture the actual completed local send, including the existing
+    // synchronous reaction/side effects. Later async messages remain normal
+    // gameplay and are not asserted saved here. No retry/overwrite on failure.
+    if (ownOrdinarySend && findEditableOwnText(S, playerMessageId) && boundOrdinaryPublicFeedForSave(S)) {
+      try { Game.OrdinaryWorld.captureConfirmed(); } catch (_) {}
+    }
   };
 
   // ---- System CTA: tie event bubble ----

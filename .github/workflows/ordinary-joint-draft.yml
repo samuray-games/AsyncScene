@@ -43,11 +43,38 @@ jobs:
           grep -Fxq '# fail 0' "$log"
           grep -Fq 'ORDINARY_SCOPE_DRAFT_FIXTURE' "$log"
           grep -Fq 'ORDINARY_SCOPED_NATIVE_NPC_VOTE' "$log"
+      - name: Named ordinary NPC judges and native SQLite closure
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test gameplay-server/test/ordinary-npc-style-judges.local.test.mjs
+          for tree in docs AsyncScene/Web; do
+            POLEMIA_TEST_TREE="$tree" node --test tools/test_ordinary_style_judges.mjs
+          done
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NAMED_SQLITE_PASS' "$log"
+          ORDINARY_NAMED_INSUFFICIENT=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NAMED_SQLITE_INSUFFICIENT_PASS' "$log"
       - name: Install pinned Wrangler for disposable local D1 fixtures
         env:
           WRANGLER_SEND_METRICS: 'false'
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
         run: npm install --no-save --package-lock=false wrangler@4.154.0
+      - name: Named ordinary NPC judges on disposable local workerd D1
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+          ORDINARY_NAMED_WORKERD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NAMED_WORKERD_D1_PASS' "$log"
+          ORDINARY_NAMED_INSUFFICIENT=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NAMED_WORKERD_INSUFFICIENT_PASS' "$log"
       - name: Local workerd D1 storage and joint wrapper (no remote bindings)
         env:
           WRANGLER_SEND_METRICS: 'false'
@@ -170,12 +197,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git hash-object docs/index.html)" = 2225eae5947a59491b4935222053145c973d6682
+          test "$(git hash-object docs/index.html)" = d948ccc569898d2e705bcc1d36de7228de0ef51e
           test "$(git hash-object docs/ui/ui-boot.js)" = d8dae05c541975114b611e471cf0ee1e299187e2
           test "$(git hash-object docs/ui/ui-menu.js)" = 8165f59201cbcef75525e3f7d40b912b26850b7e
           test "$(git hash-object docs/ui/ui-core.js)" = 4ff009caea0d9376aa7dd1cfa2dd2813a9b7c4e8
           test "$(git hash-object docs/ui/ordinary-gameplay-entry.local.js)" = dcfea7c4adb85a73ce0ab81547cb223ce7cf4cc9
-          test "$(git hash-object AsyncScene/Web/index.html)" = 2225eae5947a59491b4935222053145c973d6682
+          test "$(git hash-object AsyncScene/Web/index.html)" = d948ccc569898d2e705bcc1d36de7228de0ef51e
           test "$(git hash-object AsyncScene/Web/ui/ui-boot.js)" = e1f016533b37be86e2b565336280b2f0b5d0ac3b
           test "$(git hash-object AsyncScene/Web/ui/ui-menu.js)" = b1d7d0a86c21ccefd0007589ed182b7674fd02e7
           test "$(git hash-object AsyncScene/Web/ui/ui-core.js)" = 4ff009caea0d9376aa7dd1cfa2dd2813a9b7c4e8

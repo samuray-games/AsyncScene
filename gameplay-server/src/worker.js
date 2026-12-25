@@ -1,5 +1,5 @@
 // Isolated ordinary product fixture integration, not the real Worker.
-import {runJointFixtureTransition,runJointFixtureVoteClose} from "./ordinary-progress/ordinary-joint-draft.local.mjs";
+import {runJointFixtureTransition,runJointFixtureVoteClose,planJointFixtureNamedNpcVotes} from "./ordinary-progress/ordinary-joint-draft.local.mjs";
 // Chat 03B2 PRIVATE ALPHA PROTOTYPE. NOT DEPLOYED.
 // Separate gameplay D1, separate admin secret; never telemetry owner credentials.
 // Participants authenticate by server-minted, battle-scoped random capabilities.
@@ -680,8 +680,17 @@ async function closeSocialVoteIfDue(db, voteId, now, policy) {
     ).bind(voteId).all();
     const used = new Set((existingSlots.results || []).map(row => Number(row.fixture_slot)));
     const missing = quorum - humanCount - priorNpcCount;
-    const fixtureRows = [];
-    for (let slot = 1; fixtureRows.length < missing && slot <= quorum; slot++) {
+    // Explicit ordinary disposable fixture only. Unregistered/live and legacy
+    // votes retain the exact existing deterministic fixture path.
+    const named = await planJointFixtureNamedNpcVotes(db,voteId,{quorum,missing,usedSlots:used,
+      fallbackChoice:slot=>deterministicFixtureChoice(voteId,slot)});
+    if(named?.error){
+      const latest=await ensureSocialVoteDeadline(db,voteId,policy);
+      if(!latest.error&&latest.status==="closed")return closedVoteResult(db,voteId);
+      return {error:"ORDINARY_NAMED_FIXTURE_PLAN_UNAVAILABLE",status:503};
+    }
+    const fixtureRows = named?.rows || [];
+    if(!named)for (let slot = 1; fixtureRows.length < missing && slot <= quorum; slot++) {
       if (used.has(slot)) continue;
       fixtureRows.push({ slot, choice: await deterministicFixtureChoice(voteId, slot) });
     }
@@ -696,7 +705,13 @@ async function closeSocialVoteIfDue(db, voteId, now, policy) {
       if (!latest.error && latest.status === "closed") return closedVoteResult(db, voteId);
       continue;
     }
-    const inserts = fixtureRows.map(row => db.prepare(
+    const inserts = fixtureRows.map(row => named ? db.prepare(
+      `INSERT INTO gameplay_social_npc_ballots (vote_id,fixture_slot,fixture_version,choice,cast_at_ms,ordinary_npc_id,ordinary_judge_version)
+       SELECT ?,?,?,?,?,?,? WHERE EXISTS (
+         SELECT 1 FROM gameplay_social_vote_deadlines d
+         WHERE d.vote_id=? AND d.status='open' AND d.deadline_at_ms<=?
+       )`
+    ).bind(voteId,row.slot,"chat05b-deterministic-fixture-v1",row.choice,now,row.npcId,"ordinary_style_v1",voteId,now) : db.prepare(
       `INSERT INTO gameplay_social_npc_ballots (vote_id,fixture_slot,fixture_version,choice,cast_at_ms)
        SELECT ?,?,?,?,? WHERE EXISTS (
          SELECT 1 FROM gameplay_social_vote_deadlines d
