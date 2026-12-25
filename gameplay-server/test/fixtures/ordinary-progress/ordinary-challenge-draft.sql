@@ -42,7 +42,7 @@ BEGIN
   VALUES (NEW.battle_id,NEW.genesis_json,json_extract(NEW.genesis_json,'$.events[0]'),NEW.created_at_ms);
   INSERT INTO gameplay_battle_persons(battle_id,side,person_id)
     VALUES(NEW.battle_id,'A',NEW.actor_id),(NEW.battle_id,'B',NEW.opponent_id);
-  INSERT INTO ordinary_draft_battle_scope(battle_id) VALUES(NEW.battle_id);
+  INSERT INTO ordinary_draft_battle_scope(battle_id,territory_id) VALUES(NEW.battle_id,'pond');
 END;
 CREATE TRIGGER ordinary_draft_chat_battle_create_immutable
 BEFORE UPDATE ON ordinary_draft_chat_battle_creates

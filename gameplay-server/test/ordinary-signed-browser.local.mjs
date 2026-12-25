@@ -26,6 +26,7 @@ import {createOrdinaryPublicChatDraft} from '../src/ordinary-progress/ordinary-p
 import {createOrdinaryPrivateChatDraft} from '../src/ordinary-progress/ordinary-private-chat-draft.mjs';
 import {createOrdinaryMessageRevisionDraft} from '../src/ordinary-progress/ordinary-message-revision-draft.mjs';
 import {createOrdinaryMessageMoveDraft} from '../src/ordinary-progress/ordinary-message-move-draft.mjs';
+import {createOrdinaryEventHistoryDraft} from '../src/ordinary-progress/ordinary-event-history-draft.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
@@ -411,6 +412,18 @@ async function run(browser,tree,tls){
   }
   clock=vote.deadline_at_ms+1;await worker.scheduled({},env);await worker.scheduled({},env);
   const saved=await readOrdinaryProgressSnapshot(db);assert.equal(saved.snapshot.settled.length,1);
+  const history=createOrdinaryEventHistoryDraft(db);
+  const ownHistory=await history(a);
+  assert.equal(ownHistory.length,1);assert.deepEqual(await history(b),ownHistory);
+  const event=ownHistory[0];
+  assert.equal(event.battleId,id);assert.equal(event.eventId,'ordinary-result:'+id);assert.equal(event.territoryId,'pond');
+  assert.deepEqual(event.participants,{A:'Fictional Alpha',B:'Fictional Bravo'});assert.equal(event.recognizedOutcome,'B_WIN');
+  assert.equal(event.provenance,'native-vote-recognition');assert.ok(Number.isSafeInteger(event.completedAt));
+  assert.equal(event.voteId,sqlite.prepare('SELECT vote_id FROM gameplay_social_votes WHERE battle_id=?').get(id).vote_id);
+  assert.equal(Object.keys(event).some(key=>['selections','resolution','committedTexts','personId','text'].includes(key)),false);
+  assert.deepEqual(await history(c),mixed?ownHistory:[]);
+  await worker.scheduled({},env);assert.deepEqual(await history(a),ownHistory);
+  if(mixed)console.log(tree+' ORDINARY_TERMINAL_EVENT_HISTORY_PASS');
   const result=sqlite.prepare('SELECT d.final_choice,d.count_b FROM gameplay_social_vote_deadlines d JOIN gameplay_social_votes v ON v.vote_id=d.vote_id WHERE v.battle_id=?').get(id);
   assert.equal(result.final_choice,'B');assert.ok(result.count_b>=4&&result.count_b<=5);
   const expectedA=6+Math.floor((7-result.count_b)/2),expectedB=14+Math.ceil((7-result.count_b)/2);
