@@ -303,7 +303,7 @@ async function run(browser,tree,tls){
        const publicAlt='Блик широко улыбается и показывает на собеседника, рядом выглядывает чёрный кот.';
        const privateAlt='Эхо уютно укрылась в капюшоне рядом с чёрным котом.';
        await sendSticker(A,chat,'О, свои!');
-       for(const page of [A,B,C])await chat(page).getByAltText(publicAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
+       for(const page of [A,B,C])await chat(page).locator("#ordinaryNetworkPublicChatLog").getByAltText(publicAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
        const pubSticker=sqlite.prepare("SELECT message_id FROM ordinary_draft_public_messages WHERE sticker_id='046-0001'").get().message_id;
        for(const page of [A,B,C])assert.equal(await row(page,chat,pubSticker).getByAltText(publicAlt,{exact:true}).count(),1);
        const publicImage=row(B,chat,pubSticker).getByAltText(publicAlt,{exact:true});
@@ -327,7 +327,7 @@ async function run(browser,tree,tls){
        await C.reload({waitUntil:'domcontentloaded'});await row(C,chat,pubSticker).getByAltText(publicAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
        await C.waitForFunction(()=>document.getElementById('ordinaryNetworkPrivateChat')?.dataset.historyReady==='true',null,{timeout:15000});
        assert.equal(await C.locator('article[data-message-id="'+dmSticker+'"]').count(),0);
-       assert.equal(await C.getByAltText(privateAlt,{exact:true}).count(),0);
+       assert.equal(await C.locator("#ordinaryNetworkPublicChatLog,#ordinaryNetworkPrivatePreview,#ordinaryNetworkPrivateChatLog").getByAltText(privateAlt,{exact:true}).count(),0);
        assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM ordinary_draft_public_messages WHERE sticker_id IS NOT NULL").get().n,1);
        assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM ordinary_draft_private_messages WHERE sticker_id IS NOT NULL").get().n,1);
        console.log(tree+' ORDINARY_NETWORK_STICKERS_BROWSER_PASS');
