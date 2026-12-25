@@ -155,6 +155,18 @@ jobs:
           grep -Fxq 'ORDINARY_MESSAGE_REVISION_SIGNED_SQLITE_PASS' "$log"
           ORDINARY_MESSAGE_REVISION_WORKERD=1 node gameplay-server/test/ordinary-message-revision-draft.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_MESSAGE_REVISION_SIGNED_D1_PASS' "$log"
+      - name: Ordinary atomic move to private mailbox on disposable D1
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-message-move-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_MESSAGE_MOVE_SIGNED_SQLITE_PASS' "$log"
+          ORDINARY_MESSAGE_MOVE_WORKERD=1 node gameplay-server/test/ordinary-message-move-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_MESSAGE_MOVE_SIGNED_D1_PASS' "$log"
       - name: Local workerd D1 storage and joint wrapper (no remote bindings)
         env:
           WRANGLER_SEND_METRICS: 'false'

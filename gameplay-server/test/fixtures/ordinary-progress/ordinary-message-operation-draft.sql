@@ -4,7 +4,7 @@
 CREATE TABLE ordinary_draft_message_operation (
   author_actor_id TEXT NOT NULL REFERENCES ordinary_draft_profile_admission(actor_id),
   client_operation_id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK(kind IN ('public.create','private.create','message.change')),
+  kind TEXT NOT NULL CHECK(kind IN ('public.create','private.create','message.change','message.move')),
   entity_id TEXT NOT NULL,
   PRIMARY KEY(author_actor_id,client_operation_id)
 );
