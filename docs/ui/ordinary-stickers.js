@@ -50,27 +50,53 @@ function validDmHistory(history,players,name){
    rows.some(row=>own(row,"stickerId"))&&rows.every(row=>validDmRow(row,name,peer));
  });
 }
-function eligible(state=Game.__S){
- try{return !!Game.OrdinaryHistory?.forState?.(state)&&Game.OrdinaryProgressMode!=="server-owned";}catch(_){return false;}
+function ordinaryMode(state=Game.__S){
+ try{
+  const config=Game.SocialConfig?.read?.();
+  return config?.enabled===false&&config.reason==="FLAG_OFF"&&
+    (state?.flags?.started===true||state?.isStarted===true)&&state?.flags?.stage715Demo!==true&&Game.OrdinaryProgressMode!=="server-owned";
+ }catch(_){return false;}
 }
-function canSendDm(id,state=Game.__S){
- return eligible(state)&&!!ordinaryPeer(state?.players,id)&&state?.dm?.open===true&&state.dm.trophyOpen!==true&&
+function eligible(state=Game.__S){
+ try{return ordinaryMode(state)&&!!Game.OrdinaryHistory?.forState?.(state);}catch(_){return false;}
+}
+function ordinaryDmContext(id,state=Game.__S){
+ return ordinaryMode(state)&&!!ordinaryPeer(state?.players,id)&&state?.dm?.open===true&&state.dm.trophyOpen!==true&&
   state.dm.activeId===id&&state.dm.withId===id;
 }
-let catalogue=null,loading=null,dialog=null,picker=null,selection=null,opener=null;
-function loadCatalogue(){
- if(!loading)loading=import("./ordinary-sticker-picker.mjs").then(module=>{
+function canSendDm(id,state=Game.__S){
+ return eligible(state)&&ordinaryDmContext(id,state);
+}
+let catalogue=null,loading=null,attempted=false,retryUsed=false,dialog=null,picker=null,selection=null,opener=null,status=null,mount=null;
+const CATALOGUE_URL="./ordinary-sticker-picker.mjs?v=ordinary_stickers_catalogue_20261225";
+function loadCatalogue(userRequested=false){
+ if(catalogue)return Promise.resolve(catalogue);
+ if(loading)return loading;
+ if(attempted&&(!userRequested||retryUsed))return Promise.resolve(null);
+ const retry=attempted;
+ attempted=true;if(retry)retryUsed=true;
+ // Failed dynamic imports may remain failed at the same module URL for the
+ // lifetime of a page. One explicit user retry uses a distinct fixed URL.
+ loading=import(CATALOGUE_URL+(retry?"&retry=1":"")).then(module=>{
   if(module.STICKERS.length!==12||!module.STICKERS.every(sticker=>validId(sticker.id)))throw Error("ordinary sticker catalogue");
-  catalogue=module;refresh();Game.UI?.requestRenderAll?.();
- }).catch(()=>{catalogue=null;refresh();});
+  catalogue=module;return module;
+ }).catch(()=>null).finally(()=>{
+  loading=null;refresh();
+  if(catalogue)Game.UI?.requestRenderAll?.();
+ });
  return loading;
 }
 function refresh(){
  const document=root.document;if(!document)return;
- const state=Game.__S,allowed=eligible(state),chat=document.getElementById("ordinaryChatStickerBtn"),dm=document.getElementById("ordinaryDmStickerBtn");
- if(allowed&&!catalogue&&!loading)loadCatalogue();
- if(chat){chat.hidden=!allowed||!catalogue;chat.onclick=()=>openPicker("chat",chat);}
- if(dm){dm.hidden=!catalogue||!canSendDm(state?.dm?.activeId,state);dm.onclick=()=>openPicker("dm",dm);}
+ const state=Game.__S,local=ordinaryMode(state),allowed=eligible(state),chat=document.getElementById("ordinaryChatStickerBtn"),dm=document.getElementById("ordinaryDmStickerBtn");
+ // A proven ordinary-local runtime can explain an unavailable profile instead
+ // of silently hiding the control. Delivery still requires the old exact owner.
+ if(allowed&&!attempted)loadCatalogue();
+ const title=!allowed?"Стикеры недоступны для текущего сохранения":catalogue?"Стикеры":loading?"Загрузка стикеров…":"Стикеры пока недоступны";
+ if(chat){chat.hidden=!local;chat.title=title;chat.onclick=()=>openPicker("chat",chat);}
+ if(dm){dm.hidden=!ordinaryDmContext(state?.dm?.activeId,state);dm.title=title;dm.onclick=()=>openPicker("dm",dm);}
+ if(dialog?.open&&selection&&!local)dialog.close();
+ else if(dialog?.open&&selection&&!allowed)showPickerStatus("Стикеры недоступны: не удалось подтвердить локальное сохранение.");
 }
 function image(document,stickerId){
  const sticker=validId(stickerId)&&catalogue?.stickerById(stickerId);
@@ -110,24 +136,46 @@ function send(channel,id,stickerId){
  UI.requestRenderAll?.();
  return true;
 }
-function openPicker(channel,button){
+function showPickerStatus(text){
+ if(status){status.textContent=text;status.hidden=!text;}
+ if(mount){mount.hidden=!!text;mount.style.display=text?"none":"";}
+}
+async function openPicker(channel,button){
  const S=Game.__S,id=channel==="dm"?S?.dm?.activeId:null;
- if(!catalogue||!eligible(S)||(channel==="dm"&&!canSendDm(id,S)))return;
+ if(!ordinaryMode(S)||(channel==="dm"&&!ordinaryDmContext(id,S)))return;
  const document=root.document;
  if(!dialog){
   dialog=document.createElement("dialog");dialog.id="ordinaryStickerDialog";dialog.setAttribute("aria-label","Стикеры");
   const close=document.createElement("button");close.type="button";close.className="btn";close.textContent="Закрыть";close.addEventListener("click",()=>dialog.close());
-  const mount=document.createElement("div");dialog.append(close,mount);document.body.appendChild(dialog);
+  status=document.createElement("p");status.setAttribute("role","status");status.hidden=true;
+  mount=document.createElement("div");dialog.append(close,status,mount);document.body.appendChild(dialog);
+  dialog.addEventListener("close",()=>{if(dialog.open)return;selection=null;opener?.focus();opener=null;});
+ }
+ if(dialog.open)return;
+ const selected={channel,id};selection=selected;opener=button;
+ try{dialog.showModal();}catch(_){selection=null;opener=null;return;}
+ if(!eligible(S)){
+  showPickerStatus("Стикеры недоступны: не удалось подтвердить локальное сохранение.");return;
+ }
+ showPickerStatus(catalogue?"":"Загрузка стикеров…");
+ let ready=await loadCatalogue(true);
+ // If the initial automatic request failed while this explicit tap was
+ // waiting, it may consume the same single retry. No background retry loop.
+ if(!ready&&selection===selected&&dialog.open&&!retryUsed)ready=await loadCatalogue(true);
+ if(selection!==selected||!dialog.open)return;
+ if(!eligible()||(channel==="dm"&&!canSendDm(id))){
+  showPickerStatus("Стикеры недоступны: не удалось подтвердить локальное сохранение.");return;
+ }
+ if(!ready){showPickerStatus("Стикеры пока недоступны.");return;}
+ if(!picker){
   picker=catalogue.createStickerPicker({mount,assetBase:new URL("stickers/",document.baseURI).href,canSend:true,onSend:({stickerId})=>{
    const selected=selection;if(!selected||!dialog.open||!send(selected.channel,selected.id,stickerId))throw Error("ordinary sticker unavailable");
    selection=null;dialog.close();
   }});
-  dialog.addEventListener("close",()=>{if(dialog.open)return;selection=null;opener?.focus();opener=null;});
  }
- if(dialog.open)return;
- selection={channel,id};opener=button;
- try{dialog.showModal();}catch(_){selection=null;opener=null;}
+ showPickerStatus("");
 }
+
 Game.OrdinaryStickers=Object.freeze({validId,validChatRow,validDmHistory,captureDmHistory,eligible,canSendDm,refresh,renderChatSticker,renderDmSticker,send});
 if(root.document){
  root.document.addEventListener("DOMContentLoaded",refresh,{once:true});

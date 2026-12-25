@@ -54,7 +54,7 @@ async function fullImage(locator){
 async function picker(page,channel,title,checkAll=false){
  await page.locator(channel==='chat'?'#ordinaryChatStickerBtn':'#ordinaryDmStickerBtn').tap();
  const dialog=page.locator('#ordinaryStickerDialog');await dialog.waitFor({state:'visible',timeout:10000});
- const cards=dialog.locator('.card');assert.equal(await cards.count(),12);
+ const cards=dialog.locator('.card');await cards.first().waitFor({state:'visible',timeout:10000});assert.equal(await cards.count(),12);
  if(checkAll){
   const images=dialog.locator('.card img');assert.equal(await images.count(),12);
   for(let i=0;i<12;i++)await fullImage(images.nth(i));
@@ -66,18 +66,46 @@ async function picker(page,channel,title,checkAll=false){
 async function runTree(browser,tree){
  const server=serve(tree);await new Promise((res,rej)=>{server.once('error',rej);server.listen(0,'127.0.0.1',res);});const origin='http://127.0.0.1:'+server.address().port;
  const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:'block'});
+ let releaseInitial,observeInitial,phase="initial",initialRequests=[],failedRequests=[];
+ const initialGate=new Promise(resolve=>{releaseInitial=resolve;});
+ const initialObserved=new Promise(resolve=>{observeInitial=resolve;});
  try{
-  await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+  await context.route('**/*',async r=>{
+   const url=new URL(r.request().url());if(url.origin!==origin)return r.abort();
+   if(url.pathname.endsWith('/ui/ordinary-sticker-picker.mjs')){
+    if(phase==="initial"){initialRequests.push(url.href);if(initialRequests.length===1){observeInitial();await initialGate;}}
+    else if(phase==="failed"){failedRequests.push(url.href);if(failedRequests.length===1)return r.abort("failed");}
+   }
+   return r.continue();
+  });
   const page=await context.newPage();await page.goto(origin+'/AsyncScene/',{waitUntil:'domcontentloaded'});await normal(page);
+  // The real eligible ordinary control is visible while its module is delayed.
+  const chatSticker=page.locator('#ordinaryChatStickerBtn');
+  await page.waitForFunction(()=>document.getElementById('ordinaryChatStickerBtn').title==='Загрузка стикеров…');
+  assert.ok(await chatSticker.isVisible());
+  await Promise.race([initialObserved,new Promise((_,reject)=>setTimeout(()=>reject(Error("Initial catalogue request not observed")),5000))]);assert.equal(initialRequests.length,1);
+  releaseInitial();
+  await page.waitForFunction(()=>document.getElementById('ordinaryChatStickerBtn').title==='Стикеры');
+  assert.equal(initialRequests.length,1);
   const name=await page.evaluate(()=>Game.__S.me.name),key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(name);
   // Save an actual pre-sticker-format checkpoint and exercise normal reload.
   assert.equal(await page.evaluate(()=>Game.OrdinaryWorld.captureConfirmed().kind),'saved');
   assert.equal(await page.evaluate(key=>Object.hasOwn(JSON.parse(localStorage.getItem(key)).checkpoint.state,'ordinaryDmHistory'),key),false);
-  await page.reload({waitUntil:'domcontentloaded'});await normal(page);assert.equal(await page.evaluate(()=>Game.__S.me.name),name);
+  // Reload the same real local profile. Abort exactly the first catalogue
+  // request; its rejected module URL cannot silently hide the control.
+  phase="failed";await page.reload({waitUntil:'domcontentloaded'});await normal(page);assert.equal(await page.evaluate(()=>Game.__S.me.name),name);
+  await page.waitForFunction(()=>document.getElementById('ordinaryChatStickerBtn').title==='Стикеры пока недоступны');
+  assert.ok(await chatSticker.isVisible());assert.equal(failedRequests.length,1);
+  assert.equal(new URL(failedRequests[0]).searchParams.get('retry'),null);
   const before=await stats(page),chatBefore=await page.evaluate(()=>({rows:Game.__S.chat,previousPlayerMessageAt:Game.__S.lastPlayerMessageAt??null,nonces:Game.__S.chatAutoReplyNonceByMessageId||{}})),chatCount=chatBefore.rows.length;
   // A sticker is a typed message, and must not submit the ordinary text draft.
   await page.locator('#chatInput').fill('отдельный неотправленный текст');
   await picker(page,'chat','О, свои!',true);
+  assert.equal(failedRequests.length,2,'only one explicit catalogue retry');
+  assert.equal(new URL(failedRequests[0]).searchParams.get('v'),'ordinary_stickers_catalogue_20261225');
+  assert.equal(new URL(failedRequests[1]).searchParams.get('v'),'ordinary_stickers_catalogue_20261225');
+  assert.equal(new URL(failedRequests[1]).searchParams.get('retry'),'1');
+  phase="normal";
   assert.equal(await page.locator('#chatInput').inputValue(),'отдельный неотправленный текст');
   const publicRow=await page.evaluate(()=>{const rows=Game.__S.chat.filter(row=>row.stickerId==='046-0001');return {count:rows.length,row:rows[0],total:Game.__S.chat.length,previousRows:Game.__S.chat.slice(0,-1),previousPlayerMessageAt:Game.__S.lastPlayerMessageAt??null,nonces:Game.__S.chatAutoReplyNonceByMessageId||{}};});
   assert.equal(publicRow.count,1);assert.equal(publicRow.total,chatCount+1);
@@ -119,7 +147,26 @@ async function runTree(browser,tree){
   assert.equal(await page.locator('#dmLog img[data-sticker-id="046-0002"]').count(),1);
   assert.ok((await page.locator('#dmLog').innerText()).includes('обычная реплика'));
   assert.deepEqual(await stats(page),dmBefore);
+  // An older/mismatched local save is not a server mode. Emulate only the
+  // missing ordinary nickname binding in this disposable active profile.
+  // The actual send gate must remain closed and explain the missing owner.
+  await page.locator('#mobileTabDm').tap();
+  await page.locator('#ordinaryChatStickerBtn').waitFor({state:'visible'});
+  const profileBefore=await page.evaluate(()=>({name:Game.__S.me.name,key:localStorage.getItem('AsyncScene_direct_default_nickname_v1'),chat:Game.__S.chat,dm:Game.__S.dm.logs}));
+  await page.evaluate(()=>{localStorage.setItem('AsyncScene_direct_default_nickname_v1','Fictional older save');Game.UI.renderAll();});
+  assert.equal(await page.evaluate(()=>Game.SocialConfig.read().reason),'FLAG_OFF');
+  assert.equal(await page.evaluate(()=>Game.OrdinaryStickers.eligible()),false);
+  assert.equal(await page.locator('#ordinaryChatStickerBtn').getAttribute('title'),'Стикеры недоступны для текущего сохранения');
+  await page.locator('#ordinaryChatStickerBtn').tap();
+  const unavailable=page.locator('#ordinaryStickerDialog');await unavailable.waitFor({state:'visible'});
+  assert.equal(await unavailable.getByRole('status').innerText(),'Стикеры недоступны: не удалось подтвердить локальное сохранение.');
+  assert.equal(await unavailable.locator('.card').count(),0);
+  await unavailable.getByRole('button',{name:'Закрыть',exact:true}).tap();
+  await page.evaluate(key=>{if(key===null)localStorage.removeItem('AsyncScene_direct_default_nickname_v1');else localStorage.setItem('AsyncScene_direct_default_nickname_v1',key);Game.UI.renderAll();},profileBefore.key);
+  assert.deepEqual(await page.evaluate(()=>({name:Game.__S.me.name,key:localStorage.getItem('AsyncScene_direct_default_nickname_v1'),chat:Game.__S.chat,dm:Game.__S.dm.logs})),profileBefore);
+  assert.deepEqual(await stats(page),dmBefore);
+  console.log(tree+' ORDINARY_STICKER_RETRY_PASS');
   console.log(tree+' ORDINARY_LOCAL_STICKERS_PASS');
- }finally{await context.close();await new Promise(r=>server.close(r));}
+ }finally{releaseInitial();await context.close();await new Promise(r=>server.close(r));}
 }
 (async()=>{const browser=process.env.BROWSER_ENGINE==='webkit'?await webkit.launch({headless:true}):await chromium.launch({executablePath:process.env.CHROMIUM||'/usr/bin/chromium',headless:true,args:['--no-sandbox']});try{for(const tree of ['docs','AsyncScene/Web'])await runTree(browser,tree);}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1});
