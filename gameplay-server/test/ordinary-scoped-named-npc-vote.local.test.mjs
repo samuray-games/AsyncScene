@@ -23,6 +23,7 @@ import {createOrdinaryProfileAdmissionDraft} from '../src/ordinary-progress/ordi
 import {insertFictionalProfileSession,signedProfileFixtureRequest} from './fixtures/ordinary-progress/ordinary-profile-signing-fixture.mjs';
 import {buildOrdinaryBattleCatalog} from '../production/ordinary-battle-catalog.mjs';
 import {playerLine} from '../production/first-battle-existing-lines.mjs';
+import {createSignedSpectatorVoteHandler} from '../production/signed-spectator-ballot-store.mjs';
 const authoredFixture=process.env.ORDINARY_AUTHORED_FIXTURE==='1';
 const authoredBaseline=process.env.ORDINARY_AUTHORED_BASELINE==='1';
 const authoredOverlay=process.env.ORDINARY_AUTHORED_OVERLAY==='1';
@@ -35,6 +36,8 @@ const useD1=process.env.ORDINARY_NAMED_WORKERD==='1';
 const insufficient=process.env.ORDINARY_NAMED_INSUFFICIENT==='1';
 const paidPersonal=process.env.ORDINARY_PAID_PERSONAL==='1';
 const paidFault=process.env.ORDINARY_PAID_PERSONAL_FAULT==='1';
+const mixed=process.env.ORDINARY_MIXED_VOTE_FIXTURE==='1';
+if(mixed)assert.ok(signedAdmission&&!paidPersonal&&!authoredFixture&&!signedMove&&!insufficient&&!paidFault);
 const sqlite=useD1?null:new DatabaseSync(':memory:');
 let platform=null,tmp=null;
 let clock=Date.now();const initialNow=clock;
@@ -190,6 +193,14 @@ print(json.dumps(out))
     path:'/v1/battles/'+battleId+(method==='POST'?'/commit':'')});
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_capabilities WHERE battle_id=?').bind(battleId).first()).n,0);
  }
+ let viewer=null;
+ if(mixed){
+  Object.assign(env,{SIGNED_VOTE_API_ORIGIN:challengeArgs.expectedDestinationOrigin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'1024'});
+  adapters.signedVote=createSignedSpectatorVoteHandler({...challengeArgs,requireVoteWindow:true});
+  viewer=await insertFictionalProfileSession(db,{personId:'a2000000-0000-4000-8000-000000000009',tag:'mixed_viewer',now:clock,origin:env.SIGNED_VOTE_API_ORIGIN});
+  signedEligible.set(viewer.personId,{personId:viewer.personId,role:'citizen',displayName:'Fictional viewer'});
+  assert.equal((await signedOwner.enter(await signedProfileFixtureRequest(viewer,{n:1,now:clock,origin:env.SIGNED_VOTE_API_ORIGIN}))).status,200);
+ }
  const worker=createGameplayWorker(adapters);
  const mine=async(i,n)=>{const res=await worker.fetch(await startupSign(i,n,'/v1/battles?scope=mine'),env);assert.equal(res.status,200);return res.json()};
  if(signedStartup){
@@ -273,6 +284,23 @@ print(json.dumps(out))
  const vote=await db.prepare('SELECT v.vote_id,v.status,d.deadline_at_ms,d.quorum FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').bind(battleId).first();
  assert.ok(vote,'existing scheduler must open actual native vote');
  assert.equal(vote.status,'open');assert.equal(vote.quorum,7);
+ if(mixed){
+  // Same existing signed native spectator route and actual server-generated
+  // scoped viewer grant. No manual capability insert or production changes.
+  const request=(actor,n,method,path,body)=>signedProfileFixtureRequest(actor,{n,method,path,body,now:clock,origin:env.SIGNED_VOTE_API_ORIGIN});
+  const get=async(actor,n,path)=>worker.fetch(await request(actor,n,'GET',path),env);
+  const cast=async(actor,n,choice)=>worker.fetch(await request(actor,n,'POST','/v1/battles/'+battleId+'/votes',JSON.stringify({choice})),env);
+  const d=await get(viewer,2,'/v1/battles?scope=public');
+  assert.equal(d.status,200);assert.deepEqual((await d.json()).battles,[{battleId,phase:'revealed'}]);
+  const eligibility=await get(viewer,3,'/v1/battles/'+battleId+'/votes');assert.equal(eligibility.status,200);assert.equal((await eligibility.json()).eligible,true);
+  const self=await get(sessions[0],47,'/v1/battles/'+battleId+'/votes');assert.equal(self.status,200);assert.equal((await self.json()).eligible,false);
+  assert.notEqual((await cast(sessions[0],48,'A')).status,200);
+  const ballot=await cast(viewer,4,'B');assert.equal(ballot.status,200,await ballot.clone().text());
+  const again=await cast(viewer,5,'A');assert.notEqual(again.status,200);
+  const stored=await db.prepare('SELECT person_id,choice FROM gameplay_social_ballots WHERE vote_id=?').bind(vote.vote_id).all();
+  assert.deepEqual(stored.results,[{person_id:viewer.personId,choice:'B'}]);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_social_npc_ballots WHERE vote_id=?').bind(vote.vote_id).first()).n,0);
+ }
  const preClose=await readOrdinaryProgressSnapshot(db);
  clock=vote.deadline_at_ms+1;
  await worker.scheduled({},env);
@@ -287,11 +315,11 @@ print(json.dumps(out))
    console.log(useD1?'ORDINARY_NAMED_WORKERD_INSUFFICIENT_PASS':'ORDINARY_NAMED_SQLITE_INSUFFICIENT_PASS');
   }
  }else{
- assert.equal(close.status,'closed');assert.equal(close.human_count,0);assert.equal(close.npc_count,7);
+ assert.equal(close.status,'closed');assert.equal(close.human_count,mixed?1:0);assert.equal(close.npc_count,mixed?6:7);assert.equal(close.count_a+close.count_b,7);
  const named=await db.prepare('SELECT ordinary_npc_id,ordinary_judge_version,choice FROM gameplay_social_npc_ballots WHERE vote_id=? ORDER BY fixture_slot').bind(vote.vote_id).all();
- assert.equal(named.results.length,7);assert.deepEqual(new Set(named.results.map(r=>r.ordinary_npc_id)),new Set(ordinaryCharacterJudgeIds));
+ assert.equal(named.results.length,mixed?6:7);if(mixed){assert.equal(new Set(named.results.map(r=>r.ordinary_npc_id)).size,6);assert.ok(named.results.every(r=>ordinaryCharacterJudgeIds.includes(r.ordinary_npc_id)));}else assert.deepEqual(new Set(named.results.map(r=>r.ordinary_npc_id)),new Set(ordinaryCharacterJudgeIds));
  assert.ok(named.results.every(r=>r.ordinary_judge_version==='ordinary_style_v1'));
- assert.equal(named.results.find(r=>r.ordinary_npc_id==='npc_rin').choice,'A');assert.equal(named.results.find(r=>r.ordinary_npc_id==='npc_meme').choice,'B');
+ if(!mixed){assert.equal(named.results.find(r=>r.ordinary_npc_id==='npc_rin').choice,'A');assert.equal(named.results.find(r=>r.ordinary_npc_id==='npc_meme').choice,'B');}
  const saved=await readOrdinaryProgressSnapshot(db);
  const recognized=await db.prepare('SELECT recognized_outcome FROM gameplay_closed_draw_recognition WHERE battle_id=?').bind(battleId).first();
  assert.equal(recognized?.recognized_outcome,close.final_choice+"_WIN");
@@ -300,7 +328,7 @@ print(json.dumps(out))
  assert.equal((await winner.readOwnOrdinaryProfile()).ordinaryProgress.progress.points,expectedWinner);
  assert.equal((await loser.readOwnOrdinaryProfile()).ordinaryProgress.progress.points,expectedLoser);
  assert.equal(saved.snapshot.settled.length,1);assert.equal(saved.snapshot.settled[0],battleId);
- assert.equal(saved.revision,signedMove?4:3);
+ assert.equal(saved.revision,mixed?preClose.revision+1:signedMove?4:3);
  if(paidPersonal){
   assert.equal(close.final_choice,'B');
   const byId=new Map(saved.snapshot.players.map(p=>[p.actorId,p]));
@@ -359,6 +387,7 @@ print(json.dumps(out))
   }
  }
  assert.deepEqual((await db.prepare('SELECT ordinary_npc_id,ordinary_judge_version,choice FROM gameplay_social_npc_ballots WHERE vote_id=? ORDER BY fixture_slot').bind(vote.vote_id).all()).results,named.results);
+ if(mixed){const stored=await db.prepare('SELECT person_id,choice FROM gameplay_social_ballots WHERE vote_id=?').bind(vote.vote_id).all();assert.deepEqual(stored.results,[{person_id:viewer.personId,choice:'B'}]);console.log(useD1?'ORDINARY_MIXED_QUORUM_D1_PASS':'ORDINARY_MIXED_QUORUM_SQLITE_PASS');}
  console.log('ORDINARY_NAMED_FIXTURE_ROWS',JSON.stringify(named.results));
  if(authoredOverlay&&!authoredFixture)console.log(useD1?'ORDINARY_AUTHORED_LEGACY_DRAW_D1_PASS':'ORDINARY_AUTHORED_LEGACY_DRAW_SQLITE_PASS');
  console.log(useD1?'ORDINARY_NAMED_WORKERD_D1_PASS':'ORDINARY_NAMED_SQLITE_PASS');

@@ -278,3 +278,18 @@ jobs:
           node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           grep -Fxq 'docs ORDINARY_EXPLICIT_MODE_BROWSER_CYCLE_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_EXPLICIT_MODE_BROWSER_CYCLE_PASS' "$log"
+
+      - name: Mixed native seven-vote quorum on fictional local D1
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+          ORDINARY_NAMED_WORKERD: '1'
+          ORDINARY_SIGNED_ADMISSION: '1'
+          ORDINARY_NATIVE_PERSON_STATE: '1'
+          ORDINARY_MIXED_VOTE_FIXTURE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_MIXED_QUORUM_D1_PASS' "$log"
