@@ -152,3 +152,29 @@ jobs:
           node tests/ordinary-own-client.browser.test.mjs | tee "$log"
           grep -Fxq 'docs ORDINARY_OWN_ME_NATIVE_SERVICE_REFRESH PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_OWN_ME_NATIVE_SERVICE_REFRESH PASS' "$log"
+      - name: Ordinary cold startup choice preserves existing local world (draft only)
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object docs/index.html)" = 9abfd85034d89d11b12ea547cdc787f2593b00d5
+          test "$(git hash-object docs/ui/ui-boot.js)" = 715da85baffaaf2741a118e43b00782b14956eaf
+          test "$(git hash-object docs/ui/ui-menu.js)" = 8165f59201cbcef75525e3f7d40b912b26850b7e
+          test "$(git hash-object docs/ui/ui-core.js)" = f041bf4aba3c3c4c58771ed5103559621faf9e07
+          test "$(git hash-object docs/ui/ordinary-gameplay-entry.local.js)" = dcfea7c4adb85a73ce0ab81547cb223ce7cf4cc9
+          test "$(git hash-object AsyncScene/Web/index.html)" = 9abfd85034d89d11b12ea547cdc787f2593b00d5
+          test "$(git hash-object AsyncScene/Web/ui/ui-boot.js)" = a3438de857ec5fa2cfab78ed3a4e4c1cb2adf2eb
+          test "$(git hash-object AsyncScene/Web/ui/ui-menu.js)" = b1d7d0a86c21ccefd0007589ed182b7674fd02e7
+          test "$(git hash-object AsyncScene/Web/ui/ui-core.js)" = f041bf4aba3c3c4c58771ed5103559621faf9e07
+          test "$(git hash-object AsyncScene/Web/ui/ordinary-gameplay-entry.local.js)" = dcfea7c4adb85a73ce0ab81547cb223ce7cf4cc9
+          test "$(git hash-object tests/ordinary-startup-mode.browser.test.mjs)" = d237769c66a31afbf69e0a072892894354a497c5
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tests/ordinary-startup-mode.browser.test.mjs | tee "$log"
+          grep -Fxq 'docs COLD_ORDINARY_NETWORK_UNAVAILABLE_LOCAL_SAVE_UNTOUCHED PASS' "$log"
+          grep -Fxq 'docs RETURN_EXISTING_ORDINARY_LOCAL_WORLD PASS' "$log"
+          grep -Fxq 'AsyncScene/Web COLD_ORDINARY_NETWORK_UNAVAILABLE_LOCAL_SAVE_UNTOUCHED PASS' "$log"
+          grep -Fxq 'AsyncScene/Web RETURN_EXISTING_ORDINARY_LOCAL_WORLD PASS' "$log"

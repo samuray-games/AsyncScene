@@ -1388,6 +1388,7 @@ window.Game = window.Game || {};
   }
 
   function startDirectGameEntry(UI) {
+    if (window.Game?.OrdinaryGameplayEntry?.blocked?.()) return false;
     if (directGameEntryStarted) return true;
     if (!UI || !UI.S) return false;
 
@@ -8277,6 +8278,11 @@ window.Game = window.Game || {};
 
   function boot(UI) {
     const G = window.Game || {};
+    if (DIRECT_GAME_ENTRY_ENABLED && G.OrdinaryGameplayEntry?.blocked?.()) {
+      markBootDiag("ORDINARY_NETWORK_ENTRY_UNAVAILABLE");
+      G.OrdinaryGameplayEntry.showUnavailable(UI);
+      return;
+    }
     bindLocations(UI);
 
     if (!DIRECT_GAME_ENTRY_ENABLED) {

@@ -676,7 +676,9 @@ window.Game = window.Game || {};
     return {kind:"canonical_unavailable",textById:{mePoints:"—",meRep:"—",meWins:"—",meInfluence:"—"}};
   }
   function renderCanonicalOwnTopbar(){
-    const view=readOwnProgressPresentation();
+    const view=Game.OrdinaryGameplayEntry?.blocked?.()
+      ? {kind:"canonical_unavailable",textById:{mePoints:"—",meRep:"—",meWins:"—",meInfluence:"—"}}
+      : readOwnProgressPresentation();
     if (view.kind === "delegate_local") return false;
     for(const id of ["mePoints","meRep","meWins","meInfluence"]){
       const el=$(id); if(!el)continue;
@@ -699,7 +701,7 @@ window.Game = window.Game || {};
     if (!dom) return;
 
     // Never derive a network player's tone from the local influence mirror.
-    if(readOwnProgressPresentation().kind !== "delegate_local"){
+    if(Game.OrdinaryGameplayEntry?.blocked?.() || readOwnProgressPresentation().kind !== "delegate_local"){
       dom.tier.textContent="Твой тон: —";dom.next.textContent="";
       dom.next.hidden=true;dom.next.setAttribute("aria-hidden","true");return;
     }
@@ -1931,7 +1933,15 @@ window.Game = window.Game || {};
     }
   };
 
+  UI.renderOrdinaryEntryUnavailable = () => {
+    renderCanonicalOwnTopbar();
+    UI.updateArgStrengthPills();
+  };
   UI.renderAll = () => {
+    if (Game.OrdinaryGameplayEntry?.blocked?.()) {
+      UI.renderOrdinaryEntryUnavailable();
+      return;
+    }
     applyMentionCSSVarsOnce();
     ensureMentionStyles();
     // Prevent nested / repeated full renders from tearing scroll position.
