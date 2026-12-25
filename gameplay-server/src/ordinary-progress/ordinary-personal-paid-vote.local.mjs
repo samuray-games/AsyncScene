@@ -3,6 +3,7 @@
 // the crowd pool, then applies the existing remainder/loser-penalty rules.
 // The NPC-vs-NPC event rules are intentionally separate.
 import {planOrdinaryClosedVoteProgress} from './ordinary-progress-plan.mjs';
+import {planOrdinaryVotingRep} from './ordinary-rep-progression.local.mjs';
 import {npcSoftCapP90,npcTaxAmount} from './ordinary-tax-core.local.mjs';
 export function planOrdinaryPersonalPaidVote(state,recorded,previous,config,votes){
  const unavailable=()=>({kind:'unavailable'});
@@ -23,7 +24,7 @@ export function planOrdinaryPersonalPaidVote(state,recorded,previous,config,vote
  // journal without applying a second balance change.
  for(const v of viewers){
   const p=rows.get(v.viewerId);
-  if(!p||p.role!=='citizen'||p.rep!==1||p.influence!==0||previous.localWeekly[v.viewerId]!==0||previous.localWeekStart?.[v.viewerId]!==0||v.viewerId!=='ordinary-network-'+v.personId||
+  if(!p||p.role!=='citizen'||(v.planVersion!=='rep-v1'&&(p.rep!==1||p.influence!==0||previous.localWeekly[v.viewerId]!==0||previous.localWeekStart?.[v.viewerId]!==0))||v.viewerId!=='ordinary-network-'+v.personId||
      seen.has(v.viewerId)||[a,b].includes(v.viewerId)||!['A','B'].includes(v.choice)||
      ![1,2].includes(v.gross)||v.participationRep!==1)return unavailable();
   seen.add(v.viewerId);
@@ -53,7 +54,14 @@ export function planOrdinaryPersonalPaidVote(state,recorded,previous,config,vote
  for(const v of viewers){
   if(v.choice===w&&!payout(v.viewerId,1,'crowd_vote_refund_majority'))return unavailable();
   const p=rows.get(v.viewerId),delta=v.choice===w?2:-2;
-  p.rep=Math.max(0,p.rep+delta);
+  if(v.planVersion==='rep-v1'){
+   const progress=planOrdinaryVotingRep({rep:p.rep,influence:p.influence,weekly:previous.localWeekly[v.viewerId],weekStart:previous.localWeekStart?.[v.viewerId]},delta,config);
+   if(!progress)return unavailable();
+   Object.assign(p,{rep:progress.rep,influence:progress.influence});
+   base.result.localWeekly[v.viewerId]=progress.weekly;
+   if(base.result.localWeekStart)base.result.localWeekStart[v.viewerId]=progress.weekStart;
+   base.result.nativeProgress.push({actorId:v.viewerId,role:p.role,points:p.points,rep:p.rep,wins:p.wins,influence:p.influence});
+  }else p.rep=Math.max(0,p.rep+delta);
   log.push({battleId:state.battleId,sourceId:'rep_emitter',targetId:v.viewerId,amount:delta,reason:delta>0?'rep_crowd_vote_majority':'rep_crowd_vote_minority',currency:'rep'});
  }
  const remainder=rows.get(pool).points;

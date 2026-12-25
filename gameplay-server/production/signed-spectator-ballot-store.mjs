@@ -151,6 +151,8 @@ SELECT
   c.generation,
   ?
 ${eligibleVoteFrom(requireVoteWindow,ordinaryOnly)}`;
+// Reuse the exact native eligibility/insert in an explicitly composed ordinary fixture.
+export const ordinaryFixtureNativeBallotSql=()=>insertCanonicalBallotSql(true,true);
 
 const PROOF_FIELDS = Object.freeze([
   "scheme",
@@ -232,7 +234,7 @@ export function createSignedSpectatorBallotStore({
   approvedSettings,
   now = () => Date.now(),
   cryptoProvider = globalThis.crypto,
-  requireVoteWindow = false, ordinaryOnly=false,
+  requireVoteWindow = false, ordinaryOnly=false,prepareOrdinaryViewerEffect=null,
 } = {}) {
   if (!db || typeof db.prepare !== "function" || typeof db.batch !== "function") {
     throw new TypeError("The authoritative D1 database is required");
@@ -279,6 +281,9 @@ export function createSignedSpectatorBallotStore({
 
     let applied;
     try {
+      const prepared=ordinaryOnly&&requireVoteWindow&&typeof prepareOrdinaryViewerEffect==="function"
+        ? await prepareOrdinaryViewerEffect({personId:verifiedRequest.actorId,battleId,choice}):null;
+      if(ordinaryOnly&&requireVoteWindow&&typeof prepareOrdinaryViewerEffect==="function"&&typeof prepared!=="function")return rejected();
       applied = await sessionEffects.applySignedRequest({
         request,
         composeTrustedEffect: ({ personId, verifiedRequest: transactionProof } = {}) => {
@@ -295,6 +300,7 @@ export function createSignedSpectatorBallotStore({
             return null;
           }
 
+          if(prepared)return prepared(trustedNowMs);
           return db.prepare(insertCanonicalBallotSql(requireVoteWindow,ordinaryOnly)).bind(
             choice,
             trustedNowMs,

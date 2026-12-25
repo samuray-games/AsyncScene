@@ -25,6 +25,7 @@ import {buildOrdinaryBattleCatalog} from '../production/ordinary-battle-catalog.
 import {playerLine} from '../production/first-battle-existing-lines.mjs';
 import {createSignedSpectatorVoteHandler} from '../production/signed-spectator-ballot-store.mjs';
 import {createOrdinarySpectatorResultDraft,createOrdinarySpectatorNamesDraft} from '../src/ordinary-progress/ordinary-spectator-result-draft.mjs';
+import {installOrdinaryRepeatViewerEffect,createOrdinaryRepeatViewerEffect} from '../src/ordinary-progress/ordinary-repeat-viewer-effect-draft.mjs';
 const authoredFixture=process.env.ORDINARY_AUTHORED_FIXTURE==='1';
 const authoredBaseline=process.env.ORDINARY_AUTHORED_BASELINE==='1';
 const authoredOverlay=process.env.ORDINARY_AUTHORED_OVERLAY==='1';
@@ -41,6 +42,7 @@ const mixed=process.env.ORDINARY_MIXED_VOTE_FIXTURE==='1';
 const paidViewerCast=process.env.ORDINARY_PAID_VIEWER_CAST==='1';
 if(paidViewerCast)assert.ok(mixed);
 const paidViewerClose=process.env.ORDINARY_PAID_VIEWER_CLOSE==='1';
+const repeatProgress=process.env.ORDINARY_REPEAT_VIEWER_D1==='1';if(repeatProgress)assert.ok(paidViewerClose);
 if(paidViewerClose)assert.ok(paidViewerCast);
 const paidMode=paidPersonal||paidViewerClose;
 const viewerMinority=process.env.ORDINARY_VIEWER_MINORITY==='1';
@@ -94,6 +96,7 @@ print(json.dumps(out))
   for(const file of files)sqlite.exec(readFileSync(file,'utf8'));
   db={prepare(sql){return bind(sql)},async batch(stmts){sqlite.exec('BEGIN');try{const out=stmts.map(s=>/^\s*SELECT\b/i.test(s.sql)?s.all():s.run());sqlite.exec('COMMIT');return out}catch(e){sqlite.exec('ROLLBACK');throw e}}};
  }
+ if(repeatProgress)await installOrdinaryRepeatViewerEffect(db);
  const personA='a2000000-0000-4000-8000-000000000001',personB='a2000000-0000-4000-8000-000000000002';
  const a=createOrdinaryNetworkEntry(db,{personId:personA}),b=createOrdinaryNetworkEntry(db,{personId:personB});
  let signedOwner=null,sessions=null,sign=null,challengeArgs=null,signedEligible=null,startupSign=null;
@@ -207,7 +210,7 @@ print(json.dumps(out))
  const legacyBattleId='a1000000-0000-4000-8000-000000000004';
  if(mixed){
   Object.assign(env,{SIGNED_VOTE_API_ORIGIN:challengeArgs.expectedDestinationOrigin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'1024'});
-  adapters.signedVote=createSignedSpectatorVoteHandler({...challengeArgs,requireVoteWindow:true,ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db)});
+  adapters.signedVote=createSignedSpectatorVoteHandler({...challengeArgs,requireVoteWindow:true,ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db),...(repeatProgress?{prepareOrdinaryViewerEffect:createOrdinaryRepeatViewerEffect(db,config)}:{})});
   viewer=await insertFictionalProfileSession(db,{personId:'a2000000-0000-4000-8000-000000000009',tag:'mixed_viewer',now:clock,origin:env.SIGNED_VOTE_API_ORIGIN});
   unadmittedViewer=await insertFictionalProfileSession(db,{personId:'a2000000-0000-4000-8000-000000000013',tag:'unadmitted_viewer',now:clock,origin:env.SIGNED_VOTE_API_ORIGIN});
   // An unrelated native draw without an ordinary scope. Its legacy audience
@@ -227,6 +230,7 @@ print(json.dumps(out))
   await db.prepare('UPDATE gameplay_battles SET version=?,phase=?,state_json=?,updated_at_ms=? WHERE battle_id=?').bind(old.version,old.phase,JSON.stringify(old),clock,legacyBattleId).run();
   signedEligible.set(viewer.personId,{personId:viewer.personId,role:'citizen',displayName:'Fictional viewer'});
   assert.equal((await signedOwner.enter(await signedProfileFixtureRequest(viewer,{n:1,now:clock,origin:env.SIGNED_VOTE_API_ORIGIN}))).status,200);
+  if(repeatProgress)await db.prepare('UPDATE ordinary_draft_progress SET rep=15 WHERE actor_id=?').bind('ordinary-network-'+viewer.personId).run();
   if(paidViewerCast){
    if(!paidViewerClose)await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES ('sink','fixture-pool',0,0,0,0)").run();
    poorViewer=await insertFictionalProfileSession(db,{personId:'a2000000-0000-4000-8000-000000000010',tag:'mixed_poor_viewer',now:clock,origin:env.SIGNED_VOTE_API_ORIGIN});
@@ -359,16 +363,28 @@ print(json.dumps(out))
    assert.notEqual((await cast(poorViewer,3,'A')).status,200);
    const establishedEligibility=await get(establishedViewer,2,'/v1/battles/'+battleId+'/votes');
    assert.equal(establishedEligibility.status,200);assert.equal((await establishedEligibility.json()).eligible,true);
-   assert.notEqual((await cast(establishedViewer,3,'A')).status,200);
+   if(!repeatProgress)assert.notEqual((await cast(establishedViewer,3,'A')).status,200);
    assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeCast);
    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_viewer_vote_charge').first()).n,0);
+  }
+  if(repeatProgress){
+   // Force failure only after native ballot and receipt were inserted,
+   // at the account effect; the entire signed batch must roll back.
+   await db.prepare(`CREATE TRIGGER fixture_repeat_viewer_account_failure BEFORE UPDATE ON ordinary_draft_progress
+    WHEN OLD.actor_id='ordinary-network-${viewer.personId}' AND NEW.points=OLD.points-1
+    BEGIN SELECT RAISE(ABORT,'FIXTURE_VIEWER_ACCOUNT_FAILURE'); END;`).run();
+   const failed=await cast(viewer,90,viewerChoice);assert.notEqual(failed.status,200);
+   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_social_ballots WHERE vote_id=?').bind(vote.vote_id).first()).n,0);
+   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_viewer_vote_charge').first()).n,0);
+   assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeCast);
+   await db.prepare('DROP TRIGGER fixture_repeat_viewer_account_failure').run();
   }
   const ballot=await cast(viewer,4,viewerChoice);assert.equal(ballot.status,200,await ballot.clone().text());
   const afterCast=paidViewerCast?await readOrdinaryProgressSnapshot(db):null;
   const again=await cast(viewer,5,viewerChoice==='A'?'B':'A');assert.notEqual(again.status,200);
   if(paidViewerCast){
    const account=afterCast.snapshot.players.find(p=>p.actorId==='ordinary-network-'+viewer.personId);
-   assert.equal(account.points,9);assert.equal(account.rep,1);
+   assert.equal(account.points,9);assert.equal(account.rep,repeatProgress?0:1);if(repeatProgress)assert.equal(account.influence,1);
    assert.equal(afterCast.snapshot.players.find(p=>p.actorId==='sink').points,1);
    assert.equal(afterCast.revision,beforeCast.revision+1);
    assert.deepEqual(await readOrdinaryProgressSnapshot(db),afterCast);
@@ -428,7 +444,7 @@ print(json.dumps(out))
   assert.equal(ledger.filter(x=>x.reason==='crowd_vote_loser_penalty').length,1);
   if(paidViewerClose){
    const account=byId.get('ordinary-network-'+viewer.personId);
-   assert.equal(account.points,viewerMinority?9:10);assert.equal(account.rep,viewerMinority?0:3);
+   assert.equal(account.points,viewerMinority?9:10);assert.equal(account.rep,viewerMinority?0:repeatProgress?2:3);if(repeatProgress){assert.equal(account.influence,1);console.log(useD1?'ORDINARY_VIEWER_CONVERSION_D1_PASS':'ORDINARY_VIEWER_CONVERSION_SQLITE_PASS');}
    const voterLedger=ledger.filter(e=>e.source==='ordinary-network-'+viewer.personId||e.receiver==='ordinary-network-'+viewer.personId);
    assert.deepEqual(voterLedger.map(e=>[e.reason,e.amount,e.field]),viewerMinority?[['crowd_vote_cost',1,'points'],['rep_crowd_vote_participation',1,'rep'],['rep_crowd_vote_minority',-2,'rep']]:[['crowd_vote_cost',1,'points'],['rep_crowd_vote_participation',1,'rep'],['crowd_vote_refund_majority',1,'points'],['rep_crowd_vote_majority',2,'rep']]);
    console.log(viewerMinority?(useD1?'ORDINARY_PAID_MIXED_MINORITY_D1_PASS':'ORDINARY_PAID_MIXED_MINORITY_SQLITE_PASS'):(useD1?'ORDINARY_PAID_MIXED_CLOSE_D1_PASS':'ORDINARY_PAID_MIXED_CLOSE_SQLITE_PASS'));
@@ -495,6 +511,39 @@ print(json.dumps(out))
   console.log(useD1?'ORDINARY_VIEWER_SAVED_RESULT_D1_PASS':'ORDINARY_VIEWER_SAVED_RESULT_SQLITE_PASS');
   console.log(useD1?'ORDINARY_VIEWER_SEPARATE_SCOPE_D1_PASS':'ORDINARY_VIEWER_SEPARATE_SCOPE_SQLITE_PASS');
   console.log(useD1?'ORDINARY_MIXED_QUORUM_D1_PASS':'ORDINARY_MIXED_QUORUM_SQLITE_PASS');
+  if(repeatProgress){
+   const repeatId='a1000000-0000-4000-8000-000000000005';
+   let second=lc.createBattle({battleId:repeatId,createdAt:clock,deadlineAt:clock+600000,participants:{A:{id:nativeA,role:'citizen'},B:{id:nativeB,role:'citizen'}}}).state;
+   await persistence.runOrdinaryCreation([
+    db.prepare('INSERT INTO gameplay_create_battle(battle_id,initial_state_json,creation_event_json,trusted_now_ms) VALUES (?,?,?,?)').bind(repeatId,JSON.stringify(second),JSON.stringify(second.events[0]),clock),
+    db.prepare('INSERT INTO gameplay_battle_persons(battle_id,side,person_id) VALUES (?,?,?)').bind(repeatId,'A',personA),
+    db.prepare('INSERT INTO gameplay_battle_persons(battle_id,side,person_id) VALUES (?,?,?)').bind(repeatId,'B',personB)
+   ],second);
+   for(const actor of [nativeA,nativeB]){
+    const step=lc.execute(second,{type:'commit',commandId:actor+'-repeat',actorId:actor,participantId:actor,selection:{attackColor:'y',defenseColor:'y',attackType:actor===nativeA?'N':'T',defenseType:actor===nativeA?'C':'S',role:'citizen'},expectedVersion:second.version},clock+1);
+    assert.ok(step.ok);second=step.state;
+   }
+   await db.prepare('UPDATE gameplay_battles SET version=?,phase=?,state_json=?,updated_at_ms=? WHERE battle_id=?').bind(second.version,second.phase,JSON.stringify(second),clock,repeatId).run();
+   await worker.scheduled({},env);
+   const next=await db.prepare('SELECT d.vote_id,d.deadline_at_ms FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').bind(repeatId).first();
+   const request2=(n,method,path,body)=>signedProfileFixtureRequest(viewer,{n,method,path,body,now:clock,origin:env.SIGNED_VOTE_API_ORIGIN});
+   const eligible2=await worker.fetch(await request2(80,'GET','/v1/battles/'+repeatId+'/votes'),env);assert.equal((await eligible2.json()).eligible,true);
+   const before2=await readOrdinaryProgressSnapshot(db),actorId='ordinary-network-'+viewer.personId;
+   const oldAccount=before2.snapshot.players.find(p=>p.actorId===actorId);
+   const cast2=await worker.fetch(await request2(81,'POST','/v1/battles/'+repeatId+'/votes',JSON.stringify({choice:'B'})),env);assert.equal(cast2.status,200,await cast2.clone().text());
+   const castSnapshot=await readOrdinaryProgressSnapshot(db),castAccount=castSnapshot.snapshot.players.find(p=>p.actorId===actorId);
+   assert.equal(castAccount.points,oldAccount.points-1);assert.equal(castAccount.rep,oldAccount.rep+1);assert.equal(castAccount.influence,1);
+   const duplicate2=await worker.fetch(await request2(82,'POST','/v1/battles/'+repeatId+'/votes',JSON.stringify({choice:'B'})),env);assert.notEqual(duplicate2.status,200);
+   assert.deepEqual(await readOrdinaryProgressSnapshot(db),castSnapshot);
+   clock=next.deadline_at_ms+1;await worker.scheduled({},env);
+   const finished=await db.prepare('SELECT final_choice,status FROM gameplay_social_vote_deadlines WHERE vote_id=?').bind(next.vote_id).first();assert.equal(finished.status,'closed');
+   const finalSnapshot=await readOrdinaryProgressSnapshot(db),finalAccount=finalSnapshot.snapshot.players.find(p=>p.actorId===actorId);
+   assert.equal(finalAccount.points,castAccount.points+(finished.final_choice==='B'?1:0));assert.equal(finalAccount.rep,Math.max(0,castAccount.rep+(finished.final_choice==='B'?2:-2)));assert.equal(finalAccount.influence,1);
+   assert.equal(finalSnapshot.snapshot.settled.length,2);
+   assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM ordinary_draft_viewer_vote_charge WHERE person_id=? AND plan_version='rep-v1'").bind(viewer.personId).first()).n,2);
+   await worker.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),finalSnapshot);
+   console.log(useD1?'ORDINARY_REPEAT_VIEWER_D1_PASS':'ORDINARY_REPEAT_VIEWER_SQLITE_PASS');
+  }
  }
  console.log('ORDINARY_NAMED_FIXTURE_ROWS',JSON.stringify(named.results));
  if(authoredOverlay&&!authoredFixture)console.log(useD1?'ORDINARY_AUTHORED_LEGACY_DRAW_D1_PASS':'ORDINARY_AUTHORED_LEGACY_DRAW_SQLITE_PASS');

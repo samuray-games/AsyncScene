@@ -8,9 +8,21 @@ CREATE TABLE ordinary_draft_viewer_vote_charge (
   choice TEXT NOT NULL CHECK(choice IN ('A','B')),
   gross INTEGER NOT NULL CHECK(gross IN (1,2)),
   participation_rep INTEGER NOT NULL CHECK(participation_rep=1),
+  plan_version TEXT CHECK(plan_version IS NULL OR plan_version='rep-v1'),
+  battle_id TEXT,
+  cast_at_ms INTEGER,
+  before_points INTEGER,
+  before_rep INTEGER,
+  before_influence INTEGER,
+  before_weekly INTEGER,
+  before_week_start INTEGER,
+  after_rep INTEGER,
+  after_influence INTEGER,
+  after_weekly INTEGER,
+  after_week_start INTEGER,
   PRIMARY KEY(vote_id,person_id),
   UNIQUE(vote_id),
-  FOREIGN KEY(vote_id,person_id) REFERENCES gameplay_social_ballots(vote_id,person_id)
+  FOREIGN KEY(vote_id,person_id) REFERENCES gameplay_social_ballots(vote_id,person_id) DEFERRABLE INITIALLY DEFERRED
 );
 CREATE TRIGGER ordinary_draft_viewer_vote_charge_immutable
 BEFORE UPDATE ON ordinary_draft_viewer_vote_charge
@@ -23,6 +35,7 @@ AFTER INSERT ON gameplay_social_ballots
 WHEN EXISTS(SELECT 1 FROM gameplay_social_votes v
  JOIN ordinary_draft_battle_scope s ON s.battle_id=v.battle_id
  WHERE v.vote_id=NEW.vote_id)
+ AND NOT EXISTS(SELECT 1 FROM ordinary_draft_viewer_vote_charge q WHERE q.vote_id=NEW.vote_id AND q.person_id=NEW.person_id)
 BEGIN
  -- Native ballot admission/uniqueness remains owned by the existing route.
  -- Only an admitted ordinary viewer with the existing price can pay.

@@ -27,6 +27,7 @@ import {createOrdinaryPrivateChatDraft} from '../src/ordinary-progress/ordinary-
 import {createOrdinaryMessageRevisionDraft} from '../src/ordinary-progress/ordinary-message-revision-draft.mjs';
 import {createOrdinaryMessageMoveDraft} from '../src/ordinary-progress/ordinary-message-move-draft.mjs';
 import {createOrdinaryEventHistoryDraft} from '../src/ordinary-progress/ordinary-event-history-draft.mjs';
+import {installOrdinaryRepeatViewerEffect,createOrdinaryRepeatViewerEffect} from '../src/ordinary-progress/ordinary-repeat-viewer-effect-draft.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
@@ -34,6 +35,7 @@ const {config}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fiction
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.jpg':'image/jpeg'};
 const a='a2000000-0000-4000-8000-000000000001', b='a2000000-0000-4000-8000-000000000002',c='a2000000-0000-4000-8000-000000000003';
 const mixed=process.env.ORDINARY_BROWSER_MIXED==='1';
+const repeatVoter=process.env.ORDINARY_BROWSER_REPEAT_VOTER==='1';
 const publicChatEnabled=process.env.ORDINARY_BROWSER_PUBLIC_CHAT==='1';
 const privateChatEnabled=process.env.ORDINARY_BROWSER_PRIVATE_CHAT==='1';
 const revisionEnabled=process.env.ORDINARY_BROWSER_REVISION==='1';
@@ -64,6 +66,7 @@ function makeTLS(){
 }
 async function run(browser,tree,tls){
  const {db,sqlite}=open(),contexts=[];
+ if(repeatVoter){assert.ok(mixed);await installOrdinaryRepeatViewerEffect(db);}
  let clock=Date.now(),origin,profileOwner,publicChat,privateChat,revisionOwner,moveOwner,worker,env;
  const staticRoot=resolve(root,tree);
  const server=https.createServer({key:tls.key,cert:tls.cert},async(req,res)=>{
@@ -110,7 +113,7 @@ async function run(browser,tree,tls){
    signedChatStart:profileOwner.readOwn,signedChatBattle:challenge,
    signedChatCommit:prepareSignedChatCommitForWorker(env,()=>clock,()=>({quorum:7,durationMs:60000}),null,loader),
    readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,()=>clock,loader),
-   signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,...(process.env.ORDINARY_EXPLICIT_MODE==='1'?{ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db,{includeVoteId:true}),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db),readOrdinaryViewerDialogue:createOrdinarySpectatorDialogueDraft(db)}:{})})});
+   signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,...(process.env.ORDINARY_EXPLICIT_MODE==='1'?{ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db,{includeVoteId:true}),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db),readOrdinaryViewerDialogue:createOrdinarySpectatorDialogueDraft(db),...(repeatVoter?{prepareOrdinaryViewerEffect:createOrdinaryRepeatViewerEffect(db,config)}:{})}:{})})});
   const pages=[];const errors=[];const localSaves=[];const explicit=process.env.ORDINARY_EXPLICIT_MODE==='1';
   if(mixed)assert.ok(explicit);
   if(publicChatEnabled)assert.ok(explicit&&!mixed);
@@ -161,6 +164,7 @@ async function run(browser,tree,tls){
    }
   }
   const [A,B,C]=pages;
+  if(repeatVoter)sqlite.prepare('UPDATE ordinary_draft_progress SET rep=15 WHERE actor_id=?').run('ordinary-network-'+c);
   await A.reload({waitUntil:'domcontentloaded'});await B.reload({waitUntil:'domcontentloaded'});
   if(publicChatEnabled){
    const chat=page=>page.locator('#ordinaryNetworkPublicChat');
@@ -405,8 +409,8 @@ async function run(browser,tree,tls){
    assert.match(await viewer.locator('.sp-names').innerText(),/Fictional Alpha и Fictional Bravo/);
    const voteButton=viewer.locator('.sp-vote-button[data-vote-choice="B"]');
    await voteButton.waitFor({state:'visible',timeout:15000});await voteButton.click();
-   await C.waitForFunction(()=>window.Game?.SocialBattles?.controller?.state?.me?.ordinaryProgress?.progress?.points===9&&window.Game?.SocialBattles?.controller?.state?.me?.ordinaryProgress?.progress?.rep===1,null,{timeout:15000});
-   await C.waitForFunction(()=>/^9$/.test(document.getElementById('mePoints')?.textContent)&&/^1$/.test(document.getElementById('meRep')?.textContent),null,{timeout:15000});
+   await C.waitForFunction(want=>{const p=window.Game?.SocialBattles?.controller?.state?.me?.ordinaryProgress?.progress;return p?.points===9&&p?.rep===want.rep&&p?.influence===want.influence;},repeatVoter?{rep:0,influence:1}:{rep:1,influence:0},{timeout:15000});
+   await C.waitForFunction(rep=>/^9$/.test(document.getElementById('mePoints')?.textContent)&&document.getElementById('meRep')?.textContent===String(rep),repeatVoter?0:1,{timeout:15000});
    const actual=sqlite.prepare('SELECT person_id,choice FROM gameplay_social_ballots WHERE vote_id=(SELECT vote_id FROM gameplay_social_votes WHERE battle_id=?)').all(id);
    assert.deepEqual(actual.map(x=>({...x})),[{person_id:c,choice:'B'}]);
   }
@@ -455,10 +459,43 @@ async function run(browser,tree,tls){
    assert.match(await finalEvent.innerText(),/Fictional Bravo/);
    assert.equal(await finalEvent.getByRole('button').count(),0);
    console.log(tree+' ORDINARY_NETWORK_VOTE_EVENTS_BROWSER_PASS');
-   await C.waitForFunction(()=>window.Game?.SocialBattles?.controller?.state?.me?.ordinaryProgress?.progress?.points===10&&window.Game?.SocialBattles?.controller?.state?.me?.ordinaryProgress?.progress?.rep===3,null,{timeout:15000});
-   await C.waitForFunction(()=>/^10$/.test(document.getElementById('mePoints')?.textContent)&&/^3$/.test(document.getElementById('meRep')?.textContent),null,{timeout:15000});
+   await C.waitForFunction(want=>{const p=window.Game?.SocialBattles?.controller?.state?.me?.ordinaryProgress?.progress;return p?.points===10&&p?.rep===want.rep&&p?.influence===want.influence;},repeatVoter?{rep:2,influence:1}:{rep:3,influence:0},{timeout:15000});
+   await C.waitForFunction(rep=>/^10$/.test(document.getElementById('mePoints')?.textContent)&&document.getElementById('meRep')?.textContent===String(rep),repeatVoter?2:3,{timeout:15000});
    assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
    console.log(tree+' ORDINARY_MIXED_VIEWER_BROWSER_PASS');
+   if(repeatVoter){
+    const previousVote=sqlite.prepare('SELECT vote_id FROM gameplay_social_votes WHERE battle_id=?').get(id).vote_id;
+    const firstReceipt=sqlite.prepare('SELECT plan_version,after_rep,after_influence FROM ordinary_draft_viewer_vote_charge WHERE vote_id=?').get(previousVote);
+    assert.deepEqual({...firstReceipt},{plan_version:'rep-v1',after_rep:0,after_influence:1});
+    await A.locator('.sb-opponent').waitFor({state:'visible',timeout:15000});await A.locator('.sb-opponent').selectOption(b);
+    await A.getByRole('button',{name:'Вызвать',exact:true}).click();
+    const newCard=A.locator('.sb-card:not([data-battle-id="'+id+'"])');
+    await newCard.waitFor({state:'visible',timeout:15000});const nextId=await newCard.getAttribute('data-battle-id');assert.notEqual(nextId,id);
+    if(!await newCard.locator('.sb-body').count())await newCard.locator('.sb-card-head').click();
+    await newCard.getByLabel('Тип атаки',{exact:true}).selectOption('N');await newCard.getByLabel('Тип защиты',{exact:true}).selectOption('C');
+    await newCard.getByRole('button',{name:'Готово',exact:true}).click();
+    await A.waitForFunction(id=>Game.SocialBattles?.controller?.state?.views?.get(id)?.selfCommitted===true,nextId,{timeout:15000});
+    await B.reload({waitUntil:'domcontentloaded'});
+    const nextCardB=B.locator('.sb-card[data-battle-id="'+nextId+'"]');
+    await nextCardB.waitFor({state:'visible',timeout:15000});if(!await nextCardB.locator('.sb-body').count())await nextCardB.locator('.sb-card-head').click();
+    await nextCardB.getByLabel('Тип атаки',{exact:true}).selectOption('T');await nextCardB.getByLabel('Тип защиты',{exact:true}).selectOption('S');
+    await nextCardB.getByRole('button',{name:'Готово',exact:true}).click();
+    await B.waitForFunction(id=>Game.SocialBattles?.controller?.state?.views?.get(id)?.revealed===true,nextId,{timeout:15000});
+    const nextVote=sqlite.prepare('SELECT d.vote_id,d.deadline_at_ms FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').get(nextId);
+    await C.reload({waitUntil:'domcontentloaded'});
+    await C.locator('#ordinaryNetworkEvents [data-vote-id="'+nextVote.vote_id+'"]').getByRole('button',{name:'Показать в чате',exact:true}).click({timeout:15000});
+    const nextViewer=C.locator('#socialSpectatorRoot .sp-card[data-battle-id="'+nextId+'"]');
+    await nextViewer.locator('.sp-vote-button[data-vote-choice="B"]').click({timeout:15000});
+    await C.waitForFunction(()=>{const p=Game.SocialBattles?.controller?.state?.me?.ordinaryProgress?.progress;return p?.points===9&&p?.rep===3&&p?.influence===1;},null,{timeout:15000});
+    clock=nextVote.deadline_at_ms+1;await worker.scheduled({},env);await worker.scheduled({},env);
+    const nextFinal=sqlite.prepare('SELECT final_choice FROM gameplay_social_vote_deadlines WHERE vote_id=?').get(nextVote.vote_id);
+    const expected=nextFinal.final_choice==='B'?{points:10,rep:5}:{points:9,rep:1};
+    await C.reload({waitUntil:'domcontentloaded'});
+    await C.waitForFunction(want=>{const p=Game.SocialBattles?.controller?.state?.me?.ordinaryProgress?.progress;return p?.points===want.points&&p?.rep===want.rep&&p?.influence===1;},expected,{timeout:15000});
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_viewer_vote_charge WHERE person_id=?').get(c).n,2);
+    const repeatSaved=await readOrdinaryProgressSnapshot(db);assert.equal(repeatSaved.snapshot.settled.length,2);await worker.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),repeatSaved);
+    console.log(tree+' ORDINARY_REPEAT_VIEWER_BROWSER_PASS');
+   }
   }
   if(explicit){
    for(const [i,page] of pages.entries()){

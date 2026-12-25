@@ -17,7 +17,7 @@ export function registerScopedOrdinaryFixture(db,persistence,now,{namedJudgeRost
 }
 async function readPaidViewers(db,voteId){
  const rows=(await db.prepare(
-   'SELECT c.person_id AS personId,c.actor_id AS viewerId,c.choice,c.gross,c.participation_rep AS participationRep FROM ordinary_draft_viewer_vote_charge c JOIN gameplay_social_ballots b ON b.vote_id=c.vote_id AND b.person_id=c.person_id AND b.choice=c.choice WHERE c.vote_id=? ORDER BY c.person_id'
+   'SELECT c.person_id AS personId,c.actor_id AS viewerId,c.choice,c.gross,c.participation_rep AS participationRep,c.plan_version AS planVersion FROM ordinary_draft_viewer_vote_charge c JOIN gameplay_social_ballots b ON b.vote_id=c.vote_id AND b.person_id=c.person_id AND b.choice=c.choice WHERE c.vote_id=? ORDER BY c.person_id'
  ).bind(voteId).all()).results;
  return rows;
 }

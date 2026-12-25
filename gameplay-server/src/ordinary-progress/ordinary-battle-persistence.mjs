@@ -49,7 +49,7 @@ async function runNativeVoteClose(nativeStatements,voteId,winner,paidPersonalRow
   namedConfirmation.push(db.prepare(`UPDATE ordinary_draft_revision SET revision=CASE WHEN
     (SELECT COUNT(*) FROM gameplay_social_ballots WHERE vote_id=?)=? AND
     (SELECT COUNT(*) FROM ordinary_draft_viewer_vote_charge c JOIN gameplay_social_ballots b ON b.vote_id=c.vote_id AND b.person_id=c.person_id AND b.choice=c.choice
-     JOIN json_each(?) r ON c.person_id=json_extract(r.value,'$.personId') AND c.actor_id=json_extract(r.value,'$.viewerId') AND c.choice=json_extract(r.value,'$.choice') AND c.gross=json_extract(r.value,'$.gross') AND c.participation_rep=json_extract(r.value,'$.participationRep')
+     JOIN json_each(?) r ON c.person_id=json_extract(r.value,'$.personId') AND c.actor_id=json_extract(r.value,'$.viewerId') AND c.choice=json_extract(r.value,'$.choice') AND c.gross=json_extract(r.value,'$.gross') AND c.participation_rep=json_extract(r.value,'$.participationRep') AND COALESCE(c.plan_version,'legacy')=COALESCE(json_extract(r.value,'$.planVersion'),'legacy')
      WHERE c.vote_id=?)=? THEN revision ELSE NULL END WHERE singleton=1`).bind(voteId,viewers.length,JSON.stringify(viewers),voteId,viewers.length));
  }
  return db.batch([...nativeStatements,confirmation,...namedConfirmation,...prepared(db,p)]);

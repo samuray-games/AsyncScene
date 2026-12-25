@@ -118,6 +118,11 @@ jobs:
           grep -Fxq 'ORDINARY_PAID_MIXED_MINORITY_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_VIEWER_SAVED_RESULT_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_VIEWER_SEPARATE_SCOPE_D1_PASS' "$log"
+          node gameplay-server/test/ordinary-voter-rep-progression.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_VOTER_REP_PROGRESSION_PURE_PASS' "$log"
+          ORDINARY_SIGNED_ADMISSION=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_MIXED_VOTE_FIXTURE=1 ORDINARY_PAID_VIEWER_CAST=1 ORDINARY_PAID_VIEWER_CLOSE=1 ORDINARY_REPEAT_VIEWER_D1=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_VIEWER_CONVERSION_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_REPEAT_VIEWER_D1_PASS' "$log"
       - name: Existing public text contract and ordinary shared signed chat
         env:
           WRANGLER_SEND_METRICS: 'false'
@@ -377,6 +382,9 @@ jobs:
           grep -Fxq 'AsyncScene/Web ORDINARY_OWN_BATTLE_NAVIGATION_BROWSER_PASS' "$log"
           grep -Fxq 'docs ORDINARY_TERMINAL_EVENT_HISTORY_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_TERMINAL_EVENT_HISTORY_PASS' "$log"
+          ORDINARY_BROWSER_REPEAT_VOTER=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_REPEAT_VIEWER_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_REPEAT_VIEWER_BROWSER_PASS' "$log"
 
       - name: Actual ordinary shared public chat in both game copies
         env:
