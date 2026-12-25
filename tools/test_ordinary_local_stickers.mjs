@@ -22,6 +22,8 @@ function fresh(tree,existing){
  assert.ok(a>=0&&b>a&&c>=0&&e>c);
  vm.runInContext('(function(){const S=Game.__S,UI=Game.UI;const nowHHMM=()=>UI.nowHHMM();const getPlayerByName=name=>Object.values(S.players).find(p=>p.name===name);const isCopSpeaker=()=>false;const normalizePublic=x=>String(x);'+chat.slice(a,b)+'})()',context,{filename:'exact-public-append.js'});
  vm.runInContext('(function(){const UI=Game.UI,getS=()=>Game.__S,refreshDmHeader=()=>{};'+dm.slice(c,e)+'})()',context,{filename:'exact-dm-append.js'});
+ // Existing complete loop owner installs its actual player-reaction wrapper.
+ vm.runInContext(read(tree,'ui/ui-loops.js'),context,{filename:'ui-loops.js'});
  return {Game,S,store,resume,hide:()=>listeners.get('pagehide')?.({persisted:false})};
 }
 const stats=({Game,S})=>copy({points:S.me.points,rep:S.rep,wins:S.me.wins,influence:S.me.influence,ledger:Game.__D.moneyLog,battles:S.battles.length,events:S.events.length,reward:S.points.lastChatRewardAt,total:Game._ConflictEconomy.sumPointsSnapshot().total});
@@ -39,6 +41,7 @@ for(const tree of ['docs','AsyncScene/Web'])test(tree+' exact ordinary sticker a
  Game.UI.dmPushLine(peer.id,name,'обычная локальная реплика');
  Game.__A.pushDm(peer.id,peer.name,'штатный входящий ответ',{playerId:peer.id});
  const before=stats(f),chat=S.chat.length,dm=S.dm.logs[peer.id].length;
+ const previousPlayerMessageAt=S.lastPlayerMessageAt,previousNonces=copy(S.chatAutoReplyNonceByMessageId||{});
  assert.equal(Game.OrdinaryStickers.send('chat',null,'046-0001'),true);
  assert.equal(Game.OrdinaryStickers.send('dm',peer.id,'046-0002'),true);
  assert.equal(S.chat.length,chat+1);assert.equal(S.dm.logs[peer.id].length,dm+1);
@@ -46,6 +49,8 @@ for(const tree of ['docs','AsyncScene/Web'])test(tree+' exact ordinary sticker a
  assert.equal(publicRow.stickerId,'046-0001');assert.equal(publicRow.text,'');assert.equal(publicRow.speakerId,'me');
  assert.equal(thread.at(-1).stickerId,'046-0002');assert.equal(thread.at(-1).text,'');
  assert.deepEqual(stats(f),before);
+ assert.equal(S.lastPlayerMessageAt,previousPlayerMessageAt);
+ assert.deepEqual(copy(S.chatAutoReplyNonceByMessageId||{}),previousNonces);
  assert.equal(Game.OrdinaryWorld.captureStatus().kind,'saved');
  const recorded=JSON.parse(f.store.get(key)).checkpoint.state;
  assert.deepEqual(recorded.ordinaryDmHistory,{[peer.id]:thread});
@@ -67,4 +72,38 @@ for(const tree of ['docs','AsyncScene/Web'])test(tree+' bounded sticker-bearing 
  assert.deepEqual(Object.keys(projection),[peer.id]);assert.equal(projection[peer.id].length,120);
  assert.equal(Game.OrdinaryStickers.validDmHistory(projection,S.players,name),true);
  assert.equal(Game.OrdinaryWorld.captureStatus().kind,'saved');
+});
+
+for(const tree of ['docs','AsyncScene/Web'])test(tree+' long existing plain DM remains exact alongside sticker and after native restore',()=>{
+ const f=fresh(tree),peer=openOrdinary(f),{Game,S}=f;
+ const longText='я'.repeat(10001);
+ Game.UI.dmPushLine(peer.id,name,longText);
+ const before=stats(f);
+ assert.equal(Game.OrdinaryStickers.send('dm',peer.id,'046-0003'),true);
+ assert.equal(Game.OrdinaryWorld.captureStatus().kind,'saved');
+ const thread=copy(S.dm.logs[peer.id]);
+ assert.equal(thread[0].text,longText);assert.equal(thread[1].stickerId,'046-0003');
+ assert.deepEqual(JSON.parse(f.store.get(key)).checkpoint.state.ordinaryDmHistory[peer.id],thread);
+ assert.equal(f.hide().kind,'saved');const restored=fresh(tree,f.store);
+ assert.equal(restored.resume.kind,'ready');assert.deepEqual(copy(restored.S.dm.logs[peer.id]),thread);
+ assert.deepEqual(stats(restored),before);
+});
+
+for(const tree of ['docs','AsyncScene/Web'])test(tree+' actual existing chat reaction wrapper still reacts to ordinary text, not sticker',()=>{
+ const f=fresh(tree),peer=openOrdinary(f),{Game,S}=f,oldPicker=Game.NPC.pickReactingNpc,oldGenerate=Game.NPC.generateReactionToMe;
+ assert.equal(typeof oldGenerate,'function');
+ let generated=0;
+ // Select a real ordinary NPC in the fixture; delegate the actual generator.
+ Game.NPC.pickReactingNpc=()=>peer;
+ Game.NPC.generateReactionToMe=(...args)=>{generated++;return oldGenerate(...args);};
+ try{
+  const initial=S.chat.length,oldAt=S.lastPlayerMessageAt;
+  assert.equal(Game.OrdinaryStickers.send('chat',null,'046-0004'),true);
+  assert.equal(S.chat.length,initial+1);assert.equal(generated,0);assert.equal(S.lastPlayerMessageAt,oldAt);
+  const id='ordinary-text-control';
+  Game.UI.pushChat({name,speakerId:'me',text:'обычная реплика',id});
+  assert.equal(generated,1);assert.ok(Number.isFinite(S.lastPlayerMessageAt));
+  assert.equal(S.chat.filter(row=>row.id===id).length,1);
+  assert.equal(S.chat.filter(row=>row.sourceTag==='player_reaction').length,1);
+ }finally{Game.NPC.pickReactingNpc=oldPicker;Game.NPC.generateReactionToMe=oldGenerate;}
 });

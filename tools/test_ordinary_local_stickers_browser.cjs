@@ -51,13 +51,16 @@ async function runTree(browser,tree){
   assert.equal(await page.evaluate(()=>Game.OrdinaryWorld.captureConfirmed().kind),'saved');
   assert.equal(await page.evaluate(key=>Object.hasOwn(JSON.parse(localStorage.getItem(key)).checkpoint.state,'ordinaryDmHistory'),key),false);
   await page.reload({waitUntil:'domcontentloaded'});await normal(page);assert.equal(await page.evaluate(()=>Game.__S.me.name),name);
-  const before=await stats(page),chatCount=await page.evaluate(()=>Game.__S.chat.length);
+  const before=await stats(page),chatBefore=await page.evaluate(()=>({rows:Game.__S.chat,previousPlayerMessageAt:Game.__S.lastPlayerMessageAt??null,nonces:Game.__S.chatAutoReplyNonceByMessageId||{}})),chatCount=chatBefore.rows.length;
   // A sticker is a typed message, and must not submit the ordinary text draft.
   await page.locator('#chatInput').fill('отдельный неотправленный текст');
   await picker(page,'chat','О, свои!',true);
   assert.equal(await page.locator('#chatInput').inputValue(),'отдельный неотправленный текст');
-  const publicRow=await page.evaluate(()=>{const rows=Game.__S.chat.filter(row=>row.stickerId==='046-0001');return {count:rows.length,row:rows[0],total:Game.__S.chat.length};});
+  const publicRow=await page.evaluate(()=>{const rows=Game.__S.chat.filter(row=>row.stickerId==='046-0001');return {count:rows.length,row:rows[0],total:Game.__S.chat.length,previousRows:Game.__S.chat.slice(0,-1),previousPlayerMessageAt:Game.__S.lastPlayerMessageAt??null,nonces:Game.__S.chatAutoReplyNonceByMessageId||{}};});
   assert.equal(publicRow.count,1);assert.equal(publicRow.total,chatCount+1);
+  assert.deepEqual(publicRow.previousRows,chatBefore.rows);
+  assert.equal(publicRow.previousPlayerMessageAt,chatBefore.previousPlayerMessageAt);
+  assert.deepEqual(publicRow.nonces,chatBefore.nonces);
   assert.equal(publicRow.row.text,'');assert.equal(publicRow.row.speakerId,'me');assert.equal(publicRow.row.sourceTag,'ordinary_sticker');
   assert.deepEqual(await stats(page),before);
   await fullImage(page.locator('#chatLog img[data-sticker-id="046-0001"]'));

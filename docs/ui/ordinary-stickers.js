@@ -2,7 +2,7 @@
 // The network and historical first experience retain their original controls.
 (function(root){
 "use strict";
-const Game=root.Game=root.Game||{},TAG="ordinary_sticker",DM_LIMIT=120;
+const Game=root.Game=root.Game||{},TAG="ordinary_sticker",DM_LIMIT=120,MAX_WORLD_TEXT=2000000;
 const own=(object,key)=>!!object&&Object.prototype.hasOwnProperty.call(object,key);
 const validId=id=>typeof id==="string"&&/^046-00(?:0[1-9]|1[0-2])$/.test(id);
 const str=(value,max)=>typeof value==="string"&&value.length<=max;
@@ -16,7 +16,7 @@ function ordinaryPeer(players,id){
  return peer?.id===id&&peer.npc===true&&peer.role==="crowd"?peer:null;
 }
 function validDmRow(row,name,peer){
- if(!row||typeof row!=="object"||Array.isArray(row)||!str(row.t,32)||!str(row.text,10000))return false;
+ if(!row||typeof row!=="object"||Array.isArray(row)||!str(row.t,32)||!str(row.text,MAX_WORLD_TEXT))return false;
  if(own(row,"stickerId"))return Object.keys(row).length===4&&row.from===name&&row.text===""&&validId(row.stickerId);
  if(own(row,"from"))return Object.keys(row).length===3&&[name,peer.name].includes(row.from);
  // Native incoming ordinary DM messages also carry the existing mention metadata.

@@ -46,6 +46,7 @@ jobs:
           print('APPROVED_STICKERS_12_EXACT_BOTH_MIRRORS')
           PY
           cmp docs/index.html AsyncScene/Web/index.html
+          cmp docs/ordinary-world.js AsyncScene/Web/ordinary-world.js
           cmp docs/ui/ordinary-sticker-picker.mjs AsyncScene/Web/ui/ordinary-sticker-picker.mjs
           cmp docs/ui/ordinary-stickers.js AsyncScene/Web/ui/ordinary-stickers.js
           cmp docs/ui/ordinary-stickers.css AsyncScene/Web/ui/ordinary-stickers.css
