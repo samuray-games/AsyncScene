@@ -15,8 +15,20 @@ function ordinaryPeer(players,id){
  const peer=typeof id==="string"?players?.[id]:null;
  return peer?.id===id&&peer.npc===true&&peer.role==="crowd"?peer:null;
 }
+// Explicit provenance is carried only by the actual ordinary DM composer.
+function validOwnDmText(row,name){
+ if(!row||typeof row!=="object"||Array.isArray(row)||row.ownOrdinaryText!==true||
+   row.from!==name||!str(row.t,32)||!str(row.text,MAX_WORLD_TEXT)||!row.text.trim()||
+   typeof row.id!=="string"||!row.id.startsWith("ordinary-dm-own:")||row.id.length>128||row.id.length<=16)return false;
+ const keys=["id","t","from","text","ownOrdinaryText"];
+ if(own(row,"edited")){if(row.edited!==true)return false;keys.push("edited");}
+ return Object.keys(row).length===keys.length&&keys.every(key=>own(row,key));
+}
+const dmHistoryMaterial=row=>own(row,"stickerId")||(row?.ownOrdinaryText===true&&row.edited===true);
+const ownDmIdsUnique=rows=>rows.filter(row=>own(row,"ownOrdinaryText")).every(row=>rows.filter(other=>other?.id===row.id).length===1);
 function validDmRow(row,name,peer){
  if(!row||typeof row!=="object"||Array.isArray(row)||!str(row.t,32)||!str(row.text,MAX_WORLD_TEXT))return false;
+ if(own(row,"ownOrdinaryText"))return validOwnDmText(row,name);
  if(own(row,"stickerId"))return Object.keys(row).length===4&&row.from===name&&row.text===""&&validId(row.stickerId);
  if(own(row,"from"))return Object.keys(row).length===3&&[name,peer.name].includes(row.from);
  // Native incoming ordinary DM messages also carry the existing mention metadata.
@@ -34,10 +46,10 @@ function captureDmHistory(state){
  for(const [id,log] of Object.entries(state?.dm?.logs||{})){
   const peer=ordinaryPeer(state.players,id);if(!peer||!Array.isArray(log))continue;
   const visible=log.slice(-DM_LIMIT);
-  if(!visible.some(row=>own(row,"stickerId")))continue;
-  if(visible.some(row=>own(row,"stickerId")&&!validDmRow(row,name,peer)))throw Error("ordinary sticker row");
+  if(!visible.some(dmHistoryMaterial))continue;
+  if(visible.some(row=>(own(row,"stickerId")||own(row,"ownOrdinaryText"))&&!validDmRow(row,name,peer)))throw Error("ordinary typed DM row");
   const rows=visible.filter(row=>row?.isSystem!==true&&[name,peer.name].includes(row?.from??row?.name));
-  if(!rows.every(row=>validDmRow(row,name,peer)))throw Error("ordinary sticker thread");
+  if(!ownDmIdsUnique(rows)||!rows.every(row=>validDmRow(row,name,peer)))throw Error("ordinary saved DM thread");
   output[id]=rows.map(row=>({...row,...(Array.isArray(row.mentions)?{mentions:row.mentions.slice()}: {})}));
  }
  return output;
@@ -47,7 +59,7 @@ function validDmHistory(history,players,name){
  return Object.entries(history).every(([id,rows])=>{
   const peer=ordinaryPeer(players,id);
   return !!peer&&Array.isArray(rows)&&rows.length>0&&rows.length<=DM_LIMIT&&
-   rows.some(row=>own(row,"stickerId"))&&rows.every(row=>validDmRow(row,name,peer));
+   rows.some(dmHistoryMaterial)&&ownDmIdsUnique(rows)&&rows.every(row=>validDmRow(row,name,peer));
  });
 }
 function ordinaryMode(state=Game.__S){
@@ -189,7 +201,7 @@ async function openPicker(channel,button){
  showPickerStatus(saveHint(),false);
 }
 
-Game.OrdinaryStickers=Object.freeze({validId,validChatRow,validDmHistory,captureDmHistory,eligible,canSendDm,refresh,renderChatSticker,renderDmSticker,send});
+Game.OrdinaryStickers=Object.freeze({validId,validChatRow,validOwnDmText,validDmHistory,captureDmHistory,eligible,canSendDm,refresh,renderChatSticker,renderDmSticker,send});
 if(root.document){
  root.document.addEventListener("DOMContentLoaded",refresh,{once:true});
  root.addEventListener?.("stage7:player-entered-game",refresh);

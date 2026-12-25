@@ -29,16 +29,21 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git hash-object docs/index.html)" = 2b563096fcc55ee75ad6a17e78592fc3b2d4d59b
+          test "$(git hash-object docs/index.html)" = ff0f6d41e546aa31daf441e0696d4d26ea7151d1
           test "$(git hash-object docs/ui/ui-chat.js)" = eb9b14206cc261168a20a6d1bf20ae0ceb6d2f81
           test "$(git hash-object docs/ui/ui-core.js)" = a90fc264791867b936bb993f04d08b95ee26a92a
           test "$(git hash-object tools/test_ordinary_own_text_edit.mjs)" = 56d9c4e65015029fd08bf452a32b8dc8bf8ffc31
           test "$(git hash-object tools/test_ordinary_own_text_edit_browser.cjs)" = 38a7e78cd2b206a960c82a02a7c9d6b2c253c0ac
+          test "$(git hash-object docs/ui/ui-dm.js)" = d9bfb2963abb4d5d71ab036521066782b632a116
+          test "$(git hash-object docs/ui/ordinary-stickers.js)" = 2fac846973f65c9e6f0cab9bcf313201b09f1f7f
+          test "$(git hash-object tools/test_ordinary_own_dm_text_edit.mjs)" = 882e89e9bf56039c4c3f710c94477e8f7447bdd1
+          test "$(git hash-object tools/test_ordinary_own_dm_text_edit_browser.cjs)" = cee2c80e510e632d778e14fd8ec9450af264359a
           cmp docs/index.html AsyncScene/Web/index.html
           cmp docs/ui/ui-chat.js AsyncScene/Web/ui/ui-chat.js
           cmp docs/ui/ui-core.js AsyncScene/Web/ui/ui-core.js
-          node --test tools/test_ordinary_own_text_edit.mjs
-          node --test tools/test_ordinary_local_stickers.mjs
+          cmp docs/ui/ui-dm.js AsyncScene/Web/ui/ui-dm.js
+          cmp docs/ui/ordinary-stickers.js AsyncScene/Web/ui/ordinary-stickers.js
+          node --test tools/test_ordinary_own_text_edit.mjs tools/test_ordinary_own_dm_text_edit.mjs tools/test_ordinary_local_stickers.mjs
       - name: Real Chromium mobile interactions
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
@@ -54,6 +59,9 @@ jobs:
           node tools/test_ordinary_own_text_edit_browser.cjs | tee "$log"
           grep -Fxq 'docs ORDINARY_OWN_TEXT_EDIT_RELOAD_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_OWN_TEXT_EDIT_RELOAD_PASS' "$log"
+          node tools/test_ordinary_own_dm_text_edit_browser.cjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_OWN_DM_TEXT_EDIT_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_DM_TEXT_EDIT_RELOAD_PASS' "$log"
       - name: Real WebKit mobile interactions
         shell: bash
         run: |
@@ -64,3 +72,6 @@ jobs:
           BROWSER_ENGINE=webkit node tools/test_ordinary_own_text_edit_browser.cjs | tee "$log"
           grep -Fxq 'docs ORDINARY_OWN_TEXT_EDIT_RELOAD_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_OWN_TEXT_EDIT_RELOAD_PASS' "$log"
+          BROWSER_ENGINE=webkit node tools/test_ordinary_own_dm_text_edit_browser.cjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_OWN_DM_TEXT_EDIT_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_DM_TEXT_EDIT_RELOAD_PASS' "$log"

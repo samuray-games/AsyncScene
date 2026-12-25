@@ -404,6 +404,109 @@ console.warn("UI_RESPECT_HOOKS_READY", {
   }
   UI.dmPushLine = dmPushLine;
 
+  // The only provenance source is the normal human DM input handler below.
+  // Do not infer authorship from a display name or retroactively tag old rows.
+  function boundOrdinaryDmTextOwner(S, peerId) {
+    try {
+      const peer = S?.players?.[peerId];
+      return S === Game.__S && S.me?.id === "me" && peer?.id === peerId &&
+        peer.npc === true && peer.role === "crowd" &&
+        Game.OrdinaryStickers?.eligible?.(S) === true &&
+        S.dm?.open === true && S.dm.trophyOpen !== true &&
+        S.dm.activeId === peerId && S.dm.withId === peerId &&
+        !!Game.OrdinaryHistory?.forState?.(S) &&
+        typeof Game.OrdinaryWorld?.captureConfirmed === "function";
+    } catch (_) { return false; }
+  }
+  function appendOrdinaryDmComposerText(peerId, text) {
+    const S = getS(), own = boundOrdinaryDmTextOwner(S, peerId);
+    const before = S.dm?.logs?.[peerId]?.length || 0;
+    dmPushLine(peerId, S.me.name, text);
+    if (!own) return;
+    const rows = S.dm?.logs?.[peerId], row = rows?.at(-1);
+    // Native append is synchronous and remains unchanged for all other callers.
+    if (rows?.length !== before + 1 || row?.from !== S.me.name || row.text !== text ||
+        !Game.Util?.safeId) return;
+    const id = "ordinary-dm-own:" + Game.Util.safeId();
+    if (id.length > 128 || Object.values(S.dm.logs).some(log => Array.isArray(log) && log.some(line => line?.id === id))) return;
+    row.id = id;
+    row.ownOrdinaryText = true;
+  }
+  function findEditableOwnDmText(S, peerId, messageId) {
+    if (!boundOrdinaryDmTextOwner(S, peerId) || typeof messageId !== "string") return null;
+    const thread = S.dm.logs?.[peerId];
+    if (!Array.isArray(thread)) return null;
+    const matches = thread.filter(row => row?.id === messageId);
+    if (matches.length !== 1 || !thread.slice(-120).includes(matches[0])) return null;
+    return Game.OrdinaryStickers?.validOwnDmText?.(matches[0], S.me.name) ? matches[0] : null;
+  }
+  function editOrdinaryOwnDmText(S, peerId, messageId, expectedText, rawText) {
+    const row = findEditableOwnDmText(S, peerId, messageId);
+    // The DM composer already trims its text, and has no input maxlength.
+    // The existing complete checkpoint envelope remains the authoritative cap.
+    if (!row || row.text !== expectedText || typeof rawText !== "string") return "unavailable";
+    const next = rawText.trim();
+    if (!next) return "empty";
+    if (next.length > 2000000) return "not-saved";
+    if (next === row.text) return "unchanged";
+    const previous = row.text, hadEdited = Object.hasOwn(row, "edited");
+    row.text = next; row.edited = true;
+    let saved = false;
+    try { saved = Game.OrdinaryWorld.captureConfirmed().kind === "saved"; } catch (_) {}
+    if (!saved) {
+      row.text = previous;
+      if (!hadEdited) delete row.edited;
+      return "not-saved";
+    }
+    UI.requestRenderAll?.();
+    return "saved";
+  }
+  let ordinaryDmEditDialog = null, ordinaryDmEditSelection = null;
+  function openOwnDmTextEditor(peerId, id) {
+    const row = findEditableOwnDmText(getS(), peerId, id);
+    if (!row) return;
+    if (!ordinaryDmEditDialog) {
+      const dialog = document.createElement("dialog");
+      dialog.id = "ordinaryOwnDmTextEditDialog";
+      dialog.setAttribute("aria-label", "Изменить сообщение в личке");
+      dialog.style.cssText = "max-width:min(90vw,480px);width:100%;box-sizing:border-box";
+      const input = document.createElement("textarea");
+      input.setAttribute("aria-label", "Текст личного сообщения");
+      input.style.cssText = "display:block;box-sizing:border-box;width:100%;min-height:90px";
+      const status = document.createElement("p");
+      status.setAttribute("role", "status");
+      const save = document.createElement("button");
+      save.type = "button"; save.className = "btn"; save.textContent = "Сохранить";
+      const cancel = document.createElement("button");
+      cancel.type = "button"; cancel.className = "btn"; cancel.textContent = "Отмена";
+      cancel.onclick = () => dialog.close();
+      save.onclick = () => {
+        const selected = ordinaryDmEditSelection;
+        if (!selected) return;
+        const result = editOrdinaryOwnDmText(getS(), selected.peerId, selected.id, selected.text, input.value);
+        if (result === "saved" || result === "unchanged") dialog.close();
+        else status.textContent = result === "empty" ? "Напиши текст сообщения." :
+          result === "not-saved" ? "Не удалось сохранить изменение. Исходное сообщение сохранено." :
+          "Это сообщение больше нельзя изменить.";
+      };
+      dialog.addEventListener("close", () => {
+        const selected = ordinaryDmEditSelection;
+        ordinaryDmEditSelection = null;
+        if (selected && getS().dm?.activeId === selected.peerId)
+          Array.from(document.querySelectorAll("#dmLog [data-own-dm-msg-id]"))
+            .find(el => el.dataset.ownDmMsgId === selected.id)?.querySelector(".ordinaryOwnDmTextEdit")?.focus();
+      });
+      dialog.append(input, status, save, cancel);
+      document.body.appendChild(dialog);
+      ordinaryDmEditDialog = { dialog, input, status };
+    }
+    const { dialog, input, status } = ordinaryDmEditDialog;
+    if (dialog.open) return;
+    ordinaryDmEditSelection = { peerId, id, text: row.text };
+    input.value = row.text; status.textContent = "";
+    try { dialog.showModal(); input.focus(); } catch (_) { ordinaryDmEditSelection = null; }
+  }
+
   function closeDM() {
     const S = getS();
     S.dm.open = false;
@@ -1027,6 +1130,22 @@ console.warn("UI_RESPECT_HOOKS_READY", {
       d.innerHTML = `<b>${fromLabel}:</b> ${textHtml}`;
       const sticker=Game.OrdinaryStickers?.renderDmSticker?.(document,l,withId);
       if(sticker)d.appendChild(sticker);
+      if (findEditableOwnDmText(S, withId, l.id) === l) {
+        d.dataset.ownDmMsgId = l.id;
+        if (l.edited === true) {
+          const marker = document.createElement("span");
+          marker.className = "ordinaryOwnDmTextEdited";
+          marker.textContent = "Изменено";
+          marker.style.cssText = "margin-inline-start:8px;font-size:0.8em;opacity:.8";
+          d.appendChild(marker);
+        }
+        const edit = document.createElement("button");
+        edit.type = "button"; edit.className = "ordinaryOwnDmTextEdit";
+        edit.textContent = "Изменить";
+        edit.style.cssText = "display:block;margin-top:4px;min-height:44px;padding:6px 12px;pointer-events:auto";
+        edit.onclick = event => { event.stopPropagation(); openOwnDmTextEditor(withId, l.id); };
+        d.appendChild(edit);
+      }
       box.appendChild(d);
     });
     box.scrollTop = box.scrollHeight;
@@ -1500,7 +1619,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
         const curId = (getS().dm && getS().dm.withId) ? getS().dm.withId : withId;
         if (!curId) return;
         const target = getS().players[curId];
-        dmPushLine(curId, getS().me.name, text);
+        appendOrdinaryDmComposerText(curId, text);
         try {
           if (Game.__A && typeof Game.__A.handleBattleProvocationZeroPoints === "function") {
             Game.__A.handleBattleProvocationZeroPoints({
