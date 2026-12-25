@@ -730,6 +730,7 @@
       mount.body.replaceChildren();
       mount.links?.replaceChildren();
       mount.links?.setAttribute("aria-label", "Споры в чате. Ждут хода: " + state.awaiting);
+      if(mount.ordinaryCounter)mount.ordinaryCounter.textContent="Ваш ход: "+state.awaiting;
       if (state.error) {
         const error = el("p", "sb-error", state.error);
         error.setAttribute("role", "alert");
@@ -749,6 +750,7 @@
             const link = button("Показать в чате", () => openCard(summary.battleId, true), "sb-jump");
             const phase = state.views.get(summary.battleId)?.phase || summary.phase;
             const row = el("div", ["final", "expired"].includes(phase) ? "sb-link" : "sb-link sb-active");
+            if(mount.ordinaryCounter)row.dataset.battleId=summary.battleId;
             row.append(el("span", "", (summary.opponentName || "Соперник") + " · " + statusOf(summary)), link);
             mount.links.append(row);
           }
@@ -762,6 +764,10 @@
 
     function focusCard() {
       if (!lastCard || !mount.chat || disposed) return;
+      if(mount.ordinaryCounter){
+        lastCard.scrollIntoView({block:"nearest"});
+        const head=lastCard.querySelector(".sb-card-head");head?.focus({preventScroll:true});return;
+      }
       root.Game.UI?.focusSignedChatCard?.(lastCard, ".sb-card-head");
     }
 
@@ -1099,10 +1105,16 @@
     const body = el("div", "sb-root");
     body.id = "socialBattlesRoot";
     block.append(body);
-    let links = null;
+    let links = null,ordinaryCounter=null;
     if (chat) {
       chat.append(block);
-      if (anchor) {
+      if(isolated){
+        const panel=el("section","sb-ordinary-links");
+        panel.append(el("h3","","Споры"));
+        ordinaryCounter=el("p","sb-awaiting","Ваш ход: 0");
+        links=el("nav","sb-links");links.id="ordinaryNetworkOwnBattles";
+        panel.append(ordinaryCounter,links);chat.prepend(panel);
+      }else if (anchor) {
         links = el("nav", "sb-links");
         links.id = "socialBattleLinks";
         links.setAttribute("aria-label", "Споры в чате");
@@ -1111,7 +1123,7 @@
     } else {
       anchor.parentNode.insertBefore(block, anchor.nextSibling);
     }
-    mounted = { block, body, chat, links };
+    mounted = { block, body, chat, links, ordinaryCounter };
     return mounted;
   }
 
@@ -1127,6 +1139,7 @@
     if (mount) {
       mount.body.replaceChildren();
       mount.links?.replaceChildren();
+      if(mount.ordinaryCounter)mount.ordinaryCounter.textContent="Ваш ход: 0";
       root.Game.UI?.updateMobileCounters?.();
     }
   }

@@ -362,13 +362,24 @@ async function run(browser,tree,tls){
   }
   await B.reload({waitUntil:'domcontentloaded'});
   const cardB=B.locator('.sb-card[data-battle-id="'+id+'"]');await cardB.waitFor({state:'visible',timeout:15000});
-  if(!await cardB.locator('.sb-body').count())await cardB.locator('.sb-card-head').click();
+  if(explicit){
+   const ownLink=B.locator('#ordinaryNetworkOwnBattles [data-battle-id="'+id+'"]');
+   await ownLink.getByRole('button',{name:'Показать в чате',exact:true}).waitFor({state:'visible',timeout:15000});
+   await B.locator('.sb-ordinary-links .sb-awaiting').filter({hasText:/^Ваш ход: 1$/}).waitFor({state:'visible',timeout:15000});
+   await ownLink.getByRole('button',{name:'Показать в чате',exact:true}).click();
+   if(C)assert.equal(await C.locator('#ordinaryNetworkOwnBattles [data-battle-id="'+id+'"]').count(),0);
+  }else if(!await cardB.locator('.sb-body').count())await cardB.locator('.sb-card-head').click();
   await cardB.locator('.sb-commit').waitFor({state:'visible',timeout:15000});
   assert.ok(!(await cardB.innerText()).includes(line));
   await cardB.getByLabel('Тип атаки',{exact:true}).selectOption('T');
   await cardB.getByLabel('Тип защиты',{exact:true}).selectOption(mixed?'S':'C');
   await cardB.getByRole('button',{name:'Готово',exact:true}).click();
   await B.waitForFunction(id=>window.Game?.SocialBattles?.controller?.state?.views?.get(id)?.revealed===true,id,{timeout:15000});
+  if(explicit){
+   await B.locator('.sb-ordinary-links .sb-awaiting').filter({hasText:/^Ваш ход: 0$/}).waitFor({state:'visible',timeout:15000});
+   assert.equal(await B.locator('#socialBattlesRoot .sb-card[data-battle-id="'+id+'"]').count(),1);
+   console.log(tree+' ORDINARY_OWN_BATTLE_NAVIGATION_BROWSER_PASS');
+  }
   const vote=sqlite.prepare('SELECT d.deadline_at_ms,v.trigger_reason FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').get(id);
   assert.equal(vote.trigger_reason,mixed?'DRAW':'AUTHORED_TEXT');
   if(mixed){
