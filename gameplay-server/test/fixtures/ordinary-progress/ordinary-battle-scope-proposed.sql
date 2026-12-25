@@ -2,7 +2,7 @@
 -- Separate ordinary battle mode is recorded only at the native battle's birth.
 CREATE TABLE ordinary_draft_battle_scope (
   battle_id TEXT PRIMARY KEY REFERENCES gameplay_battles(battle_id) ON DELETE RESTRICT,
-  territory_id TEXT CHECK(territory_id IS NULL OR territory_id='pond')
+  territory_id TEXT CHECK(territory_id IS NULL OR territory_id IN ('pond','yard','district','center'))
 );
 CREATE TRIGGER ordinary_draft_scope_territory_immutable
 BEFORE UPDATE ON ordinary_draft_battle_scope

@@ -17,14 +17,14 @@ export function createOrdinaryProfileAdmissionDraft({
  const base={db,expectedDestinationOrigin,approvedSettings,now};
  const readProfile=async personId=>{
   if(!allowed(personId))return null;
-  const row=await db.prepare('SELECT actor_id,display_name FROM ordinary_draft_profile_admission WHERE person_id=?').bind(personId).first();
+  const row=await db.prepare('SELECT actor_id,display_name,territory_id FROM ordinary_draft_profile_admission WHERE person_id=?').bind(personId).first();
   if(!row || row.actor_id!==ordinaryNetworkActorId({personId}))return null;
   const service=createOrdinaryNetworkProfileView(db,{personId,displayName:row.display_name,allowedColors:['y']});
   const profile=await service.readOwnOrdinaryProfile();
   if(profile.ordinaryProgress.kind!=='available')return null;
   // Existing signed gameplay wire keeps the verified native participant ID.
   // Only canonical economy storage uses the separate ordinary actor ID.
-  return {...profile,actorId:personId};
+  return {...profile,actorId:personId,ordinaryTerritoryId:row.territory_id};
  };
  const readOwn=createSignedChatStart({...base,async readOwnChatStartup({scope,identity}){
   return scope==='me'?readProfile(identity.actorId):typeof readOrdinaryStartup==='function'?readOrdinaryStartup({scope,identity}):null;
@@ -52,7 +52,10 @@ export function createOrdinaryProfileAdmissionDraft({
    }
    command=JSON.parse(text+decoder.decode());
   }catch{return send({error:'INVALID_COMMAND'},400);}
-  if(!command||Array.isArray(command)||Object.keys(command).length!==1||command.action!=='enter')
+  const enterOnly=command&&command.action==='enter'&&Object.keys(command).length===1;
+  const move=command&&command.action==='move-territory'&&Object.keys(command).length===2&&
+    ['pond','yard','district','center'].includes(command.territoryId);
+  if(!command||Array.isArray(command)||(!enterOnly&&!move))
    return send({error:'INVALID_COMMAND'},400);
   let selectedPerson=null;
   const result=await effects.applySignedRequest({request,composeTrustedEffect({personId}){
@@ -65,6 +68,14 @@ export function createOrdinaryProfileAdmissionDraft({
       /[\p{Cc}\p{Cf}]/u.test(ordinary.displayName))return null;
    const actorId=ordinaryNetworkActorId({personId});
    selectedPerson=personId;
+   if(move)return db.prepare(`UPDATE ordinary_draft_profile_admission SET territory_id=?
+      WHERE person_id=? AND actor_id=? AND NOT EXISTS (
+        SELECT 1 FROM ordinary_draft_battle_scope sc
+        JOIN gameplay_battles g ON g.battle_id=sc.battle_id
+        JOIN gameplay_battle_persons p ON p.battle_id=sc.battle_id
+        WHERE p.person_id=? AND g.phase NOT IN ('final','expired')
+        AND NOT EXISTS(SELECT 1 FROM gameplay_closed_draw_recognition r WHERE r.battle_id=g.battle_id)
+      )`).bind(command.territoryId,personId,actorId,personId);
    return db.prepare(`INSERT INTO ordinary_draft_profile_admission(person_id,actor_id,display_name)
      VALUES(?,?,?) ON CONFLICT(person_id) DO UPDATE SET person_id=excluded.person_id`)
     .bind(personId,actorId,ordinary.displayName);

@@ -1,5 +1,5 @@
 -- Disposable ordinary challenge writer. No numbered migration. Supports
--- only the equal yellow beginner scenario in the existing default pond.
+-- only same-rank ordinary pairs in the existing territory matrix.
 -- The old rankless pair, signed session rules and capability writer remain
 -- separate and unchanged.
 CREATE TABLE ordinary_draft_chat_battle_creates (
@@ -20,15 +20,19 @@ BEGIN
     JOIN ordinary_draft_profile_admission b ON b.person_id=NEW.opponent_id
     JOIN ordinary_draft_progress pa ON pa.actor_id=a.actor_id
     JOIN ordinary_draft_progress pb ON pb.actor_id=b.actor_id
-    WHERE a.person_id=NEW.actor_id AND a.territory_id='pond' AND b.territory_id='pond'
+    WHERE a.person_id=NEW.actor_id AND a.territory_id=b.territory_id
       AND pa.role='citizen' AND pb.role='citizen'
-      AND pa.influence BETWEEN 0 AND 5 AND pb.influence BETWEEN 0 AND 5
+      AND ((pa.influence BETWEEN 0 AND 5 AND pb.influence BETWEEN 0 AND 5 AND a.territory_id IN ('pond','yard'))
+        OR (pa.influence BETWEEN 6 AND 14 AND pb.influence BETWEEN 6 AND 14 AND a.territory_id IN ('yard','district'))
+        OR (pa.influence>=15 AND pb.influence>=15 AND a.territory_id IN ('district','center')))
+      AND json_extract(NEW.genesis_json,'$.participants.A.ordinaryColor')=CASE WHEN pa.influence<6 THEN 'y' WHEN pa.influence<15 THEN 'o' ELSE 'r' END
+      AND json_extract(NEW.genesis_json,'$.participants.B.ordinaryColor')=CASE WHEN pb.influence<6 THEN 'y' WHEN pb.influence<15 THEN 'o' ELSE 'r' END
       AND json_extract(NEW.genesis_json,'$.participants.A.id')=NEW.actor_id
       AND json_extract(NEW.genesis_json,'$.participants.B.id')=NEW.opponent_id
       AND json_extract(NEW.genesis_json,'$.participants.A.role')='citizen'
       AND json_extract(NEW.genesis_json,'$.participants.B.role')='citizen'
       AND json_extract(NEW.genesis_json,'$.battleId')=NEW.battle_id
-  ) THEN RAISE(ABORT,'ORDINARY_BEGINNER_PAIR_UNAVAILABLE') END;
+  ) THEN RAISE(ABORT,'ORDINARY_EQUAL_PAIR_UNAVAILABLE') END;
   SELECT CASE WHEN EXISTS (
     SELECT 1 FROM ordinary_draft_battle_scope s
     JOIN gameplay_battles b ON b.battle_id=s.battle_id
@@ -42,7 +46,7 @@ BEGIN
   VALUES (NEW.battle_id,NEW.genesis_json,json_extract(NEW.genesis_json,'$.events[0]'),NEW.created_at_ms);
   INSERT INTO gameplay_battle_persons(battle_id,side,person_id)
     VALUES(NEW.battle_id,'A',NEW.actor_id),(NEW.battle_id,'B',NEW.opponent_id);
-  INSERT INTO ordinary_draft_battle_scope(battle_id,territory_id) VALUES(NEW.battle_id,'pond');
+  INSERT INTO ordinary_draft_battle_scope(battle_id,territory_id) SELECT NEW.battle_id,territory_id FROM ordinary_draft_profile_admission WHERE person_id=NEW.actor_id;
 END;
 CREATE TRIGGER ordinary_draft_chat_battle_create_immutable
 BEFORE UPDATE ON ordinary_draft_chat_battle_creates

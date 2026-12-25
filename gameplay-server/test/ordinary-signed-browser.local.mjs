@@ -36,6 +36,12 @@ const {config}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fiction
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.jpg':'image/jpeg'};
 const a='a2000000-0000-4000-8000-000000000001', b='a2000000-0000-4000-8000-000000000002',c='a2000000-0000-4000-8000-000000000003';
 const mixed=process.env.ORDINARY_BROWSER_MIXED==='1';
+const equalRank=process.env.ORDINARY_BROWSER_EQUAL_RANK||'y';
+assert.ok(['y','o','r'].includes(equalRank));
+const rankZone={y:'pond',o:'yard',r:'district'}[equalRank];
+const rankInfluence={y:0,o:6,r:15}[equalRank];
+if(equalRank!=='y')assert.ok(process.env.ORDINARY_EXPLICIT_MODE==='1'&&!mixed);
+
 const repeatVoter=process.env.ORDINARY_BROWSER_REPEAT_VOTER==='1';
 const publicChatEnabled=process.env.ORDINARY_BROWSER_PUBLIC_CHAT==='1';
 const privateChatEnabled=process.env.ORDINARY_BROWSER_PRIVATE_CHAT==='1';
@@ -156,6 +162,8 @@ async function run(browser,tree,tls){
    },{sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled,moveEnabled,stickerEnabled});
    assert.equal(admitted.status,200,JSON.stringify(admitted));assert.equal(admitted.result.actorId,personId);
    assert.equal(admitted.result.ordinaryProgress.progress.points,10);
+   if(equalRank!=='y')sqlite.prepare('UPDATE ordinary_draft_progress SET influence=? WHERE actor_id=?').run(rankInfluence,'ordinary-network-'+personId);
+
    if(explicit){
     await page.waitForFunction(()=>window.Game?.__S?.flags?.started===true||window.Game?.__S?.isStarted===true,null,{timeout:15000});
     await page.evaluate(()=>Game.UI.stopLoops());
@@ -178,6 +186,17 @@ async function run(browser,tree,tls){
   const [A,B,C]=pages;
   if(repeatVoter)sqlite.prepare('UPDATE ordinary_draft_progress SET rep=15 WHERE actor_id=?').run('ordinary-network-'+c);
   await A.reload({waitUntil:'domcontentloaded'});await B.reload({waitUntil:'domcontentloaded'});
+  if(equalRank!=='y'){
+   for(const [page,personId] of [[B,b],[A,a]]){
+    const select=page.locator('#ordinaryNetworkTerritorySelect');
+    await select.waitFor({state:'visible',timeout:15000});
+    await select.selectOption(rankZone);
+    await page.getByText('Переход сохранён.',{exact:true}).waitFor({state:'visible',timeout:15000});
+    assert.equal(sqlite.prepare('SELECT territory_id FROM ordinary_draft_profile_admission WHERE person_id=?').get(personId).territory_id,rankZone);
+   }
+   await A.waitForFunction(want=>Array.from(document.querySelectorAll('.sb-opponent option')).some(o=>o.value===want),b,{timeout:15000});
+  }
+
   if(publicChatEnabled){
    const chat=page=>page.locator('#ordinaryNetworkPublicChat');
    const textA='Привет, <город>!',textB='И тебе привет!';
@@ -359,6 +378,10 @@ async function run(browser,tree,tls){
   await A.locator('.sb-card .sb-commit').waitFor({state:'visible',timeout:15000});
   const cardA=A.locator('.sb-card').first();
   const id=await cardA.getAttribute('data-battle-id');assert.ok(id);
+  if(equalRank!=='y'){
+   assert.equal(sqlite.prepare('SELECT territory_id FROM ordinary_draft_battle_scope WHERE battle_id=?').get(id).territory_id,rankZone);
+  }
+
   // Choose legitimate tactics and edit through the real contenteditable plate.
   await cardA.getByLabel('Тип атаки',{exact:true}).selectOption('N');
   await cardA.getByLabel('Тип защиты',{exact:true}).selectOption('C');
@@ -564,7 +587,7 @@ async function run(browser,tree,tls){
    console.log(tree+' ORDINARY_STAGING_COMPOSED_BROWSER_PASS');
   }
   assert.deepEqual(errors,[]);
-  console.log(tree+' ORDINARY_SIGNED_BROWSER_CYCLE_PASS');
+  console.log(tree+' ORDINARY_SIGNED_BROWSER_CYCLE_PASS');if(equalRank!=='y')console.log(tree+' ORDINARY_TERRITORY_EQUAL_RANK_BROWSER_PASS '+equalRank+' '+rankZone);
  }finally{for(const c of contexts)await c.close();await new Promise(resolve=>server.close(resolve));sqlite.close();}
 }
 const tls=makeTLS(),engine=process.env.BROWSER_ENGINE==='webkit'?webkit:chromium;

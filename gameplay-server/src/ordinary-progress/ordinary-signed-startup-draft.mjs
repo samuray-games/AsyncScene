@@ -2,7 +2,7 @@
 // No guessed players, pilot pair or client identity. Ordinary fixture owner
 // remains the source of challenge availability; actual profile/battle rows
 // supply names and progress, not the local browser wallet.
-import {ordinaryAllowedColorsByInfluence} from './ordinary-network-entry.mjs';
+import {ordinaryEqualTerritoryPair} from './ordinary-equal-territory-draft.mjs';
 export function createOrdinarySignedStartupDraft({db,now=Date.now,resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair}){
  if([resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair].some(f=>typeof f!=='function'))throw TypeError('Existing ordinary owner required');
  const allowed=id=>{const a=resolveOrdinaryAdmission(id);return a?.personId===id&&a.role==='citizen';};
@@ -19,15 +19,14 @@ export function createOrdinarySignedStartupDraft({db,now=Date.now,resolveOrdinar
   const actor=identity.actorId;if(!allowed(actor))return null;
   const own=await facts(actor);if(!own||own.role!=='citizen')return null;
   if(scope==='challengeable'){
-   if(own.territory_id!=='pond'||ordinaryAllowedColorsByInfluence(own.influence)[0]!=='y'||await busy(actor))return {players:[]};
-   const rows=(await db.prepare(`SELECT a.person_id,a.display_name,p.influence
+   if(await busy(actor))return {players:[]};
+   const rows=(await db.prepare(`SELECT a.person_id,a.display_name,a.territory_id,p.role,p.influence
      FROM ordinary_draft_profile_admission a JOIN ordinary_draft_progress p ON p.actor_id=a.actor_id
-     WHERE a.person_id<>? AND a.territory_id='pond' AND p.role='citizen' ORDER BY a.person_id`).bind(actor).all()).results;
+     WHERE a.person_id<>? AND a.territory_id=? AND p.role='citizen' ORDER BY a.person_id`).bind(actor,own.territory_id).all()).results;
    const players=[];
    for(const row of rows){
     if(!allowed(row.person_id)||isOrdinaryPairAvailable(actor,row.person_id)!==true||
-       ordinaryAllowedColorsByInfluence(row.influence)[0]!=='y'||
-       checkPair(own.territory_id,'y','y','player',false,false)?.ok!==true||await busy(row.person_id))continue;
+       !ordinaryEqualTerritoryPair(own,row,checkPair)||await busy(row.person_id))continue;
     players.push({actorId:row.person_id,displayName:row.display_name});
    }
    return {players};

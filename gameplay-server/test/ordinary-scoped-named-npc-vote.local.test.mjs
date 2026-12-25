@@ -34,9 +34,16 @@ const signedAdmission=process.env.ORDINARY_SIGNED_ADMISSION==='1';
 const signedChallenge=process.env.ORDINARY_SIGNED_CHALLENGE==='1';
 const signedMove=process.env.ORDINARY_SIGNED_MOVE==='1';
 const signedStartup=process.env.ORDINARY_SIGNED_STARTUP==='1';
+const equalRank=process.env.ORDINARY_EQUAL_RANK_FIXTURE||'y';
+assert.ok(['y','o','r'].includes(equalRank));
+
+const rankZone={y:'pond',o:'yard',r:'district'}[equalRank];
+const rankInfluence={y:0,o:6,r:15}[equalRank];
+
 const useD1=process.env.ORDINARY_NAMED_WORKERD==='1';
 const insufficient=process.env.ORDINARY_NAMED_INSUFFICIENT==='1';
 const paidPersonal=process.env.ORDINARY_PAID_PERSONAL==='1';
+if(equalRank!=='y')assert.ok(signedAdmission&&signedChallenge&&signedMove&&signedStartup&&authoredFixture&&paidPersonal);
 const paidFault=process.env.ORDINARY_PAID_PERSONAL_FAULT==='1';
 const mixed=process.env.ORDINARY_MIXED_VOTE_FIXTURE==='1';
 const paidViewerCast=process.env.ORDINARY_PAID_VIEWER_CAST==='1';
@@ -124,6 +131,15 @@ print(json.dumps(out))
    assert.equal((await response.json()).ordinaryProgress.progress.points,10);
   }
   A=(await a.readOwnOrdinaryProfile()).actorId;B=(await b.readOwnOrdinaryProfile()).actorId;
+  if(equalRank!=='y'){
+   for(const [i,actor] of [A,B].entries()){
+    await db.prepare('UPDATE ordinary_draft_progress SET influence=? WHERE actor_id=?').bind(rankInfluence,actor).run();
+    const moved=await signedOwner.enter(await signedProfileFixtureRequest(sessions[i],{n:5,now:clock,origin:challengeArgs.expectedDestinationOrigin,body:JSON.stringify({action:'move-territory',territoryId:rankZone})}));
+    assert.equal(moved.status,200,await moved.clone().text());
+    const view=await moved.json();assert.equal(view.ordinaryTerritoryId,rankZone);assert.deepEqual(view.allowedColors,[equalRank]);
+   }
+  }
+
   if(signedStartup){
    const available=await signedOwner.readOwn(await startupSign(0,40,'/v1/players?scope=challengeable'));
    assert.equal(available.status,200);assert.deepEqual(await available.json(),{players:[{actorId:personB,displayName:'Fictional 1'}]});
@@ -285,12 +301,12 @@ print(json.dumps(out))
      assert.deepEqual(await res.json(),path.includes('mine')?{battles:[],awaitingMyAction:0}:{players:[]});
     }
    }
-   const bad=await commit('A',32,{commandId:'fixture-invalid-color',selection:{attackColor:'o',defenseColor:'o',attackType:'N',defenseType:'C',role:'citizen'},textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_C'}}});
+   const bad=await commit('A',32,{commandId:'fixture-invalid-color',selection:{attackColor:equalRank==='y'?'o':'y',defenseColor:equalRank==='y'?'o':'y',attackType:'N',defenseType:'C',role:'citizen'},textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_C'}}});
    assert.equal(bad.status,409);
    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_text_commits WHERE battle_id=?').bind(battleId).first()).n,0);
   }
   for(const [side,attackType,defenseType] of [['A','N','C'],['B','T',authoredDecisive?'C':'S']]){
-   const body={commandId:'fixture-authored-'+side,selection:{attackColor:'y',defenseColor:'y',attackType,defenseType,role:'citizen'},
+   const body={commandId:'fixture-authored-'+side,selection:{attackColor:equalRank,defenseColor:equalRank,attackType,defenseType,role:'citizen'},
     textIntent:{attack:{offerId:'attack_'+attackType,...(side==='A'?{finalText:authored}:{})},defense:{offerId:'defense_'+defenseType}}};
    const response=await commit(side,side==='A'?33:34,body);
    assert.equal(response.status,200,await response.clone().text());
@@ -452,6 +468,12 @@ print(json.dumps(out))
  }
  const nativeSaved=JSON.parse((await db.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first()).state_json);
  assert.equal(nativeSaved.participants.A.id,nativeA);assert.equal(nativeSaved.participants.B.id,nativeB);
+ if(equalRank!=='y'){
+  assert.equal(nativeSaved.participants.A.ordinaryColor,equalRank);
+  assert.equal(nativeSaved.participants.B.ordinaryColor,equalRank);
+  assert.equal((await db.prepare('SELECT territory_id FROM ordinary_draft_battle_scope WHERE battle_id=?').bind(battleId).first()).territory_id,rankZone);
+ }
+
  assert.equal((await db.prepare('SELECT winner_id FROM ordinary_draft_result WHERE battle_id=?').bind(battleId).first()).winner_id,close.final_choice==='A'?A:B);
  assert.ok(saved.snapshot.players.every(p=>![personA,personB].includes(p.actorId)));
  await worker.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
@@ -460,7 +482,7 @@ print(json.dumps(out))
    const expected=([personA,personB][i]=== (close.final_choice==='A'?personA:personB))?expectedWinner:expectedLoser;
    const profileResponse=await signedOwner.readOwn(await sign(i,3,'GET'));
    assert.equal(profileResponse.status,200);const profile=await profileResponse.json();
-   assert.equal(profile.actorId,[personA,personB][i]);assert.equal(profile.ordinaryProgress.progress.points,expected);
+   assert.equal(profile.actorId,[personA,personB][i]);assert.equal(profile.ordinaryProgress.progress.points,expected);if(equalRank!=='y')assert.deepEqual(profile.allowedColors,[equalRank]);
    const reentered=await signedOwner.enter(await sign(i,4));assert.equal(reentered.status,200);
    assert.deepEqual(await reentered.json(),profile);
   }
@@ -547,7 +569,7 @@ print(json.dumps(out))
  }
  console.log('ORDINARY_NAMED_FIXTURE_ROWS',JSON.stringify(named.results));
  if(authoredOverlay&&!authoredFixture)console.log(useD1?'ORDINARY_AUTHORED_LEGACY_DRAW_D1_PASS':'ORDINARY_AUTHORED_LEGACY_DRAW_SQLITE_PASS');
- console.log(useD1?'ORDINARY_NAMED_WORKERD_D1_PASS':'ORDINARY_NAMED_SQLITE_PASS');
+ console.log(useD1?'ORDINARY_NAMED_WORKERD_D1_PASS':'ORDINARY_NAMED_SQLITE_PASS');if(equalRank!=='y')console.log('ORDINARY_EQUAL_RANK_FULL_CYCLE_PASS',equalRank,rankZone);
  if(rawPersonState)console.log(useD1?'ORDINARY_NATIVE_PERSON_WORKERD_PASS':'ORDINARY_NATIVE_PERSON_SQLITE_PASS');
  console.log('ORDINARY_SCOPED_NATIVE_NPC_VOTE',JSON.stringify({nativeGenesis:true,separateOrdinaryProgress:true,nativePersonState:rawPersonState,distinctGameActorsAndPersons:!rawPersonState,nativeVote:close,recognized,revision:saved.revision,receiptCount:saved.snapshot.settled.length,initialNow,clock}));
  }

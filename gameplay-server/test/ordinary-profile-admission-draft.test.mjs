@@ -129,3 +129,57 @@ test('established fictional ordinary profiles use one real signed beginner chall
   console.log('ORDINARY_SIGNED_CHALLENGE_DRAFT_PASS');
  }finally{sql.close()}
 });
+
+test('ordinary equal-rank pairs use existing territories and preserve their original game conditions',async()=>{
+ const {createOrdinarySignedStartupDraft}=await import('../src/ordinary-progress/ordinary-signed-startup-draft.mjs');
+ await import('../../docs/conflict/tactical-resolver.js');
+ await import('../../docs/conflict/tactical-lifecycle.js');
+ const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
+ const box={Game:{}};box.window=box;
+ vm.runInNewContext(readFileSync(new URL('../../docs/ordinary-territory.js',import.meta.url),'utf8'),box);
+ const cases=[['pond',0,'y'],['yard',5,'y'],['yard',6,'o'],['district',14,'o'],['district',15,'r'],['center',25,'r']];
+ for(const [zone,influence,color] of cases){
+  const {db,sql}=open();
+  try{
+   const fixture=tag=>insertFictionalProfileSession(db,{personId:'fictional_equal_'+tag,tag:'equal_'+tag,now,origin});
+   const a=await fixture('a'),b=await fixture('b');
+   const metadata=new Map([a,b].map((x,i)=>[x.personId,{personId:x.personId,role:'citizen',displayName:'Fictional '+i}]));
+   const args={db,expectedDestinationOrigin:origin,approvedSettings:settings,now:()=>now,resolveOrdinaryAdmission:id=>metadata.get(id),isOrdinaryPairAvailable:(x,y)=>x!==y&&metadata.has(x)&&metadata.has(y),checkPair:box.Game.OrdinaryTerritory.checkPair};
+   const admission=createOrdinaryProfileAdmissionDraft(args),startup=createOrdinarySignedStartupDraft(args);
+   for(const [id,n] of [[a,1],[b,2]]){
+    assert.equal((await admission.enter(await signedProfileFixtureRequest(id,{n,now,origin}))).status,200);
+    // Progress is supplied by the fictional test owner. Territory is
+    // selected by the normal signed ordinary profile operation.
+    sql.prepare('UPDATE ordinary_draft_progress SET influence=? WHERE actor_id=?').run(influence,'ordinary-network-'+id.personId);
+    const moved=await admission.enter(await signedProfileFixtureRequest(id,{n:n+10,now,origin,body:JSON.stringify({action:'move-territory',territoryId:zone})}));
+    assert.equal(moved.status,200,await moved.clone().text());
+    const movedView=await moved.json();assert.equal(movedView.ordinaryTerritoryId,zone);assert.equal(movedView.ordinaryProgress.progress.points,10);
+    assertValid('meResponse',movedView);
+   }
+   const list=await startup.read({scope:'challengeable',identity:{actorId:a.personId}});
+   assert.deepEqual(list.players.map(x=>x.actorId),[b.personId]);
+   const challenge=createOrdinaryChallengeDraft({...args,buildGenesis({participants,createdAt}){return lc.createBattle({battleId:crypto.randomUUID(),participants,createdAt,deadlineAt:createdAt+60000}).state;}});
+   const response=await challenge(await signedProfileFixtureRequest(a,{n:3,now,origin,path:'/v1/battles',body:JSON.stringify({opponentActorId:b.personId,clientOperationId:'same-tier'})}));
+   assert.equal(response.status,201,await response.clone().text());
+   const {battleId}=await response.json();
+   const stored=sql.prepare('SELECT b.state_json,s.territory_id FROM gameplay_battles b JOIN ordinary_draft_battle_scope s ON s.battle_id=b.battle_id WHERE b.battle_id=?').get(battleId);
+   assert.equal(stored.territory_id,zone);
+   const state=JSON.parse(stored.state_json);
+   assert.equal(state.participants.A.ordinaryColor,color);assert.equal(state.participants.B.ordinaryColor,color);
+   const select={attackColor:color,defenseColor:color,attackType:'N',defenseType:'C',role:'citizen'};
+   const first=lc.execute(state,{type:'commit',commandId:'a',actorId:a.personId,participantId:a.personId,selection:select,expectedVersion:state.version},now+1);
+   assert.equal(first.ok,true,JSON.stringify(first));
+   const second=lc.execute(first.state,{type:'commit',commandId:'b',actorId:b.personId,participantId:b.personId,selection:select,expectedVersion:first.state.version},now+2);
+   assert.equal(second.ok,true,JSON.stringify(second));
+   assert.equal(second.state.phase,'committed');
+
+   assert.deepEqual((await startup.read({scope:'challengeable',identity:{actorId:a.personId}})).players,[]);
+   const blocked=await admission.enter(await signedProfileFixtureRequest(a,{n:22,now,origin,body:JSON.stringify({action:'move-territory',territoryId:zone==='pond'?'yard':'pond'})}));
+   assert.equal(blocked.status,403);
+   const existing=await admission.readOwn(await signedProfileFixtureRequest(a,{n:23,now,origin,method:'GET',path:'/v1/me'}));
+   assert.equal((await existing.json()).ordinaryTerritoryId,zone);
+
+  }finally{sql.close();}
+ }
+ console.log('ORDINARY_EQUAL_TERRITORY_CREATES_6_PASS');
+});

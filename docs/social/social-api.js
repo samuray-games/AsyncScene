@@ -105,6 +105,10 @@
     const enc = encodeURIComponent;
     return Object.freeze({
       me: () => request("GET", "/v1/me"),
+      moveOrdinaryTerritory(territoryId) {
+        if (!["pond","yard","district","center"].includes(territoryId)) throw new SocialApiError("INVALID_TERRITORY",0);
+        return request("POST","/v1/ordinary-profile",{action:"move-territory",territoryId});
+      },
       players: () => request("GET", "/v1/players?scope=challengeable"),
       listBattles: () => request("GET", "/v1/battles?scope=mine"),
       listPublicBattles: (cursor) => request("GET", "/v1/battles?scope=public" + (cursor ? "&cursor=" + enc(cursor) : "")),

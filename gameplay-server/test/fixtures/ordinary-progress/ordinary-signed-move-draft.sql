@@ -33,9 +33,19 @@ BEGIN
       AND ((p.side='A' AND p.person_id=c.actor_id) OR (p.side='B' AND p.person_id=c.opponent_id))
       AND json_extract(b.state_json,'$.participants.'||p.side||'.id')=n.person_id
       AND json_extract(b.state_json,'$.participants.'||p.side||'.role')='citizen'
-      AND a.territory_id='pond' AND pr.role='citizen' AND pr.influence BETWEEN 0 AND 5
-      AND json_extract(NEW.next_state_json,'$.commits.'||p.side||'.selection.attackColor')='y'
-      AND json_extract(NEW.next_state_json,'$.commits.'||p.side||'.selection.defenseColor')='y'
+      AND pr.role='citizen'
+      AND (
+        (json_extract(c.genesis_json,'$.participants.'||p.side||'.ordinaryColor') IN ('y','o','r')
+         AND json_extract(b.state_json,'$.participants.'||p.side||'.ordinaryColor')=json_extract(c.genesis_json,'$.participants.'||p.side||'.ordinaryColor')
+         AND json_extract(NEW.next_state_json,'$.participants.'||p.side||'.ordinaryColor')=json_extract(c.genesis_json,'$.participants.'||p.side||'.ordinaryColor')
+         AND json_extract(NEW.next_state_json,'$.commits.'||p.side||'.selection.attackColor')=json_extract(c.genesis_json,'$.participants.'||p.side||'.ordinaryColor')
+         AND json_extract(NEW.next_state_json,'$.commits.'||p.side||'.selection.defenseColor')=json_extract(c.genesis_json,'$.participants.'||p.side||'.ordinaryColor'))
+        OR
+        (json_type(c.genesis_json,'$.participants.'||p.side||'.ordinaryColor') IS NULL
+         AND a.territory_id='pond' AND pr.influence BETWEEN 0 AND 5
+         AND json_extract(NEW.next_state_json,'$.commits.'||p.side||'.selection.attackColor')='y'
+         AND json_extract(NEW.next_state_json,'$.commits.'||p.side||'.selection.defenseColor')='y')
+      )
   ) THEN RAISE(ABORT,'CHAT_COMMIT_MEMBER_REQUIRED') END;
   INSERT INTO gameplay_battle_text_commits (
     battle_id,side,catalog_version,normalization_version,expected_version,recorded_version,

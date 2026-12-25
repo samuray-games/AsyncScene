@@ -80,6 +80,9 @@
         },
         "ordinaryProgress": {
           "$ref": "#/$defs/ordinaryOwnProgress"
+        },
+        "ordinaryTerritoryId": {
+          "enum": ["pond", "yard", "district", "center"]
         }
       },
       "anyOf": [
@@ -97,6 +100,11 @@
               {
                 "required": [
                   "ordinaryProgress"
+                ]
+              },
+              {
+                "required": [
+                  "ordinaryTerritoryId"
                 ]
               }
             ]

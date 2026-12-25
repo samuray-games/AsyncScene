@@ -72,6 +72,32 @@ function showUnavailable(UI){
   panel.classList.add("ordinary-network-connected");title.textContent="Сетевой режим";
   info.textContent="Отдельный сетевой профиль. Локальная игра не запущена.";
   panel.append(target);await G.SocialBattles?.boot?.();
+  const territorySession=await G.SocialSession.getSession(cfg.apiOrigin);
+  if(territorySession?.sessionId!==session.sessionId)return;
+  const zones=G.OrdinaryTerritory?.zones;
+  if(zones&&Object.hasOwn(zones,me.ordinaryTerritoryId)&&typeof api.moveOrdinaryTerritory==="function"){
+   const section=d.createElement("section"),label=d.createElement("label"),select=d.createElement("select"),notice=d.createElement("p");
+   select.id="ordinaryNetworkTerritorySelect";label.htmlFor=select.id;label.textContent="Территория";select.className="input";
+   for(const [id,z] of Object.entries(zones)){const opt=d.createElement("option");opt.value=id;opt.textContent=z.name+" · "+z.label;select.append(opt);}
+   let confirmed=me.ordinaryTerritoryId,disposed=false;select.value=confirmed;notice.setAttribute("role","status");
+   const dispose=()=>{disposed=true;confirmed="";select.disabled=true;select.replaceChildren();section.remove();root.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);};
+   root.addEventListener(G.SocialSession.SESSION_EVENT,dispose);root.addEventListener("pagehide",dispose,{once:true});
+   select.addEventListener("change",async()=>{
+    if(disposed||select.disabled)return;
+    const requested=select.value;select.disabled=true;select.value=confirmed;
+    try{
+     const before=await G.SocialSession.getSession(cfg.apiOrigin);if(disposed||before?.sessionId!==session.sessionId){dispose();return;}
+     let result;try{result=await api.moveOrdinaryTerritory(requested);}catch(_){result=await api.me();}
+     const fresh=await G.SocialSession.getSession(cfg.apiOrigin);if(disposed||fresh?.sessionId!==session.sessionId){dispose();return;}
+     if(result?.actorId!==me.actorId||result.ordinaryProgressMode!=="server-owned"||!Object.hasOwn(zones,result.ordinaryTerritoryId))throw Error("unconfirmed territory");
+     confirmed=result.ordinaryTerritoryId;select.value=confirmed;
+     notice.textContent=confirmed===requested?"Переход сохранён.":"Сначала заверши текущий спор.";
+     await G.SocialBattles?.controller?.start?.();
+    }catch(_){notice.textContent="Не удалось подтвердить переход.";}
+    finally{if(!disposed){select.value=confirmed;select.disabled=false;}}
+   });
+   section.append(label,select,notice);panel.insertBefore(section,target);
+  }
   await G.SocialSpectator?.boot?.();
   if(cfg.publicChat===true){
    const module=await import("../social/ordinary-public-chat.local.mjs");

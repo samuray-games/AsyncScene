@@ -1,10 +1,10 @@
-// Isolated game-owner composition for the equal beginner scenario only.
+// Isolated game-owner composition for the equal-rank ordinary scenario only.
 // Uses the existing signed session authority and ordinary route contract.
 // No default Worker registration, no legacy pilot role, no new access policy.
 import {createSessionEffectStore} from '../../production/session-effect-store.mjs';
 import {createK1RequestVerifier} from '../../production/k1-request-auth.mjs';
 import {createChatBattleRoute} from '../../production/create-chat-battle-route.mjs';
-import {ordinaryAllowedColorsByInfluence} from './ordinary-network-entry.mjs';
+import {ordinaryEqualTerritoryPair} from './ordinary-equal-territory-draft.mjs';
 
 export function createOrdinaryChallengeDraft({
  db,expectedDestinationOrigin,approvedSettings,now=Date.now,
@@ -37,12 +37,9 @@ export function createOrdinaryChallengeDraft({
      LIMIT 1`).bind(a,b).first();
    if(busy)return {error:'PARTICIPANT_BUSY'};
    const [fa,fb]=await Promise.all([facts(a),facts(b)]);
-   if(!fa||!fb||fa.role!=='citizen'||fb.role!=='citizen'||fa.territory_id!=='pond'||fb.territory_id!=='pond')
-    return {error:'NOT_FOUND'};
-   const ca=ordinaryAllowedColorsByInfluence(fa.influence)[0],cb=ordinaryAllowedColorsByInfluence(fb.influence)[0];
-   if(ca!=='y'||cb!=='y'||checkPair(fa.territory_id,ca,cb,'player',false,false)?.ok!==true)
-    return {error:'NOT_FOUND'};
-   genesis=buildGenesis({createdAt:now(),participants:{A:{id:a,role:'citizen'},B:{id:b,role:'citizen'}}});
+   const pair=ordinaryEqualTerritoryPair(fa,fb,checkPair);
+   if(!pair)return {error:'NOT_FOUND'};
+   genesis=buildGenesis({createdAt:now(),participants:{A:{id:a,role:'citizen',ordinaryColor:pair.color},B:{id:b,role:'citizen',ordinaryColor:pair.color}}});
    if(!genesis)return {error:'COMMIT_REJECTED'};
   }
   const applied=await effects.applySignedRequest({request,composeTrustedEffect({verifiedRequest:p}){

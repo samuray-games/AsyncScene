@@ -1640,13 +1640,16 @@ export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePo
          typeof body.commandId!=="string" || !/^[A-Za-z0-9:_-]{4,100}$/.test(body.commandId)) {
         return {error:"INVALID_COMMAND",status:400};
       }
-      if(body.selection?.attackColor!=="y" || body.selection?.defenseColor!=="y") {
-        return {error:"INVALID_SELECTION",status:409};
-      }
       const restored=lifecycle.restore(snap.state_json);
       if(!restored.ok || restored.state.version!==snap.version) throw Error("CORRUPT_BATTLE");
       const state=restored.state;
       if(state.participants[snap.side]?.id!==actor) return {error:"NOT_FOUND",status:404};
+      // Existing pilot remains yellow-only. The separate ordinary draft
+      // uses the color pinned in its own already admitted battle.
+      const savedColor=snap.ordinary_profile===1 ? (state.participants[snap.side].ordinaryColor ?? "y") : "y";
+      if(!["y","o","r"].includes(savedColor) || body.selection?.attackColor!==savedColor || body.selection?.defenseColor!==savedColor) {
+        return {error:"INVALID_SELECTION",status:409};
+      }
       const text=await prepareTextIntent(db,battleId,snap.side,body);
       if(text.error) return text;
       if(!text.value) return {error:"TEXT_INTENT_REQUIRED",status:409};
