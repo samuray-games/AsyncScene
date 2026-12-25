@@ -16,11 +16,11 @@ function serve(tree){
  return {server,count:()=>apiCalls};
 }
 async function normal(page,allowRecovery=false){
- await page.waitForFunction(()=>typeof Game?.UI?.renderChatSmart==='function'&&typeof Game?.SocialSession?.getSession==='function',null,{timeout:18000});
- const status=()=>page.evaluate(()=>({started:Game.__S?.flags?.started===true||Game.__S?.isStarted===true,recovery:!!document.getElementById('ordinaryWorldRecoveryNotice')}));
+ await page.waitForFunction(()=>typeof window.Game?.UI?.renderChatSmart==='function'&&typeof window.Game?.SocialSession?.getSession==='function',null,{timeout:18000});
+ const status=()=>page.evaluate(()=>({started:window.Game?.__S?.flags?.started===true||window.Game?.__S?.isStarted===true,recovery:!!document.getElementById('ordinaryWorldRecoveryNotice')}));
  let state=await status();
  if(!state.started&&!state.recovery){const b=page.locator('#btnStart');await b.waitFor({state:'visible',timeout:12000});await b.click();}
- await page.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true||!!document.getElementById('ordinaryWorldRecoveryNotice'),null,{timeout:15000});
+ await page.waitForFunction(()=>window.Game?.__S?.flags?.started===true||window.Game?.__S?.isStarted===true||!!document.getElementById('ordinaryWorldRecoveryNotice'),null,{timeout:15000});
  state=await status();
  if(state.recovery){
   const notice=await page.locator('#ordinaryWorldRecoveryNotice').innerText();
@@ -30,7 +30,7 @@ async function normal(page,allowRecovery=false){
   const recover=page.getByRole('button',{name:'Восстановить последнее сохранение',exact:true});
   await recover.waitFor({state:'visible',timeout:5000});
   await recover.click();
-  await page.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});
+  await page.waitForFunction(()=>window.Game?.__S?.flags?.started===true||window.Game?.__S?.isStarted===true,null,{timeout:15000});
  }
  assert.equal(await page.evaluate(()=>Game.SocialConfig.read().reason),'FLAG_OFF');
  await page.locator('#chatLog').waitFor({state:'visible',timeout:12000});
