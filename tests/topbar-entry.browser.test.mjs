@@ -41,7 +41,19 @@ async function normal(page){
 const readLocal=page=>page.evaluate(()=>{const s=Game.__S;return {points:s.me.points,rep:s.rep,wins:s.me.wins,influence:s.me.influence};});
 async function waitStats(page,expected){
  await page.waitForFunction(values=>Object.entries(values).every(([id,text])=>document.getElementById(id)?.textContent===text),expected,{timeout:10000});
- for(const id of ids){const el=page.locator('#'+id);await el.waitFor({state:'visible',timeout:10000});assert.equal(await el.innerText(),expected[id]);}
+ // Existing ordinary UI hides the raw influence chip at every width when
+ // developer balance display is off; its user-facing surface is the tone pill.
+ // Verify that deliberate hidden state AND exact underlying value, not a fake
+ // visibility assertion or a developer-mode switch. Other three are visible.
+ for(const id of ids){
+  const el=page.locator('#'+id);
+  if(id==='meInfluence'){
+   assert.equal(await el.count(),1);await el.waitFor({state:'hidden',timeout:10000});
+   assert.equal(await el.textContent(),expected[id]);
+  }else{await el.waitFor({state:'visible',timeout:10000});assert.equal(await el.innerText(),expected[id]);}
+ }
+ const tone=page.locator('#argTierPill');await tone.waitFor({state:'visible',timeout:10000});
+ assert.ok((await tone.innerText()).startsWith('Твой тон:'));
 }
 const localText=x=>({mePoints:String(x.points),meRep:String(x.rep),meWins:String(x.wins),meInfluence:String(x.influence)});
 async function switchMode(page,mode,presentation,kind='normal'){
@@ -69,6 +81,7 @@ try{
    // Prevent unrelated ordinary actions changing balances mid-read; no wallet edits.
    await page.evaluate(()=>{if(typeof Game.UI.stopLoops!=='function')throw Error('existing scheduler stop unavailable');Game.UI.stopLoops();});
    const before=await readLocal(page);await waitStats(page,localText(before));
+   const localTone=await page.locator('#argTierPill').innerText();assert.notEqual(localTone,'Твой тон: —');
    const id=tree==='docs'?winner:loser,view=canonical(id);
    assert.equal(view.kind,'canonical');
    assert.notDeepEqual(view.textById,localText(before),'fixture canonical balances must differ from local wallet');
@@ -76,17 +89,19 @@ try{
    assert.deepEqual(await readLocal(page),before);
    assert.equal(await page.locator('#mePointsOverflow').textContent(),'');
    assert.equal(await page.locator('#meRepNeed').textContent(),'—');
-   assert.equal(await page.locator('#argTierPill').textContent(),'Твой тон: —');
+   assert.equal(await page.locator('#argTierPill').innerText(),'Твой тон: —');
    assert.equal(await page.locator('#mePoints').evaluate(el=>el.classList.contains('points-softcap')),false);
    await page.evaluate(()=>Game.UI.emitStatDelta('points',1));
    assert.equal(await page.locator('.statToast--delta').count(),0);
-   await switchMode(page,'server-owned',missing);await waitStats(page,missing.textById);
+   await switchMode(page,'server-owned',missing);await waitStats(page,missing.textById);assert.equal(await page.locator('#argTierPill').innerText(),'Твой тон: —');
    await switchMode(page,'server-owned',null,'missing-source');await waitStats(page,missing.textById);
    await switchMode(page,'server-owned',null,'throw-source');await waitStats(page,missing.textById);
    await switchMode(page,'server-owned',view);await waitStats(page,view.textById);
    assert.deepEqual(await readLocal(page),before);
    await switchMode(page,'ordinary-local',null);await waitStats(page,localText(before));
+   assert.equal(await page.locator('#argTierPill').innerText(),localTone);
    assert.deepEqual(await readLocal(page),before);
+   console.log(tree+' NORMAL_INFLUENCE_CHIP_HIDDEN_TONE_VISIBLE PASS');
    console.log(tree+' EXPLICIT_ORDINARY_PROGRESS_TOPBAR_VISIBLE PASS');
   }finally{await context.close();await new Promise(r=>server.close(r));}
  }
