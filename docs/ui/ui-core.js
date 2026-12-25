@@ -793,7 +793,11 @@ window.Game = window.Game || {};
     return t;
   }
 
-  function pushChat({ name, text, system=false, id=null, action=null, battleId=null, speakerId=null, sourceTag=null, preserveText=false, eventId=null, trophyId=null, trophyCard=null }) {
+  function pushChat({ name, text, system=false, id=null, action=null, battleId=null, speakerId=null, sourceTag=null, preserveText=false, eventId=null, trophyId=null, trophyCard=null, stickerId=null }) {
+    const sticker = stickerId!==null;
+    if (sticker && (!Game.OrdinaryStickers?.eligible?.(S)||!Game.OrdinaryStickers.validId(stickerId)||
+        name!==S.me?.name||speakerId!=="me"||sourceTag!=="ordinary_sticker"||text!==""||system||
+        action||battleId||eventId||trophyId||trophyCard||!preserveText)) return;
     let msgName = name;
     if (system) {
       const n = String(msgName || "").trim().toLowerCase();
@@ -824,7 +828,10 @@ window.Game = window.Game || {};
     } else {
       msg.speakerId = null;
     }
+    if(sticker)msg.stickerId=stickerId;
     S.chat.push(msg);
+    // Same bounded recent history as the existing native message owner.
+    if(sticker&&S.chat.length>200)S.chat.splice(0,S.chat.length-200);
 
     UI.requestRenderAll();
   }
@@ -2089,6 +2096,7 @@ window.Game = window.Game || {};
 
       if (UI.renderLocations) UI.renderLocations();
       if (UI.renderDM && S.dm.open) UI.renderDM();
+      Game.OrdinaryStickers?.refresh?.();
       ensureMobilePinnedChatLayout();
       ensureRightScrollBar();
       try { if (UI.ensureClearButtons) UI.ensureClearButtons(document); } catch (_) {}

@@ -4780,6 +4780,8 @@ window.Game = window.Game || {};
     if(State.me?.name!==name||!settledWorld())return null;
     const data={me:worldCopy(State.me),rep:State.rep,influence:State.influence,players:worldCopy(Object.fromEntries(Object.entries(State.players).filter(([id,p])=>id==="me"||p?.npc===true)))};
     for(const key of ordinaryWorldFields)data[key]=worldCopy(State[key]);
+    const ordinaryDmHistory=Game.OrdinaryStickers?.captureDmHistory?.(State);
+    if(ordinaryDmHistory&&Object.keys(ordinaryDmHistory).length)data.ordinaryDmHistory=worldCopy(ordinaryDmHistory);
     data.progress=worldCopy(State.progress);delete data.progress.onboardingSeen;
     return data;
   }
@@ -4791,6 +4793,9 @@ window.Game = window.Game || {};
     if(!Array.isArray(data.chat)||!Array.isArray(data.battles)||!Array.isArray(data.events)||data.chat.length>200||!data.battles.every(b=>b?.finished===true&&b.resolved===true)||!data.events.every(e=>e?.canonicalNpcRound===true?e.canonicalNpcStage==="complete":e?.state==="resolved"))return null;
     if(Object.keys(data.jailed||{}).length||Object.keys(data.victimByRole||{}).length)return null;
     for(const records of [data.chat,data.battles,data.events])if(records.some(r=>!r||typeof r.id!=="string"||!r.id)||new Set(records.map(r=>r.id)).size!==records.length)return null;
+    checkpointStateIssue="ordinary-stickers";
+    if(data.chat.some(row=>Object.hasOwn(row,"stickerId")&&!Game.OrdinaryStickers?.validChatRow?.(row,name)))return null;
+    if(Object.hasOwn(data,"ordinaryDmHistory")&&!Game.OrdinaryStickers?.validDmHistory?.(data.ordinaryDmHistory,data.players,name))return null;
     checkpointStateIssue="player-fields";
     const meKeys=["id","name","points","influence","wins","winsSinceInfluence","unlockOrange","unlockRed","unlockBlack","argumentTier","locationId","territoryId"];
     if(Object.hasOwn(data.me,"territoryId")&&!["pond","yard","district","center"].includes(data.me.territoryId))return null;
@@ -4872,6 +4877,7 @@ window.Game = window.Game || {};
       for(const [id,p] of Object.entries(staged.players)){State.players[id]=p;guardPointsObject(p,"State.players."+id+".points");}
       State._seededNPCs=true;
       for(const key of ordinaryWorldFields)State[key]=staged[key];
+      if(staged.ordinaryDmHistory)State.dm.logs={...(State.dm.logs||{}),...staged.ordinaryDmHistory};
       State.provocationCooldowns=State.battleProvocationCooldowns;
       State.progress={...staged.progress,onboardingSeen:readPersistedOnboardingSeen()};
     }};

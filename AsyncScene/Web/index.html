@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="ui/ui-stage7-essence.css?v=start_essence_human_copy_20261014a" />
   <link rel="stylesheet" href="ui/ui-stage7-first-experience.css?v=stage7_cosmetic_cleanup_20260808a" />
   <link rel="stylesheet" href="ui/ordinary-trophies.css?v=ordinary-trophies-r2" />
+  <link rel="stylesheet" href="ui/ordinary-stickers.css?v=ordinary_stickers_20261225" />
   <link rel="stylesheet" href="ui/ui-local-draft-duel.css?v=local-result-mobile-tap-r1015-20261208" />
   <link rel="stylesheet" href="ui/mobile-ui.css?v=fullscreen_mobile_panels_20261225" />
   <link rel="stylesheet" href="social/social-battles.css?v=chat-disputes-20261214" />
@@ -97,6 +98,7 @@
       </div>
       <div id="chatInputRow" class="chatInputRow">
         <input id="chatInput" class="input" placeholder="Пиши по теме." aria-label="Сообщение в общий чат" />
+        <button id="ordinaryChatStickerBtn" class="btn ordinaryStickerButton" type="button" aria-label="Стикеры" hidden>☺</button>
         <button id="btnSend" class="btn">Заслать</button>
       </div>
 
@@ -153,6 +155,7 @@
 
             <div id="dmInputRow">
               <input id="dmInput" class="input" placeholder="Пиши в личку." aria-label="Личное сообщение" />
+              <button id="ordinaryDmStickerBtn" class="btn ordinaryStickerButton" type="button" aria-label="Стикеры" hidden>☺</button>
               <button id="dmSend" class="btn">Заслать</button>
             </div>
 
@@ -228,7 +231,8 @@
   <script defer src="system.js?v=start_essence_five_voices_20261014b"></script>
   <script defer src="social/social-config.js?v=invited-spectator-chat-20261213"></script>
   <script defer src="ordinary-world.js?v=ordinary-world-checkpoint-r3"></script>
-  <script defer src="state.js?v=ordinary-territory-r1"></script>
+  <script defer src="ui/ordinary-stickers.js?v=ordinary_stickers_20261225"></script>
+  <script defer src="state.js?v=ordinary_stickers_20261225"></script>
   <script defer src="data.js?v=r718_polemia_start_20261206a"></script>
   <script defer src="ordinary-territory.js?v=ordinary-territory-invitation-r1"></script>
   <script defer src="npcs.js?v=ordinary-memory-target-r1"></script>
@@ -239,9 +243,9 @@
   <script defer src="conflict/conflict-api.js?v=ordinary-territory-r1"></script>
   <script defer src="events.js?v=ordinary-npc-witness-memory-r1"></script>
 
-  <script defer src="ui/ui-core.js?v=mobile_visible_panels_20261225"></script>
-  <script defer src="ui/ui-chat.js?v=ordinary-trophies-r1"></script>
-  <script defer src="ui/ui-dm.js?v=tap_panels_20261225"></script>
+  <script defer src="ui/ui-core.js?v=ordinary_stickers_20261225"></script>
+  <script defer src="ui/ui-chat.js?v=ordinary_stickers_20261225"></script>
+  <script defer src="ui/ui-dm.js?v=ordinary_stickers_20261225"></script>
   <script defer src="ui/logger.js?v=1"></script>
   <script defer src="ui/ui-local-draft-duel.js?v=ordinary-style-judges-r1"></script>
   <script defer src="ui/ui-battles.js?v=ordinary-territory-r1"></script>
