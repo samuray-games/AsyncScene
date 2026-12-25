@@ -448,6 +448,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
     if (dmBlock) dmBlock.classList.remove("hidden");
 
     if (UI.setPanelSize) UI.setPanelSize("dm", "medium");
+    if (UI.isMobilePanelMode?.()) UI.selectMobilePanel?.("dm");
     refreshDmHeader();
     requestAll();
   };
