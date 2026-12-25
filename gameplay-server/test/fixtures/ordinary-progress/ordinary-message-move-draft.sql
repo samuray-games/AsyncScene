@@ -45,12 +45,12 @@ BEGIN
  FROM ordinary_draft_message_current m
  JOIN ordinary_draft_profile_admission a ON a.actor_id=NEW.author_actor_id AND a.actor_id=m.author_actor_id
  JOIN ordinary_draft_profile_admission b ON b.actor_id=NEW.recipient_actor_id
- WHERE m.message_id=NEW.original_message_id AND m.channel='public' AND m.state='active' AND m.revision=NEW.expected_revision
+ WHERE m.message_id=NEW.original_message_id AND m.channel='public' AND m.sticker_id IS NULL AND m.state='active' AND m.revision=NEW.expected_revision
  AND NOT EXISTS(SELECT 1 FROM ordinary_draft_dm_blocks z WHERE z.blocker_actor_id=b.actor_id AND z.blocked_actor_id=a.actor_id);
  SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'ORDINARY_MOVE_PRIVATE_UNAVAILABLE') END;
  INSERT INTO ordinary_draft_message_revision(message_id,revision,author_actor_id,client_operation_id,canonical_operation,action,text,created_at_server)
  SELECT m.message_id,NEW.expected_revision+1,m.author_actor_id,NEW.revision_operation_id,
  json_object('type','message.move.tombstone','moveOperationId',NEW.client_operation_id),'delete',NULL,NEW.created_at_server
- FROM ordinary_draft_message_current m WHERE m.message_id=NEW.original_message_id AND m.channel='public' AND m.state='active' AND m.revision=NEW.expected_revision AND m.author_actor_id=NEW.author_actor_id;
+ FROM ordinary_draft_message_current m WHERE m.message_id=NEW.original_message_id AND m.channel='public' AND m.sticker_id IS NULL AND m.state='active' AND m.revision=NEW.expected_revision AND m.author_actor_id=NEW.author_actor_id;
  SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'ORDINARY_MOVE_TOMBSTONE_UNAVAILABLE') END;
 END;

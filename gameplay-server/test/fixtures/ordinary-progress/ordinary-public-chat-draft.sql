@@ -7,8 +7,11 @@ CREATE TABLE ordinary_draft_public_messages (
   author_display_name TEXT NOT NULL,
   client_operation_id TEXT NOT NULL,
   canonical_operation TEXT NOT NULL,
-  text TEXT NOT NULL CHECK(length(trim(text))>0),
+  text TEXT,
+  sticker_id TEXT,
   created_at_server TEXT NOT NULL,
+  CHECK((sticker_id IS NULL AND text IS NOT NULL AND length(trim(text))>0) OR
+    (text IS NULL AND sticker_id IS NOT NULL AND sticker_id IN ('046-0001','046-0002','046-0003','046-0004','046-0005','046-0006','046-0007','046-0008','046-0009','046-0010','046-0011','046-0012'))),
   UNIQUE(author_actor_id,client_operation_id)
 );
 CREATE TRIGGER ordinary_draft_public_message_immutable
@@ -16,7 +19,7 @@ BEFORE UPDATE ON ordinary_draft_public_messages
 WHEN NEW.sequence<>OLD.sequence OR NEW.message_id<>OLD.message_id OR
  NEW.author_actor_id<>OLD.author_actor_id OR NEW.author_display_name<>OLD.author_display_name OR
  NEW.client_operation_id<>OLD.client_operation_id OR NEW.canonical_operation<>OLD.canonical_operation OR
- NEW.text<>OLD.text OR NEW.created_at_server<>OLD.created_at_server
+ NEW.text IS NOT OLD.text OR NEW.sticker_id IS NOT OLD.sticker_id OR NEW.created_at_server<>OLD.created_at_server
 BEGIN SELECT RAISE(ABORT,'ORDINARY_MESSAGE_IMMUTABLE'); END;
 CREATE TRIGGER ordinary_draft_public_message_no_delete
 BEFORE DELETE ON ordinary_draft_public_messages

@@ -3,6 +3,7 @@
 import {canonicalizePublicMessageOperation,createPublicMessage} from '../../../messaging-server/src/message-contract.mjs';
 import {createK1RequestVerifier} from '../../production/k1-request-auth.mjs';
 import {createSessionEffectStore} from '../../production/session-effect-store.mjs';
+import {isOrdinaryStickerId,parseStickerOperation} from './ordinary-sticker-message-draft.mjs';
 const path='/v1/ordinary/public-messages';
 const conversationId='public-main';
 const send=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
@@ -16,6 +17,7 @@ async function readBody(request,max){
  return JSON.parse(text+decoder.decode());
 }
 function wire(row){
+ if(isOrdinaryStickerId(row.sticker_id))return {messageId:row.message_id,schemaVersion:1,conversationId,channel:'public',authorActorId:row.author_actor_id,authorDisplayName:row.author_display_name,kind:'sticker',content:{stickerId:row.sticker_id},createdAtServer:row.created_at_server,revision:1,state:'active'};
  if(row.state==='deleted')return {messageId:row.message_id,schemaVersion:1,conversationId,channel:'public',authorActorId:row.author_actor_id,authorDisplayName:row.author_display_name,kind:'text',content:null,createdAtServer:row.created_at_server,revision:row.revision,state:'deleted'};
  const shaped=createPublicMessage({messageId:row.message_id,conversationId,authorActorId:row.author_actor_id,authorDisplayName:row.author_display_name,createdAtServer:row.created_at_server,revision:row.revision??1,content:{text:row.text}});
  if(!shaped.ok)throw Error('ordinary saved message invalid');
@@ -29,21 +31,22 @@ export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,appr
  async function write(request){
   let value;
   try{value=await readBody(request,approvedSettings.maxBodyBytes);}catch{return send({error:'INVALID_MESSAGE'},400);}
-  const parsed=canonicalizePublicMessageOperation(value);
-  if(!parsed.ok)return send({error:'INVALID_MESSAGE'},400);
+  const parsed=canonicalizePublicMessageOperation(value),stickerCanonical=parseStickerOperation(value);
+  const canonical=parsed.ok?parsed.canonical:stickerCanonical;
+  if(!canonical)return send({error:'INVALID_MESSAGE'},400);
   const timestamp=new Date(now()).toISOString(),id=crypto.randomUUID();
   let personId=null;
   const result=await effects.applySignedRequest({request,composeTrustedEffect({personId:verified}){
    if(!ownerAllows(verified))return null;
    personId=verified;
-   return db.prepare(`INSERT INTO ordinary_draft_public_messages(message_id,author_actor_id,author_display_name,client_operation_id,canonical_operation,text,created_at_server)
-     SELECT ?,a.actor_id,a.display_name,?,?,?,? FROM ordinary_draft_profile_admission a WHERE a.person_id=?
+   return db.prepare(`INSERT INTO ordinary_draft_public_messages(message_id,author_actor_id,author_display_name,client_operation_id,canonical_operation,text,sticker_id,created_at_server)
+     SELECT ?,a.actor_id,a.display_name,?,?,?,?,? FROM ordinary_draft_profile_admission a WHERE a.person_id=?
      ON CONFLICT(author_actor_id,client_operation_id) DO UPDATE SET client_operation_id=excluded.client_operation_id
-     WHERE canonical_operation=excluded.canonical_operation`).bind(id,value.clientOperationId,parsed.canonical,value.content.text,timestamp,verified);
+     WHERE canonical_operation=excluded.canonical_operation`).bind(id,value.clientOperationId,canonical,stickerCanonical?null:value.content.text,stickerCanonical?value.content.stickerId:null,timestamp,verified);
   }});
   if(result?.ok!==true||!personId)return send({error:'MESSAGE_REJECTED'},403);
   const saved=await db.prepare(`SELECT m.* FROM ordinary_draft_public_messages m JOIN ordinary_draft_profile_admission a ON a.actor_id=m.author_actor_id
-    WHERE a.person_id=? AND m.client_operation_id=? AND m.canonical_operation=?`).bind(personId,value.clientOperationId,parsed.canonical).first();
+    WHERE a.person_id=? AND m.client_operation_id=? AND m.canonical_operation=?`).bind(personId,value.clientOperationId,canonical).first();
   if(!saved)return send({error:'MESSAGE_UNAVAILABLE'},503);
   return send({ok:true,clientOperationId:value.clientOperationId,message:wire(saved)});
  }

@@ -18,9 +18,9 @@ export function createOrdinaryMessageRevisionDraft({db,expectedDestinationOrigin
  const seam={db,expectedDestinationOrigin,approvedSettings,now,createK1Verifier:createK1RequestVerifier};
  const current=(personId,messageId,authorOnly=false)=>db.prepare(`SELECT m.* FROM ordinary_draft_message_current m
   JOIN ordinary_draft_profile_admission a ON a.person_id=?
-  WHERE m.message_id=? AND ${authorOnly?'m.author_actor_id=a.actor_id':"(m.channel='public' OR a.actor_id IN (m.author_actor_id,m.recipient_actor_id))"}`).bind(personId,messageId).first();
+  WHERE m.message_id=? AND m.sticker_id IS NULL AND ${authorOnly?'m.author_actor_id=a.actor_id':"(m.channel='public' OR a.actor_id IN (m.author_actor_id,m.recipient_actor_id))"}`).bind(personId,messageId).first();
  async function history(personId,messageId){
-  const access=" JOIN ordinary_draft_profile_admission a ON a.person_id=? WHERE m.message_id=? AND (m.channel='public' OR a.actor_id IN (m.author_actor_id,m.recipient_actor_id))";
+  const access=" JOIN ordinary_draft_profile_admission a ON a.person_id=? WHERE m.message_id=? AND m.sticker_id IS NULL AND (m.channel='public' OR a.actor_id IN (m.author_actor_id,m.recipient_actor_id))";
   const [status,initial,edits]=await db.batch([
    db.prepare("SELECT m.revision,m.state FROM ordinary_draft_message_current m"+access).bind(personId,messageId),
    db.prepare("SELECT s.text,s.created_at_server FROM ordinary_draft_message_current m JOIN ordinary_draft_message_source s ON s.message_id=m.message_id"+access+" AND m.state='active'").bind(personId,messageId),
@@ -58,7 +58,7 @@ export function createOrdinaryMessageRevisionDraft({db,expectedDestinationOrigin
    return db.prepare(`INSERT INTO ordinary_draft_message_revision(message_id,revision,author_actor_id,client_operation_id,canonical_operation,action,text,created_at_server)
     SELECT m.message_id,?,m.author_actor_id,?,?,?,?,?
     FROM ordinary_draft_message_current m JOIN ordinary_draft_profile_admission a ON a.person_id=? AND a.actor_id=m.author_actor_id
-    WHERE m.message_id=? AND ((m.revision=? AND m.state='active') OR EXISTS(
+    WHERE m.message_id=? AND m.sticker_id IS NULL AND ((m.revision=? AND m.state='active') OR EXISTS(
       SELECT 1 FROM ordinary_draft_message_revision prior WHERE prior.author_actor_id=m.author_actor_id AND prior.client_operation_id=? AND prior.canonical_operation=?))
     ON CONFLICT(author_actor_id,client_operation_id) DO UPDATE SET client_operation_id=excluded.client_operation_id
     WHERE canonical_operation=excluded.canonical_operation`).bind(v.expectedRevision+1,v.clientOperationId,canonical,action,edit?v.content.text:null,created,verified,messageId,v.expectedRevision,v.clientOperationId,canonical);

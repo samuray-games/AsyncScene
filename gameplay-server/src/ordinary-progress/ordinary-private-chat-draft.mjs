@@ -3,14 +3,15 @@
 import {validateClientOperationId,validatePublicTextMessage} from '../../../messaging-server/src/message-contract.mjs';
 import {createK1RequestVerifier} from '../../production/k1-request-auth.mjs';
 import {createSessionEffectStore} from '../../production/session-effect-store.mjs';
+import {isOrdinaryStickerId,parseStickerOperation} from './ordinary-sticker-message-draft.mjs';
 const path='/v1/ordinary/private-messages', prefix='ordinary-network-';
 const send=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 const opaqueId=x=>typeof x==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(x);
 function parseOperation(v){
  if(!v||Array.isArray(v)||typeof v!=='object'||Object.keys(v).sort().join(',')!=='clientOperationId,content,recipientActorId,type'||
-    v.type!=='message.create'||!validateClientOperationId(v.clientOperationId).ok||!validatePublicTextMessage(v.content).ok||
+    v.type!=='message.create'||!validateClientOperationId(v.clientOperationId).ok||
     typeof v.recipientActorId!=='string'||!v.recipientActorId.startsWith(prefix)||!/^[A-Za-z0-9_-]{1,47}$/.test(v.recipientActorId.slice(prefix.length)))return null;
- return JSON.stringify({type:'message.create',clientOperationId:v.clientOperationId,recipientActorId:v.recipientActorId,content:{text:v.content.text}});
+ return validatePublicTextMessage(v.content).ok?JSON.stringify({type:'message.create',clientOperationId:v.clientOperationId,recipientActorId:v.recipientActorId,content:{text:v.content.text}}):parseStickerOperation(v,true);
 }
 async function readBody(request,max){
  const length=request.headers.get('content-length');if(length!==null&&Number(length)>max)throw Error('body too large');
@@ -21,7 +22,7 @@ async function readBody(request,max){
 }
 const wire=r=>({messageId:r.message_id,schemaVersion:1,conversationId:r.conversation_id,channel:'private',
  authorActorId:r.author_actor_id,authorDisplayName:r.author_display_name,recipientActorId:r.recipient_actor_id,
- recipientDisplayName:r.recipient_display_name,kind:'text',content:r.state==='deleted'?null:{text:r.text},createdAtServer:r.created_at_server,revision:r.revision??1,state:r.state??'active'});
+ recipientDisplayName:r.recipient_display_name,kind:isOrdinaryStickerId(r.sticker_id)?'sticker':'text',content:r.state==='deleted'?null:isOrdinaryStickerId(r.sticker_id)?{stickerId:r.sticker_id}:{text:r.text},createdAtServer:r.created_at_server,revision:r.revision??1,state:r.state??'active'});
 export function createOrdinaryPrivateChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission,revisionReads=false}){
  if(typeof resolveOrdinaryAdmission!=='function')throw TypeError('existing ordinary owner required');
  const ownerAllows=id=>{const p=resolveOrdinaryAdmission(id);return p?.personId===id&&p.role==='citizen';};
@@ -36,14 +37,14 @@ export function createOrdinaryPrivateChatDraft({db,expectedDestinationOrigin,app
   const result=await effects.applySignedRequest({request,composeTrustedEffect({personId:verified}){
    if(!ownerAllows(verified)||!ownerAllows(recipient)||verified===recipient)return null;
    personId=verified;
-   return db.prepare(`INSERT INTO ordinary_draft_private_messages(message_id,conversation_id,pair_lo,pair_hi,author_actor_id,author_display_name,recipient_actor_id,recipient_display_name,client_operation_id,canonical_operation,text,created_at_server)
+   return db.prepare(`INSERT INTO ordinary_draft_private_messages(message_id,conversation_id,pair_lo,pair_hi,author_actor_id,author_display_name,recipient_actor_id,recipient_display_name,client_operation_id,canonical_operation,text,sticker_id,created_at_server)
      SELECT ?,COALESCE((SELECT conversation_id FROM ordinary_draft_private_messages WHERE pair_lo=MIN(a.actor_id,b.actor_id) AND pair_hi=MAX(a.actor_id,b.actor_id) LIMIT 1),?),
-       MIN(a.actor_id,b.actor_id),MAX(a.actor_id,b.actor_id),a.actor_id,a.display_name,b.actor_id,b.display_name,?,?,?,?
+       MIN(a.actor_id,b.actor_id),MAX(a.actor_id,b.actor_id),a.actor_id,a.display_name,b.actor_id,b.display_name,?,?,?,?,?
      FROM ordinary_draft_profile_admission a JOIN ordinary_draft_profile_admission b ON b.person_id=?
      WHERE a.person_id=? AND (NOT EXISTS(SELECT 1 FROM ordinary_draft_dm_blocks z WHERE z.blocker_actor_id=b.actor_id AND z.blocked_actor_id=a.actor_id)
        OR EXISTS(SELECT 1 FROM ordinary_draft_private_messages prior WHERE prior.author_actor_id=a.actor_id AND prior.client_operation_id=? AND prior.canonical_operation=?))
      ON CONFLICT(author_actor_id,client_operation_id) DO UPDATE SET client_operation_id=excluded.client_operation_id
-     WHERE canonical_operation=excluded.canonical_operation`).bind(messageId,conversationId,value.clientOperationId,canonical,value.content.text,created,recipient,verified,value.clientOperationId,canonical);
+     WHERE canonical_operation=excluded.canonical_operation`).bind(messageId,conversationId,value.clientOperationId,canonical,value.content.stickerId?null:value.content.text,value.content.stickerId??null,created,recipient,verified,value.clientOperationId,canonical);
   }});
   if(result?.ok!==true||!personId)return send({error:'MESSAGE_REJECTED'},403);
   const row=await db.prepare(`SELECT m.* FROM ordinary_draft_private_messages m JOIN ordinary_draft_profile_admission a ON a.actor_id=m.author_actor_id
