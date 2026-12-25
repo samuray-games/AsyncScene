@@ -1,0 +1,99 @@
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import assert from 'node:assert/strict';
+import {createOrdinaryProfileAdmissionDraft} from '../src/ordinary-progress/ordinary-profile-admission-draft.mjs';
+import {createOrdinaryPublicChatDraft} from '../src/ordinary-progress/ordinary-public-chat-draft.mjs';
+import {createOrdinaryPrivateChatDraft} from '../src/ordinary-progress/ordinary-private-chat-draft.mjs';
+import {insertFictionalProfileSession,signedProfileFixtureRequest} from './fixtures/ordinary-progress/ordinary-profile-signing-fixture.mjs';
+import {validateMessageAcknowledgement} from '../../messaging-server/src/message-contract.mjs';
+
+const origin='https://ordinary-dm.example',now=Date.now(),settings={maxClockSkewMs:60000,maxBodyBytes:16384};
+const useD1=process.env.ORDINARY_PRIVATE_CHAT_WORKERD==='1';
+const sql=useD1?null:new DatabaseSync(':memory:');
+let platform=null,tmp=null,db;
+const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
+const files=[...readdirSync(new URL('../migrations/',import.meta.url)).sort().map(name=>'../migrations/'+name),'../production/identity-session-schema.sql',...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-public-chat-draft.sql','ordinary-private-chat-draft.sql'].map(name=>'./fixtures/ordinary-progress/'+name)];
+if(useD1){
+ const {getPlatformProxy}=await import('wrangler');
+ tmp=mkdtempSync(join(tmpdir(),'ordinary-private-chat-d1-'));
+ const configPath=join(tmp,'wrangler.json');
+ writeFileSync(join(tmp,'fixture.mjs'),'export default {fetch(){return new Response("disposable ordinary public chat")}};');
+ writeFileSync(configPath,JSON.stringify({name:'ordinary-private-chat-fixture',main:'fixture.mjs',compatibility_date:'2026-12-24',workers_dev:false,d1_databases:[{binding:'DB',database_name:'fictional-private-chat',database_id:'00000000-0000-4000-8000-000000000001',remote:false}]}));
+ platform=await getPlatformProxy({configPath,persist:false});db=platform.env.DB;
+ for(const file of files){
+  const statements=JSON.parse(execFileSync('python3',['-c',`import sys,sqlite3,json
+buffer=''; out=[]
+for line in sys.stdin:
+ for char in line:
+  buffer+=char
+  if char==';' and sqlite3.complete_statement(buffer):
+   out.append(buffer);buffer=''
+if buffer.strip() and not all(x.strip().startswith('--') or not x.strip() for x in buffer.splitlines()):raise ValueError("incomplete SQL")
+print(json.dumps(out))
+`],{input:read(file),encoding:'utf8'}));
+  for(const statement of statements){
+   const effective=statement.replace(/^\s*(?:--[^\n]*\n\s*)*/,'').trim();
+   if(/^PRAGMA foreign_keys\s*=\s*ON\s*;$/i.test(effective))continue;
+   await db.prepare(statement).run();
+  }
+ }
+}else{
+ sql.exec('PRAGMA foreign_keys=ON');
+ for(const file of files)sql.exec(read(file));
+ const bind=(s,args=[])=>({s,args,bind(...v){return bind(s,v)},run(){const r=sql.prepare(s).run(...args);return {success:true,meta:{changes:Number(r.changes)}}},first(){return sql.prepare(s).get(...args)??null},all(){return {success:true,results:sql.prepare(s).all(...args)}}});
+ db={prepare(s){return bind(s)},async batch(stmts){sql.exec('BEGIN IMMEDIATE');try{const out=stmts.map(s=>/^\s*SELECT\b/i.test(s.s)?s.all():s.run());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}};
+}
+try{
+ const identity=tag=>insertFictionalProfileSession(db,{personId:'fictional_dm_'+tag,tag:'dm_'+tag,now,origin});
+ const a=await identity('alpha'),b=await identity('bravo'),c=await identity('charlie'),pilot=await identity('pilot');
+ const owners=new Map([a,b,c].map((i,n)=>[i.personId,{personId:i.personId,role:'citizen',displayName:['Альфа','Браво','Чарли'][n]}]));
+ const args={db,expectedDestinationOrigin:origin,approvedSettings:settings,now:()=>now,resolveOrdinaryAdmission:id=>owners.get(id)};
+ const admission=createOrdinaryProfileAdmissionDraft(args),make=()=>createOrdinaryPrivateChatDraft(args),chat=make(),publicChat=createOrdinaryPublicChatDraft(args);
+ for(const [i,n] of [[a,1],[b,2],[c,3]])assert.equal((await admission.enter(await signedProfileFixtureRequest(i,{n,now,origin}))).status,200);
+ const path='/v1/ordinary/private-messages',operation='ordinary_dm_alpha_0001',actor=i=>'ordinary-network-'+i.personId;
+ const content=(recipient,text,key=operation)=>({type:'message.create',clientOperationId:key,recipientActorId:actor(recipient),content:{text}});
+ const send=async(i,n,body)=>chat(await signedProfileFixtureRequest(i,{n,now,origin,path,body:JSON.stringify(body)}));
+ const list=async(i,n,conversation=null,after=0,handler=chat)=>handler(await signedProfileFixtureRequest(i,{n,now,origin,method:'GET',path:path+'?'+(conversation?'conversation='+conversation+'&':'')+'after='+after}));
+ const count=async()=>(await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_private_messages').first()).n;
+ const sentinel='ЛИЧНОЕ_AB_НЕ_ДЛЯ_ЧАРЛИ';
+ assert.equal((await send(pilot,4,content(a,'Старый профиль'))).status,403);
+ assert.equal((await send(a,5,content(pilot,'Не допущен'))).status,403);
+ assert.equal((await send(a,6,{...content(b,sentinel),authorActorId:actor(b)})).status,400);
+ assert.equal(await count(),0);
+ const first=await send(a,7,content(b,sentinel));assert.equal(first.status,200,await first.clone().text());
+ const ack=await first.json(),m=ack.message;
+ assert.equal(m.authorActorId,actor(a));assert.equal(m.recipientActorId,actor(b));assert.equal(m.channel,'private');assert.equal(m.content.text,sentinel);
+ for(const [i,n] of [[a,8],[b,9]]){const r=await list(i,n);assert.equal(r.status,200);assert.deepEqual((await r.json()).messages,[m]);}
+ const outsider=await list(c,10);assert.equal(outsider.status,200);assert.deepEqual((await outsider.json()).messages,[]);
+ const probe=await list(c,11,m.conversationId),missing=await list(c,12,crypto.randomUUID());
+ assert.equal(probe.status,404);assert.equal(missing.status,404);assert.deepEqual(await probe.json(),await missing.json());
+ const probeDirect=await chat(await signedProfileFixtureRequest(c,{n:13,now,origin,method:'GET',path:path+'/'+m.messageId}));
+ assert.notEqual(probeDirect.status,200);assert.ok(!(await probeDirect.text()).includes(sentinel));
+ const publicFeed=await publicChat(await signedProfileFixtureRequest(c,{n:14,now,origin,method:'GET',path:'/v1/ordinary/public-messages?after=0'}));
+ assert.equal(publicFeed.status,200);assert.deepEqual((await publicFeed.json()).messages,[]);
+ const retry=await send(a,15,content(b,sentinel));assert.equal(retry.status,200);assert.deepEqual(await retry.json(),ack);
+ assert.equal((await send(a,16,content(c,sentinel))).status,403);
+ assert.equal((await send(a,17,content(b,'Иной текст'))).status,403);assert.equal(await count(),1);
+ const reply=await send(b,18,content(a,'Ответ Браво','ordinary_dm_bravo_0001'));assert.equal(reply.status,200);const other=(await reply.json()).message;
+ assert.equal(other.conversationId,m.conversationId);assert.notEqual(other.messageId,m.messageId);
+ for(const [i,n] of [[a,19],[b,20]]){const r=await list(i,n,m.conversationId,0,make());assert.equal(r.status,200);assert.deepEqual((await r.json()).messages,[m,other]);}
+ await db.prepare('INSERT INTO ordinary_draft_dm_blocks VALUES (?,?)').bind(actor(b),actor(a)).run();
+ assert.equal((await send(a,21,content(b,'После блокировки','ordinary_dm_after_block_1'))).status,403);
+ const oldRetry=await send(a,22,content(b,sentinel));assert.equal(oldRetry.status,200);assert.deepEqual(await oldRetry.json(),ack);
+ assert.equal(await count(),2);
+ assert.deepEqual((await (await list(a,23,m.conversationId)).json()).messages,[m,other]);
+ assert.deepEqual((await (await list(c,24)).json()).messages,[]);
+ const own=await send(c,25,content(b,'Чужой ключ — своя запись',operation));assert.equal(own.status,200);const ownMessage=(await own.json()).message;assert.notEqual(ownMessage.messageId,m.messageId);
+ const mailboxC=await (await list(c,26)).json();assert.deepEqual(mailboxC.messages,[ownMessage]);assert.equal(mailboxC.nextAfter,1);
+ const mailboxA=await (await list(a,29)).json();assert.equal(mailboxA.nextAfter,2);assert.deepEqual(mailboxA.messages,[m,other]);
+ const mailboxB=await (await list(b,30)).json();assert.equal(mailboxB.nextAfter,3);assert.equal(mailboxB.messages.length,3);
+ const conversationB=await (await list(b,31,m.conversationId)).json();assert.equal(conversationB.nextAfter,2);assert.deepEqual(conversationB.messages,[m,other]);
+ const foreignCursor=await (await list(c,32,null,mailboxA.nextAfter)).json();assert.deepEqual(foreignCursor.messages,[]);
+ assert.equal(await count(),3);
+ owners.delete(a.personId);assert.equal((await list(a,27)).status,401);assert.equal((await send(a,28,content(c,'Отозван','ordinary_dm_revoked_0001'))).status,403);
+ assert.equal(await count(),3);
+ console.log(useD1?'ORDINARY_PRIVATE_CHAT_SIGNED_D1_PASS':'ORDINARY_PRIVATE_CHAT_SIGNED_SQLITE_PASS');
+}finally{try{if(platform)await platform.dispose();}finally{if(tmp)rmSync(tmp,{recursive:true,force:true});if(sql)sql.close();}}

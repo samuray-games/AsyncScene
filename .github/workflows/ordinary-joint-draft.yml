@@ -131,6 +131,18 @@ jobs:
           grep -Fxq 'ORDINARY_PUBLIC_CHAT_SIGNED_SQLITE_PASS' "$log"
           ORDINARY_PUBLIC_CHAT_WORKERD=1 node gameplay-server/test/ordinary-public-chat-draft.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_PUBLIC_CHAT_SIGNED_D1_PASS' "$log"
+      - name: Ordinary private text and participant-only history on disposable D1
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-private-chat-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_CHAT_SIGNED_SQLITE_PASS' "$log"
+          ORDINARY_PRIVATE_CHAT_WORKERD=1 node gameplay-server/test/ordinary-private-chat-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_CHAT_SIGNED_D1_PASS' "$log"
       - name: Local workerd D1 storage and joint wrapper (no remote bindings)
         env:
           WRANGLER_SEND_METRICS: 'false'
