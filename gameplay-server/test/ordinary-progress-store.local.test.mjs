@@ -8,8 +8,9 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {runInNewContext} from 'node:vm';
 import {initOrdinaryStorageDraft,readOrdinaryStorageDraft} from './fixtures/ordinary-progress/ordinary-storage-draft.local.mjs';
-import {createOrdinaryNetworkEntry,createOrdinaryNetworkProfileView} from '../src/ordinary-progress/ordinary-network-entry.mjs';
+import {createOrdinaryNetworkEntry,createOrdinaryNetworkProfileView,ordinaryAllowedColorsByInfluence} from '../src/ordinary-progress/ordinary-network-entry.mjs';
 import {createOrdinaryProgressStore,readOrdinaryProgressSnapshot} from '../src/ordinary-progress/ordinary-progress-store.mjs';
 import {createOrdinaryBattlePersistence} from '../src/ordinary-progress/ordinary-battle-persistence.mjs';
 await import('../../docs/conflict/tactical-resolver.js');
@@ -74,7 +75,7 @@ test('server-owned ordinary business service reads missing without creation, adm
   const createdWire=await view.enterNewOrdinaryProfile();
   assertValid('meResponse',createdWire.profile);
   const {displayName,allowedColors,...profile}=createdWire.profile;
-  assert.deepEqual({displayName,allowedColors},metadata);
+  assert.deepEqual({displayName,allowedColors},{displayName:person.displayName,allowedColors:['y']});
   const result={kind:createdWire.kind,profile};
   const admitted={kind:result.kind,view:result.profile.ordinaryProgress};
   assert.equal(result.profile.actorId,C);assert.equal(result.profile.ordinaryProgressMode,'server-owned');
@@ -88,7 +89,7 @@ test('server-owned ordinary business service reads missing without creation, adm
   const won=await service.readExistingOrdinaryCitizen(C);
   assert.deepEqual(await entry.readOwnOrdinaryProfile(),{...result.profile,ordinaryProgress:won});
   const savedWire=await view.readOwnOrdinaryProfile();
-  assert.deepEqual(savedWire,{...result.profile,ordinaryProgress:won,...metadata});
+  assert.deepEqual(savedWire,{...result.profile,ordinaryProgress:won,...metadata,allowedColors:['y']});
   assertValid('meResponse',savedWire);
   assertValid('meResponse',{...savedWire,ordinaryProgress:{kind:'available',progress:{...won.progress,weekly:null}}});
   assert.equal(won.progress.points,12);assert.equal(won.progress.rep,1);assert.equal(won.progress.wins,1);
@@ -101,7 +102,7 @@ test('server-owned ordinary business service reads missing without creation, adm
   const reopenedEntry=createOrdinaryNetworkEntry(h.db,{personId:A});
   const reopenedWire=createOrdinaryNetworkProfileView(h.db,{...person,displayName:'Fictional Renamed',allowedColors:['y','r']});
   const actualWire=await reopenedWire.readOwnOrdinaryProfile();
-  assert.deepEqual(actualWire,{...savedWire,displayName:'Fictional Renamed',allowedColors:['y','r']});
+  assert.deepEqual(actualWire,{...savedWire,displayName:'Fictional Renamed'});
   assertValid('meResponse',actualWire);
   assert.deepEqual(await reopenedWire.enterNewOrdinaryProfile(),{kind:'already_present',profile:actualWire});
   assert.deepEqual(await reopenedEntry.readOwnOrdinaryProfile(),{...result.profile,ordinaryProgress:won});
@@ -112,4 +113,14 @@ test('server-owned ordinary business service reads missing without creation, adm
   assert.equal(readFileSync(localPath,'utf8'),local);
   console.log('OWN_ORDINARY_PROFILE_SERVICE_NATIVE_WRITER_SAME_STORE',JSON.stringify({initial:admitted.view.progress,after:won.progress,prior:existing.progress,revision:saved.revision,receiptCount:receipts.length}));
  }finally{h?.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('ordinary color view matches actual local canonical resolver across tier boundaries',()=>{
+ const sandbox={console,setTimeout:()=>0,clearTimeout:()=>{}};sandbox.window=sandbox;
+ runInNewContext(readFileSync(new URL('../../docs/data.js',import.meta.url),'utf8'),sandbox);
+ const canonical=sandbox.Game.Data.allowedColorsByInfluence;
+ for(let influence=0;influence<=120;influence++){
+  assert.deepEqual(ordinaryAllowedColorsByInfluence(influence),Array.from(canonical(influence,'citizen')));
+ }
+ for(const invalid of [-1,1.5,NaN,Infinity,undefined,'6'])assert.throws(()=>ordinaryAllowedColorsByInfluence(invalid));
 });

@@ -43,9 +43,18 @@ export function createOrdinaryNetworkEntry(db, establishedPerson) {
   return Object.freeze({ readOwnOrdinaryProfile, enterNewOrdinaryProfile });
 }
 
+// Ordinary citizen colors are the single current tier, not cumulative unlocks.
+// Mirrors Data.allowedColorsByInfluence(influence, "citizen"), including the
+// ordinary non-mafia cap. No black tier is made available to a citizen.
+export function ordinaryAllowedColorsByInfluence(influence) {
+  if (!Number.isSafeInteger(influence) || influence < 0) throw new Error('Invalid ordinary influence');
+  return [influence < 6 ? 'y' : influence < 15 ? 'o' : 'r'];
+}
+
 // Business response composition for an existing established person record.
 // The ordinary application owner provides its own current display metadata;
-// this does not invent colors, alter identity, add a route or authenticate.
+// admitted profiles derive color from the saved canonical influence; unavailable
+// profiles retain the established metadata for the existing wire contract.
 export function createOrdinaryNetworkProfileView(db, establishedPerson) {
   const entry = createOrdinaryNetworkEntry(db, establishedPerson);
   const {displayName, allowedColors} = establishedPerson;
@@ -56,7 +65,13 @@ export function createOrdinaryNetworkProfileView(db, establishedPerson) {
     throw new Error('Established ordinary game profile metadata required');
   }
   const colors = [...allowedColors];
-  const withMetadata = profile => ({...profile, displayName, allowedColors:[...colors]});
+  const withMetadata = profile => ({
+    ...profile,
+    displayName,
+    allowedColors: profile.ordinaryProgress.kind === 'available'
+      ? ordinaryAllowedColorsByInfluence(profile.ordinaryProgress.progress.influence)
+      : [...colors]
+  });
   return Object.freeze({
     async readOwnOrdinaryProfile() {
       return withMetadata(await entry.readOwnOrdinaryProfile());
