@@ -455,7 +455,7 @@ async function run(browser,tree,tls){
   const ownHistory=await history(a);
   assert.equal(ownHistory.length,1);assert.deepEqual(await history(b),ownHistory);
   const event=ownHistory[0];
-  assert.equal(event.battleId,id);assert.equal(event.eventId,'ordinary-result:'+id);assert.equal(event.territoryId,'pond');
+  assert.equal(event.battleId,id);assert.equal(event.eventId,'ordinary-result:'+id);assert.equal(event.territoryId,rankZone);
   assert.deepEqual(event.participants,{A:'Fictional Alpha',B:'Fictional Bravo'});assert.equal(event.recognizedOutcome,'B_WIN');
   assert.equal(event.provenance,'native-vote-recognition');assert.ok(Number.isSafeInteger(event.completedAt));
   assert.equal(event.voteId,sqlite.prepare('SELECT vote_id FROM gameplay_social_votes WHERE battle_id=?').get(id).vote_id);
