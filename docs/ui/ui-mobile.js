@@ -15,6 +15,7 @@ window.Game = window.Game || {};
   });
   const INTERACTIVE = "button,input,textarea,select,a,[contenteditable='true'],[role='button'],[role='slider'],[data-action],[onclick],[data-battle-id] button,[data-event-id] button,.dmList,.dmTab,.dmTabRow,.statToast,.lotteryToast";
   let activeKey = "dm";
+  let panelOpen = false;
   let initialized = false;
   let countObserver = null;
   let pointerGesture = null;
@@ -93,47 +94,72 @@ window.Game = window.Game || {};
     if (!tablist || !blocks) return;
     const mobile = isMobile();
     tablist.setAttribute("aria-hidden", mobile ? "false" : "true");
-    if (mobile) blocks.setAttribute("data-active-tab", activeKey);
-    else blocks.removeAttribute("data-active-tab");
+    if (mobile) {
+      blocks.setAttribute("data-active-tab", activeKey);
+      blocks.toggleAttribute("data-mobile-panel-collapsed", !panelOpen);
+    } else {
+      blocks.removeAttribute("data-active-tab");
+      blocks.removeAttribute("data-mobile-panel-collapsed");
+    }
 
     for (const key of ORDER) {
       const tab = buttonElement(key);
       const panel = panelElement(key);
       if (!tab || !panel) continue;
       if (mobile) {
-        tab.setAttribute("aria-selected", key === activeKey ? "true" : "false");
+        const open = key === activeKey && panelOpen;
+        tab.setAttribute("aria-selected", String(open));
+        tab.setAttribute("aria-expanded", String(open));
         tab.tabIndex = key === activeKey ? 0 : -1;
         panel.setAttribute("role", "tabpanel");
         panel.setAttribute("aria-labelledby", tab.id);
-        panel.setAttribute("aria-hidden", key === activeKey ? "false" : "true");
-        panel.tabIndex = 0;
-        panel.classList.toggle("mobile-tab-active", key === activeKey);
+        panel.setAttribute("aria-hidden", String(!open));
+        panel.tabIndex = open ? 0 : -1;
+        panel.classList.toggle("mobile-tab-active", open);
+        panel.inert = !open;
       } else {
         tab.removeAttribute("aria-selected");
+        tab.removeAttribute("aria-expanded");
         tab.removeAttribute("tabindex");
         panel.removeAttribute("role");
         panel.removeAttribute("aria-labelledby");
         panel.removeAttribute("aria-hidden");
         panel.removeAttribute("tabindex");
         panel.classList.remove("mobile-tab-active");
+        panel.inert = false;
       }
     }
     updateCounters();
   }
 
   function selectTab(key, focus){
-    if (!ORDER.includes(key) || key === activeKey) {
+    if (!ORDER.includes(key)) return false;
+    // Explicit panel navigation must be visible even from expanded chat.
+    const app = document.getElementById("app");
+    const wasChatFocused = isMobile() && app?.hasAttribute("data-chat-focus");
+    if (wasChatFocused) setChatFocus(false);
+    if (key === activeKey && panelOpen) {
       if (focus && buttonElement(key)) buttonElement(key).focus();
-      return false;
+      return !!wasChatFocused;
     }
-    const previousPanel = panelElement(activeKey);
-    savePanelScroll(previousPanel);
+    if (panelOpen) savePanelScroll(panelElement(activeKey));
     activeKey = key;
+    panelOpen = true;
     syncA11yAndVisibility();
     restorePanelScroll(panelElement(key));
     if (focus && buttonElement(key)) buttonElement(key).focus();
     const UI = Game.UI;
     if (UI && typeof UI.ensureMobilePinnedChatLayout === "function") UI.ensureMobilePinnedChatLayout();
+    return true;
+  }
+
+  function toggleTab(key){
+    if (!isMobile() || !ORDER.includes(key)) return false;
+    if (key !== activeKey || !panelOpen) return selectTab(key, false);
+    savePanelScroll(panelElement(activeKey));
+    panelOpen = false;
+    syncA11yAndVisibility();
+    if (Game.UI && typeof Game.UI.ensureMobilePinnedChatLayout === "function") Game.UI.ensureMobilePinnedChatLayout();
     return true;
   }
 
@@ -175,6 +201,7 @@ window.Game = window.Game || {};
     if (!target || !target.closest) return null;
     const blocks = document.getElementById("blocks");
     if (!blocks || !blocks.contains(target)) return null;
+    if (!panelOpen) return blocks;
     const panel = target.closest("#dmBlock, #battlesBlock, #eventsBlock");
     if (panel) {
       if (panel.id !== PANELS[activeKey] || panel.classList.contains("hidden")) return null;
@@ -458,7 +485,10 @@ window.Game = window.Game || {};
     const wasAtBottom = log && log.scrollHeight - log.clientHeight - log.scrollTop < 40;
     app.toggleAttribute("data-chat-focus", next);
     button.setAttribute("aria-pressed", String(next));
-    button.textContent = next ? "Свернуть чат" : "Развернуть чат";
+    button.setAttribute("aria-label", next ? "Свернуть чат" : "Развернуть чат");
+    button.title = next ? "Свернуть чат" : "Развернуть чат";
+    const hint = document.getElementById("chatFocusHint");
+    if (hint && next) hint.hidden = true;
     if (log) window.requestAnimationFrame(() => {
       log.scrollTop = wasAtBottom ? log.scrollHeight : scrollTop;
     });
@@ -473,7 +503,7 @@ window.Game = window.Game || {};
     const app = document.getElementById("app");
     const toggle = document.getElementById("chatFocusToggle");
     if (app && toggle) {
-      toggle.disabled = false;
+      toggle.disabled = !isMobile();
       toggle.addEventListener("click", event => {
         event.stopPropagation();
         setChatFocus(!app.hasAttribute("data-chat-focus"));
@@ -488,7 +518,7 @@ window.Game = window.Game || {};
 
     for (const key of ORDER) {
       const button = buttonElement(key);
-      button.addEventListener("click", () => selectTab(key, false));
+      button.addEventListener("click", () => toggleTab(key));
       button.addEventListener("keydown", onTabKeydown);
     }
     tabs.addEventListener("pointerdown", (event) => { if (event.pointerType === "touch" || event.pointerType === "pen") hideLongPressHint(); });
@@ -522,6 +552,7 @@ window.Game = window.Game || {};
     const mq = window.matchMedia ? window.matchMedia(QUERY) : null;
     const onViewportChange = () => {
       if (!isMobile()) setChatFocus(false);
+      if (toggle) toggle.disabled = !isMobile();
       syncA11yAndVisibility();
       if (Game.UI && typeof Game.UI.ensureMobilePinnedChatLayout === "function") Game.UI.ensureMobilePinnedChatLayout();
     };
