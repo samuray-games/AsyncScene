@@ -31,6 +31,18 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           node --test gameplay-server/test/dot-combined-outcome-regression.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-candidate.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-valid-session.probe.mjs gameplay-server/test/ordinary-progress-plan.test.mjs gameplay-server/test/ordinary-storage-draft.local.test.mjs gameplay-server/test/ordinary-d1-batch-plan.local.test.mjs gameplay-server/test/ordinary-first-fictional-battle.test.mjs gameplay-server/test/ordinary-incremental-fictional-citizen.test.mjs gameplay-server/test/ordinary-progress-view.local.test.mjs gameplay-server/test/ordinary-progress-store.local.test.mjs
+      - name: Explicit ordinary mode and actual native NPC-only scheduler (local fixtures)
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap gameplay-server/test/ordinary-scoped-battle.local.test.mjs gameplay-server/test/ordinary-scoped-native-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq '# tests 2' "$log"
+          grep -Fxq '# pass 2' "$log"
+          grep -Fxq '# fail 0' "$log"
+          grep -Fq 'ORDINARY_SCOPE_DRAFT_FIXTURE' "$log"
+          grep -Fq 'ORDINARY_SCOPED_NATIVE_NPC_VOTE' "$log"
       - name: Install pinned Wrangler for disposable local D1 fixtures
         env:
           WRANGLER_SEND_METRICS: 'false'

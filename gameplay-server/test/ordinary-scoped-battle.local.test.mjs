@@ -1,0 +1,60 @@
+import {DatabaseSync} from 'node:sqlite';
+import {readdirSync,readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+import {createOrdinaryNetworkEntry} from '../src/ordinary-progress/ordinary-network-entry.mjs';
+import {readOrdinaryProgressSnapshot} from '../src/ordinary-progress/ordinary-progress-store.mjs';
+import {createOrdinaryScopedBattlePersistence} from '../src/ordinary-progress/ordinary-scoped-battle-persistence.mjs';
+await import('../../docs/conflict/tactical-resolver.js');
+await import('../../docs/conflict/tactical-lifecycle.js');
+const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
+const {config}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8'));
+const sqlite=new DatabaseSync(':memory:');
+const now=1798000000000;
+const migrationDir=new URL('../migrations/',import.meta.url);
+try {
+ for(const f of readdirSync(migrationDir).sort()) sqlite.exec(readFileSync(new URL(f,migrationDir),'utf8'));
+ const schema=()=>sqlite.prepare("SELECT name,type,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").all();
+ const beforeSchema=schema();
+ for(const name of ['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql'])sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/'+name,import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-battle-scope-proposed.sql',import.meta.url),'utf8'));
+ assert.deepEqual(schema().filter(x=>!x.name.startsWith('ordinary_draft_')),beforeSchema);
+ function bind(sql,args=[]){return {sql,args,bind(...v){return bind(sql,v)},run(){const r=sqlite.prepare(sql).run(...args);return {success:true,meta:{changes:Number(r.changes)}}},all(){return {success:true,results:sqlite.prepare(sql).all(...args).map(row=>({...row}))}},first(){const r=sqlite.prepare(sql).get(...args);return r?{...r}:null}}}
+ const db={prepare(sql){return bind(sql)},async batch(stmts){sqlite.exec('BEGIN');try{const out=stmts.map(s=>/^\s*SELECT\b/i.test(s.sql)?s.all():s.run());sqlite.exec('COMMIT');return out}catch(e){sqlite.exec('ROLLBACK');throw e}}};
+ const a=createOrdinaryNetworkEntry(db,{personId:'fictional-a'}),b=createOrdinaryNetworkEntry(db,{personId:'fictional-b'});
+ const A=(await a.enterNewOrdinaryProfile()).profile.actorId,B=(await b.enterNewOrdinaryProfile()).profile.actorId;
+ const persistence=createOrdinaryScopedBattlePersistence(db,config);
+ const initial=await readOrdinaryProgressSnapshot(db);
+ function create(id){const result=lc.createBattle({battleId:id,deadlineAt:now+60000,createdAt:now,participants:{A:{id:A,role:'citizen'},B:{id:B,role:'citizen'}}});assert.ok(result.ok);return result.state;}
+ // This test supplies the fictional native-shaped creation and saved-state
+ // statements. It is NOT a test of the real HTTP/participant command owner.
+ function insert(s){return db.prepare('INSERT INTO gameplay_battles (battle_id,version,rules_version,phase,state_json,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?,?,?)').bind(s.battleId,s.version,s.rulesVersion,s.phase,JSON.stringify(s),now,now);}
+ function final(s){
+  for(const [type,actor,selection] of [['commit',A,{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'S',role:'citizen'}],['commit',B,{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'C',role:'citizen'}],['reveal','system',null],['finalize','system',null]]){
+   const cmd={type,actorId:actor,participantId:actor==='system'?null:actor,commandId:type+':'+actor,expectedVersion:s.version};
+   if(selection)cmd.selection=selection;
+   if(type==='finalize'){assert.equal(s.socialOutcome,'NONE');cmd.recognizedOutcome=s.mechanicalOutcome;}
+   const r=lc.execute(s,cmd,now);assert.ok(r.ok,JSON.stringify(r));s=r.state;
+  }
+  assert.equal(s.recognizedOutcome,'A_WIN');return s;
+ }
+ function write(s){return db.prepare('UPDATE gameplay_battles SET version=?,phase=?,state_json=?,updated_at_ms=? WHERE battle_id=?').bind(s.version,s.phase,JSON.stringify(s),now,s.battleId);}
+ const old=create('fictional-old-mode');await insert(old).run();
+ const oldFinal=final(old);await persistence.runNativeTransition(write(oldFinal),oldFinal,now);
+ assert.deepEqual(await readOrdinaryProgressSnapshot(db),initial);
+ assert.equal((await db.prepare('SELECT phase FROM gameplay_battles WHERE battle_id=?').bind(oldFinal.battleId).first()).phase,'final');
+ const newBattle=create('fictional-new-ordinary-mode');
+ await persistence.runOrdinaryCreation([insert(newBattle)],newBattle);
+ assert.ok(await db.prepare('SELECT battle_id FROM ordinary_draft_battle_scope WHERE battle_id=?').bind(newBattle.battleId).first());
+ const state=final(newBattle);await persistence.runNativeTransition(write(state),state,now);
+ const saved=await readOrdinaryProgressSnapshot(db);
+ assert.equal(saved.revision,initial.revision+1);
+ assert.equal(saved.snapshot.settled.length,1);assert.equal(saved.snapshot.settled[0],state.battleId);
+ const winner=(await a.readOwnOrdinaryProfile()).ordinaryProgress.progress;
+ const loser=(await b.readOwnOrdinaryProfile()).ordinaryProgress.progress;
+ assert.equal(winner.points,12);assert.equal(loser.points,8);assert.equal(winner.wins,1);
+ assert.equal(winner.weekly.startAt,now);
+ await persistence.runNativeTransition(write(state),state,now+1000);
+ assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+ assert.equal((await db.prepare('SELECT phase FROM gameplay_battles WHERE battle_id=?').bind(state.battleId).first()).phase,'final');
+ console.log('ORDINARY_SCOPE_DRAFT_FIXTURE',JSON.stringify({oldFinal:oldFinal.recognizedOutcome,oldAccountingUnchanged:true,previousSchemaObjects:beforeSchema.length,newFinal:state.recognizedOutcome,winner,loser,receiptCount:saved.snapshot.settled.length,revision:saved.revision}));
+}finally{sqlite.close()}
