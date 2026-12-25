@@ -96,3 +96,17 @@ jobs:
           grep -Fxq 'A NATIVE_SAVED_RESULT_RENDER_RELOAD PASS' "$log"
           grep -Fxq 'B NATIVE_SAVED_RESULT_RENDER_RELOAD PASS' "$log"
           grep -Fxq 'BOTH_PERSPECTIVES_RENDERED_FROM_UNCHANGED_SQLITE PASS' "$log"
+      - name: Render complete saved draw-vote participant views (fictional capture)
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-native-draw-renderer.local.mjs | tee "$log"
+          grep -Fxq 'A REAL_LOCAL_PRODUCT_DRAW_RENDER_RELOAD PASS' "$log"
+          grep -Fxq 'B REAL_LOCAL_PRODUCT_DRAW_RENDER_RELOAD PASS' "$log"
+          grep -Fq 'BOTH_ORIGINAL_COMPLETE_VIEWS_RENDERED_UNCHANGED PASS' "$log"
