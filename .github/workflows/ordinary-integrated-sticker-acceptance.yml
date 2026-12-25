@@ -1,0 +1,42 @@
+name: Ordinary dispute trophy stickers integrated
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  ordinary-integrated-sticker-acceptance:
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-integrated-sticker-acceptance-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Real ordinary local cross-feature path in both game copies
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git hash-object tools/test_ordinary_personal_canonical_browser.cjs)" = f1c72b42566cb6c72766147b199e8d015e559d6a
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/test_ordinary_personal_canonical_browser.cjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_DISPUTE_TROPHY_STICKERS_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_DISPUTE_TROPHY_STICKERS_RELOAD_PASS' "$log"
