@@ -41,6 +41,7 @@ const rankZone={y:'pond',o:'yard',r:'district'}[equalRank];
 const rankInfluence={y:0,o:6,r:15}[equalRank];
 
 const useD1=process.env.ORDINARY_NAMED_WORKERD==='1';
+const restartD1=process.env.ORDINARY_RESTART_D1==='1';
 const insufficient=process.env.ORDINARY_NAMED_INSUFFICIENT==='1';
 const paidPersonal=process.env.ORDINARY_PAID_PERSONAL==='1';
 if(equalRank!=='y')assert.ok(signedAdmission&&signedChallenge&&signedMove&&signedStartup&&authoredFixture&&paidPersonal);
@@ -56,8 +57,9 @@ const viewerMinority=process.env.ORDINARY_VIEWER_MINORITY==='1';
 if(viewerMinority)assert.ok(paidViewerClose);
 const viewerChoice=viewerMinority?'A':'B';
 if(mixed)assert.ok(signedAdmission&&!paidPersonal&&!authoredFixture&&!signedMove&&!insufficient&&!paidFault);
+if(restartD1)assert.ok(useD1&&signedAdmission&&signedChallenge&&signedMove&&signedStartup&&authoredFixture&&paidPersonal&&!mixed&&!insufficient&&!paidFault&&!authoredBaseline&&!authoredDecisive);
 const sqlite=useD1?null:new DatabaseSync(':memory:');
-let platform=null,tmp=null;
+let platform=null,tmp=null,reopenPlatform=null;
 let clock=Date.now();const initialNow=clock;
 const migrations=new URL('../migrations/',import.meta.url);
 try{
@@ -76,7 +78,8 @@ try{
   const configPath=join(tmp,'wrangler.json');
   writeFileSync(join(tmp,'fixture.mjs'),'export default {fetch(){return new Response("disposable ordinary named fixture")}};');
   writeFileSync(configPath,JSON.stringify({name:'ordinary-named-judge-fixture',main:'fixture.mjs',compatibility_date:'2026-12-24',workers_dev:false,d1_databases:[{binding:'DB',database_name:'fictional-named-judges',database_id:'00000000-0000-4000-8000-000000000001',remote:false}]}));
-  platform=await getPlatformProxy({configPath,persist:false});
+  reopenPlatform=()=>getPlatformProxy({configPath,persist:restartD1?{path:join(tmp,'persisted-d1')}:false});
+  platform=await reopenPlatform();
   db=platform.env.DB;
   // Use sqlite's parser only to split complete statements (including trigger bodies).
   // D1 executes every unchanged migration statement on a disposable local instance.
@@ -105,7 +108,7 @@ print(json.dumps(out))
  }
  if(repeatProgress)await installOrdinaryRepeatViewerEffect(db);
  const personA='a2000000-0000-4000-8000-000000000001',personB='a2000000-0000-4000-8000-000000000002';
- const a=createOrdinaryNetworkEntry(db,{personId:personA}),b=createOrdinaryNetworkEntry(db,{personId:personB});
+ let a=createOrdinaryNetworkEntry(db,{personId:personA}),b=createOrdinaryNetworkEntry(db,{personId:personB});
  let signedOwner=null,sessions=null,sign=null,challengeArgs=null,signedEligible=null,startupSign=null;
  let A,B;
  if(signedAdmission){
@@ -263,7 +266,23 @@ print(json.dumps(out))
    assert.equal((await signedOwner.enter(await signedProfileFixtureRequest(secondViewer,{n:1,now:clock,origin:env.SIGNED_VOTE_API_ORIGIN}))).status,200);
   }
  }
- const worker=createGameplayWorker(adapters);
+ let worker=createGameplayWorker(adapters);
+ async function restartOrdinaryFixture(){
+  // Reopen actual local workerd D1 with the same private fixture directory.
+  // No schema migration, seeding, cloud call, or retained old DB adapter.
+  await platform.dispose();platform=null;
+  platform=await reopenPlatform();db=platform.env.DB;env.DB=db;
+  a=createOrdinaryNetworkEntry(db,{personId:personA});b=createOrdinaryNetworkEntry(db,{personId:personB});
+  const box={Game:{}};box.window=box;
+  vm.runInNewContext(readFileSync(new URL('../../docs/ordinary-territory.js',import.meta.url),'utf8'),box);
+  const stagedEnv={...env,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging',ALLOWED_ORIGIN:env.SIGNED_VOTE_API_ORIGIN};
+  const {createOrdinaryStagingCompositionDraft}=await import('../src/ordinary-progress/ordinary-staging-composition-draft.mjs');
+  worker=createOrdinaryStagingCompositionDraft({env:stagedEnv,fixturePeople:[...signedEligible.values()],now:()=>clock,
+   checkPair:box.Game.OrdinaryTerritory.checkPair,isOrdinaryPairAvailable:(a,b)=>a===personA&&b===personB,
+   buildGenesis:({createdAt,participants})=>lc.createBattle({battleId,createdAt,deadlineAt:createdAt+600000,participants}).state,
+   namedJudgeRoster,config});
+  signedOwner={readOwn:req=>worker.fetch(req),enter:req=>worker.fetch(req)};
+ }
  const mine=async(i,n)=>{const res=await worker.fetch(await startupSign(i,n,'/v1/battles?scope=mine'),env);assert.equal(res.status,200);return res.json()};
  if(signedStartup){
   for(const i of [0,1]){
@@ -421,6 +440,13 @@ print(json.dumps(out))
   console.log(useD1?'ORDINARY_PAID_VIEWER_CAST_D1_PASS':'ORDINARY_PAID_VIEWER_CAST_SQLITE_PASS');
  }else{
  const preClose=await readOrdinaryProgressSnapshot(db);
+ if(restartD1){
+  await restartOrdinaryFixture();
+  const restoredVote=await db.prepare('SELECT v.vote_id,v.status,d.deadline_at_ms,d.quorum FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').bind(battleId).first();
+  assert.deepEqual(restoredVote,vote);
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),preClose);
+  console.log('ORDINARY_D1_OPEN_VOTE_RESTART_PASS');
+ }
  clock=vote.deadline_at_ms+1;
  await worker.scheduled({},env);
  const close=await db.prepare('SELECT status,human_count,npc_count,count_a,count_b,final_choice FROM gameplay_social_vote_deadlines WHERE vote_id=?').bind(vote.vote_id).first();
@@ -477,6 +503,15 @@ print(json.dumps(out))
  assert.equal((await db.prepare('SELECT winner_id FROM ordinary_draft_result WHERE battle_id=?').bind(battleId).first()).winner_id,close.final_choice==='A'?A:B);
  assert.ok(saved.snapshot.players.every(p=>![personA,personB].includes(p.actorId)));
  await worker.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+ if(restartD1){
+  await restartOrdinaryFixture();
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+  await worker.scheduled({},env);
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+  assert.deepEqual(await db.prepare('SELECT status,human_count,npc_count,count_a,count_b,final_choice FROM gameplay_social_vote_deadlines WHERE vote_id=?').bind(vote.vote_id).first(),close);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_result WHERE battle_id=?').bind(battleId).first()).n,1);
+  console.log('ORDINARY_D1_FINAL_RESTART_PASS');
+ }
  if(signedAdmission){
   for(const i of [0,1]){
    const expected=([personA,personB][i]=== (close.final_choice==='A'?personA:personB))?expectedWinner:expectedLoser;
