@@ -654,6 +654,106 @@ window.Game = window.Game || {};
     chatBox.__autoScrollBound = true;
   }
 
+  // Only messages from the actual ordinary bound local composer are marked.
+  // Legacy rows without that provenance are not guessed from their display name.
+  const OWN_ORDINARY_TEXT = "ordinary_player_text";
+  function boundOrdinaryTextOwner(state) {
+    try {
+      const cfg = Game.SocialConfig?.read?.();
+      return state === Game.__S && state?.me?.id === "me" &&
+        typeof state.me.name === "string" && state.me.name.length > 0 &&
+        cfg?.enabled === false && cfg.reason === "FLAG_OFF" &&
+        (state.flags?.started === true || state.isStarted === true) &&
+        state.flags?.stage715Demo !== true && Game.OrdinaryProgressMode !== "server-owned" &&
+        !!Game.OrdinaryHistory?.forState?.(state) &&
+        typeof Game.OrdinaryWorld?.captureConfirmed === "function";
+    } catch (_) { return false; }
+  }
+  function findEditableOwnText(state, id) {
+    if (!boundOrdinaryTextOwner(state) || typeof id !== "string" || !id ||
+        !Array.isArray(state.chat)) return null;
+    const rows = state.chat.filter(row => row?.id === id);
+    if (rows.length !== 1) return null;
+    const row = rows[0];
+    if (row.sourceTag !== OWN_ORDINARY_TEXT || row.speakerId !== "me" ||
+        row.name !== state.me.name || row.system !== false || row.isSystem !== false ||
+        row.action != null || row.battleId != null || row.eventId != null ||
+        row.stickerId != null || row.trophyId != null || row.trophyCard != null ||
+        row.preserveText !== false || typeof row.text !== "string" || !row.text.trim() ||
+        (Object.hasOwn(row, "edited") && row.edited !== true)) return null;
+    if ((state.battles || []).some(b => b?.localChatAnchor?.messageId === id)) return null;
+    return row;
+  }
+  function editOrdinaryOwnText(state, id, expectedText, rawText) {
+    const row = findEditableOwnText(state, id);
+    if (!row || row.text !== expectedText || typeof rawText !== "string" ||
+        rawText.length > 10000 || typeof UI.normalizePublicChatText !== "function") return "unavailable";
+    // Same existing ordinary public text normalization and trailing @ handling.
+    const next = UI.normalizePublicChatText(rawText.replace(/\s*@\s*$/, "").trim());
+    if (!next.trim()) return "empty";
+    if (next === row.text) return "unchanged";
+    const before = row.text, hadEdited = Object.hasOwn(row, "edited");
+    row.text = next;
+    row.edited = true;
+    // The exact existing settled-world owner must confirm this update. Pending
+    // or unavailable save keeps the original row, not an unsaved edited view.
+    let saved = false;
+    try { saved = Game.OrdinaryWorld.captureConfirmed().kind === "saved"; } catch (_) {}
+    if (!saved) {
+      row.text = before;
+      if (!hadEdited) delete row.edited;
+      return "not-saved";
+    }
+    UI.requestRenderAll?.();
+    return "saved";
+  }
+  let ownEditDialog = null, ownEditSelection = null;
+  function openOwnTextEditor(id) {
+    const row = findEditableOwnText(getS(), id);
+    if (!row) return;
+    if (!ownEditDialog) {
+      const dialog = document.createElement("dialog");
+      dialog.id = "ordinaryOwnTextEditDialog";
+      dialog.setAttribute("aria-label", "Изменить сообщение");
+      dialog.style.cssText = "max-width:min(90vw,480px);width:100%;box-sizing:border-box";
+      const input = document.createElement("textarea");
+      input.setAttribute("aria-label", "Текст сообщения");
+      input.maxLength = 10000;
+      input.style.cssText = "display:block;box-sizing:border-box;width:100%;min-height:90px";
+      const status = document.createElement("p");
+      status.setAttribute("role", "status");
+      const save = document.createElement("button");
+      save.type = "button"; save.className = "btn"; save.textContent = "Сохранить";
+      const cancel = document.createElement("button");
+      cancel.type = "button"; cancel.className = "btn"; cancel.textContent = "Отмена";
+      cancel.onclick = () => dialog.close();
+      save.onclick = () => {
+        const selected = ownEditSelection;
+        if (!selected) return;
+        const result = editOrdinaryOwnText(getS(), selected.id, selected.text, input.value);
+        if (result === "saved" || result === "unchanged") dialog.close();
+        else status.textContent = result === "empty" ? "Напиши текст сообщения." :
+          result === "not-saved" ? "Не удалось сохранить изменение. Исходное сообщение сохранено." :
+          "Это сообщение больше нельзя изменить.";
+      };
+      dialog.addEventListener("close", () => {
+        const selected = ownEditSelection;
+        ownEditSelection = null;
+        if (selected) Array.from(document.querySelectorAll("#chatLog [data-msg-id]"))
+          .find(el => el.dataset.msgId === selected.id)?.querySelector(".ordinaryOwnTextEdit")?.focus();
+      });
+      dialog.append(input, status, save, cancel);
+      document.body.appendChild(dialog);
+      ownEditDialog = { dialog, input, status };
+    }
+    const { dialog, input, status } = ownEditDialog;
+    if (dialog.open) return;
+    ownEditSelection = { id, text: row.text };
+    input.value = row.text;
+    status.textContent = "";
+    try { dialog.showModal(); input.focus(); } catch (_) { ownEditSelection = null; }
+  }
+
   const chatRowKey = (id, speakerId) => JSON.stringify([String(id ?? ""), String(speakerId ?? "")]);
 
   const isAppendableOrdinaryChatMessage = message => !!message
@@ -661,7 +761,7 @@ window.Game = window.Game || {};
     && message.id != null && String(message.id).trim() !== ""
     && message.speakerId != null && String(message.speakerId).trim() !== ""
     && message.action == null && message.battleId == null && message.eventId == null
-    && (message.sourceTag == null || message.sourceTag === "" || message.sourceTag === "ambient_npc_chat");
+    && (message.sourceTag == null || message.sourceTag === "" || message.sourceTag === "ambient_npc_chat" || message.sourceTag === OWN_ORDINARY_TEXT);
 
   const appendMissingFocusedOrdinaryChatRows = (box, state) => {
     const active = document.activeElement;
@@ -861,6 +961,23 @@ window.Game = window.Game || {};
         </div>
         <div class="txt">${rendered}</div>
       `;
+
+      if (findEditableOwnText(S, m.id) === m) {
+        if (m.edited === true) {
+          const marker = document.createElement("span");
+          marker.className = "ordinaryOwnTextEdited";
+          marker.textContent = "Изменено";
+          marker.style.cssText = "margin-inline-start:8px;font-size:0.8em;opacity:.8";
+          el.querySelector(".meta")?.appendChild(marker);
+        }
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "ordinaryOwnTextEdit";
+        edit.textContent = "Изменить";
+        edit.style.cssText = "display:block;margin-top:4px;min-height:44px;padding:6px 12px;pointer-events:auto";
+        edit.onclick = event => { event.stopPropagation(); openOwnTextEditor(m.id); };
+        el.appendChild(edit);
+      }
 
       if(typeof m.stickerId==="string"){
         const sticker=Game.OrdinaryStickers?.renderChatSticker?.(document,m),txt=el.querySelector(".txt");
@@ -1289,7 +1406,8 @@ window.Game = window.Game || {};
       text: sendText,
       system: false,
       playerId,
-      isMe: true
+      isMe: true,
+      ...(boundOrdinaryTextOwner(S) ? { speakerId: "me", sourceTag: OWN_ORDINARY_TEXT } : {})
     });
     if (playerMsg && Game.__A && typeof Game.__A.handleNpcAutoReply === "function") {
       try {
