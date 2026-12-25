@@ -124,3 +124,17 @@ jobs:
           node tests/topbar-entry.browser.test.mjs | tee "$log"
           grep -Fxq 'docs EXPLICIT_ORDINARY_PROGRESS_TOPBAR_VISIBLE PASS' "$log"
           grep -Fxq 'AsyncScene/Web EXPLICIT_ORDINARY_PROGRESS_TOPBAR_VISIBLE PASS' "$log"
+      - name: Deliver native persisted fictional progress to both game copies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          node --test tests/ordinary-live-progress-fixture.local.test.mjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tests/ordinary-live-progress-delivery.browser.test.mjs | tee "$log"
+          grep -Fxq 'docs NATIVE_PERSISTED_ORDINARY_PROGRESS_DELIVERY_VISIBLE PASS' "$log"
+          grep -Fxq 'AsyncScene/Web NATIVE_PERSISTED_ORDINARY_PROGRESS_DELIVERY_VISIBLE PASS' "$log"
