@@ -203,11 +203,28 @@ print(json.dumps(out))
     path:'/v1/battles/'+battleId+(method==='POST'?'/commit':'')});
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_capabilities WHERE battle_id=?').bind(battleId).first()).n,0);
  }
- let viewer=null,poorViewer=null,establishedViewer=null,secondViewer=null;
+ let viewer=null,poorViewer=null,establishedViewer=null,secondViewer=null,unadmittedViewer=null;
+ const legacyBattleId='a1000000-0000-4000-8000-000000000004';
  if(mixed){
   Object.assign(env,{SIGNED_VOTE_API_ORIGIN:challengeArgs.expectedDestinationOrigin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'1024'});
-  adapters.signedVote=createSignedSpectatorVoteHandler({...challengeArgs,requireVoteWindow:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db)});
+  adapters.signedVote=createSignedSpectatorVoteHandler({...challengeArgs,requireVoteWindow:true,ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db)});
   viewer=await insertFictionalProfileSession(db,{personId:'a2000000-0000-4000-8000-000000000009',tag:'mixed_viewer',now:clock,origin:env.SIGNED_VOTE_API_ORIGIN});
+  unadmittedViewer=await insertFictionalProfileSession(db,{personId:'a2000000-0000-4000-8000-000000000013',tag:'unadmitted_viewer',now:clock,origin:env.SIGNED_VOTE_API_ORIGIN});
+  // An unrelated native draw without an ordinary scope. Its legacy audience
+  // remains separately functional and is not automatically imported.
+  const oldA='a2000000-0000-4000-8000-000000000014',oldB='a2000000-0000-4000-8000-000000000015';
+  for(const id of [oldA,oldB])await db.prepare('INSERT INTO gameplay_persons(person_id,created_at_ms) VALUES (?,?)').bind(id,clock).run();
+  let old=lc.createBattle({battleId:legacyBattleId,createdAt:clock,deadlineAt:clock+600000,participants:{A:{id:oldA,role:'citizen'},B:{id:oldB,role:'citizen'}}}).state;
+  await db.batch([
+    db.prepare('INSERT INTO gameplay_create_battle (battle_id,initial_state_json,creation_event_json,trusted_now_ms) VALUES (?,?,?,?)').bind(legacyBattleId,JSON.stringify(old),JSON.stringify(old.events[0]),clock),
+    db.prepare('INSERT INTO gameplay_battle_persons (battle_id,side,person_id) VALUES (?,?,?)').bind(legacyBattleId,'A',oldA),
+    db.prepare('INSERT INTO gameplay_battle_persons (battle_id,side,person_id) VALUES (?,?,?)').bind(legacyBattleId,'B',oldB)
+  ]);
+  for(const id of [oldA,oldB]){
+   const next=lc.execute(old,{type:'commit',commandId:id+'-move',actorId:id,participantId:id,selection:{attackColor:'y',defenseColor:'y',attackType:id===oldA?'N':'T',defenseType:id===oldA?'C':'S',role:'citizen'},expectedVersion:old.version},clock+1);
+   assert.ok(next.ok);old=next.state;
+  }
+  await db.prepare('UPDATE gameplay_battles SET version=?,phase=?,state_json=?,updated_at_ms=? WHERE battle_id=?').bind(old.version,old.phase,JSON.stringify(old),clock,legacyBattleId).run();
   signedEligible.set(viewer.personId,{personId:viewer.personId,role:'citizen',displayName:'Fictional viewer'});
   assert.equal((await signedOwner.enter(await signedProfileFixtureRequest(viewer,{n:1,now:clock,origin:env.SIGNED_VOTE_API_ORIGIN}))).status,200);
   if(paidViewerCast){
@@ -315,6 +332,19 @@ print(json.dumps(out))
   const request=(actor,n,method,path,body)=>signedProfileFixtureRequest(actor,{n,method,path,body,now:clock,origin:env.SIGNED_VOTE_API_ORIGIN});
   const get=async(actor,n,path)=>worker.fetch(await request(actor,n,'GET',path),env);
   const cast=async(actor,n,choice)=>worker.fetch(await request(actor,n,'POST','/v1/battles/'+battleId+'/votes',JSON.stringify({choice})),env);
+  // Existing legacy handler can grant its own unrelated draw, but the
+  // explicitly ordinary signed handler will not read or vote on that grant.
+  const legacy=createSignedSpectatorVoteHandler({...challengeArgs,requireVoteWindow:true});
+  const oldGrant=await legacy(await request(viewer,60,'GET','/v1/battles/'+legacyBattleId+'/votes'));
+  assert.equal(oldGrant.status,200);assert.equal((await oldGrant.json()).eligible,true);
+  const oldRead=await get(viewer,61,'/v1/battles/'+legacyBattleId+'/votes');assert.equal(oldRead.status,200);assert.equal((await oldRead.json()).eligible,false);
+  const oldWrite=await worker.fetch(await request(viewer,62,'POST','/v1/battles/'+legacyBattleId+'/votes',JSON.stringify({choice:'A'})),env);
+  assert.notEqual(oldWrite.status,200);
+  const hasOldGrant=await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_spectator_capabilities WHERE battle_id=? AND person_id=?').bind(legacyBattleId,viewer.personId).first();assert.equal(hasOldGrant.n,1);
+  const unadmitted=await get(unadmittedViewer,1,'/v1/battles?scope=public');
+  assert.equal(unadmitted.status,200);assert.deepEqual(await unadmitted.json(),{battles:[]});
+  const noGrant=await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_spectator_capabilities WHERE battle_id=? AND person_id=?').bind(battleId,unadmittedViewer.personId).first();assert.equal(noGrant.n,0);
+  assert.notEqual((await cast(unadmittedViewer,2,'A')).status,200);
   const d=await get(viewer,2,'/v1/battles?scope=public');
   assert.equal(d.status,200);assert.deepEqual((await d.json()).battles,[{battleId,phase:'revealed'}]);
   const eligibility=await get(viewer,3,'/v1/battles/'+battleId+'/votes');assert.equal(eligibility.status,200);assert.equal((await eligibility.json()).eligible,true);
@@ -458,11 +488,12 @@ print(json.dumps(out))
   const expected={battles:[],chatResult:{battleId,winnerName:close.final_choice==='A'?'Fictional 0':'Fictional 1',winnerVotes:Math.max(close.count_a,close.count_b),otherVotes:Math.min(close.count_a,close.count_b)}};
   assert.deepEqual(await res.json(),expected);
   const again=await directory(viewer,7);assert.equal(again.status,200);assert.deepEqual(await again.json(),expected);
-  for(const actor of [sessions[0],sessions[1],poorViewer,establishedViewer,secondViewer].filter(Boolean)){
+  for(const actor of [sessions[0],sessions[1],poorViewer,establishedViewer,secondViewer,unadmittedViewer].filter(Boolean)){
    const noView=await directory(actor,49);assert.equal(noView.status,200);assert.deepEqual(await noView.json(),{battles:[]});
   }
   assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
   console.log(useD1?'ORDINARY_VIEWER_SAVED_RESULT_D1_PASS':'ORDINARY_VIEWER_SAVED_RESULT_SQLITE_PASS');
+  console.log(useD1?'ORDINARY_VIEWER_SEPARATE_SCOPE_D1_PASS':'ORDINARY_VIEWER_SEPARATE_SCOPE_SQLITE_PASS');
   console.log(useD1?'ORDINARY_MIXED_QUORUM_D1_PASS':'ORDINARY_MIXED_QUORUM_SQLITE_PASS');
  }
  console.log('ORDINARY_NAMED_FIXTURE_ROWS',JSON.stringify(named.results));

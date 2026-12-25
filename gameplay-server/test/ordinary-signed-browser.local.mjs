@@ -89,7 +89,7 @@ async function run(browser,tree,tls){
    signedChatStart:profileOwner.readOwn,signedChatBattle:challenge,
    signedChatCommit:prepareSignedChatCommitForWorker(env,()=>clock,()=>({quorum:7,durationMs:60000}),null,loader),
    readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,()=>clock,loader),
-   signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,...(mixed?{readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db)}:{})})});
+   signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,...(process.env.ORDINARY_EXPLICIT_MODE==='1'?{ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db)}:{})})});
   const pages=[];const errors=[];const localSaves=[];const explicit=process.env.ORDINARY_EXPLICIT_MODE==='1';
   if(mixed)assert.ok(explicit);
   for(const [i,personId] of (mixed?[a,b,c]:[a,b]).entries()){

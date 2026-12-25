@@ -109,12 +109,15 @@ jobs:
           ORDINARY_SIGNED_ADMISSION=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_MIXED_VOTE_FIXTURE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_MIXED_QUORUM_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_VIEWER_SAVED_RESULT_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_VIEWER_SEPARATE_SCOPE_D1_PASS' "$log"
           ORDINARY_SIGNED_ADMISSION=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_MIXED_VOTE_FIXTURE=1 ORDINARY_PAID_VIEWER_CAST=1 ORDINARY_PAID_VIEWER_CLOSE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_PAID_MIXED_CLOSE_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_VIEWER_SAVED_RESULT_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_VIEWER_SEPARATE_SCOPE_D1_PASS' "$log"
           ORDINARY_SIGNED_ADMISSION=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_MIXED_VOTE_FIXTURE=1 ORDINARY_PAID_VIEWER_CAST=1 ORDINARY_PAID_VIEWER_CLOSE=1 ORDINARY_VIEWER_MINORITY=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_PAID_MIXED_MINORITY_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_VIEWER_SAVED_RESULT_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_VIEWER_SEPARATE_SCOPE_D1_PASS' "$log"
       - name: Local workerd D1 storage and joint wrapper (no remote bindings)
         env:
           WRANGLER_SEND_METRICS: 'false'
