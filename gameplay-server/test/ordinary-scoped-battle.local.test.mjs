@@ -23,16 +23,18 @@ try {
  const personA='a2000000-0000-4000-8000-000000000001',personB='a2000000-0000-4000-8000-000000000002';
  const a=createOrdinaryNetworkEntry(db,{personId:personA}),b=createOrdinaryNetworkEntry(db,{personId:personB});
  const A=(await a.enterNewOrdinaryProfile()).profile.actorId,B=(await b.enterNewOrdinaryProfile()).profile.actorId;
+ const rawPersonState=process.env.ORDINARY_NATIVE_PERSON_STATE==='1';
+ const nativeA=rawPersonState?personA:A,nativeB=rawPersonState?personB:B;
  const persistence=createOrdinaryScopedBattlePersistence(db,config);
  for(const id of [personA,personB]) await db.prepare('INSERT INTO gameplay_persons(person_id,created_at_ms) VALUES (?,?)').bind(id,now).run();
  const initial=await readOrdinaryProgressSnapshot(db);
- function create(id){const result=lc.createBattle({battleId:id,deadlineAt:now+60000,createdAt:now,participants:{A:{id:A,role:'citizen'},B:{id:B,role:'citizen'}}});assert.ok(result.ok);return result.state;}
+ function create(id,first=nativeA,second=nativeB){const result=lc.createBattle({battleId:id,deadlineAt:now+60000,createdAt:now,participants:{A:{id:first,role:'citizen'},B:{id:second,role:'citizen'}}});assert.ok(result.ok);return result.state;}
  // Actual existing native genesis SQL on a disposable test DB; the
  // remaining participant moves are native lifecycle fixture states, not HTTP.
  function nativeGenesis(s){return [db.prepare('INSERT INTO gameplay_create_battle (battle_id,initial_state_json,creation_event_json,trusted_now_ms) VALUES (?,?,?,?)').bind(s.battleId,JSON.stringify(s),JSON.stringify(s.events[0]),now),db.prepare('INSERT INTO gameplay_battle_persons (battle_id,side,person_id) VALUES (?,?,?)').bind(s.battleId,'A',personA),db.prepare('INSERT INTO gameplay_battle_persons (battle_id,side,person_id) VALUES (?,?,?)').bind(s.battleId,'B',personB)];}
  async function assertGenesis(s){const row=await db.prepare('SELECT phase,version FROM gameplay_battles WHERE battle_id=?').bind(s.battleId).first();assert.deepEqual(row,{phase:'created',version:0});const count=await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_persons WHERE battle_id=?').bind(s.battleId).first();assert.equal(count.n,2);const people=await db.prepare('SELECT side,person_id FROM gameplay_battle_persons WHERE battle_id=? ORDER BY side').bind(s.battleId).all();assert.deepEqual(people.results,[{side:'A',person_id:personA},{side:'B',person_id:personB}]);const outbox=await db.prepare('SELECT COUNT(*) AS n FROM gameplay_event_outbox WHERE battle_id=?').bind(s.battleId).first();assert.equal(outbox.n,1);}
  function final(s){
-  for(const [type,actor,selection] of [['commit',A,{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'S',role:'citizen'}],['commit',B,{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'C',role:'citizen'}],['reveal','system',null],['finalize','system',null]]){
+  for(const [type,actor,selection] of [['commit',s.participants.A.id,{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'S',role:'citizen'}],['commit',s.participants.B.id,{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'C',role:'citizen'}],['reveal','system',null],['finalize','system',null]]){
    const cmd={type,actorId:actor,participantId:actor==='system'?null:actor,commandId:type+':'+actor,expectedVersion:s.version};
    if(selection)cmd.selection=selection;
    if(type==='finalize'){assert.equal(s.socialOutcome,'NONE');cmd.recognizedOutcome=s.mechanicalOutcome;}
@@ -59,5 +61,18 @@ try {
  await persistence.runNativeTransition(write(state),state,now+1000);
  assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
  assert.equal((await db.prepare('SELECT phase FROM gameplay_battles WHERE battle_id=?').bind(state.battleId).first()).phase,'final');
- console.log('ORDINARY_SCOPE_DRAFT_FIXTURE',JSON.stringify({oldFinal:oldFinal.recognizedOutcome,oldAccountingUnchanged:true,nativeGenesis:true,distinctGameActorsAndPersons:true,previousSchemaObjects:beforeSchema.length,newFinal:state.recognizedOutcome,winner,loser,receiptCount:saved.snapshot.settled.length,revision:saved.revision}));
+ const nativeSaved=JSON.parse((await db.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').bind(state.battleId).first()).state_json);
+ assert.equal(nativeSaved.participants.A.id,nativeA);assert.equal(nativeSaved.participants.B.id,nativeB);
+ assert.equal((await db.prepare('SELECT winner_id FROM ordinary_draft_result WHERE battle_id=?').bind(state.battleId).first()).winner_id,A);
+ assert.ok(saved.snapshot.players.every(p=>![personA,personB].includes(p.actorId)));
+ if(rawPersonState){
+  const mismatched=create('a1000000-0000-4000-8000-000000000004',personB,personA);
+  await persistence.runOrdinaryCreation(nativeGenesis(mismatched),mismatched);
+  const invalid=final(mismatched);
+  await assert.rejects(persistence.runNativeTransition(write(invalid),invalid,now),/Ordinary citizen side binding mismatch/);
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+  await assertGenesis(mismatched);
+  console.log('ORDINARY_NATIVE_PERSON_ACCOUNTING_DIRECT_PASS');
+ }
+ console.log('ORDINARY_SCOPE_DRAFT_FIXTURE',JSON.stringify({oldFinal:oldFinal.recognizedOutcome,oldAccountingUnchanged:true,nativeGenesis:true,separateOrdinaryProgress:true,nativePersonState:rawPersonState,distinctGameActorsAndPersons:!rawPersonState,previousSchemaObjects:beforeSchema.length,newFinal:state.recognizedOutcome,winner,loser,receiptCount:saved.snapshot.settled.length,revision:saved.revision}));
 }finally{sqlite.close()}

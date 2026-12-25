@@ -10,12 +10,12 @@ async function plan(db,state,recorded,config){
  return planOrdinaryD1Batch(state,recorded,snapshot,revision,config);
 }
 
-export function createOrdinaryBattlePersistence(db,config){
+export function createOrdinaryBattlePersistence(db,config,projectAccountingState=async state=>state){
 // Execute the exact existing native transition, then verify the recognized
 // result inside the same batch before the draft accounting. No new finalizer.
 async function runNativeTransition(statement,state){
  if(state.phase!=="final")return statement.run();
- const p=await plan(db,state,null,config);
+ const p=await plan(db,await projectAccountingState(state),null,config);
  if(p.kind!=="planned")return statement.run();
  const confirmation=db.prepare(`UPDATE ordinary_draft_revision SET revision=CASE WHEN EXISTS(
    SELECT 1 FROM gameplay_battles WHERE battle_id=? AND phase='final' AND json_extract(state_json,'$.recognizedOutcome')=?
@@ -30,7 +30,7 @@ async function runNativeVoteClose(nativeStatements,voteId,winner){
  if(!row)return db.batch(nativeStatements);
  const state=JSON.parse(row.state_json),outcome=winner==="A"?"A_WIN":"B_WIN";
  const recorded={phase:"final",battleId:state.battleId,version:state.version,recognizedOutcome:outcome};
- const p=await plan(db,state,recorded,config);
+ const p=await plan(db,await projectAccountingState(state),recorded,config);
  if(p.kind!=="planned")return db.batch(nativeStatements);
  const confirmation=db.prepare(`UPDATE ordinary_draft_revision SET revision=CASE WHEN EXISTS(
    SELECT 1 FROM gameplay_closed_draw_recognition WHERE battle_id=? AND battle_version=? AND recognized_outcome=?

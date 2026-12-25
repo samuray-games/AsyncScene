@@ -57,6 +57,8 @@ jobs:
           grep -Fxq 'ORDINARY_NAMED_SQLITE_PASS' "$log"
           ORDINARY_NAMED_INSUFFICIENT=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_NAMED_SQLITE_INSUFFICIENT_PASS' "$log"
+          ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-battle.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NATIVE_PERSON_ACCOUNTING_DIRECT_PASS' "$log"
       - name: Install pinned Wrangler for disposable local D1 fixtures
         env:
           WRANGLER_SEND_METRICS: 'false'
@@ -75,6 +77,10 @@ jobs:
           grep -Fxq 'ORDINARY_NAMED_WORKERD_D1_PASS' "$log"
           ORDINARY_NAMED_INSUFFICIENT=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_NAMED_WORKERD_INSUFFICIENT_PASS' "$log"
+          ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NATIVE_PERSON_WORKERD_PASS' "$log"
+          ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_NAMED_INSUFFICIENT=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NATIVE_PERSON_WORKERD_INSUFFICIENT_PASS' "$log"
       - name: Local workerd D1 storage and joint wrapper (no remote bindings)
         env:
           WRANGLER_SEND_METRICS: 'false'
@@ -217,3 +223,4 @@ jobs:
           grep -Fxq 'docs RETURN_EXISTING_ORDINARY_LOCAL_WORLD PASS' "$log"
           grep -Fxq 'AsyncScene/Web COLD_ORDINARY_NETWORK_UNAVAILABLE_LOCAL_SAVE_UNTOUCHED PASS' "$log"
           grep -Fxq 'AsyncScene/Web RETURN_EXISTING_ORDINARY_LOCAL_WORLD PASS' "$log"
+

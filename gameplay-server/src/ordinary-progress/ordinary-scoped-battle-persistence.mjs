@@ -2,6 +2,7 @@
 // and native creation/transition owners remain responsible for their work.
 // No HTTP path or account operation. Scope records the GAME MODE, not rights.
 import {createOrdinaryBattlePersistence} from './ordinary-battle-persistence.mjs';
+import {ordinaryNetworkActorId} from './ordinary-network-entry.mjs';
 
 export function createOrdinaryScopedBattlePersistence(db, config) {
   const isOrdinary = async battleId => Boolean(await db.prepare(
@@ -19,7 +20,30 @@ export function createOrdinaryScopedBattlePersistence(db, config) {
 
   function configuredAt(nowMs) {
     if (!Number.isSafeInteger(nowMs) || nowMs < 0) throw Error('native game time is required');
-    return createOrdinaryBattlePersistence(db, {...config, nowMs});
+    return createOrdinaryBattlePersistence(db, {...config, nowMs}, projectAccountingState);
+  }
+
+  // The native game keeps its established person ID for the signed lifecycle.
+  // Only the ordinary economy uses the separate admitted gameplay profile.
+  // Derive the canonical ID from the existing native side binding; never use
+  // a nickname, a client-provided profile ID, or modify the native state.
+  async function projectAccountingState(state) {
+    const rows=(await db.prepare(
+      'SELECT side,person_id FROM gameplay_battle_persons WHERE battle_id=? ORDER BY side'
+    ).bind(state.battleId).all()).results;
+    const participants={...state.participants};
+    for (const side of ['A','B']) {
+      const participant=participants[side];
+      if (participant?.role!=='citizen') continue;
+      const matches=rows.filter(r=>r.side===side);
+      if(matches.length!==1) throw Error('Ordinary citizen side binding unavailable');
+      const personId=matches[0].person_id;
+      const actorId=ordinaryNetworkActorId({personId});
+      if(participant.id!==personId && participant.id!==actorId) throw Error('Ordinary citizen side binding mismatch');
+      participants[side]={...participant,id:actorId};
+    }
+    if(participants.A.id===participants.B.id) throw Error('Ordinary participants must be distinct');
+    return {...state,participants};
   }
 
   async function runNativeTransition(statement, state, nowMs) {

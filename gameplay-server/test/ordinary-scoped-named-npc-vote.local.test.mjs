@@ -63,6 +63,8 @@ print(json.dumps(out))
  const personA='a2000000-0000-4000-8000-000000000001',personB='a2000000-0000-4000-8000-000000000002';
  const a=createOrdinaryNetworkEntry(db,{personId:personA}),b=createOrdinaryNetworkEntry(db,{personId:personB});
  const A=(await a.enterNewOrdinaryProfile()).profile.actorId,B=(await b.enterNewOrdinaryProfile()).profile.actorId;
+ const rawPersonState=process.env.ORDINARY_NATIVE_PERSON_STATE==='1';
+ const nativeA=rawPersonState?personA:A,nativeB=rawPersonState?personB:B;
  const persistence=createOrdinaryScopedBattlePersistence(db,config);
  const ctx={Game:{__S:{players:{}},Data:{}},setTimeout:()=>0,console};ctx.window=ctx;vm.createContext(ctx);
  vm.runInContext(readFileSync(new URL('../../AsyncScene/Web/npcs.js',import.meta.url),'utf8'),ctx);
@@ -70,7 +72,7 @@ print(json.dumps(out))
  const namedJudgeRoster=insufficient?fullRoster.filter(p=>p.role==='crowd').slice(0,6):fullRoster;
  registerScopedOrdinaryFixture(db,persistence,()=>clock,{namedJudgeRoster});
  const battleId='a1000000-0000-4000-8000-000000000003';
- let state=lc.createBattle({battleId,createdAt:clock,deadlineAt:clock+600000,participants:{A:{id:A,role:'citizen'},B:{id:B,role:'citizen'}}}).state;
+ let state=lc.createBattle({battleId,createdAt:clock,deadlineAt:clock+600000,participants:{A:{id:nativeA,role:'citizen'},B:{id:nativeB,role:'citizen'}}}).state;
  // Existing native creation statement + both fictional person rows in
  // the same ordinary genesis batch; no HTTP or remote account operation.
  for(const id of [personA,personB]) await db.prepare('INSERT INTO gameplay_persons(person_id,created_at_ms) VALUES (?,?)').bind(id,clock).run();
@@ -83,8 +85,8 @@ print(json.dumps(out))
  const scope=await db.prepare('SELECT battle_id FROM ordinary_draft_battle_scope WHERE battle_id=?').bind(battleId).first();assert.equal(scope.battle_id,battleId);
  const persons=await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_persons WHERE battle_id=?').bind(battleId).first();assert.equal(persons.n,2);
  const people=await db.prepare('SELECT side,person_id FROM gameplay_battle_persons WHERE battle_id=? ORDER BY side').bind(battleId).all();assert.deepEqual(people.results,[{side:'A',person_id:personA},{side:'B',person_id:personB}]);
- for(const id of [A,B]){
-  const result=lc.execute(state,{type:'commit',commandId:id+'-move',actorId:id,participantId:id,selection:{attackColor:'y',defenseColor:'y',attackType:id===A?'N':'T',defenseType:id===A?'C':'S',role:'citizen'},expectedVersion:state.version},clock+1);
+ for(const id of [nativeA,nativeB]){
+  const result=lc.execute(state,{type:'commit',commandId:id+'-move',actorId:id,participantId:id,selection:{attackColor:'y',defenseColor:'y',attackType:id===nativeA?'N':'T',defenseType:id===nativeA?'C':'S',role:'citizen'},expectedVersion:state.version},clock+1);
   assert.ok(result.ok);state=result.state;
  }
  assert.equal(state.phase,'committed');
@@ -102,6 +104,7 @@ print(json.dumps(out))
  if(insufficient){
   assert.equal(close.status,'open');assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_social_npc_ballots WHERE vote_id=?').bind(vote.vote_id).first()).n,0);
   assert.deepEqual(await readOrdinaryProgressSnapshot(db),preClose);
+  if(rawPersonState)console.log(useD1?'ORDINARY_NATIVE_PERSON_WORKERD_INSUFFICIENT_PASS':'ORDINARY_NATIVE_PERSON_SQLITE_INSUFFICIENT_PASS');
   console.log(useD1?'ORDINARY_NAMED_WORKERD_INSUFFICIENT_PASS':'ORDINARY_NAMED_SQLITE_INSUFFICIENT_PASS');
  }else{
  assert.equal(close.status,'closed');assert.equal(close.human_count,0);assert.equal(close.npc_count,7);
@@ -117,11 +120,16 @@ print(json.dumps(out))
  assert.equal((await loser.readOwnOrdinaryProfile()).ordinaryProgress.progress.points,8);
  assert.equal(saved.snapshot.settled.length,1);assert.equal(saved.snapshot.settled[0],battleId);
  assert.equal(saved.revision,3);
+ const nativeSaved=JSON.parse((await db.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first()).state_json);
+ assert.equal(nativeSaved.participants.A.id,nativeA);assert.equal(nativeSaved.participants.B.id,nativeB);
+ assert.equal((await db.prepare('SELECT winner_id FROM ordinary_draft_result WHERE battle_id=?').bind(battleId).first()).winner_id,close.final_choice==='A'?A:B);
+ assert.ok(saved.snapshot.players.every(p=>![personA,personB].includes(p.actorId)));
  await worker.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
  assert.deepEqual((await db.prepare('SELECT ordinary_npc_id,ordinary_judge_version,choice FROM gameplay_social_npc_ballots WHERE vote_id=? ORDER BY fixture_slot').bind(vote.vote_id).all()).results,named.results);
  console.log('ORDINARY_NAMED_FIXTURE_ROWS',JSON.stringify(named.results));
  console.log(useD1?'ORDINARY_NAMED_WORKERD_D1_PASS':'ORDINARY_NAMED_SQLITE_PASS');
- console.log('ORDINARY_SCOPED_NATIVE_NPC_VOTE',JSON.stringify({nativeGenesis:true,distinctGameActorsAndPersons:true,nativeVote:close,recognized,revision:saved.revision,receiptCount:saved.snapshot.settled.length,initialNow,clock}));
+ if(rawPersonState)console.log(useD1?'ORDINARY_NATIVE_PERSON_WORKERD_PASS':'ORDINARY_NATIVE_PERSON_SQLITE_PASS');
+ console.log('ORDINARY_SCOPED_NATIVE_NPC_VOTE',JSON.stringify({nativeGenesis:true,separateOrdinaryProgress:true,nativePersonState:rawPersonState,distinctGameActorsAndPersons:!rawPersonState,nativeVote:close,recognized,revision:saved.revision,receiptCount:saved.snapshot.settled.length,initialNow,clock}));
  }
 }finally{
  try{if(platform)await platform.dispose();}finally{if(tmp)rmSync(tmp,{recursive:true,force:true});if(sqlite)sqlite.close();}
