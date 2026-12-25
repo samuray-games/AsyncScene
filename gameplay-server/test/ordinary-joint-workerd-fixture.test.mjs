@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {getPlatformProxy} from 'wrangler';
 import {registerOrdinaryJointFixture,runJointFixtureTransition,runJointFixtureVoteClose} from '../src/ordinary-progress/ordinary-joint-draft.local.mjs';
-import {planOrdinaryNewFictionalCitizen,applyOrdinaryD1Batch} from '../src/ordinary-progress/ordinary-d1-batch-plan.mjs';
+import {createOrdinaryProgressStore} from '../src/ordinary-progress/ordinary-progress-store.mjs';
 const schemaDir=new URL('./fixtures/ordinary-progress/',import.meta.url);
 const statements=file=>readFileSync(new URL(file,schemaDir),'utf8').split(';').map(s=>s.trim()).filter(Boolean);
 const {config,cases}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8'));
@@ -99,8 +99,11 @@ for(const c of cases.filter(x=>x.kind==='direct'))test(`local workerd joint draf
   const actorId='fictional_workerd_new_citizen';
   const receipts=async()=> (await db.prepare('SELECT * FROM ordinary_draft_result ORDER BY sequence').all()).results;
   const beforeReceipts=await receipts(),beforeBattle=await battleRow(db,c);
-  const plan=planOrdinaryNewFictionalCitizen(result.snapshot,result.revision,actorId);
-  assert.equal(await applyOrdinaryD1Batch(db,plan),'saved');
+  const store=createOrdinaryProgressStore(db);
+  assert.deepEqual(await store.readExistingOrdinaryCitizen(actorId),{kind:'unavailable'});
+  assert.deepEqual(await read(db),result);
+  const admission=await store.admitNewOrdinaryCitizen(actorId);
+  assert.deepEqual(admission,{kind:'saved',view:{kind:'available',progress:{points:10,rep:0,wins:0,influence:0,weekly:{gained:0,startAt:0}}}});
   const admitted=await read(db);
   assert.deepEqual(admitted,{
    revision:result.revision+1,
@@ -112,9 +115,8 @@ for(const c of cases.filter(x=>x.kind==='direct'))test(`local workerd joint draf
   });
   assert.deepEqual(await receipts(),beforeReceipts);
   assert.deepEqual(await battleRow(db,c),beforeBattle);
-  const repeated=planOrdinaryNewFictionalCitizen(admitted.snapshot,admitted.revision,actorId);
-  assert.equal(repeated.kind,'already_present');
-  assert.equal(await applyOrdinaryD1Batch(db,repeated),'already_present');
+  assert.deepEqual(await store.readExistingOrdinaryCitizen(actorId),admission.view);
+  assert.deepEqual(await store.admitNewOrdinaryCitizen(actorId),{kind:'already_present',view:admission.view});
   assert.deepEqual(await read(db),admitted);
   assert.deepEqual(await receipts(),beforeReceipts);
   assert.deepEqual(await battleRow(db,c),beforeBattle);

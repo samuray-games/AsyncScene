@@ -47,6 +47,13 @@ export async function applyOrdinaryD1Batch(binding,plan){
 // caller supplies a new fictional identifier; no real identity/import path.
 export function planOrdinaryNewFictionalCitizen(previous,revision,actorId){
  if(typeof actorId!=='string'||!actorId.startsWith('fictional_')||actorId.length<=10)throw Error('fictional new citizen required');
+ return planAdmittedOrdinaryCitizen(previous,revision,actorId);
+}
+// Pure plan for the explicit product operation only. The ordinary gameplay
+// profile owner supplies the already-admitted actor; no route/profile lookup
+// or automatic interpretation of a missing read occurs here.
+export function planAdmittedOrdinaryCitizen(previous,revision,actorId){
+ if(typeof actorId!=='string'||!actorId.trim()||actorId!==actorId.trim())throw Error('ordinary admitted actor required');
  if(!Array.isArray(previous?.players))throw Error('ordinary fixture snapshot unavailable');
  const existing=previous.players.find(p=>p.actorId===actorId);
  if(existing)return {kind:existing.role==='citizen'?'already_present':'role_conflict'};
