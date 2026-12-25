@@ -51,12 +51,12 @@ export function createOrdinaryScopedBattlePersistence(db, config) {
     return configuredAt(nowMs).runNativeTransition(statement, state);
   }
 
-  async function runNativeVoteClose(nativeStatements, voteId, winner, nowMs) {
+  async function runNativeVoteClose(nativeStatements, voteId, winner, nowMs,paidPersonalRows=null) {
     const scope = await db.prepare(
       'SELECT s.battle_id FROM ordinary_draft_battle_scope s JOIN gameplay_social_votes v ON v.battle_id=s.battle_id WHERE v.vote_id=?'
     ).bind(voteId).first();
     if (!scope) return db.batch(nativeStatements);
-    return configuredAt(nowMs).runNativeVoteClose(nativeStatements, voteId, winner);
+    return configuredAt(nowMs).runNativeVoteClose(nativeStatements, voteId, winner,paidPersonalRows);
   }
 
   return Object.freeze({runOrdinaryCreation,runNativeTransition,runNativeVoteClose});

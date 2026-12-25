@@ -5,9 +5,9 @@
 import { planOrdinaryD1Batch } from './ordinary-d1-batch-plan.mjs';
 import { readOrdinaryProgressSnapshot } from './ordinary-progress-store.mjs';
 function prepared(db,plan){return plan.steps.map(({sql,args})=>db.prepare(sql).bind(...args));}
-async function plan(db,state,recorded,config){
+async function plan(db,state,recorded,config,paidPersonalRows=null){
  const {snapshot,revision}=await readOrdinaryProgressSnapshot(db);
- return planOrdinaryD1Batch(state,recorded,snapshot,revision,config);
+ return planOrdinaryD1Batch(state,recorded,snapshot,revision,config,paidPersonalRows);
 }
 
 export function createOrdinaryBattlePersistence(db,config,projectAccountingState=async state=>state){
@@ -25,17 +25,25 @@ async function runNativeTransition(statement,state){
 }
 // Existing closer computes winner; only the actual saved recognized outcome
 // after its own closing statement can admit the same draft accounting.
-async function runNativeVoteClose(nativeStatements,voteId,winner){
+async function runNativeVoteClose(nativeStatements,voteId,winner,paidPersonalRows=null){
  const row=await db.prepare("SELECT b.state_json FROM gameplay_social_votes v JOIN gameplay_battles b ON b.battle_id=v.battle_id WHERE v.vote_id=?").bind(voteId).first();
  if(!row)return db.batch(nativeStatements);
  const state=JSON.parse(row.state_json),outcome=winner==="A"?"A_WIN":"B_WIN";
  const recorded={phase:"final",battleId:state.battleId,version:state.version,recognizedOutcome:outcome};
- const p=await plan(db,await projectAccountingState(state),recorded,config);
- if(p.kind!=="planned")return db.batch(nativeStatements);
+ const p=await plan(db,await projectAccountingState(state),recorded,config,paidPersonalRows);
+ if(p.kind!=="planned"){
+  if(paidPersonalRows!==null) throw Error("Ordinary paid vote plan unavailable");
+  return db.batch(nativeStatements);
+ }
  const confirmation=db.prepare(`UPDATE ordinary_draft_revision SET revision=CASE WHEN EXISTS(
    SELECT 1 FROM gameplay_closed_draw_recognition WHERE battle_id=? AND battle_version=? AND recognized_outcome=?
  ) THEN revision ELSE NULL END WHERE singleton=1`).bind(state.battleId,state.version,outcome);
- return db.batch([...nativeStatements,confirmation,...prepared(db,p)]);
+ const namedConfirmation=paidPersonalRows===null?[]:[db.prepare(`UPDATE ordinary_draft_revision SET revision=CASE WHEN
+   (SELECT COUNT(*) FROM gameplay_social_npc_ballots WHERE vote_id=?)=7 AND
+   (SELECT COUNT(*) FROM gameplay_social_npc_ballots n JOIN json_each(?) r
+    ON n.fixture_slot=json_extract(r.value,'$.slot') AND n.ordinary_npc_id=json_extract(r.value,'$.npcId') AND n.choice=json_extract(r.value,'$.choice')
+    WHERE n.vote_id=?)=7 THEN revision ELSE NULL END WHERE singleton=1`).bind(voteId,JSON.stringify(paidPersonalRows),voteId)];
+ return db.batch([...nativeStatements,confirmation,...namedConfirmation,...prepared(db,p)]);
 }
  return Object.freeze({runNativeTransition,runNativeVoteClose});
 }

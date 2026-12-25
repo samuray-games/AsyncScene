@@ -18,6 +18,8 @@ const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.Ta
 const {config}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8'));
 const useD1=process.env.ORDINARY_NAMED_WORKERD==='1';
 const insufficient=process.env.ORDINARY_NAMED_INSUFFICIENT==='1';
+const paidPersonal=process.env.ORDINARY_PAID_PERSONAL==='1';
+const paidFault=process.env.ORDINARY_PAID_PERSONAL_FAULT==='1';
 const sqlite=useD1?null:new DatabaseSync(':memory:');
 let platform=null,tmp=null;
 let clock=Date.now();const initialNow=clock;
@@ -69,8 +71,14 @@ print(json.dumps(out))
  const ctx={Game:{__S:{players:{}},Data:{}},setTimeout:()=>0,console};ctx.window=ctx;vm.createContext(ctx);
  vm.runInContext(readFileSync(new URL('../../AsyncScene/Web/npcs.js',import.meta.url),'utf8'),ctx);
  ctx.Game.NPC.seedPlayers(ctx.Game.__S);const fullRoster=ctx.Game.NPC.getAll();
- const namedJudgeRoster=insufficient?fullRoster.filter(p=>p.role==='crowd').slice(0,6):fullRoster;
- registerScopedOrdinaryFixture(db,persistence,()=>clock,{namedJudgeRoster});
+ const namedJudgeRoster=insufficient&&!paidPersonal?fullRoster.filter(p=>p.role==='crowd').slice(0,6):fullRoster;
+ if(paidPersonal){
+  const unfunded=new Set(insufficient?fullRoster.filter(p=>p.role==='crowd').slice(0,3).map(p=>p.id):[]);
+  const seed=fullRoster.map(p=>db.prepare('INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,?,?,?,?,?)').bind(p.id,p.role,unfunded.has(p.id)?0:p.points,p.rep??0,p.wins??0,p.influence));
+  for(const id of paidFault?['worldBank']:['sink','worldBank'])seed.push(db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'fixture-pool',0,0,0,0)").bind(id));
+  await db.batch(seed);
+ }
+ registerScopedOrdinaryFixture(db,persistence,()=>clock,{namedJudgeRoster,paidPersonal});
  const battleId='a1000000-0000-4000-8000-000000000003';
  let state=lc.createBattle({battleId,createdAt:clock,deadlineAt:clock+600000,participants:{A:{id:nativeA,role:'citizen'},B:{id:nativeB,role:'citizen'}}}).state;
  // Existing native creation statement + both fictional person rows in
@@ -101,9 +109,10 @@ print(json.dumps(out))
  clock=vote.deadline_at_ms+1;
  await worker.scheduled({},env);
  const close=await db.prepare('SELECT status,human_count,npc_count,count_a,count_b,final_choice FROM gameplay_social_vote_deadlines WHERE vote_id=?').bind(vote.vote_id).first();
- if(insufficient){
+ if(insufficient||paidFault){
   assert.equal(close.status,'open');assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_social_npc_ballots WHERE vote_id=?').bind(vote.vote_id).first()).n,0);
   assert.deepEqual(await readOrdinaryProgressSnapshot(db),preClose);
+  if(paidPersonal)console.log(paidFault?(useD1?'ORDINARY_PAID_PERSONAL_D1_FAULT_PASS':'ORDINARY_PAID_PERSONAL_SQLITE_FAULT_PASS'):(useD1?'ORDINARY_PAID_PERSONAL_D1_INSUFFICIENT_PASS':'ORDINARY_PAID_PERSONAL_SQLITE_INSUFFICIENT_PASS'));
   if(rawPersonState)console.log(useD1?'ORDINARY_NATIVE_PERSON_WORKERD_INSUFFICIENT_PASS':'ORDINARY_NATIVE_PERSON_SQLITE_INSUFFICIENT_PASS');
   console.log(useD1?'ORDINARY_NAMED_WORKERD_INSUFFICIENT_PASS':'ORDINARY_NAMED_SQLITE_INSUFFICIENT_PASS');
  }else{
@@ -116,10 +125,23 @@ print(json.dumps(out))
  const recognized=await db.prepare('SELECT recognized_outcome FROM gameplay_closed_draw_recognition WHERE battle_id=?').bind(battleId).first();
  assert.equal(recognized?.recognized_outcome,close.final_choice+"_WIN");
  const winner=close.final_choice==='A'?a:b,loser=close.final_choice==='A'?b:a;
- assert.equal((await winner.readOwnOrdinaryProfile()).ordinaryProgress.progress.points,12);
- assert.equal((await loser.readOwnOrdinaryProfile()).ordinaryProgress.progress.points,8);
+ const expectedWinner=paidPersonal?15:12,expectedLoser=paidPersonal?7:8;
+ assert.equal((await winner.readOwnOrdinaryProfile()).ordinaryProgress.progress.points,expectedWinner);
+ assert.equal((await loser.readOwnOrdinaryProfile()).ordinaryProgress.progress.points,expectedLoser);
  assert.equal(saved.snapshot.settled.length,1);assert.equal(saved.snapshot.settled[0],battleId);
  assert.equal(saved.revision,3);
+ if(paidPersonal){
+  assert.equal(close.final_choice,'B');
+  const byId=new Map(saved.snapshot.players.map(p=>[p.actorId,p]));
+  for(const row of named.results)assert.equal(byId.get(row.ordinary_npc_id).points,row.choice==='B'?10:9);
+  assert.equal(byId.get('crowd:'+battleId).points,0);assert.equal(byId.get('sink').points,0);
+  assert.equal(saved.snapshot.players.reduce((n,p)=>n+p.points,0),preClose.snapshot.players.reduce((n,p)=>n+p.points,0));
+  const ledger=saved.snapshot.ledger;
+  assert.equal(ledger.filter(x=>x.reason==='crowd_vote_cost').length,7);
+  assert.equal(ledger.filter(x=>x.reason==='crowd_vote_refund_majority').length,5);
+  assert.equal(ledger.filter(x=>x.reason==='crowd_vote_loser_penalty').length,1);
+  console.log(useD1?'ORDINARY_PAID_PERSONAL_D1_PASS':'ORDINARY_PAID_PERSONAL_SQLITE_PASS');
+ }
  const nativeSaved=JSON.parse((await db.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first()).state_json);
  assert.equal(nativeSaved.participants.A.id,nativeA);assert.equal(nativeSaved.participants.B.id,nativeB);
  assert.equal((await db.prepare('SELECT winner_id FROM ordinary_draft_result WHERE battle_id=?').bind(battleId).first()).winner_id,close.final_choice==='A'?A:B);

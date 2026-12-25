@@ -724,7 +724,7 @@ async function closeSocialVoteIfDue(db, voteId, now, policy) {
        WHERE vote_id=? AND status='open' AND deadline_at_ms<=?`
     ).bind(now, humanCount, priorNpcCount + fixtureRows.length, a, b, winner, voteId, now);
     try {
-      await runJointFixtureVoteClose(db,[...inserts,close],voteId,winner);
+      await runJointFixtureVoteClose(db,[...inserts,close],voteId,winner,named?.rows??null);
     } catch (_) {
       // Another closer may have committed first; return its immutable result.
       // Otherwise a racing human write or injected failure is retried from a
