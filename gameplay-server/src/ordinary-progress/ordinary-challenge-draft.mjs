@@ -8,7 +8,7 @@ import {ordinaryAllowedColorsByInfluence} from './ordinary-network-entry.mjs';
 
 export function createOrdinaryChallengeDraft({
  db,expectedDestinationOrigin,approvedSettings,now=Date.now,
- resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair,buildGenesis
+ resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair,buildGenesis,ensureCatalog=()=>true
 }){
  if([resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair,buildGenesis].some(x=>typeof x!=='function'))
    throw TypeError('Existing ordinary owner and game rules required');
@@ -55,6 +55,6 @@ export function createOrdinaryChallengeDraft({
   }});
   if(applied?.ok!==true)return {error:'COMMIT_REJECTED'};
   const receipt=await db.prepare('SELECT battle_id FROM ordinary_draft_chat_battle_creates WHERE actor_id=? AND operation_id=? AND opponent_id=?').bind(a,command.clientOperationId,b).first();
-  return receipt?{battleId:receipt.battle_id,replayed:!!prior||receipt.battle_id!==genesis.battleId}:{error:'COMMIT_REJECTED'};
+  return receipt&&await ensureCatalog(receipt.battle_id)?{battleId:receipt.battle_id,replayed:!!prior||receipt.battle_id!==genesis.battleId}:{error:'COMMIT_REJECTED'};
  });
 }

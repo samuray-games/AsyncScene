@@ -1,0 +1,169 @@
+// Actual browser requests against the existing native signed Worker on a
+// disposable SQLite fixture. Neither the real service nor real accounts are
+// used. The browser's actual local session module creates each test key.
+import assert from 'node:assert/strict';
+import {readFileSync,readdirSync,mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,resolve,extname,sep} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {execFileSync} from 'node:child_process';
+import https from 'node:https';
+import vm from 'node:vm';
+import {DatabaseSync} from 'node:sqlite';
+import {chromium,webkit} from 'playwright';
+import {createGameplayWorker,prepareSignedChatCommitForWorker,prepareSignedChatBattleReadForWorker,prepareNativeChatCatalogForWorker} from '../src/worker.js';
+import {createSignedSpectatorVoteHandler} from '../production/signed-spectator-ballot-store.mjs';
+import {playerLine} from '../production/first-battle-existing-lines.mjs';
+import {createOrdinaryProfileAdmissionDraft} from '../src/ordinary-progress/ordinary-profile-admission-draft.mjs';
+import {createOrdinaryChallengeDraft} from '../src/ordinary-progress/ordinary-challenge-draft.mjs';
+import {createOrdinarySignedStartupDraft} from '../src/ordinary-progress/ordinary-signed-startup-draft.mjs';
+import {ordinarySignedBattleLoader} from '../src/ordinary-progress/ordinary-signed-move-draft.mjs';
+import {createOrdinaryScopedBattlePersistence} from '../src/ordinary-progress/ordinary-scoped-battle-persistence.mjs';
+import {registerScopedOrdinaryFixture} from '../src/ordinary-progress/ordinary-joint-draft.local.mjs';
+import {readOrdinaryProgressSnapshot} from '../src/ordinary-progress/ordinary-progress-store.mjs';
+
+const root=fileURLToPath(new URL('../../',import.meta.url));
+const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
+const {config}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8'));
+const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.jpg':'image/jpeg'};
+const a='a2000000-0000-4000-8000-000000000001', b='a2000000-0000-4000-8000-000000000002';
+function open(){
+ const sqlite=new DatabaseSync(':memory:');
+ sqlite.exec('PRAGMA foreign_keys=ON');
+ for(const f of readdirSync(new URL('../migrations/',import.meta.url)).sort())sqlite.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['identity-session-schema.sql','owner-battle-pair-schema.sql','chat-battle-create-effect.sql','chat-battle-commit-effect.sql'])sqlite.exec(readFileSync(new URL('../production/'+f,import.meta.url),'utf8'));
+ for(const f of ['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-named-judge-fixture.sql','ordinary-profile-admission-draft.sql','ordinary-challenge-draft.sql','ordinary-signed-move-draft.sql','ordinary-authored-draw-recognition-draft.sql'])sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/'+f,import.meta.url),'utf8'));
+ const bind=(s,args=[])=>({s,args,bind(...v){return bind(s,v)},run(){const r=sqlite.prepare(s).run(...args);return {success:true,meta:{changes:Number(r.changes)}}},first(){return sqlite.prepare(s).get(...args)??null},all(){return {success:true,results:sqlite.prepare(s).all(...args)}}});
+ const db={prepare(s){return bind(s)},async batch(stmts){sqlite.exec('BEGIN IMMEDIATE');try{const out=stmts.map(s=>/^\s*SELECT\b/i.test(s.s)?s.all():s.run());sqlite.exec('COMMIT');return out}catch(e){sqlite.exec('ROLLBACK');throw e}}};
+ return {db,sqlite};
+}
+function makeTLS(){
+ const dir=mkdtempSync(join(tmpdir(),'ordinary-browser-tls-'));
+ execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-sha256','-nodes','-days','1','-subj','/CN=localhost','-keyout',join(dir,'key.pem'),'-out',join(dir,'cert.pem')],{stdio:'ignore'});
+ return {dir,key:readFileSync(join(dir,'key.pem')),cert:readFileSync(join(dir,'cert.pem'))};
+}
+async function run(browser,tree,tls){
+ const {db,sqlite}=open(),contexts=[];
+ let clock=Date.now(),origin,profileOwner,worker,env;
+ const staticRoot=resolve(root,tree);
+ const server=https.createServer({key:tls.key,cert:tls.cert},async(req,res)=>{
+  try{
+   const url=new URL(req.url,origin);
+   if(url.pathname.startsWith('/v1/')){
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);
+    const body=Buffer.concat(chunks);
+    const request=new Request(url,{method:req.method,headers:req.headers,...(!['GET','HEAD'].includes(req.method)?{body}: {})});
+    const response=url.pathname==='/v1/ordinary-profile'?await profileOwner.enter(request):await worker.fetch(request,env);
+    res.writeHead(response.status,Object.fromEntries(response.headers));return res.end(Buffer.from(await response.arrayBuffer()));
+   }
+   const pathname=decodeURIComponent(url.pathname);
+   if(!pathname.startsWith('/AsyncScene/'))return res.writeHead(404).end();
+   const file=resolve(staticRoot,pathname==='/AsyncScene/'?'index.html':pathname.slice('/AsyncScene/'.length));
+   if(!file.startsWith(staticRoot+sep))return res.writeHead(404).end();
+   try{const bytes=readFileSync(file);res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Cache-Control':'no-store'});res.end(bytes);}
+   catch{return res.writeHead(404).end();}
+  }catch(e){console.error('fixture server failure',e.message);res.writeHead(500,{'Content-Type':'application/json'}).end(JSON.stringify({error:'FIXTURE_ERROR'}));}
+ });
+ await new Promise((ok,bad)=>{server.once('error',bad);server.listen(0,'127.0.0.1',ok)});
+ origin='https://127.0.0.1:'+server.address().port;
+ try{
+  const box={Game:{__S:{players:{}},Data:{}},setTimeout:()=>0,console};box.window=box;vm.createContext(box);
+  vm.runInContext(readFileSync(resolve(staticRoot,'npcs.js'),'utf8'),box);box.Game.NPC.seedPlayers(box.Game.__S);
+  const roster=box.Game.NPC.getAll();
+  await db.batch([...roster.map(p=>db.prepare('INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,?,?,?,?,?)').bind(p.id,p.role,p.points,p.rep??0,p.wins??0,p.influence)),...['sink','worldBank'].map(id=>db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'fixture-pool',0,0,0,0)").bind(id))]);
+  const territory={Game:{}};territory.window=territory;vm.runInNewContext(readFileSync(resolve(staticRoot,'ordinary-territory.js'),'utf8'),territory);
+  const eligible=new Map([[a,{personId:a,role:'citizen',displayName:'Fictional Alpha'}],[b,{personId:b,role:'citizen',displayName:'Fictional Bravo'}]]);
+  const args={db,expectedDestinationOrigin:origin,approvedSettings:{maxClockSkewMs:300000,maxBodyBytes:4096},now:()=>clock,resolveOrdinaryAdmission:id=>eligible.get(id),isOrdinaryPairAvailable:(x,y)=>x===a&&y===b,checkPair:territory.Game.OrdinaryTerritory.checkPair};
+  const startup=createOrdinarySignedStartupDraft(args);
+  profileOwner=createOrdinaryProfileAdmissionDraft({...args,readOrdinaryStartup:startup.read});
+  env={DB:db,ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'300000',SIGNED_VOTE_MAX_BODY_BYTES:'4096',ADMIN_CONTROL_TOKEN:'fixture-only-control-token'.padEnd(40,'_'),COMMIT_WINDOW_MS:'600000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
+  const challenge=createOrdinaryChallengeDraft({...args,ensureCatalog:prepareNativeChatCatalogForWorker(env,playerLine),
+   buildGenesis({createdAt,participants}){const r=lc.createBattle({battleId:crypto.randomUUID(),createdAt,deadlineAt:createdAt+600000,participants});return r.ok?r.state:null}});
+  const loader=ordinarySignedBattleLoader(args.resolveOrdinaryAdmission);
+  registerScopedOrdinaryFixture(db,createOrdinaryScopedBattlePersistence(db,config),()=>clock,{namedJudgeRoster:roster,paidPersonal:true});
+  worker=createGameplayWorker({voteClosure:{db,now:()=>clock},
+   signedChatStart:profileOwner.readOwn,signedChatBattle:challenge,
+   signedChatCommit:prepareSignedChatCommitForWorker(env,()=>clock,()=>({quorum:7,durationMs:60000}),null,loader),
+   readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,()=>clock,loader),
+   signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true})});
+  const pages=[];const errors=[];
+  for(const [i,personId] of [a,b].entries()){
+   const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
+   contexts.push(context);await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+   const page=await context.newPage();page.on('pageerror',e=>errors.push(tree+' '+i+': '+e.message));pages.push(page);
+   await page.goto(origin+'/AsyncScene/',{waitUntil:'domcontentloaded'});
+   await page.waitForFunction(()=>typeof window.Game?.SocialSession?.ensureDeviceKey==='function',{},{timeout:15000});
+   const device=await page.evaluate(()=>Game.SocialSession.ensureDeviceKey());
+   const sessionId='ordinary-browser-session-'+i,deviceId='ordinary-browser-device-'+i;
+   sqlite.prepare('INSERT INTO gameplay_persons VALUES (?,?)').run(personId,clock);
+   sqlite.prepare('INSERT INTO gameplay_identity_actor_security VALUES (?,1,1,NULL,?)').run(personId,clock);
+   sqlite.prepare('INSERT INTO gameplay_identity_devices VALUES (?,?,1,?,NULL,?)').run(deviceId,personId,JSON.stringify(device.publicJwk),clock);
+   sqlite.prepare('INSERT INTO gameplay_identity_sessions VALUES (?,?,?,?,1,1,1,?,?,NULL)').run(sessionId,personId,deviceId,origin,clock,clock+900000);
+   const admitted=await page.evaluate(async ({sessionId,origin})=>{
+    await Game.SocialSession.setSession(sessionId,origin);
+    const path='/v1/ordinary-profile',bodyText=JSON.stringify({action:'enter'});
+    const headers=await Game.SocialSession.signRequest({method:'POST',path,bodyText,sessionId});
+    const res=await fetch(path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:bodyText});
+    const result=await res.json();
+    localStorage.setItem(Game.SocialConfig.STORAGE_KEY,JSON.stringify({enabled:true,apiOrigin:origin}));
+    return {status:res.status,result};
+   },{sessionId,origin});
+   assert.equal(admitted.status,200,JSON.stringify(admitted));assert.equal(admitted.result.actorId,personId);
+   assert.equal(admitted.result.ordinaryProgress.progress.points,10);
+  }
+  const [A,B]=pages;
+  await A.reload({waitUntil:'domcontentloaded'});await B.reload({waitUntil:'domcontentloaded'});
+  await A.locator('#socialBattlesRoot .sb-opponent').waitFor({state:'visible',timeout:15000});
+  await A.locator('.sb-opponent').selectOption(b);
+  await A.getByRole('button',{name:'Вызвать',exact:true}).click();
+  await A.locator('.sb-card .sb-commit').waitFor({state:'visible',timeout:15000});
+  const cardA=A.locator('.sb-card').first();
+  const id=await cardA.getAttribute('data-battle-id');assert.ok(id);
+  // Choose legitimate tactics and edit through the real contenteditable plate.
+  await cardA.getByLabel('Тип атаки',{exact:true}).selectOption('N');
+  await cardA.getByLabel('Тип защиты',{exact:true}).selectOption('C');
+  const line='Я готов обсудить факты и ответить за свои слова.';
+  const plate=cardA.getByRole('textbox',{name:'Реплика, нажми чтобы изменить'}).first();
+  await plate.click();await plate.fill(line);await plate.press('Enter');
+  await cardA.getByRole('button',{name:'Готово',exact:true}).click();
+  await A.waitForFunction(id=>window.Game?.SocialBattles?.controller?.state?.views?.get(id)?.selfCommitted===true,id,{timeout:15000});
+  await B.reload({waitUntil:'domcontentloaded'});
+  const cardB=B.locator('.sb-card[data-battle-id="'+id+'"]');await cardB.waitFor({state:'visible',timeout:15000});
+  if(!await cardB.locator('.sb-body').count())await cardB.locator('.sb-card-head').click();
+  await cardB.locator('.sb-commit').waitFor({state:'visible',timeout:15000});
+  assert.ok(!(await cardB.innerText()).includes(line));
+  await cardB.getByLabel('Тип атаки',{exact:true}).selectOption('T');
+  await cardB.getByLabel('Тип защиты',{exact:true}).selectOption('C');
+  await cardB.getByRole('button',{name:'Готово',exact:true}).click();
+  await B.waitForFunction(id=>window.Game?.SocialBattles?.controller?.state?.views?.get(id)?.revealed===true,id,{timeout:15000});
+  const vote=sqlite.prepare('SELECT d.deadline_at_ms,v.trigger_reason FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').get(id);
+  assert.equal(vote.trigger_reason,'AUTHORED_TEXT');
+  clock=vote.deadline_at_ms+1;await worker.scheduled({},env);await worker.scheduled({},env);
+  const saved=await readOrdinaryProgressSnapshot(db);assert.equal(saved.snapshot.settled.length,1);
+  const result=sqlite.prepare('SELECT d.final_choice,d.count_b FROM gameplay_social_vote_deadlines d JOIN gameplay_social_votes v ON v.vote_id=d.vote_id WHERE v.battle_id=?').get(id);
+  assert.equal(result.final_choice,'B');assert.ok(result.count_b>=4&&result.count_b<=5);
+  const expectedA=6+Math.floor((7-result.count_b)/2),expectedB=14+Math.ceil((7-result.count_b)/2);
+  for(const [page,side,expected] of [[A,'A',expectedA],[B,'B',expectedB]]){
+   await page.reload({waitUntil:'domcontentloaded'});
+   const card=page.locator('.sb-card[data-battle-id="'+id+'"]');await card.waitFor({state:'visible',timeout:15000});
+   if(!await card.locator('.sb-body').count())await card.locator('.sb-card-head').click();
+   await card.locator('.sb-recognized-outcome').waitFor({state:'visible',timeout:15000});
+   assert.match(await card.locator('.sb-recognized-outcome').innerText(),/Fictional Bravo/);
+   assert.ok((await card.innerText()).includes(line));assert.equal(await card.locator('.sb-dialogue .sb-plate').count(),4);
+   await page.waitForFunction(expected=>window.Game?.SocialBattles?.controller?.state?.me?.ordinaryProgress?.progress?.points===expected,expected,{timeout:15000});
+   await page.waitForFunction(expected=>{
+    const e=document.getElementById('mePoints');
+    return !!e&&new RegExp('(^|\\D)'+expected+'(\\D|$)').test(e.innerText);
+   },expected,{timeout:15000});
+   assert.match(await page.locator('#mePoints').innerText(),new RegExp('(^|\\D)'+expected+'(\\D|$)'));
+  }
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_capabilities WHERE battle_id=?').get(id).n,0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_text_commits WHERE battle_id=? AND signed_session_id IS NOT NULL').get(id).n,2);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM gameplay_social_npc_ballots WHERE vote_id=(SELECT vote_id FROM gameplay_social_votes WHERE battle_id=?)').get(id).n,7);
+  assert.deepEqual(errors,[]);
+  console.log(tree+' ORDINARY_SIGNED_BROWSER_CYCLE_PASS');
+ }finally{for(const c of contexts)await c.close();await new Promise(resolve=>server.close(resolve));sqlite.close();}
+}
+const tls=makeTLS(),engine=process.env.BROWSER_ENGINE==='webkit'?webkit:chromium;
+const browser=await engine.launch({headless:true,...(engine===chromium&&process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{})});
+try{for(const tree of ['docs','AsyncScene/Web'])await run(browser,tree,tls)}finally{await browser.close();rmSync(tls.dir,{recursive:true,force:true})}

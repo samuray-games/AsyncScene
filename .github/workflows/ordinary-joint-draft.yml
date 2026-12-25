@@ -250,3 +250,16 @@ jobs:
           grep -Fxq 'AsyncScene/Web RETURN_EXISTING_ORDINARY_LOCAL_WORLD PASS' "$log"
 
 
+      - name: Actual ordinary signed browser cycle in both game copies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_SIGNED_BROWSER_CYCLE_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_SIGNED_BROWSER_CYCLE_PASS' "$log"

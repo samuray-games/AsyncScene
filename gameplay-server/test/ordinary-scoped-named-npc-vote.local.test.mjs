@@ -9,7 +9,7 @@ import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {ordinaryCharacterJudgeIds} from '../src/ordinary-progress/ordinary-npc-style-judges.local.mjs';
-import { createGameplayWorker,prepareSignedChatCommitForWorker,prepareSignedChatBattleReadForWorker } from '../src/worker.js';
+import { createGameplayWorker,prepareSignedChatCommitForWorker,prepareSignedChatBattleReadForWorker,prepareNativeChatCatalogForWorker } from '../src/worker.js';
 import { registerScopedOrdinaryFixture } from '../src/ordinary-progress/ordinary-joint-draft.local.mjs';
 import { createOrdinaryNetworkEntry } from '../src/ordinary-progress/ordinary-network-entry.mjs';
 import { readOrdinaryProgressSnapshot } from '../src/ordinary-progress/ordinary-progress-store.mjs';
@@ -155,7 +155,7 @@ print(json.dumps(out))
   assert.equal(box.Game.OrdinaryTerritory.defaultZone('y'),'pond');
   const challenge=createOrdinaryChallengeDraft({...challengeArgs,
    isOrdinaryPairAvailable:(a,b)=>a===personA&&b===personB,
-   checkPair:box.Game.OrdinaryTerritory.checkPair,
+   checkPair:box.Game.OrdinaryTerritory.checkPair,ensureCatalog:prepareNativeChatCatalogForWorker({DB:db},playerLine),
    buildGenesis:({createdAt,participants})=>lc.createBattle({battleId,createdAt,deadlineAt:createdAt+600000,participants}).state});
   const invite=async n=>challenge(await signedProfileFixtureRequest(sessions[0],{n,path:'/v1/battles',body:JSON.stringify({opponentActorId:personB,clientOperationId:'ordinary-fixture-challenge'}),now:clock,origin:challengeArgs.expectedDestinationOrigin}));
   const first=await invite(20);assert.equal(first.status,201,await first.clone().text());assert.deepEqual(await first.json(),{battleId,replayed:false});
@@ -202,8 +202,13 @@ print(json.dumps(out))
  if(authoredFixture){
   const post=(path,token,body)=>worker.fetch(new Request('https://fictional.example'+path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
   const catalog=buildOrdinaryBattleCatalog(playerLine);
-  const pinned=await post('/v1/admin/battles/'+battleId+'/text-offers',env.ADMIN_CONTROL_TOKEN,catalog);
-  assert.equal(pinned.status,201,await pinned.clone().text());
+  if(signedChallenge){
+   const pinned=await db.prepare('SELECT catalog_version,sealed FROM gameplay_battle_text_catalogs WHERE battle_id=?').bind(battleId).first();
+   assert.deepEqual(pinned,{catalog_version:catalog.catalogVersion,sealed:1});
+  }else{
+   const pinned=await post('/v1/admin/battles/'+battleId+'/text-offers',env.ADMIN_CONTROL_TOKEN,catalog);
+   assert.equal(pinned.status,201,await pinned.clone().text());
+  }
   const authored='Я готов обсудить факты и ответить за свои слова.';
   const commit=async(side,n,body)=>signedMove?worker.fetch(await signedBattleRequest(side,n,'POST',body),env):post('/v1/battles/'+battleId+'/commit',capTokens.get(side),body);
   const read=async(side,n)=>signedMove?worker.fetch(await signedBattleRequest(side,n,'GET'),env):worker.fetch(new Request('https://fictional.example/v1/battles/'+battleId,{headers:{Authorization:'Bearer '+capTokens.get(side)}}),env);

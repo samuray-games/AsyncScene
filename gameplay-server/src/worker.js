@@ -1560,21 +1560,27 @@ export function createConfiguredGameplayWorker(now = () => Date.now(), invitedEn
   };
 }
 
+// The existing native catalog writer, shared by the isolated ordinary draft
+// and legacy signed creation. The actual default Worker remains unchanged.
+export function prepareNativeChatCatalogForWorker(env, playerLine = null) {
+  const catalog = playerLine === null ? null : buildOrdinaryBattleCatalog(playerLine);
+  return async function ensureCatalog(battleId) {
+    if (!catalog) return true;
+    const sealed = async () => env.DB.prepare(
+      "SELECT catalog_version FROM gameplay_battle_text_catalogs WHERE battle_id=? AND sealed=1"
+    ).bind(battleId).first();
+    const existing = await sealed();
+    if (existing) return existing.catalog_version === catalog.catalogVersion;
+    await pinTextOffers(env.DB, battleId, catalog);
+    return (await sealed())?.catalog_version === catalog.catalogVersion;
+  };
+}
+
 // Prepared composition only. The default production worker is unchanged until
 // both fighters can use the signed battle and the existing schema is approved.
 export function prepareSignedChatBattleForWorker(env, now = () => Date.now(), playerLine = null) {
-  const catalog = playerLine === null ? null : buildOrdinaryBattleCatalog(playerLine);
   return createSignedChatBattleHandler({
-    async ensureCatalog(battleId) {
-      if (!catalog) return true;
-      const sealed = async () => env.DB.prepare(
-        "SELECT catalog_version FROM gameplay_battle_text_catalogs WHERE battle_id=? AND sealed=1"
-      ).bind(battleId).first();
-      const existing = await sealed();
-      if (existing) return existing.catalog_version === catalog.catalogVersion;
-      await pinTextOffers(env.DB, battleId, catalog);
-      return (await sealed())?.catalog_version === catalog.catalogVersion;
-    },
+    ensureCatalog: prepareNativeChatCatalogForWorker(env, playerLine),
     db: env.DB,
     expectedDestinationOrigin: env.SIGNED_VOTE_API_ORIGIN,
     approvedSettings: {
