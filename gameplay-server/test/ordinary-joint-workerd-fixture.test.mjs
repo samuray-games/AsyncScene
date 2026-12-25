@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {getPlatformProxy} from 'wrangler';
 import {registerOrdinaryJointFixture,runJointFixtureTransition,runJointFixtureVoteClose} from '../src/ordinary-progress/ordinary-joint-draft.local.mjs';
 import {createOrdinaryProgressStore} from '../src/ordinary-progress/ordinary-progress-store.mjs';
+import {createOrdinaryNetworkEntry} from '../src/ordinary-progress/ordinary-network-entry.mjs';
 const schemaDir=new URL('./fixtures/ordinary-progress/',import.meta.url);
 const statements=file=>readFileSync(new URL(file,schemaDir),'utf8').split(';').map(s=>s.trim()).filter(Boolean);
 const {config,cases}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8'));
@@ -96,13 +97,16 @@ for(const c of cases.filter(x=>x.kind==='direct'))test(`local workerd joint draf
   // On the same already-settled ordinary world, admit one explicitly new
   // fictional citizen using the current canonical draft snapshot/revision.
   // This must neither reset existing progress nor create a battle receipt.
-  const actorId='fictional_workerd_new_citizen';
+  const personId=c.state.participants.A.id,actorId='ordinary-network:'+personId;
   const receipts=async()=> (await db.prepare('SELECT * FROM ordinary_draft_result ORDER BY sequence').all()).results;
   const beforeReceipts=await receipts(),beforeBattle=await battleRow(db,c);
-  const store=createOrdinaryProgressStore(db);
-  assert.deepEqual(await store.readExistingOrdinaryCitizen(actorId),{kind:'unavailable'});
+  const store=createOrdinaryProgressStore(db),entry=createOrdinaryNetworkEntry(db,{personId});
+  assert.deepEqual(await entry.readOwnOrdinaryProfile(),{actorId,role:'citizen',ordinaryProgressMode:'server-owned',ordinaryProgress:{kind:'unavailable'}});
   assert.deepEqual(await read(db),result);
-  const admission=await store.admitNewOrdinaryCitizen(actorId);
+  const entered=await entry.enterNewOrdinaryProfile();
+  assert.equal(entered.profile.actorId,actorId);
+  assert.equal(entered.profile.ordinaryProgressMode,'server-owned');
+  const admission={kind:entered.kind,view:entered.profile.ordinaryProgress};
   assert.deepEqual(admission,{kind:'saved',view:{kind:'available',progress:{points:10,rep:0,wins:0,influence:0,weekly:{gained:0,startAt:0}}}});
   const admitted=await read(db);
   assert.deepEqual(admitted,{
@@ -116,7 +120,8 @@ for(const c of cases.filter(x=>x.kind==='direct'))test(`local workerd joint draf
   assert.deepEqual(await receipts(),beforeReceipts);
   assert.deepEqual(await battleRow(db,c),beforeBattle);
   assert.deepEqual(await store.readExistingOrdinaryCitizen(actorId),admission.view);
-  assert.deepEqual(await store.admitNewOrdinaryCitizen(actorId),{kind:'already_present',view:admission.view});
+  assert.deepEqual(await entry.readOwnOrdinaryProfile(),entered.profile);
+  assert.deepEqual(await entry.enterNewOrdinaryProfile(),{kind:'already_present',profile:entered.profile});
   assert.deepEqual(await read(db),admitted);
   assert.deepEqual(await receipts(),beforeReceipts);
   assert.deepEqual(await battleRow(db,c),beforeBattle);

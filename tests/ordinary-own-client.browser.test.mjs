@@ -35,6 +35,14 @@ async function waitPresentation(page,expected){
  await page.waitForFunction(expected=>JSON.stringify(Game.OrdinaryProgressTopbar?.read?.().textById)===JSON.stringify(expected),expected,{timeout:10000});
  assert.deepEqual(await page.evaluate(()=>Game.OrdinaryProgressTopbar.read().textById),expected);
 }
+// The fixture's transport finally is earlier than the controller's promise
+// finally. Wait for the real transport to drain, then cross a browser task
+// boundary before asking the existing refresh path to service any dirty read.
+async function waitSettledOwnRead(page,minimum){
+ await page.waitForFunction(minimum=>window.fixtureReads?.meDone>=minimum &&
+   fixtureReads.meDone===fixtureReads.me,minimum,{timeout:10000});
+ await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));
+}
 const dash=ordinaryTopbarPresentation('server-owned',null).textById;
 const browser=await chromium.launch({executablePath:binary,headless:true});
 try{
@@ -58,7 +66,7 @@ try{
    view={...final,selfSide:'A',participantNames:{self:'Фиктивный житель',opponent:'Слабак'},committedTexts:{A:{attack:{text:'Атака А',offerId:'attack_N'},defense:{text:'Защита А',offerId:'defense_S'}},B:{attack:{text:'Атака Б',offerId:'attack_N'},defense:{text:'Защита Б',offerId:'defense_C'}}}};
    online=false;
    await page.evaluate(()=>Game.SocialBattles.controller.refresh());await waitPresentation(page,dash);
-   await page.waitForFunction(()=>fixtureReads.meDone>=2);await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+   await waitSettledOwnRead(page,2);
    const result=page.locator('.sb-recognized-outcome');await result.waitFor({state:'visible',timeout:10000});assert.ok((await result.innerText()).includes('Фиктивный житель'));
    online=true;await page.evaluate(()=>Game.SocialBattles.controller.refresh());
    const won=await service.read();assert.equal(won.progress.points,12);assert.equal(won.progress.wins,1);
@@ -67,7 +75,17 @@ try{
    await page.evaluate(()=>Game.SocialBattles.controller.refresh());await waitPresentation(page,ordinaryTopbarPresentation('server-owned',won).textById);
    assert.equal(await page.evaluate(()=>fixtureReads.me),before);assert.deepEqual(await service.snapshot(),saved);
    // Actual client startup after reload, not explicit mode injection.
-   await page.reload({waitUntil:'domcontentloaded'});await waitPresentation(page,ordinaryTopbarPresentation('server-owned',won).textById);
+   await page.reload({waitUntil:'domcontentloaded'});
+   // Startup can see the recognized result before the async presentation
+   // module settles. Its first refresh may correctly discard a dirty read.
+   // Require the reloaded real result and both startup own reads, then let
+   // the normal refresh path service that dirty marker (no state injection).
+   await result.waitFor({state:'visible',timeout:10000});
+   assert.ok((await result.innerText()).includes('Фиктивный житель'));
+   await page.waitForFunction(()=>!!Game.OrdinaryProgressTopbar?.read?.().textById,{},{timeout:10000});
+   await waitSettledOwnRead(page,2);
+   await page.evaluate(()=>Game.SocialBattles.controller.refresh());
+   await waitPresentation(page,ordinaryTopbarPresentation('server-owned',won).textById);
    assert.deepEqual(await service.snapshot(),saved);
    console.log(tree+' ORDINARY_OWN_ME_NATIVE_SERVICE_REFRESH PASS');
   }finally{await context.close();await new Promise(r=>server.close(r));service.close();}
