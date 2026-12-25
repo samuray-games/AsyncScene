@@ -187,13 +187,18 @@ async function run(browser,tree,tls){
   if(repeatVoter)sqlite.prepare('UPDATE ordinary_draft_progress SET rep=15 WHERE actor_id=?').run('ordinary-network-'+c);
   await A.reload({waitUntil:'domcontentloaded'});await B.reload({waitUntil:'domcontentloaded'});
   if(equalRank!=='y'){
-   for(const [page,personId] of [[B,b],[A,a]]){
+   for(const [page,personId] of [[A,a],[B,b]]){
     const select=page.locator('#ordinaryNetworkTerritorySelect');
     await select.waitFor({state:'visible',timeout:15000});
     await select.selectOption(rankZone);
     await page.getByText('Переход сохранён.',{exact:true}).waitFor({state:'visible',timeout:15000});
     assert.equal(sqlite.prepare('SELECT territory_id FROM ordinary_draft_profile_admission WHERE person_id=?').get(personId).territory_id,rankZone);
+    if(page===A){
+     await A.waitForFunction(()=>document.getElementById('ordinaryNetworkTerritorySelect')?.disabled===false,null,{timeout:15000});
+     assert.equal(await A.locator('.sb-opponent option[value="'+b+'"]').count(),0);
+    }
    }
+   // A arrived first: the existing polling loop must discover B without reload.
    await A.waitForFunction(want=>Array.from(document.querySelectorAll('.sb-opponent option')).some(o=>o.value===want),b,{timeout:15000});
   }
 

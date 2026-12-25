@@ -273,6 +273,7 @@
     let listTimer = null;
     const scope = () => ({ apiOrigin, actorId: state.me.actorId });
     let listGeneration = 0;
+    let playerListGeneration = 0;
     let initialOpen = true;
     let lastPaint = null;
     let lastView = null;
@@ -530,9 +531,26 @@
       refreshOrdinaryOwnProgress();
     }
 
+    async function refreshPlayers() {
+      const generation = ++playerListGeneration;
+      let players;
+      try { players = await api.players(); }
+      catch (error) {
+        if (generation !== playerListGeneration || disposed || accessRevoked) return false;
+        throw error;
+      }
+      if (generation !== playerListGeneration || disposed || accessRevoked) return false;
+      state.players = Array.isArray(players.players) ? players.players : [];
+      if (ordinaryOwned(state.me) && state.selectedOpponent && !state.players.some(p => p.actorId === state.selectedOpponent)) {
+        state.selectedOpponent = null;
+      }
+      return true;
+    }
+
     async function start() {
       if (disposed || accessRevoked || starting) return;
       starting = true;
+      ++playerListGeneration;
       root.clearInterval(listTimer);
       root.clearInterval(pollTimer);
       try {
@@ -546,9 +564,7 @@
         }
         acceptOwnProfile(me);
         purgeForeignDrafts(scope());
-        const players = await api.players();
-        if (disposed || accessRevoked) return;
-        state.players = Array.isArray(players.players) ? players.players : [];
+        if (!await refreshPlayers()) return;
       } catch (error) {
         // A signed spectator may have no fighter profile. K2 has its own admission.
         if (error?.code === "PLAYER_PROFILE_UNAVAILABLE" && !state.me) return;
@@ -567,7 +583,12 @@
       listTimer = root.setInterval(async () => {
         if (pollingList || state.editing || doc.hidden) return;
         pollingList = true;
-        try { await refreshAll(); } finally { pollingList = false; }
+        try {
+          await refreshAll();
+          if (ordinaryOwned(state.me) && !starting && !disposed && !accessRevoked && !state.editing) {
+            try { if (await refreshPlayers()) render(); } catch (error) { setError(error); render(); }
+          }
+        } finally { pollingList = false; }
       }, LIST_POLL_MS);
     }
 
