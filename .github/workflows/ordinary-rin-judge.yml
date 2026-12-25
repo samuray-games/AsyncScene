@@ -1,0 +1,59 @@
+name: Ordinary Rin judge cycle
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  ordinary-rin-judge:
+    name: Ordinary Rin judge (exact head)
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-rin-judge-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Native and visible ordinary judge cycle
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git hash-object docs/npcs.js)" = 26b32622b80e2029938a72afbc5a2ddb7f50b806
+          test "$(git hash-object AsyncScene/Web/npcs.js)" = d100050103dd291438c96c5bd3cd7967733ac531
+          test "$(git hash-object docs/index.html)" = 45e5802433a679730ea86f211f628b0621c8766c
+          test "$(git hash-object AsyncScene/Web/index.html)" = 45e5802433a679730ea86f211f628b0621c8766c
+          test "$(git hash-object tools/test_ordinary_style_judges.mjs)" = 28e50a7f6d996557c7e8dbe1d2d5e3af128d8b8d
+          test "$(git hash-object tools/test_ordinary_style_judges_browser.cjs)" = 12597688b795ee77fced260f6b74489895f229f3
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for tree in docs AsyncScene/Web; do
+            POLEMIA_TEST_TREE="$tree" node --test --test-reporter=tap tools/test_ordinary_style_judges.mjs | tee "$log"
+            grep -Fxq '# tests 6' "$log"
+            grep -Fxq '# pass 6' "$log"
+            grep -Fxq '# fail 0' "$log"
+            grep -Fxq '# skipped 0' "$log"
+          done
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          node tools/test_ordinary_style_judges_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree PERSONAL_STYLE_JUDGES_VISIBLE" "$log"
+            grep -Fxq "$tree PERSONAL_STYLE_JUDGES_RELOAD" "$log"
+            grep -Fxq "$tree NPC_STYLE_JUDGES_VISIBLE" "$log"
+          done
+
