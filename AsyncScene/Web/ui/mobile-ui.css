@@ -56,6 +56,20 @@
     height:var(--mobile-panels-height);min-height:0;max-height:none;
     z-index:30;display:flex;flex-direction:column;gap:6px;overflow:hidden;
   }
+  /* The selected lower block uses the same safe-area viewport as full chat.
+     Its own tab bar stays visible as the return/switch control. */
+  #app[data-mobile-panel-focus] > #left,
+  #app[data-mobile-panel-focus] #topBar,
+  #app[data-mobile-panel-focus] #menuBlock,
+  #app[data-mobile-panel-focus] #rightScroll{display:none!important}
+  #app[data-mobile-panel-focus] #mobilePanelShell.mobilePanelShell{
+    top:calc(var(--mobile-vv-top) + var(--mobile-safe-top) + var(--mobile-edge));
+    height:calc(var(--mobile-vv-height) - var(--mobile-safe-top) - var(--mobile-safe-bottom) - var(--mobile-edge) * 2);
+    max-height:none;z-index:90;
+  }
+  #app[data-mobile-panel-focus] #mobilePanelTabs{order:1;flex-basis:54px;min-height:54px}
+  #app[data-mobile-panel-focus] .mobilePanelTab{min-height:44px}
+  #app[data-mobile-panel-focus] #blocks[data-active-tab="battles"] > #battlesBlock{flex:1 0 auto}
   #mobilePanelTabs.mobilePanelTabs{
     display:flex;flex:0 0 var(--mobile-tab-height);min-height:44px;width:100%;gap:4px;padding:3px;
     border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:var(--shadow);overflow:hidden;

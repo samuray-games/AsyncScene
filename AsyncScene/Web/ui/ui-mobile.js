@@ -16,6 +16,7 @@ window.Game = window.Game || {};
   const INTERACTIVE = "button,input,textarea,select,a,[contenteditable='true'],[role='button'],[role='slider'],[data-action],[onclick],[data-battle-id] button,[data-event-id] button,.dmList,.dmTab,.dmTabRow,.statToast,.lotteryToast";
   let activeKey = "dm";
   let panelOpen = false;
+  let panelChatScroll = null;
   let initialized = false;
   let countObserver = null;
   let pointerGesture = null;
@@ -88,6 +89,28 @@ window.Game = window.Game || {};
     }
   }
 
+  function syncPanelFocus(mobile){
+    const app = document.getElementById("app");
+    if (!app) return;
+    const log = document.getElementById("chatLog");
+    const next = mobile && panelOpen && !app.hasAttribute("data-chat-focus");
+    const previous = app.hasAttribute("data-mobile-panel-focus");
+    if (previous === next) return;
+    if (next && log) panelChatScroll = {
+      top: log.scrollTop, atBottom: log.scrollHeight - log.clientHeight - log.scrollTop < 40
+    };
+    app.toggleAttribute("data-mobile-panel-focus", next);
+    if (!next && log && panelChatScroll) {
+      const saved = panelChatScroll;
+      panelChatScroll = null;
+      window.requestAnimationFrame(() => {
+        if (!app.hasAttribute("data-mobile-panel-focus")) {
+          log.scrollTop = saved.atBottom ? log.scrollHeight : saved.top;
+        }
+      });
+    }
+  }
+
   function syncA11yAndVisibility(){
     const tablist = document.getElementById("mobilePanelTabs");
     const blocks = document.getElementById("blocks");
@@ -129,6 +152,7 @@ window.Game = window.Game || {};
         panel.inert = false;
       }
     }
+    syncPanelFocus(mobile);
     updateCounters();
   }
 
@@ -166,6 +190,12 @@ window.Game = window.Game || {};
   function onTabKeydown(event){
     if (!isMobile()) return;
     const current = event.currentTarget.getAttribute("data-mobile-tab");
+    if (event.key === "Escape" && panelOpen) {
+      event.preventDefault();
+      toggleTab(activeKey);
+      buttonElement(activeKey)?.focus();
+      return;
+    }
     const index = ORDER.indexOf(current);
     let next = null;
     if (event.key === "ArrowRight") next = ORDER[Math.min(ORDER.length - 1, index + 1)];
@@ -479,10 +509,16 @@ window.Game = window.Game || {};
     const log = document.getElementById("chatLog");
     if (!app || !button) return;
     const next = !!enabled && isMobile();
+    const savedPanelScroll = next && panelOpen ? panelChatScroll : null;
+    if (next && panelOpen) {
+      savePanelScroll(panelElement(activeKey));
+      panelOpen = false;
+      syncA11yAndVisibility();
+    }
     const previous = app.hasAttribute("data-chat-focus");
     if (previous === next) return;
-    const scrollTop = log ? log.scrollTop : 0;
-    const wasAtBottom = log && log.scrollHeight - log.clientHeight - log.scrollTop < 40;
+    const scrollTop = savedPanelScroll?.top ?? (log ? log.scrollTop : 0);
+    const wasAtBottom = savedPanelScroll?.atBottom ?? (log && log.scrollHeight - log.clientHeight - log.scrollTop < 40);
     app.toggleAttribute("data-chat-focus", next);
     button.setAttribute("aria-pressed", String(next));
     button.setAttribute("aria-label", next ? "Свернуть чат" : "Развернуть чат");

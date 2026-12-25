@@ -1,0 +1,63 @@
+name: Fullscreen mobile panels
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  tap-mobile-panels:
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/fullscreen-mobile-panels-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Exact mobile interaction through both ordinary game copies
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          cmp docs/index.html AsyncScene/Web/index.html
+          cmp docs/ui/ui-mobile.js AsyncScene/Web/ui/ui-mobile.js
+          cmp docs/ui/ui-core.js AsyncScene/Web/ui/ui-core.js
+          cmp docs/ui/mobile-ui.css AsyncScene/Web/ui/mobile-ui.css
+          cmp docs/ui/ui-dm.js AsyncScene/Web/ui/ui-dm.js
+          node tools/test_tap_mobile_panels.local.cjs
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/test_tap_mobile_panels_browser.cjs | tee "$log"
+          grep -Fxq 'docs TAP_LOCATION_AND_PANEL_TOGGLES_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web TAP_LOCATION_AND_PANEL_TOGGLES_PASS' "$log"
+          grep -Fxq 'docs LEGACY_PROFILE_VISIBLE_CONTENT_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web LEGACY_PROFILE_VISIBLE_CONTENT_PASS' "$log"
+          grep -Fxq 'docs FULLSCREEN_MOBILE_PANELS_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web FULLSCREEN_MOBILE_PANELS_PASS' "$log"
+      - name: Repeat visible-content checks in WebKit (mobile touch)
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx playwright install --with-deps webkit
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          BROWSER_ENGINE=webkit node tools/test_tap_mobile_panels_browser.cjs | tee "$log"
+          grep -Fxq 'docs LEGACY_PROFILE_VISIBLE_CONTENT_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web LEGACY_PROFILE_VISIBLE_CONTENT_PASS' "$log"
+          grep -Fxq 'docs FULLSCREEN_MOBILE_PANELS_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web FULLSCREEN_MOBILE_PANELS_PASS' "$log"
