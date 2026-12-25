@@ -1,6 +1,8 @@
 /* Mobile-first tabs keep the existing panel DOM mounted and only change visibility. */
 .mobilePanelShell{display:contents}
-.mobilePanelTabs,.chatFocusToggle{display:none}
+.mobilePanelTabs,.mobilePanelEmpty,.chatFocusHint{display:none}
+.chatFocusToggle{display:inline-flex;flex-direction:column;align-items:flex-start;justify-content:center;min-width:0;padding:0;border:0;background:transparent;color:var(--text);font:inherit;text-align:left}
+.chatFocusToggle:disabled{opacity:1;cursor:default}
 .mobileLongPressHint{position:fixed;z-index:240;display:none;max-width:min(300px,calc(100vw - 24px));padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--text);box-shadow:var(--shadow);font-size:13px;font-weight:700;line-height:1.35;white-space:normal;pointer-events:none}
 .mobileLongPressHint.is-visible{display:block}
 @media (max-width: 860px){
@@ -29,11 +31,11 @@
   #right,.right{height:100%;min-height:0;overflow:hidden;padding-top:0;display:block}
   #chatHeader{align-items:center;gap:6px;flex-wrap:wrap}
   #chatFocusToggle:not([disabled]){
-    display:inline-flex;align-items:center;justify-content:center;margin-inline-start:auto;
-    flex:0 0 auto;min-height:44px;padding:4px 10px;border:1px solid var(--line);
-    border-radius:9px;background:var(--surface);color:var(--text);font:inherit;font-size:.84rem;
-    touch-action:manipulation;white-space:nowrap;
+    display:inline-flex;flex:1 1 auto;align-items:flex-start;justify-content:center;
+    min-height:44px;padding:2px 0;touch-action:manipulation;cursor:pointer;
   }
+  #chatFocusToggle .chatFocusHint:not([hidden]){display:block;max-width:100%;font-size:.7rem;font-weight:600;line-height:1.2;opacity:.78;white-space:normal}
+  #chatFocusToggle .chatFocusHint[hidden]{display:none}
   #chatFocusToggle:focus-visible{outline:2px solid #78b4ff;outline-offset:2px}
   #app[data-chat-focus] #right,
   #app[data-chat-focus] #chatResizeHandle,
@@ -54,6 +56,20 @@
     height:var(--mobile-panels-height);min-height:0;max-height:none;
     z-index:30;display:flex;flex-direction:column;gap:6px;overflow:hidden;
   }
+  /* The selected lower block uses the same safe-area viewport as full chat.
+     Its own tab bar stays visible as the return/switch control. */
+  #app[data-mobile-panel-focus] > #left,
+  #app[data-mobile-panel-focus] #topBar,
+  #app[data-mobile-panel-focus] #menuBlock,
+  #app[data-mobile-panel-focus] #rightScroll{display:none!important}
+  #app[data-mobile-panel-focus] #mobilePanelShell.mobilePanelShell{
+    top:calc(var(--mobile-vv-top) + var(--mobile-safe-top) + var(--mobile-edge));
+    height:calc(var(--mobile-vv-height) - var(--mobile-safe-top) - var(--mobile-safe-bottom) - var(--mobile-edge) * 2);
+    max-height:none;z-index:90;
+  }
+  #app[data-mobile-panel-focus] #mobilePanelTabs{order:1;flex-basis:54px;min-height:54px}
+  #app[data-mobile-panel-focus] .mobilePanelTab{min-height:44px}
+  #app[data-mobile-panel-focus] #blocks[data-active-tab="battles"] > #battlesBlock{flex:1 0 auto}
   #mobilePanelTabs.mobilePanelTabs{
     display:flex;flex:0 0 var(--mobile-tab-height);min-height:44px;width:100%;gap:4px;padding:3px;
     border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:var(--shadow);overflow:hidden;
@@ -80,6 +96,8 @@
   #blocks[data-active-tab="battles"] > #socialBattlesBlock:not(.hidden){display:flex;flex-direction:column}
   #blocks[data-active-tab="battles"] :is(#battlesBody,#socialBattlesRoot){flex:0 0 auto;height:auto;max-height:none;overflow:visible}
   #blocks:not([data-active-tab="battles"]) > #socialBattlesBlock{display:none}
+  #blocks[data-mobile-panel-collapsed] > :is(#dmBlock,#battlesBlock,#eventsBlock,#socialBattlesBlock,#mobileDmEmpty){display:none!important}
+  #blocks[data-active-tab="dm"]:not([data-mobile-panel-collapsed]) > #dmBlock.hidden + #mobileDmEmpty{display:block;align-self:flex-start;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--text);font-size:.9rem}
   #dmBlock,#battlesBlock,#eventsBlock{flex-direction:column}
   #dmBlockHeader,#battlesHeader,#eventsHeader{display:none!important}
   #dmBlock .panelHeader,#battlesBlock .panelHeader,#eventsBlock .panelHeader{flex:0 0 auto}

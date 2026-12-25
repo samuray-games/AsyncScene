@@ -376,8 +376,12 @@ console.warn("UI_RESPECT_HOOKS_READY", {
     return 1;
   }
 
-  function dmPushLine(whoId, from, text) {
+  function dmPushLine(whoId, from, text, options={}) {
     const S = getS();
+    const stickerId=options?.stickerId;
+    const sticker=stickerId!==undefined;
+    if(sticker&&(!Game.OrdinaryStickers?.canSendDm?.(whoId,S)||!Game.OrdinaryStickers.validId(stickerId)||
+       from!==S.me?.name||text!==""))return;
     S.dm = S.dm || { logs:{} };
     // DM tabs: ensure state shape
     if (!Array.isArray(S.dm.openIds)) S.dm.openIds = [];
@@ -385,7 +389,8 @@ console.warn("UI_RESPECT_HOOKS_READY", {
     if (!("unread" in S.dm)) S.dm.unread = {};
     S.dm.logs = S.dm.logs || {};
     S.dm.logs[whoId] = S.dm.logs[whoId] || [];
-    S.dm.logs[whoId].push({ t: UI.nowHHMM(), from, text });
+    S.dm.logs[whoId].push({ t: UI.nowHHMM(), from, text, ...(sticker?{stickerId}:{}) });
+    if(sticker&&S.dm.logs[whoId].length>120)S.dm.logs[whoId].splice(0,S.dm.logs[whoId].length-120);
     // Keep thread available as a tab, but do NOT force-open here (caller decides).
     try {
       const id = String(whoId || "");
@@ -448,6 +453,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
     if (dmBlock) dmBlock.classList.remove("hidden");
 
     if (UI.setPanelSize) UI.setPanelSize("dm", "medium");
+    if (UI.isMobilePanelMode?.()) UI.selectMobilePanel?.("dm");
     refreshDmHeader();
     requestAll();
   };
@@ -679,6 +685,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
 
   UI.renderDM = () => {
     const S = getS();
+    Game.OrdinaryStickers?.refresh?.();
     S.dm = S.dm || { open:false, withId:null, openIds:[], activeId:null, logs:{}, inviteOpen:false };
     if (!Array.isArray(S.dm.openIds)) S.dm.openIds = [];
     if (!("activeId" in S.dm)) S.dm.activeId = null;
@@ -1018,6 +1025,8 @@ console.warn("UI_RESPECT_HOOKS_READY", {
 
       const textHtml = renderMentions(String(l.text || ""), { speakerName: fromName });
       d.innerHTML = `<b>${fromLabel}:</b> ${textHtml}`;
+      const sticker=Game.OrdinaryStickers?.renderDmSticker?.(document,l,withId);
+      if(sticker)d.appendChild(sticker);
       box.appendChild(d);
     });
     box.scrollTop = box.scrollHeight;

@@ -1,0 +1,86 @@
+name: Ordinary sticker catalogue recovery
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  ordinary-local-stickers:
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-sticker-retry-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Exact approved original assets and mirrors
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          manifest = json.loads(Path('tools/chat04_6_approved_assets.json').read_text())
+          assert manifest['approval']=='2026-10-29' and manifest['pixelSize']==[512,512]
+          stickers=manifest['stickers']
+          assert len(stickers)==12 and len({r['id'] for r in stickers})==12
+          for row in stickers:
+              for root in ('docs','AsyncScene/Web'):
+                  p=Path(root)/'stickers'/row['file']
+                  data=p.read_bytes()
+                  assert len(data)==row['bytes'] and hashlib.sha256(data).hexdigest()==row['sha256'], p
+                  assert data[:8]==b'\x89PNG\r\n\x1a\n' and int.from_bytes(data[16:20],'big')==512 and int.from_bytes(data[20:24],'big')==512, p
+              assert (Path('docs/stickers')/row['file']).read_bytes()==(Path('AsyncScene/Web/stickers')/row['file']).read_bytes(), row['id']
+          print('APPROVED_STICKERS_12_EXACT_BOTH_MIRRORS')
+          PY
+          cmp docs/index.html AsyncScene/Web/index.html
+          cmp docs/ordinary-world.js AsyncScene/Web/ordinary-world.js
+          cmp docs/ui/ordinary-sticker-picker.mjs AsyncScene/Web/ui/ordinary-sticker-picker.mjs
+          cmp docs/ui/ordinary-stickers.js AsyncScene/Web/ui/ordinary-stickers.js
+          cmp docs/ui/ordinary-stickers.css AsyncScene/Web/ui/ordinary-stickers.css
+          cmp docs/ui/ui-core.js AsyncScene/Web/ui/ui-core.js
+          cmp docs/ui/ui-chat.js AsyncScene/Web/ui/ui-chat.js
+          cmp docs/ui/ui-dm.js AsyncScene/Web/ui/ui-dm.js
+      - name: Native ordinary local state and real Chromium interactions
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/test_chat04_6_sticker_picker.mjs
+          node --test tools/test_ordinary_local_stickers.mjs
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/test_ordinary_local_stickers_browser.cjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_LOCAL_STICKERS_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_LOCAL_STICKERS_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_STICKER_RETRY_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_STICKER_RETRY_PASS' "$log"
+      - name: Real WebKit mobile interactions
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx playwright install --with-deps webkit
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          BROWSER_ENGINE=webkit node tools/test_ordinary_local_stickers_browser.cjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_LOCAL_STICKERS_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_LOCAL_STICKERS_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_STICKER_RETRY_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_STICKER_RETRY_PASS' "$log"

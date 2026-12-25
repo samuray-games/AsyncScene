@@ -1005,6 +1005,10 @@ window.Game = window.Game || {};
     UI.renderLocations = () => {
       const pill = $("locPill");
       if (!pill) return;
+      pill.textContent = "Локации";
+      const current = getLocations().find(l => l.id === S.locationId);
+      const title = $("meBar");
+      if (title && current) title.textContent = current.name;
 
       let drop = document.getElementById("locDropdown");
       if (!drop) {
@@ -1027,10 +1031,11 @@ window.Game = window.Game || {};
         const b = document.createElement("button");
         b.className = "miniBtn";
         b.textContent = l.name;
-        b.onclick = () => {
+        b.onclick = (event) => {
+          event.stopPropagation();
           S.locationId = l.id;
           const locPill = $("locPill");
-          if (locPill) locPill.textContent = `Локация: ${l.name}`;
+          if (locPill) locPill.textContent = "Локации";
           if (UI.pushSystem) {
             const Data = Game.Data || null;
             const isBoomer = Data && typeof Data.getUiProfile === "function" && Data.getUiProfile() === "boomer";
@@ -1067,6 +1072,8 @@ window.Game = window.Game || {};
       if (!header || header.__locHeader) return;
       header.__locHeader = true;
       header.addEventListener("click", (e) => {
+        // Mobile has explicit location and chat controls; no blanket toggle.
+        if (UI.isMobilePanelMode?.() || e.target?.closest?.("button,#locPill,#locDropdown")) return;
         try {
           e.preventDefault();
           e.stopPropagation();
@@ -1675,7 +1682,7 @@ window.Game = window.Game || {};
 
       S.locationId = "square";
       const locPill = $("locPill");
-      if (locPill) locPill.textContent = "Локация: Площадь";
+      if (locPill) locPill.textContent = "Локации";
 
       const meBar = $("meBar");
       if (meBar) meBar.textContent = "Площадь";

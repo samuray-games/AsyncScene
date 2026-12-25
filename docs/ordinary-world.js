@@ -9,15 +9,21 @@ const NICK="AsyncScene_direct_default_nickname_v1";
 const KEY="AsyncScene_ordinary_world_v1:";
 const MAX=2000000;
 function clone(v){return JSON.parse(JSON.stringify(v));}
-function safeTree(v,depth=0){
+function safeTree(v,depth=0,dmScope=""){
  if(depth>35)return false;
  if(v===null||typeof v==="boolean")return true;
- if(typeof v==="string")return v.length<=10000;
+ // Existing ordinary text DMs have no input maxlength. Their exact visible
+ // thread text is bounded by the same complete checkpoint envelope, rather
+ // than the generic per-string limit. No other record gets this exception.
+ if(typeof v==="string")return v.length<=(dmScope==="text"?MAX:10000);
  if(typeof v==="number")return Number.isFinite(v);
  if(!v||typeof v!=="object")return false;
- if(Array.isArray(v))return v.length<=10000&&v.every(x=>safeTree(x,depth+1));
+ if(Array.isArray(v))return v.length<=10000&&v.every(x=>safeTree(x,depth+1,dmScope==="thread"?"row":""));
  const keys=Object.keys(v);
- return keys.length<=10000&&keys.every(k=>k!=="__proto__"&&k!=="constructor"&&k!=="prototype"&&safeTree(v[k],depth+1));
+ const childScope=k=>depth===0&&k==="state"?"state":
+  dmScope==="state"&&k==="ordinaryDmHistory"?"threads":
+  dmScope==="threads"?"thread":dmScope==="row"&&k==="text"?"text":"";
+ return keys.length<=10000&&keys.every(k=>k!=="__proto__"&&k!=="constructor"&&k!=="prototype"&&safeTree(v[k],depth+1,childScope(k)));
 }
 function ordinary(){try{return Game.SocialConfig?.read?.()?.reason==="FLAG_OFF"&&Game.__S?.flags?.stage715Demo!==true;}catch(_){return false;}}
 function profile(){try{const name=root.localStorage.getItem(NICK);return typeof name==="string"&&name.length>0&&name.length<=128?name:null;}catch(_){return null;}}

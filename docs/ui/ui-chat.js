@@ -862,6 +862,10 @@ window.Game = window.Game || {};
         <div class="txt">${rendered}</div>
       `;
 
+      if(typeof m.stickerId==="string"){
+        const sticker=Game.OrdinaryStickers?.renderChatSticker?.(document,m),txt=el.querySelector(".txt");
+        if(sticker&&txt){txt.textContent="";txt.appendChild(sticker);}
+      }
       if(m.sourceTag==="ordinary_trophy_share"&&m.speakerId==="me"&&typeof m.trophyId==="string"){
         const trophy=Game.OrdinaryTrophies?.sharedCard?.(m),txt=el.querySelector(".txt");
         if(trophy&&txt){txt.textContent="";txt.appendChild(Game.OrdinaryTrophies.renderCard(document,trophy,false));}

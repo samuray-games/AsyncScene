@@ -1495,6 +1495,10 @@ window.Game = window.Game || {};
         return;
       }
 
+      // A typed ordinary local sticker is not a textual player message.
+      // The existing append owner has already accepted/rejected its row.
+      if (msg?.sourceTag === "ordinary_sticker" && Game.OrdinaryStickers?.validId?.(msg.stickerId)) return;
+
       try {
         // Detect player message robustly using the pushed msg + current state
         const meName = (S && S.me && S.me.name) ? String(S.me.name) : "";
