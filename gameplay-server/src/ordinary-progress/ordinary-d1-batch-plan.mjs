@@ -24,6 +24,8 @@ export function planOrdinaryD1Batch(state,recorded,previous,revision,config){
     `${r.battleId}:${e.reason}:${e.sourceId}:${e.targetId}:${i}`,r.battleId,e.sourceId,e.targetId,e.amount,e.reason,e.currency);
  }
  for(const p of r.nativeProgress)add("UPDATE ordinary_draft_progress SET role=?, points=?, rep=?, wins=?, influence=?, weekly=? WHERE actor_id=?",p.role,p.points,p.rep,p.wins,p.influence,r.localWeekly[p.actorId],p.actorId);
+ // Week start travels with the weekly counter when the caller supplied an explicit time.
+ if(r.localWeekStart)for(const [id,weekStart] of Object.entries(r.localWeekStart))add("UPDATE ordinary_draft_progress SET week_start=? WHERE actor_id=?",weekStart,id);
  for(const [id,awards] of Object.entries(r.localWinAwards)){
   add("UPDATE ordinary_draft_progress SET awards_known=1 WHERE actor_id=?",id);
   add("DELETE FROM ordinary_draft_win_award WHERE actor_id=?",id);

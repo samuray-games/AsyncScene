@@ -6,8 +6,9 @@ import {networkRepToneDelta} from './network-rep-color.local.mjs';
 import {getWinProgressThreshold,getRepRewardForWinThreshold} from './ordinary-win-progress.local.mjs';
 import * as conversion from './conversion_core.mjs';
 import { npcSoftCapP90,npcTaxAmount } from './ordinary-tax-core.local.mjs';
+import { rollInfluenceWeek } from './weekly_roll.mjs';
 
-export function calculateLocalNpcResult({battleId,recognizedOutcome,actors,colors,selections,pointRules,repConfig,progV2,worldNpcPoints,taxRules}) {
+export function calculateLocalNpcResult({battleId,recognizedOutcome,actors,colors,selections,pointRules,repConfig,progV2,worldNpcPoints,taxRules,nowMs}) {
   const players=actors.map(p=>({...p}));
   const log=[];
   const world=new Map(Object.entries(worldNpcPoints));
@@ -31,7 +32,9 @@ export function calculateLocalNpcResult({battleId,recognizedOutcome,actors,color
   const {winnerGain,loserDelta}=battle.repFromToneDelta(toneDelta);
   // Follow the existing ordinary effect sequence: REP awards from the existing
   // emitter, conditional penalty, then actual shared conversion helper.
-  function convert(p){conversion.applyInfluenceConversionLoop(()=>p.rep,()=>conversion.calculateInfluenceRepNeed(p.influence,p.weekly,repConfig,progV2),need=>{p.rep-=need;p.influence++;p.weekly++;});}
+  // Existing rolling week, applied where main applies it: at conversion, with the caller's explicit time.
+  function convert(p){if(Number.isSafeInteger(nowMs)){const w=rollInfluenceWeek({weekStartAt:p.weekStart,weeklyInfluenceGained:p.weekly},nowMs);p.weekStart=w.weekStartAt;p.weekly=w.weeklyInfluenceGained;}
+    conversion.applyInfluenceConversionLoop(()=>p.rep,()=>conversion.calculateInfluenceRepNeed(p.influence,p.weekly,repConfig,progV2),need=>{p.rep-=need;p.influence++;p.weekly++;});}
   function award(p,amount,reason,source='crowd_pool'){p.rep+=amount;log.push([source,p.id,amount,reason,'rep']);if(p.role==='citizen')convert(p);}
   // Personal-stat progression is scoped to fictional citizen actors. The
   // old ordinary NPC path does not increment wins or earn personal milestones.

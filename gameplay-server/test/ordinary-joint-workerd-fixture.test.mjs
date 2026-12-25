@@ -22,7 +22,7 @@ async function open(t,previous){
  const prep=(sql,...args)=>db.prepare(sql).bind(...args);
  const seed=[];
  for(const p of previous.players){
-  seed.push(prep('INSERT INTO ordinary_draft_progress VALUES (?,?,?,?,?,?,?,?)',p.actorId,p.role,p.points,p.rep,p.wins,p.influence,previous.localWeekly[p.actorId]??null,Object.hasOwn(previous.localWinAwards||{},p.actorId)?1:0));
+  seed.push(prep('INSERT INTO ordinary_draft_progress VALUES (?,?,?,?,?,?,?,?,?)',p.actorId,p.role,p.points,p.rep,p.wins,p.influence,previous.localWeekly[p.actorId]??null,Object.hasOwn(previous.localWinAwards||{},p.actorId)?1:0,previous.localWeekStart?.[p.actorId]??null));
   for(const threshold of previous.localWinAwards?.[p.actorId]||[])seed.push(prep('INSERT INTO ordinary_draft_win_award VALUES (?,?)',p.actorId,threshold));
  }
  for(const [i,b] of previous.settled.entries()){
@@ -37,15 +37,15 @@ async function open(t,previous){
 // its revision for the pure asynchronous plan; no separate live data reads.
 async function read(db){
  const [p,l,r,a,v]=await db.batch([
-  db.prepare('SELECT actor_id AS actorId,role,points,rep,wins,influence,weekly,awards_known AS awardsKnown FROM ordinary_draft_progress ORDER BY rowid'),
+  db.prepare('SELECT actor_id AS actorId,role,points,rep,wins,influence,weekly,awards_known AS awardsKnown,week_start AS weekStart FROM ordinary_draft_progress ORDER BY rowid'),
   db.prepare('SELECT entry_id AS entryId,source_id AS source,target_id AS receiver,amount,reason,battle_id AS relatedEvent,currency AS field FROM ordinary_draft_ledger ORDER BY sequence'),
   db.prepare('SELECT battle_id AS battleId,citizen_winner_id AS citizenWinnerId FROM ordinary_draft_result ORDER BY sequence'),
   db.prepare('SELECT actor_id AS actorId,threshold FROM ordinary_draft_win_award ORDER BY threshold'),
   db.prepare('SELECT revision FROM ordinary_draft_revision WHERE singleton=1')]);
- const localWeekly={},localWinAwards={},localRecognizedWins={};
- for(const row of p.results){if(row.weekly!==null)localWeekly[row.actorId]=row.weekly;if(row.awardsKnown)localWinAwards[row.actorId]=a.results.filter(x=>x.actorId===row.actorId).map(x=>x.threshold)}
+ const localWeekly={},localWeekStart={},localWinAwards={},localRecognizedWins={};
+ for(const row of p.results){if(row.weekly!==null)localWeekly[row.actorId]=row.weekly;if(row.weekStart!==null)localWeekStart[row.actorId]=row.weekStart;if(row.awardsKnown)localWinAwards[row.actorId]=a.results.filter(x=>x.actorId===row.actorId).map(x=>x.threshold)}
  for(const row of r.results)if(row.citizenWinnerId!==null)localRecognizedWins[row.battleId]=row.citizenWinnerId;
- return {revision:v.results[0].revision,snapshot:{players:p.results.map(({weekly,awardsKnown,...x})=>x),ledger:l.results,settled:r.results.map(x=>x.battleId),localWeekly,localWinAwards,localRecognizedWins}};
+ return {revision:v.results[0].revision,snapshot:{players:p.results.map(({weekly,awardsKnown,weekStart,...x})=>x),ledger:l.results,settled:r.results.map(x=>x.battleId),localWeekly,localWeekStart,localWinAwards,localRecognizedWins}};
 }
 function exact(actual,expected){
  for(const key of ['players','ledger','settled','localWeekly','localWinAwards','localRecognizedWins'])assert.deepEqual(actual[key],expected[key]??{});

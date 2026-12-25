@@ -49,3 +49,17 @@ jobs:
           grep -Fxq '# pass 5' "$log"
           grep -Fxq '# fail 0' "$log"
           grep -Fxq '# skipped 0' "$log"
+      - name: Weekly product storage fixture with actual local workerd
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+          MAIN_STATE: AsyncScene/Web/state.js
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap gameplay-server/test/ordinary-weekly-storage.local.test.mjs gameplay-server/test/ordinary-weekly-d1.local.test.mjs | tee "$log"
+          grep -Fxq '# tests 4' "$log"
+          grep -Fxq '# pass 4' "$log"
+          grep -Fxq '# fail 0' "$log"
+          grep -Fxq '# skipped 0' "$log"

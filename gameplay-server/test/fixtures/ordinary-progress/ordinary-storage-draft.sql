@@ -8,7 +8,8 @@ CREATE TABLE ordinary_draft_progress (
   wins INTEGER NOT NULL,
   influence INTEGER NOT NULL,
   weekly INTEGER,
-  awards_known INTEGER NOT NULL DEFAULT 0
+  awards_known INTEGER NOT NULL DEFAULT 0,
+  week_start INTEGER
 );
 CREATE TABLE ordinary_draft_result (
   battle_id TEXT PRIMARY KEY,

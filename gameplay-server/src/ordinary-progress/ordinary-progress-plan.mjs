@@ -27,14 +27,15 @@ function buildProgressPlan(state,recognizedOutcome,previous,config){
     const row=previous.players.find(p=>p.actorId===id);
     if(!row)throw Error('Ordinary participant progress not available');
     const {actorId,role,...p}=row;
-    return {id,...p,role,weekly:previous.localWeekly[id]||0,...(role==='citizen'?{winAwards:previous.localWinAwards?.[id]||[],confirmedWins:Object.values(previous.localRecognizedWins||{}).filter(winnerId=>winnerId===id).length}:{} )};
+    return {id,...p,role,weekly:previous.localWeekly[id]||0,weekStart:previous.localWeekStart?.[id]||0,...(role==='citizen'?{winAwards:previous.localWinAwards?.[id]||[],confirmedWins:Object.values(previous.localRecognizedWins||{}).filter(winnerId=>winnerId===id).length}:{} )};
   });
   const worldNpcPoints=Object.fromEntries(previous.players.filter(p=>p.role==='crowd').map(p=>[p.actorId,p.points]));
   const computed=calculateLocalNpcResult({battleId:state.battleId,recognizedOutcome,actors,selections,worldNpcPoints,...config});
-  const nativeProgress=computed.players.map(({id,weekly,winAwards,confirmedWins,...p})=>({actorId:id,...p}));
+  const nativeProgress=computed.players.map(({id,weekly,weekStart,winAwards,confirmedWins,...p})=>({actorId:id,...p}));
   return {kind:'planned',result:{version:'ordinary-local-native-v1',battleId:state.battleId,
     nativeLog:computed.log.map(([sourceId,targetId,amount,reason,currency])=>({battleId:state.battleId,sourceId,targetId,amount,reason,currency})),
     nativeProgress,localWeekly:Object.fromEntries(computed.players.map(p=>[p.id,p.weekly])),
+    ...(Number.isSafeInteger(config?.nowMs)?{localWeekStart:Object.fromEntries(computed.players.map(p=>[p.id,p.weekStart||0]))}:{}),
     localWinAwards:Object.fromEntries(computed.players.filter(p=>p.role==='citizen').map(p=>[p.id,p.winAwards||[]])),
     localRecognizedWins:recognizedOutcome==='A_WIN'&&actors[0].role==='citizen'?{[state.battleId]:actors[0].id}:recognizedOutcome==='B_WIN'&&actors[1].role==='citizen'?{[state.battleId]:actors[1].id}:{}}};
 }
