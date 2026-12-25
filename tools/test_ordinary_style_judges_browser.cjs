@@ -76,7 +76,7 @@ async function runCase(browser,tree,mode){
   for(let i=0;i<65;i++){if(await page.evaluate(id=>Game.__S.battles.find(x=>x.id===id)?.finished,id))break;await page.clock.runFor(1000);}
 
   const result=await page.evaluate(id=>{const b=Game.__S.battles.find(x=>x.id===id),x=b.localDraftExchange;return {finished:b.finished,resolved:b.resolved,result:b.result,sequence:x.sequence,verdict:x.verdict,votes:Object.keys(b.crowd?.voters||{}).length,choices:b.crowd.voters,version:x.rulesVersion,mePoints:Game.__S.me.points,npcPoints:Game.__S.players[b.opponentId].points};},id);
-  assert.equal(result.finished,true);assert.equal(result.resolved,true);assert.equal(result.votes,7);assert.equal(result.choices.npc_hot,"a");assert.equal(result.choices.npc_meme,"b");assert.equal(result.choices.npc_weak,"b");
+  assert.equal(result.finished,true);assert.equal(result.resolved,true);assert.equal(result.votes,7);assert.equal(result.choices.npc_hot,"a");assert.equal(result.choices.npc_meme,"b");assert.equal(result.choices.npc_weak,"b");assert.equal(result.choices.npc_rin,"a");
   assert.equal(await host.locator(".localDraftResult").count(),1);assert.deepEqual(await host.locator(".localDraftTurns .localDraftBubble p").allInnerTexts(),result.sequence.map(x=>x[2]));
   const history=await page.evaluate(id=>Game.OrdinaryHistory.forState(Game.__S).read().rows.find(x=>x.id===id),id);
   assert.equal(history.result,result.result);assert.deepEqual(history.lines,result.sequence);
@@ -143,3 +143,4 @@ async function runEventCase(browser,tree){
 (async()=>{const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined,headless:true});try{
  for(const tree of ["docs","AsyncScene/Web"]){await runCase(browser,tree,"authored");await runEventCase(browser,tree);}
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
+

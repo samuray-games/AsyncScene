@@ -20,7 +20,7 @@ function fresh(mode="ordinary", existingStore, name="Fictional player", initialC
 
 
 const A={attackType:"N",defenseType:"C"},B={attackType:"T",defenseType:"S"};
-const profileExpected={npc_hot:"a",npc_meme:"b",npc_veteran:"b",npc_weak:"b",npc_sad:"b",npc_troll:null,npc_rin:null};
+const profileExpected={npc_hot:"a",npc_meme:"b",npc_veteran:"b",npc_weak:"b",npc_sad:"b",npc_troll:null,npc_rin:"a",npc_yuna:null};
 test("style scores use existing preference arithmetic, opposing characters disagree and neutral/equal/invalid fall back",()=>{
  const f=fresh("ordinary",undefined,"Fictional player",1700000000000,false,true),N=f.Game.NPC,p=f.s.players;
  for(const [id,side] of Object.entries(profileExpected))assert.equal(N.ordinaryStyleJudgeSide(p[id],A,B),side,id);
@@ -48,6 +48,7 @@ for(const incoming of [false,true])test("actual personal crowd judges differ, co
  for(const id of ["npc_troll","npc_veteran","npc_rin","npc_yuna"]){
   G.NPC.getAll=()=>[S.players[id]];f.random([],0.9);for(let i=0;i<8&&!b.crowd.voters[id]&&!b.finished;i++){f.advance(1000);G.Conflict.applyCrowdVote(b.id);}
   assert.ok(b.crowd.voters[id],id);
+  if(id==="npc_rin")assert.equal(b.crowd.voters[id],incoming?"b":"a","Rin actual recorded character vote");
  }
  G.NPC.getAll=original;for(let i=0;i<70&&!b.finished;i++){f.advance(1000);G.Conflict.applyCrowdVote(b.id);}
  assert.equal(b.finished,true);assert.equal(Object.keys(b.crowd.voters).length,7);
@@ -62,7 +63,7 @@ test("unmarked personal crowd and style ties retain old neutral side choice",()=
  assert.equal(G.NPC.voteInDraw(b).side,"defender");
  b.crowd.ordinaryStyleJudgesVersion="ordinary_style_v1";
  assert.equal(G.NPC.voteInDraw(b).side,"attacker");
- G.NPC.getAll=()=>[S.players.npc_rin];f.random([],0.95);
+ G.NPC.getAll=()=>[S.players.npc_yuna];f.random([],0.95);
  assert.equal(G.NPC.voteInDraw(b).side,"defender");
 });
 test("actual canonical NPC draw: seven native voices, different characters choose opposing sides",()=>{

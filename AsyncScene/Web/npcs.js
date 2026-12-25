@@ -966,6 +966,7 @@ window.Game ||= {};
   const ordinaryStyleProfiles=Object.freeze({
     npc_hot:Object.freeze([2,-1]),     // pressure, seriousness
     npc_meme:Object.freeze([0,2]),     // humor
+    npc_rin:Object.freeze([0,-2]),     // seriousness, dislikes mockery
     npc_troll:Object.freeze([1,2]),    // pressure and humor
     npc_weak:Object.freeze([-2,0]),    // calm
     npc_sad:Object.freeze([-1,0]),     // calm
