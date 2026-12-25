@@ -10,7 +10,7 @@ import {join} from 'node:path';
 import {initOrdinaryStorageDraft,readOrdinaryStorageDraft} from './fixtures/ordinary-progress/ordinary-storage-draft.local.mjs';
 import {createOrdinaryNetworkEntry} from '../src/ordinary-progress/ordinary-network-entry.mjs';
 import {createOrdinaryProgressStore,readOrdinaryProgressSnapshot} from '../src/ordinary-progress/ordinary-progress-store.mjs';
-import {registerOrdinaryJointFixture,runJointFixtureTransition} from '../src/ordinary-progress/ordinary-joint-draft.local.mjs';
+import {createOrdinaryBattlePersistence} from '../src/ordinary-progress/ordinary-battle-persistence.mjs';
 await import('../../docs/conflict/tactical-resolver.js');
 await import('../../docs/conflict/tactical-lifecycle.js');
 const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
@@ -40,9 +40,9 @@ function nativeWin(id,citizen){
  }
  assert.equal(s.phase,'final');assert.equal(s.recognizedOutcome,'A_WIN');return s;
 }
-async function writeNative(db,s){
+async function writeNative(db,persistence,s){
  await db.prepare('INSERT INTO gameplay_battles VALUES (?,?,?)').bind(s.battleId,'created','{}').run();
- await runJointFixtureTransition(db,db.prepare('UPDATE gameplay_battles SET phase=?,state_json=? WHERE battle_id=?').bind('final',JSON.stringify(s),s.battleId),s);
+ await persistence.runNativeTransition(db.prepare('UPDATE gameplay_battles SET phase=?,state_json=? WHERE battle_id=?').bind('final',JSON.stringify(s),s.battleId),s);
 }
 test('server-owned ordinary business service reads missing without creation, admits once, and returns native saved balances',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'ordinary-progress-owner-')),path=join(dir,'fictional.sqlite'),localPath=join(dir,'separate-local-wallet.json');
@@ -52,8 +52,8 @@ test('server-owned ordinary business service reads missing without creation, adm
   initOrdinaryStorageDraft(path,seed);
   h=connect(path);h.sqlite.exec(revisionSql);h.sqlite.exec('CREATE TABLE gameplay_battles (battle_id TEXT PRIMARY KEY,phase TEXT NOT NULL,state_json TEXT NOT NULL)');
   // The existing native result owner is registered only in this local fixture.
-  registerOrdinaryJointFixture(h.db,{...config,nowMs});
-  await writeNative(h.db,nativeWin('fictional-existing-service-battle',A));
+  const persistence=createOrdinaryBattlePersistence(h.db,{...config,nowMs});
+  await writeNative(h.db,persistence,nativeWin('fictional-existing-service-battle',A));
   const service=createOrdinaryProgressStore(h.db),entry=createOrdinaryNetworkEntry(h.db,{personId:A}),before=await readOrdinaryProgressSnapshot(h.db);
   assert.equal(before.revision,1);
   assert.deepEqual(await service.readExistingOrdinaryCitizen(C),{kind:'unavailable'});
@@ -72,7 +72,7 @@ test('server-owned ordinary business service reads missing without creation, adm
   assert.deepEqual(initialized.snapshot.ledger,before.snapshot.ledger);assert.deepEqual(initialized.snapshot.settled,before.snapshot.settled);
   assert.deepEqual(await entry.enterNewOrdinaryProfile(),{kind:'already_present',profile:result.profile});
   assert.deepEqual(await readOrdinaryProgressSnapshot(h.db),initialized);
-  await writeNative(h.db,nativeWin('fictional-admitted-service-battle',C));
+  await writeNative(h.db,persistence,nativeWin('fictional-admitted-service-battle',C));
   const won=await service.readExistingOrdinaryCitizen(C);
   assert.deepEqual(await entry.readOwnOrdinaryProfile(),{...result.profile,ordinaryProgress:won});
   assert.equal(won.progress.points,12);assert.equal(won.progress.rep,1);assert.equal(won.progress.wins,1);

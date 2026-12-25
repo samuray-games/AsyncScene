@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {getPlatformProxy} from 'wrangler';
 import {registerOrdinaryJointFixture,runJointFixtureTransition,runJointFixtureVoteClose} from '../src/ordinary-progress/ordinary-joint-draft.local.mjs';
+import {createOrdinaryBattlePersistence} from '../src/ordinary-progress/ordinary-battle-persistence.mjs';
 import {createOrdinaryProgressStore} from '../src/ordinary-progress/ordinary-progress-store.mjs';
 import {createOrdinaryNetworkEntry} from '../src/ordinary-progress/ordinary-network-entry.mjs';
 const schemaDir=new URL('./fixtures/ordinary-progress/',import.meta.url);
@@ -76,7 +77,8 @@ for(const c of cases.filter(x=>x.kind==='direct'))test(`local workerd joint draf
               {actorId:'daily_pool',role:'pool',points:0,rep:1000,wins:0,influence:0}];
  const scoped=checkPools?{...c,previous:{...c.previous,players:[...c.previous.players,...pools]}}:c;
  const db=await openJoint(t,scoped);
- await runJointFixtureTransition(db,finalWrite(db,c),c.state);
+ const ordinaryPersistence=createOrdinaryBattlePersistence(db,config);
+ await (checkPools?ordinaryPersistence.runNativeTransition(finalWrite(db,c),c.state):runJointFixtureTransition(db,finalWrite(db,c),c.state));
  assert.equal((await battleRow(db,c)).phase,'final');
  const result=await read(db);
  if(checkPools){
@@ -131,7 +133,8 @@ test('local workerd joint draft: saved vote and accounting',async t=>{
  const c=cases.find(x=>x.kind==='vote'),db=await openJoint(t,c),id='fictional-vote';
  await db.prepare('INSERT INTO gameplay_social_votes VALUES (?,?)').bind(id,c.state.battleId).run();
  const write=()=>db.prepare('INSERT INTO gameplay_closed_draw_recognition VALUES (?,?,?)').bind(c.state.battleId,c.state.version,c.recorded.recognizedOutcome);
- await runJointFixtureVoteClose(db,[write()],id,'B');
+ const ordinaryPersistence=createOrdinaryBattlePersistence(db,config);
+ await ordinaryPersistence.runNativeVoteClose([write()],id,'B');
  assert.equal((await db.prepare('SELECT recognized_outcome FROM gameplay_closed_draw_recognition').first()).recognized_outcome,'B_WIN');
  exact((await read(db)).snapshot,c.after);
 });
