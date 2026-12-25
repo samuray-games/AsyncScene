@@ -18,6 +18,11 @@ const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.Ta
 const {config}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8'));
 import {createOrdinaryProfileAdmissionDraft} from '../src/ordinary-progress/ordinary-profile-admission-draft.mjs';
 import {insertFictionalProfileSession,signedProfileFixtureRequest} from './fixtures/ordinary-progress/ordinary-profile-signing-fixture.mjs';
+import {buildOrdinaryBattleCatalog} from '../production/ordinary-battle-catalog.mjs';
+import {playerLine} from '../production/first-battle-existing-lines.mjs';
+const authoredFixture=process.env.ORDINARY_AUTHORED_FIXTURE==='1';
+const authoredBaseline=process.env.ORDINARY_AUTHORED_BASELINE==='1';
+const authoredOverlay=process.env.ORDINARY_AUTHORED_OVERLAY==='1';
 const signedAdmission=process.env.ORDINARY_SIGNED_ADMISSION==='1';
 const useD1=process.env.ORDINARY_NAMED_WORKERD==='1';
 const insufficient=process.env.ORDINARY_NAMED_INSUFFICIENT==='1';
@@ -31,6 +36,7 @@ try{
  const files=[...readdirSync(migrations).sort().map(f=>new URL(f,migrations)),
  ...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-named-judge-fixture.sql'].map(f=>new URL('./fixtures/ordinary-progress/'+f,import.meta.url))];
  if(signedAdmission)files.push(new URL('../production/identity-session-schema.sql',import.meta.url),new URL('./fixtures/ordinary-progress/ordinary-profile-admission-draft.sql',import.meta.url));
+ if((authoredFixture&&!authoredBaseline)||authoredOverlay)files.push(new URL('./fixtures/ordinary-progress/ordinary-authored-draw-recognition-draft.sql',import.meta.url));
  function bind(sql,args=[]){return {sql,args,bind(...v){return bind(sql,v)},run(){const r=sqlite.prepare(sql).run(...args);return {success:true,meta:{changes:Number(r.changes)}}},all(){return {success:true,results:sqlite.prepare(sql).all(...args).map(row=>({...row}))}},first(){const r=sqlite.prepare(sql).get(...args);return r?{...r}:null}}}
  let db;
  if(useD1){
@@ -106,23 +112,65 @@ print(json.dumps(out))
  // Existing native creation statement + both fictional person rows in
  // the same ordinary genesis batch; no HTTP or remote account operation.
  if(!signedAdmission)for(const id of [personA,personB]) await db.prepare('INSERT INTO gameplay_persons(person_id,created_at_ms) VALUES (?,?)').bind(id,clock).run();
+ const capTokens=new Map();
+ const capWrites=[];
+ if(authoredFixture){
+  assert.ok(signedAdmission&&paidPersonal&&!insufficient&&!paidFault&&rawPersonState);
+  // Fixture-issued per-battle capabilities only, consumed by the existing
+  // native writer. The separate ordinary signed commit route is NOT assumed.
+  for(const [side,id] of [['A',nativeA],['B',nativeB]]){
+   const token=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
+   const digest=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))).toString('hex');
+   capTokens.set(side,token);
+   capWrites.push(db.prepare("INSERT INTO gameplay_battle_capabilities(battle_id,side,participant_id,token_sha256,created_at_ms,status,generation) VALUES(?,?,?,?,?,'active',1)").bind(battleId,side,id,digest,clock));
+  }
+ }
  await persistence.runOrdinaryCreation([
    db.prepare('INSERT INTO gameplay_create_battle (battle_id,initial_state_json,creation_event_json,trusted_now_ms) VALUES (?,?,?,?)').bind(battleId,JSON.stringify(state),JSON.stringify(state.events[0]),clock),
    db.prepare('INSERT INTO gameplay_battle_persons (battle_id,side,person_id) VALUES (?,?,?)').bind(battleId,'A',personA),
-   db.prepare('INSERT INTO gameplay_battle_persons (battle_id,side,person_id) VALUES (?,?,?)').bind(battleId,'B',personB)
+   db.prepare('INSERT INTO gameplay_battle_persons (battle_id,side,person_id) VALUES (?,?,?)').bind(battleId,'B',personB), ...capWrites
  ],state);
  const genesis=await db.prepare('SELECT version,phase FROM gameplay_battles WHERE battle_id=?').bind(battleId).first();assert.deepEqual(genesis,{version:0,phase:'created'});
  const scope=await db.prepare('SELECT battle_id FROM ordinary_draft_battle_scope WHERE battle_id=?').bind(battleId).first();assert.equal(scope.battle_id,battleId);
  const persons=await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_persons WHERE battle_id=?').bind(battleId).first();assert.equal(persons.n,2);
  const people=await db.prepare('SELECT side,person_id FROM gameplay_battle_persons WHERE battle_id=? ORDER BY side').bind(battleId).all();assert.deepEqual(people.results,[{side:'A',person_id:personA},{side:'B',person_id:personB}]);
- for(const id of [nativeA,nativeB]){
-  const result=lc.execute(state,{type:'commit',commandId:id+'-move',actorId:id,participantId:id,selection:{attackColor:'y',defenseColor:'y',attackType:id===nativeA?'N':'T',defenseType:id===nativeA?'C':'S',role:'citizen'},expectedVersion:state.version},clock+1);
-  assert.ok(result.ok);state=result.state;
- }
- assert.equal(state.phase,'committed');
- await db.prepare('UPDATE gameplay_battles SET version=?,phase=?,state_json=?,updated_at_ms=? WHERE battle_id=?').bind(state.version,state.phase,JSON.stringify(state),clock,battleId).run();
  const worker=createGameplayWorker({voteClosure:{db,now:()=>clock}});
  const env={DB:db,ALLOWED_ORIGIN:'https://fictional.example',ADMIN_CONTROL_TOKEN:'fictional-test-only'.padEnd(32,'_'),COMMIT_WINDOW_MS:'60000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
+ if(authoredFixture){
+  const post=(path,token,body)=>worker.fetch(new Request('https://fictional.example'+path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
+  const catalog=buildOrdinaryBattleCatalog(playerLine);
+  const pinned=await post('/v1/admin/battles/'+battleId+'/text-offers',env.ADMIN_CONTROL_TOKEN,catalog);
+  assert.equal(pinned.status,201,await pinned.clone().text());
+  const authored='Я готов обсудить факты и ответить за свои слова.';
+  for(const [side,attackType,defenseType] of [['A','N','C'],['B','T','S']]){
+   const body={commandId:'fixture-authored-'+side,selection:{attackColor:'y',defenseColor:'y',attackType,defenseType,role:'citizen'},
+    textIntent:{attack:{offerId:'attack_'+attackType,...(side==='A'?{finalText:authored}:{})},defense:{offerId:'defense_'+defenseType}}};
+   const response=await post('/v1/battles/'+battleId+'/commit',capTokens.get(side),body);
+   assert.equal(response.status,200,await response.clone().text());
+   const accepted=await response.json();
+   assert.equal(accepted.replayed,false);
+   if(side==='A'){
+    const repeat=await post('/v1/battles/'+battleId+'/commit',capTokens.get(side),body);
+    assert.equal(repeat.status,200);assert.equal((await repeat.json()).replayed,true);
+    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_text_commits WHERE battle_id=?').bind(battleId).first()).n,1);
+    const otherBefore=await worker.fetch(new Request('https://fictional.example/v1/battles/'+battleId,{headers:{Authorization:'Bearer '+capTokens.get('B')}}),env);
+    assert.equal(otherBefore.status,200);
+    assert.ok(!(await otherBefore.text()).includes(authored));
+
+   }
+  }
+  const rows=(await db.prepare('SELECT side,attack_text,attack_words_edited,defense_text FROM gameplay_battle_text_commits WHERE battle_id=? ORDER BY side').bind(battleId).all()).results;
+  assert.equal(rows.length,2);assert.equal(rows[0].attack_text,authored);assert.equal(rows[0].attack_words_edited,1);assert.equal(rows[1].attack_words_edited,0);
+  const savedState=JSON.parse((await db.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first()).state_json);
+  assert.equal(savedState.socialVoteTrigger,'BOTH');
+ }else{
+  for(const id of [nativeA,nativeB]){
+   const result=lc.execute(state,{type:'commit',commandId:id+'-move',actorId:id,participantId:id,selection:{attackColor:'y',defenseColor:'y',attackType:id===nativeA?'N':'T',defenseType:id===nativeA?'C':'S',role:'citizen'},expectedVersion:state.version},clock+1);
+   assert.ok(result.ok);state=result.state;
+  }
+  assert.equal(state.phase,'committed');
+  await db.prepare('UPDATE gameplay_battles SET version=?,phase=?,state_json=?,updated_at_ms=? WHERE battle_id=?').bind(state.version,state.phase,JSON.stringify(state),clock,battleId).run();
+ }
  await worker.scheduled({},env);
  const vote=await db.prepare('SELECT v.vote_id,v.status,d.deadline_at_ms,d.quorum FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').bind(battleId).first();
  assert.ok(vote,'existing scheduler must open actual native vote');
@@ -131,12 +179,15 @@ print(json.dumps(out))
  clock=vote.deadline_at_ms+1;
  await worker.scheduled({},env);
  const close=await db.prepare('SELECT status,human_count,npc_count,count_a,count_b,final_choice FROM gameplay_social_vote_deadlines WHERE vote_id=?').bind(vote.vote_id).first();
- if(insufficient||paidFault){
+ if(insufficient||paidFault||authoredBaseline){
   assert.equal(close.status,'open');assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_social_npc_ballots WHERE vote_id=?').bind(vote.vote_id).first()).n,0);
   assert.deepEqual(await readOrdinaryProgressSnapshot(db),preClose);
-  if(paidPersonal)console.log(paidFault?(useD1?'ORDINARY_PAID_PERSONAL_D1_FAULT_PASS':'ORDINARY_PAID_PERSONAL_SQLITE_FAULT_PASS'):(useD1?'ORDINARY_PAID_PERSONAL_D1_INSUFFICIENT_PASS':'ORDINARY_PAID_PERSONAL_SQLITE_INSUFFICIENT_PASS'));
-  if(rawPersonState)console.log(useD1?'ORDINARY_NATIVE_PERSON_WORKERD_INSUFFICIENT_PASS':'ORDINARY_NATIVE_PERSON_SQLITE_INSUFFICIENT_PASS');
-  console.log(useD1?'ORDINARY_NAMED_WORKERD_INSUFFICIENT_PASS':'ORDINARY_NAMED_SQLITE_INSUFFICIENT_PASS');
+  if(authoredBaseline)console.log(useD1?'ORDINARY_AUTHORED_BASELINE_D1_PASS':'ORDINARY_AUTHORED_BASELINE_SQLITE_PASS');
+  else if(paidPersonal)console.log(paidFault?(useD1?'ORDINARY_PAID_PERSONAL_D1_FAULT_PASS':'ORDINARY_PAID_PERSONAL_SQLITE_FAULT_PASS'):(useD1?'ORDINARY_PAID_PERSONAL_D1_INSUFFICIENT_PASS':'ORDINARY_PAID_PERSONAL_SQLITE_INSUFFICIENT_PASS'));
+  if(!authoredBaseline){
+   if(rawPersonState)console.log(useD1?'ORDINARY_NATIVE_PERSON_WORKERD_INSUFFICIENT_PASS':'ORDINARY_NATIVE_PERSON_SQLITE_INSUFFICIENT_PASS');
+   console.log(useD1?'ORDINARY_NAMED_WORKERD_INSUFFICIENT_PASS':'ORDINARY_NAMED_SQLITE_INSUFFICIENT_PASS');
+  }
  }else{
  assert.equal(close.status,'closed');assert.equal(close.human_count,0);assert.equal(close.npc_count,7);
  const named=await db.prepare('SELECT ordinary_npc_id,ordinary_judge_version,choice FROM gameplay_social_npc_ballots WHERE vote_id=? ORDER BY fixture_slot').bind(vote.vote_id).all();
@@ -180,9 +231,24 @@ print(json.dumps(out))
   }
   assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
   console.log(useD1?'ORDINARY_SIGNED_ADMISSION_D1_PASS':'ORDINARY_SIGNED_ADMISSION_SQLITE_PASS');
+  if(authoredFixture){
+   const rows=(await db.prepare('SELECT side,attack_text,attack_words_edited FROM gameplay_battle_text_commits WHERE battle_id=? ORDER BY side').bind(battleId).all()).results;
+   assert.equal(rows.length,2);assert.equal(rows[0].attack_words_edited,1);
+   const views=[];
+   for(const side of ['A','B']){
+    const read=await worker.fetch(new Request('https://fictional.example/v1/battles/'+battleId,{headers:{Authorization:'Bearer '+capTokens.get(side)}}),env);
+    assert.equal(read.status,200);const view=await read.json();
+    assert.equal(view.recognizedOutcome,'B_WIN');
+    assert.equal(view.committedTexts.A.attack.text,rows[0].attack_text);
+    views.push(view.committedTexts);
+   }
+   assert.deepEqual(views[0],views[1]);
+   console.log(useD1?'ORDINARY_AUTHORED_NATIVE_D1_PASS':'ORDINARY_AUTHORED_NATIVE_SQLITE_PASS');
+  }
  }
  assert.deepEqual((await db.prepare('SELECT ordinary_npc_id,ordinary_judge_version,choice FROM gameplay_social_npc_ballots WHERE vote_id=? ORDER BY fixture_slot').bind(vote.vote_id).all()).results,named.results);
  console.log('ORDINARY_NAMED_FIXTURE_ROWS',JSON.stringify(named.results));
+ if(authoredOverlay&&!authoredFixture)console.log(useD1?'ORDINARY_AUTHORED_LEGACY_DRAW_D1_PASS':'ORDINARY_AUTHORED_LEGACY_DRAW_SQLITE_PASS');
  console.log(useD1?'ORDINARY_NAMED_WORKERD_D1_PASS':'ORDINARY_NAMED_SQLITE_PASS');
  if(rawPersonState)console.log(useD1?'ORDINARY_NATIVE_PERSON_WORKERD_PASS':'ORDINARY_NATIVE_PERSON_SQLITE_PASS');
  console.log('ORDINARY_SCOPED_NATIVE_NPC_VOTE',JSON.stringify({nativeGenesis:true,separateOrdinaryProgress:true,nativePersonState:rawPersonState,distinctGameActorsAndPersons:!rawPersonState,nativeVote:close,recognized,revision:saved.revision,receiptCount:saved.snapshot.settled.length,initialNow,clock}));
