@@ -33,6 +33,17 @@ async function runTree(browser,tree){
   const id=await h.jsonValue();await h.dispose();await showChat(page);
   const bubble=page.locator('#chatLog .bubble[data-msg-id='+JSON.stringify(id)+']');
   await bubble.waitFor({state:'visible'});assert.equal(await bubble.locator('.ordinaryOwnTextEdited').count(),0);
+  // The normal public composer has already checkpointed its actual synchronous
+  // rows before any edit or battle, with no manual capture in this test.
+  assert.equal(await page.evaluate(()=>Game.OrdinaryWorld.captureStatus().kind),'saved');
+  const autosaved=await page.evaluate(()=>{const S=Game.__S,checkpoint=JSON.parse(localStorage.getItem('AsyncScene_ordinary_world_v1:'+encodeURIComponent(S.me.name))).checkpoint.state;return {chat:S.chat,stored:checkpoint.chat};});
+  assert.deepEqual(autosaved.stored,autosaved.chat);
+  const autosavedStats=await stats(page);
+  await page.reload({waitUntil:'domcontentloaded'});await normal(page);await showChat(page);
+  await bubble.waitFor({state:'visible'});assert.equal(await bubble.locator('.txt').innerText(),'первая вымышленная реплика');
+  assert.deepEqual(await page.evaluate(id=>Game.__S.chat.find(m=>m.id===id),id),autosaved.chat.find(m=>m.id===id));
+  assert.deepEqual(await stats(page),autosavedStats);
+  console.log(tree+' ORDINARY_OWN_PUBLIC_AUTOSAVE_RELOAD_PASS');
   const prior=await page.evaluate(id=>{const S=Game.__S;return {row:S.chat.find(m=>m.id===id),others:S.chat.filter(m=>m.id!==id),at:S.lastPlayerMessageAt??null,nonces:S.chatAutoReplyNonceByMessageId||{},reward:S.points.lastChatRewardAt||0};},id),before=await stats(page);
   await bubble.getByRole('button',{name:'Изменить',exact:true}).tap();
   const dialog=page.locator('#ordinaryOwnTextEditDialog');await dialog.waitFor({state:'visible'});
@@ -117,6 +128,30 @@ async function runTree(browser,tree){
   assert.deepEqual(await page.evaluate(peer=>Game.__S.dm.logs[peer],peer),moved.thread);
   assert.deepEqual(await stats(page),moveStats);
   console.log(tree+' ORDINARY_OWN_PUBLIC_TO_DM_RELOAD_PASS');
+  // Reproduce an unbounded old live feed through the existing ordinary
+  // append owner, then exercise the actual new bound public input send.
+  await showChat(page);
+  const capBefore=await page.evaluate(()=>{
+   const S=Game.__S,peer=Object.values(S.players).find(p=>p.role==='crowd'&&p.npc===true);
+   if(!peer||S.chat.length>205)throw Error('unexpected ordinary fixture size');
+   for(let i=S.chat.length;i<205;i++)Game.UI.pushChat({id:'ordinary-browser-cap-'+i,name:peer.name,speakerId:peer.id,sourceTag:'ambient_npc_chat',text:'Старая проверочная реплика '+i});
+   window.__capOldPicker=Game.NPC.pickReactingNpc;Game.NPC.pickReactingNpc=()=>peer;
+   return S.chat;
+  });
+  assert.equal(capBefore.length,205);const capStats=await stats(page);
+  await page.locator('#chatInput').fill('Обычная реплика после старого длинного чата.');
+  try{await page.locator('#btnSend').tap();}finally{await page.evaluate(()=>{Game.NPC.pickReactingNpc=window.__capOldPicker;delete window.__capOldPicker;});}
+  const capped=await page.evaluate(()=>{const S=Game.__S,w=JSON.parse(localStorage.getItem('AsyncScene_ordinary_world_v1:'+encodeURIComponent(S.me.name)));return {rows:S.chat,saved:w.checkpoint.state.chat,status:Game.OrdinaryWorld.captureStatus()};});
+  assert.equal(capped.status.kind,'saved');assert.equal(capped.rows.length,200);assert.deepEqual(capped.saved,capped.rows);
+  const lastOwn=capped.rows.at(-2),lastReply=capped.rows.at(-1);
+  assert.equal(lastOwn.sourceTag,'ordinary_player_text');assert.equal(lastOwn.text,'обычная реплика после старого длинного чата');assert.equal(lastReply.sourceTag,'player_reaction');
+  assert.deepEqual(capped.rows,[...capBefore.slice(-198),lastOwn,lastReply]);
+  assert.deepEqual(await stats(page),capStats);
+  await page.reload({waitUntil:'domcontentloaded'});await normal(page);await showChat(page);
+  const lastBubble=page.locator('#chatLog .bubble[data-msg-id='+JSON.stringify(lastOwn.id)+']');
+  await lastBubble.waitFor({state:'visible'});assert.equal(await lastBubble.locator('.txt').innerText(),lastOwn.text);
+  assert.deepEqual(await page.evaluate(()=>Game.__S.chat),capped.rows);assert.deepEqual(await stats(page),capStats);
+  console.log(tree+' ORDINARY_PUBLIC_FEED_CAP_RELOAD_PASS');
  }finally{await context.close();await new Promise(res=>server.close(res));}
 }
 (async()=>{const browser=process.env.BROWSER_ENGINE==='webkit'?await webkit.launch({headless:true}):await chromium.launch({executablePath:process.env.CHROMIUM||'/usr/bin/chromium',headless:true,args:['--no-sandbox']});try{for(const tree of ['docs','AsyncScene/Web'])await runTree(browser,tree);}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1});
