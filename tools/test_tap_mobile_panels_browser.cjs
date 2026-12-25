@@ -67,6 +67,9 @@ async function runTree(browser,tree){
   assert.equal(await hint.isVisible(),false);assert.equal(await page.locator('#mobilePanelTabs').isVisible(),false);assert.equal(await page.locator('#blocks').getAttribute('data-mobile-panel-collapsed'),null);assert.ok(await title.isVisible());
   // Actual existing profile's legacy desktop preferences, set through existing
   // runtime APIs; no fake DOM and no mutating the production profile.
+  // Allow the existing one-time desktop battles initialization to finish before
+  // applying the user's desktop choices. It deliberately expands the first view.
+  await page.evaluate(()=>Game.UI.renderAll());
   await page.evaluate(()=>{
    Game.UI.setPanelSize('dm','max');Game.UI.setPanelSize('battles','collapsed');
    Game.UI.setPanelSize('events','collapsed');Game.UI.setEventsCollapsed(true);Game.UI.renderAll();
