@@ -470,3 +470,71 @@ jobs:
           grep -Fxq 'AsyncScene/Web ORDINARY_MESSAGE_MOVE_BROWSER_PASS' "$log"
           grep -Fxq 'docs ORDINARY_NETWORK_STICKERS_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_NETWORK_STICKERS_BROWSER_PASS' "$log"
+
+  ordinary-joint-webkit:
+    name: Ordinary joint draft (isolated WebKit)
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install locked dependencies and WebKit
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install playwright install --with-deps webkit
+      - name: Actual WebKit ordinary entry, battle, repeated spectator votes and history
+        env:
+          BROWSER_ENGINE: webkit
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_MIXED: '1'
+          ORDINARY_BROWSER_REPEAT_VOTER: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_STAGING_COMPOSED_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_MIXED_VIEWER_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_REPEAT_VIEWER_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_AUTHORIZED_HISTORY_UI_BROWSER_PASS" "$log"
+          done
+      - name: Actual WebKit ordinary public and private chat, revisions and stickers
+        env:
+          BROWSER_ENGINE: webkit
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_PUBLIC_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+          ORDINARY_BROWSER_REVISION: '1'
+          ORDINARY_BROWSER_MOVE: '1'
+          ORDINARY_BROWSER_STICKER: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_STAGING_COMPOSED_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PUBLIC_CHAT_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PRIVATE_CHAT_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_MESSAGE_REVISION_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_MESSAGE_MOVE_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NETWORK_STICKERS_BROWSER_PASS" "$log"
+          done
