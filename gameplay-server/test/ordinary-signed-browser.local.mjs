@@ -86,12 +86,12 @@ async function run(browser,tree,tls){
    signedChatCommit:prepareSignedChatCommitForWorker(env,()=>clock,()=>({quorum:7,durationMs:60000}),null,loader),
    readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,()=>clock,loader),
    signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true})});
-  const pages=[];const errors=[];
+  const pages=[];const errors=[];const localSaves=[];const explicit=process.env.ORDINARY_EXPLICIT_MODE==='1';
   for(const [i,personId] of [a,b].entries()){
    const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
    contexts.push(context);await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
    const page=await context.newPage();page.on('pageerror',e=>errors.push(tree+' '+i+': '+e.message));pages.push(page);
-   await page.goto(origin+'/AsyncScene/',{waitUntil:'domcontentloaded'});
+   await page.goto(origin+'/AsyncScene/'+(explicit?'?play=local':''),{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>typeof window.Game?.SocialSession?.ensureDeviceKey==='function',{},{timeout:15000});
    const device=await page.evaluate(()=>Game.SocialSession.ensureDeviceKey());
    const sessionId='ordinary-browser-session-'+i,deviceId='ordinary-browser-device-'+i;
@@ -110,6 +110,23 @@ async function run(browser,tree,tls){
    },{sessionId,origin});
    assert.equal(admitted.status,200,JSON.stringify(admitted));assert.equal(admitted.result.actorId,personId);
    assert.equal(admitted.result.ordinaryProgress.progress.points,10);
+   if(explicit){
+    await page.waitForFunction(()=>window.Game?.__S?.flags?.started===true||window.Game?.__S?.isStarted===true,null,{timeout:15000});
+    await page.evaluate(()=>Game.UI.stopLoops());
+    const local=await page.evaluate(()=>{
+     const name=Game.__S.me.name,key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(name);
+     if(Game.OrdinaryWorld.captureConfirmed().kind!=='saved')throw Error('local checkpoint unavailable');
+     return {key,name,checkpoint:JSON.parse(localStorage.getItem(key)).checkpoint};
+    });
+    localSaves.push(local);
+    await page.locator('#btnMenu').click();
+    const choice=page.getByRole('button',{name:'Сетевой режим',exact:true});
+    await choice.waitFor({state:'visible',timeout:10000});
+    await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:15000}),choice.click()]);
+    await page.locator('#ordinaryNetworkBattleMount #socialBattlesRoot').waitFor({state:'visible',timeout:15000});
+    const boundary=await page.evaluate(key=>({started:Game.__S?.flags?.started===true||Game.__S?.isStarted===true,capture:Game.OrdinaryWorld.captureStatus(),inert:document.getElementById('app').inert,checkpoint:JSON.parse(localStorage.getItem(key)).checkpoint}),local.key);
+    assert.equal(boundary.started,false);assert.equal(boundary.capture,null);assert.equal(boundary.inert,true);assert.deepEqual(boundary.checkpoint.state,local.checkpoint.state);assert.deepEqual(boundary.checkpoint.economy,local.checkpoint.economy);assert.equal(boundary.checkpoint.total,local.checkpoint.total);local.checkpoint=boundary.checkpoint;
+   }
   }
   const [A,B]=pages;
   await A.reload({waitUntil:'domcontentloaded'});await B.reload({waitUntil:'domcontentloaded'});
@@ -160,6 +177,21 @@ async function run(browser,tree,tls){
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_capabilities WHERE battle_id=?').get(id).n,0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_text_commits WHERE battle_id=? AND signed_session_id IS NOT NULL').get(id).n,2);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM gameplay_social_npc_ballots WHERE vote_id=(SELECT vote_id FROM gameplay_social_votes WHERE battle_id=?)').get(id).n,7);
+  if(explicit){
+   for(const [i,page] of pages.entries()){
+    const local=localSaves[i];
+    const checkpoint=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,local.key);
+    assert.deepEqual(checkpoint,local.checkpoint);
+    assert.equal(await page.evaluate(()=>window.Game?.__S?.flags?.started===true||window.Game?.__S?.isStarted===true),false);
+    await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:15000}),page.getByRole('button',{name:'Вернуться в локальную игру'}).click()]);
+    await page.waitForFunction(()=>window.Game?.__S?.flags?.started===true||window.Game?.__S?.isStarted===true,null,{timeout:15000});
+    await page.evaluate(()=>Game.UI.stopLoops());
+    assert.equal(await page.evaluate(()=>Game.SocialConfig.read().reason),'FLAG_OFF');
+    assert.equal(await page.evaluate(()=>Game.__S.me.name),local.name);
+    assert.equal(await page.locator('#ordinaryNetworkBattleMount').count(),0);
+   }
+   console.log(tree+' ORDINARY_EXPLICIT_MODE_BROWSER_CYCLE_PASS');
+  }
   assert.deepEqual(errors,[]);
   console.log(tree+' ORDINARY_SIGNED_BROWSER_CYCLE_PASS');
  }finally{for(const c of contexts)await c.close();await new Promise(resolve=>server.close(resolve));sqlite.close();}

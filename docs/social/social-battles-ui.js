@@ -538,6 +538,12 @@
       try {
         const me = await api.me();
         if (disposed || accessRevoked) return;
+        if(root.Game?.OrdinaryGameplayEntry?.blocked?.()&&!ordinaryOwned(me)){
+          root.Game.OrdinaryProgressMode="server-owned";
+          root.Game.UI?.renderOrdinaryEntryUnavailable?.();
+          mount.body.replaceChildren(el("p","sb-empty","Сетевой профиль недоступен."));
+          return;
+        }
         acceptOwnProfile(me);
         purgeForeignDrafts(scope());
         const players = await api.players();
@@ -1076,8 +1082,11 @@
 
   function ensureMount() {
     if (mounted) return mounted;
-    const anchor = doc.getElementById("battlesBlock");
-    const chat = doc.getElementById("chatLog");
+    const entry = root.Game?.OrdinaryGameplayEntry;
+    const isolated = entry?.blocked?.() ? entry.networkMount?.() : null;
+    if (entry?.blocked?.() && !isolated) return null;
+    const anchor = isolated ? null : doc.getElementById("battlesBlock");
+    const chat = isolated || doc.getElementById("chatLog");
     if (!chat && !anchor?.parentNode) return null;
     const block = el("div", "sb-chat");
     block.id = "socialBattlesBlock";
@@ -1117,7 +1126,9 @@
   }
 
   async function boot() {
-    const config = root.Game && root.Game.SocialConfig ? root.Game.SocialConfig.read() : { enabled: false };
+    const entry = root.Game?.OrdinaryGameplayEntry;
+    const modeBound = entry?.blocked?.();
+    const config = modeBound ? root.Game?.SocialConfig?.ordinaryDraftConfig?.() || {enabled:false} : root.Game && root.Game.SocialConfig ? root.Game.SocialConfig.read() : { enabled: false };
     if (!config.enabled) {
       ++bootSeq;
       teardown(mounted);
@@ -1133,6 +1144,12 @@
     teardown(mount);
     const session = await root.Game.SocialSession.getSession(config.apiOrigin).catch(() => null);
     if (seq !== bootSeq) return null; // a newer session change already took over
+    if (modeBound && !entry.acceptsSession?.(session?.sessionId)) {
+      root.Game.OrdinaryProgressMode = "server-owned";
+      root.Game.UI?.renderOrdinaryEntryUnavailable?.();
+      mount.body.replaceChildren(el("p", "sb-empty", "Сетевой профиль недоступен."));
+      return null;
+    }
     if (!session) {
       purgeForeignDrafts(null);
       mount.body.replaceChildren(el("p", "sb-empty", "Бои с людьми доступны после входа по приглашению."));

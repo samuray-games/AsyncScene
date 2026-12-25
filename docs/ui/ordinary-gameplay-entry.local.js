@@ -6,6 +6,7 @@ const G=root.Game=root.Game||{}, key="AsyncScene_ordinary_gameplay_mode_preferen
 let choice=null;
 try{choice=root.localStorage.getItem(key);}catch(_){}
 const blocked=choice==="server-owned";
+let boundSessionId=null, target=null;
 if(blocked){
  G.OrdinaryProgressMode="server-owned";
  // Blocking script runs before ordinary markup or any deferred game render.
@@ -19,6 +20,7 @@ if(blocked){
  html.ordinary-network-entry-blocked #app{display:block!important;height:auto!important}
  html.ordinary-network-entry-blocked #right,html.ordinary-network-entry-blocked #topBar,html.ordinary-network-entry-blocked #balance{display:flex!important}
  html.ordinary-network-entry-blocked:not(.ordinary-network-entry-ready) #balance{visibility:hidden!important}
+ #ordinaryNetworkUnavailable.ordinary-network-connected{position:relative;left:auto;right:auto;bottom:auto;margin:12px auto;max-width:40em}
  #ordinaryNetworkUnavailable{position:fixed;left:12px;right:12px;bottom:24px;padding:1em;max-width:40em;margin:auto;background:var(--surface,var(--bg,#fff));color:var(--text,#111);border:1px solid var(--line,#aaa);z-index:1000}`;
  root.document.head.appendChild(style);
 }
@@ -35,6 +37,7 @@ function chooseNetwork(state,status){
 }
 function returnLocal(status){
  try{root.localStorage.removeItem(key);}catch(_){status.textContent="Не удалось сохранить выбор режима.";return;}
+ if(boundSessionId&&G.SocialConfig?.canOpenLocalPlay?.()){G.SocialConfig.openLocalPlay();return;}
  root.location.reload();
 }
 function showUnavailable(UI){
@@ -50,15 +53,35 @@ function showUnavailable(UI){
  const info=d.createElement("p");info.textContent="Локальная игра не запущена. Серверные показатели появятся только после подключения отдельного сетевого профиля.";
  const status=d.createElement("p");status.setAttribute("role","status");
  const b=d.createElement("button");b.type="button";b.className="btn";b.textContent="Вернуться в локальную игру";b.addEventListener("click",()=>returnLocal(status));
- panel.append(title,info,b,status);d.body.appendChild(panel);b.focus();return true;
+ panel.append(title,info,b,status);d.body.appendChild(panel);b.focus();
+ // Existing session and native own-profile read are mandatory. No signup,
+ // key allocation, admission, local-wallet import, or production requests.
+ void (async()=>{
+  const cfg=G.SocialConfig?.ordinaryDraftConfig?.();
+  if(!cfg?.enabled)return;
+  const session=await G.SocialSession?.getSession(cfg.apiOrigin);
+  if(!session?.sessionId)return;
+  const api=G.SocialApi?.create({apiOrigin:cfg.apiOrigin,sessionId:session.sessionId});
+  const me=await api?.me();
+  if(me?.role!=="citizen"||me?.ranklessFirstBattle===true||me?.ordinaryProgressMode!=="server-owned"||
+     me?.ordinaryProgress?.kind!=="available")return;
+  const current=await G.SocialSession.getSession(cfg.apiOrigin);
+  if(current?.sessionId!==session.sessionId)return;
+  boundSessionId=session.sessionId;target=d.createElement("div");
+  target.id="ordinaryNetworkBattleMount";
+  panel.classList.add("ordinary-network-connected");title.textContent="Сетевой режим";
+  info.textContent="Отдельный сетевой профиль. Локальная игра не запущена.";
+  panel.append(target);await G.SocialBattles?.boot?.();
+ })().catch(()=>{});return true;
 }
 function renderMenu(state){
  const d=root.document,body=d.getElementById("menuBody"),existing=d.getElementById("ordinaryNetworkChoice");
  if(!body||blocked||!G.OrdinaryHistory?.forState?.(state)){existing?.remove();return;}
- if(existing)return;
+ const label=G.SocialConfig?.ordinaryDraftConfig?.()?.enabled?"Сетевой режим":"Сетевой режим (пока недоступен)";
+ if(existing){const button=existing.querySelector("button");if(button)button.textContent=label;return;}
  const row=d.createElement("div");row.id="ordinaryNetworkChoice";
- const b=d.createElement("button");b.type="button";b.className="btn";b.textContent="Сетевой режим (пока недоступен)";
+ const b=d.createElement("button");b.type="button";b.className="btn";b.textContent=label;
  const status=d.createElement("p");status.setAttribute("role","status");b.addEventListener("click",()=>chooseNetwork(state,status));row.append(b,status);body.appendChild(row);
 }
-G.OrdinaryGameplayEntry=Object.freeze({blocked:()=>blocked,showUnavailable,renderMenu});
+G.OrdinaryGameplayEntry=Object.freeze({blocked:()=>blocked,showUnavailable,renderMenu,networkMount:()=>target,acceptsSession:id=>!!boundSessionId&&id===boundSessionId});
 })(window);

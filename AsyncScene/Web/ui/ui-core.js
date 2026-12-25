@@ -676,9 +676,12 @@ window.Game = window.Game || {};
     return {kind:"canonical_unavailable",textById:{mePoints:"—",meRep:"—",meWins:"—",meInfluence:"—"}};
   }
   function renderCanonicalOwnTopbar(){
-    const view=Game.OrdinaryGameplayEntry?.blocked?.()
+    const entry=Game.OrdinaryGameplayEntry;
+    const own=readOwnProgressPresentation();
+    const view=entry?.blocked?.() && (!entry.networkMount?.() ||
+      Game.OrdinaryProgressTopbar?.source!=="social-own-progress-draft" || own.kind!=="canonical")
       ? {kind:"canonical_unavailable",textById:{mePoints:"—",meRep:"—",meWins:"—",meInfluence:"—"}}
-      : readOwnProgressPresentation();
+      : own;
     if (view.kind === "delegate_local") return false;
     for(const id of ["mePoints","meRep","meWins","meInfluence"]){
       const el=$(id); if(!el)continue;
