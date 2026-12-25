@@ -23,6 +23,7 @@ import {createOrdinaryScopedBattlePersistence} from '../src/ordinary-progress/or
 import {registerScopedOrdinaryFixture} from '../src/ordinary-progress/ordinary-joint-draft.local.mjs';
 import {readOrdinaryProgressSnapshot} from '../src/ordinary-progress/ordinary-progress-store.mjs';
 import {createOrdinaryPublicChatDraft} from '../src/ordinary-progress/ordinary-public-chat-draft.mjs';
+import {createOrdinaryPrivateChatDraft} from '../src/ordinary-progress/ordinary-private-chat-draft.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
@@ -31,6 +32,7 @@ const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=u
 const a='a2000000-0000-4000-8000-000000000001', b='a2000000-0000-4000-8000-000000000002',c='a2000000-0000-4000-8000-000000000003';
 const mixed=process.env.ORDINARY_BROWSER_MIXED==='1';
 const publicChatEnabled=process.env.ORDINARY_BROWSER_PUBLIC_CHAT==='1';
+const privateChatEnabled=process.env.ORDINARY_BROWSER_PRIVATE_CHAT==='1';
 function open(){
  const sqlite=new DatabaseSync(':memory:');
  sqlite.exec('PRAGMA foreign_keys=ON');
@@ -39,6 +41,7 @@ function open(){
  for(const f of ['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-named-judge-fixture.sql','ordinary-profile-admission-draft.sql','ordinary-challenge-draft.sql','ordinary-signed-move-draft.sql','ordinary-authored-draw-recognition-draft.sql'])sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/'+f,import.meta.url),'utf8'));
  if(mixed)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-viewer-vote-charge-draft.sql',import.meta.url),'utf8'));
  if(publicChatEnabled)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-public-chat-draft.sql',import.meta.url),'utf8'));
+ if(privateChatEnabled)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-private-chat-draft.sql',import.meta.url),'utf8'));
  const bind=(s,args=[])=>({s,args,bind(...v){return bind(s,v)},run(){const r=sqlite.prepare(s).run(...args);return {success:true,meta:{changes:Number(r.changes)}}},first(){return sqlite.prepare(s).get(...args)??null},all(){return {success:true,results:sqlite.prepare(s).all(...args)}}});
  const db={prepare(s){return bind(s)},async batch(stmts){sqlite.exec('BEGIN IMMEDIATE');try{const out=stmts.map(s=>/^\s*SELECT\b/i.test(s.s)?s.all():s.run());sqlite.exec('COMMIT');return out}catch(e){sqlite.exec('ROLLBACK');throw e}}};
  return {db,sqlite};
@@ -50,7 +53,7 @@ function makeTLS(){
 }
 async function run(browser,tree,tls){
  const {db,sqlite}=open(),contexts=[];
- let clock=Date.now(),origin,profileOwner,publicChat,worker,env;
+ let clock=Date.now(),origin,profileOwner,publicChat,privateChat,worker,env;
  const staticRoot=resolve(root,tree);
  const server=https.createServer({key:tls.key,cert:tls.cert},async(req,res)=>{
   try{
@@ -59,7 +62,7 @@ async function run(browser,tree,tls){
     const chunks=[];for await(const chunk of req)chunks.push(chunk);
     const body=Buffer.concat(chunks);
     const request=new Request(url,{method:req.method,headers:req.headers,...(!['GET','HEAD'].includes(req.method)?{body}: {})});
-    const response=url.pathname==='/v1/ordinary-profile'?await profileOwner.enter(request):url.pathname==='/v1/ordinary/public-messages'&&publicChat?await publicChat(request):await worker.fetch(request,env);
+    const response=url.pathname==='/v1/ordinary-profile'?await profileOwner.enter(request):url.pathname==='/v1/ordinary/public-messages'&&publicChat?await publicChat(request):url.pathname==='/v1/ordinary/private-messages'&&privateChat?await privateChat(request):await worker.fetch(request,env);
     res.writeHead(response.status,Object.fromEntries(response.headers));return res.end(Buffer.from(await response.arrayBuffer()));
    }
    const pathname=decodeURIComponent(url.pathname);
@@ -79,10 +82,11 @@ async function run(browser,tree,tls){
   await db.batch([...roster.map(p=>db.prepare('INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,?,?,?,?,?)').bind(p.id,p.role,p.points,p.rep??0,p.wins??0,p.influence)),...['sink','worldBank'].map(id=>db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'fixture-pool',0,0,0,0)").bind(id))]);
   const territory={Game:{}};territory.window=territory;vm.runInNewContext(readFileSync(resolve(staticRoot,'ordinary-territory.js'),'utf8'),territory);
   const eligible=new Map([[a,{personId:a,role:'citizen',displayName:'Fictional Alpha'}],[b,{personId:b,role:'citizen',displayName:'Fictional Bravo'}]]);
-  if(mixed)eligible.set(c,{personId:c,role:'citizen',displayName:'Fictional Viewer'});
+  if(mixed||privateChatEnabled)eligible.set(c,{personId:c,role:'citizen',displayName:'Fictional Viewer'});
  const args={db,expectedDestinationOrigin:origin,approvedSettings:{maxClockSkewMs:300000,maxBodyBytes:4096},now:()=>clock,resolveOrdinaryAdmission:id=>eligible.get(id),isOrdinaryPairAvailable:(x,y)=>x===a&&y===b,checkPair:territory.Game.OrdinaryTerritory.checkPair};
   const startup=createOrdinarySignedStartupDraft(args);
   if(publicChatEnabled)publicChat=createOrdinaryPublicChatDraft(args);
+  if(privateChatEnabled)privateChat=createOrdinaryPrivateChatDraft(args);
   profileOwner=createOrdinaryProfileAdmissionDraft({...args,readOrdinaryStartup:startup.read});
   env={DB:db,ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'300000',SIGNED_VOTE_MAX_BODY_BYTES:'4096',ADMIN_CONTROL_TOKEN:'fixture-only-control-token'.padEnd(40,'_'),COMMIT_WINDOW_MS:'600000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
   const challenge=createOrdinaryChallengeDraft({...args,ensureCatalog:prepareNativeChatCatalogForWorker(env,playerLine),
@@ -97,7 +101,8 @@ async function run(browser,tree,tls){
   const pages=[];const errors=[];const localSaves=[];const explicit=process.env.ORDINARY_EXPLICIT_MODE==='1';
   if(mixed)assert.ok(explicit);
   if(publicChatEnabled)assert.ok(explicit&&!mixed);
-  for(const [i,personId] of (mixed?[a,b,c]:[a,b]).entries()){
+  if(privateChatEnabled)assert.ok(publicChatEnabled);
+  for(const [i,personId] of (mixed||privateChatEnabled?[a,b,c]:[a,b]).entries()){
    const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
    contexts.push(context);await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
    const page=await context.newPage();page.on('pageerror',e=>errors.push(tree+' '+i+': '+e.message));pages.push(page);
@@ -109,15 +114,15 @@ async function run(browser,tree,tls){
    sqlite.prepare('INSERT INTO gameplay_identity_actor_security VALUES (?,1,1,NULL,?)').run(personId,clock);
    sqlite.prepare('INSERT INTO gameplay_identity_devices VALUES (?,?,1,?,NULL,?)').run(deviceId,personId,JSON.stringify(device.publicJwk),clock);
    sqlite.prepare('INSERT INTO gameplay_identity_sessions VALUES (?,?,?,?,1,1,1,?,?,NULL)').run(sessionId,personId,deviceId,origin,clock,clock+900000);
-   const admitted=await page.evaluate(async ({sessionId,origin,publicChatEnabled})=>{
+   const admitted=await page.evaluate(async ({sessionId,origin,publicChatEnabled,privateChatEnabled})=>{
     await Game.SocialSession.setSession(sessionId,origin);
     const path='/v1/ordinary-profile',bodyText=JSON.stringify({action:'enter'});
     const headers=await Game.SocialSession.signRequest({method:'POST',path,bodyText,sessionId});
     const res=await fetch(path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:bodyText});
     const result=await res.json();
-    localStorage.setItem(Game.SocialConfig.STORAGE_KEY,JSON.stringify({enabled:true,apiOrigin:origin,...(publicChatEnabled?{ordinaryPublicChat:true}:{})}));
+    localStorage.setItem(Game.SocialConfig.STORAGE_KEY,JSON.stringify({enabled:true,apiOrigin:origin,...(publicChatEnabled?{ordinaryPublicChat:true}:{}) ,...(privateChatEnabled?{ordinaryPrivateChat:true}:{})}));
     return {status:res.status,result};
-   },{sessionId,origin,publicChatEnabled});
+   },{sessionId,origin,publicChatEnabled,privateChatEnabled});
    assert.equal(admitted.status,200,JSON.stringify(admitted));assert.equal(admitted.result.actorId,personId);
    assert.equal(admitted.result.ordinaryProgress.progress.points,10);
    if(explicit){
@@ -133,7 +138,7 @@ async function run(browser,tree,tls){
     const choice=page.getByRole('button',{name:'Сетевой режим',exact:true});
     await choice.waitFor({state:'visible',timeout:10000});
     await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:15000}),choice.click()]);
-    try{await page.locator('#ordinaryNetworkBattleMount #socialBattlesRoot').waitFor({state:mixed&&i===2?'attached':'visible',timeout:15000});}
+    try{await page.locator('#ordinaryNetworkBattleMount #socialBattlesRoot').waitFor({state:(mixed||privateChatEnabled)&&i===2?'attached':'visible',timeout:15000});}
     catch(error){console.error('Explicit mode boundary',await page.evaluate(()=>({config:Game?.SocialConfig?.ordinaryDraftConfig?.()?.enabled===true,modules:!!(Game?.SocialSession&&Game?.SocialApi&&Game?.SocialBattles),blocked:Game?.OrdinaryGameplayEntry?.blocked?.(),target:!!Game?.OrdinaryGameplayEntry?.networkMount?.(),controller:!!Game?.SocialBattles?.controller,boot:window.__uiBootDiagLines||[],title:document.getElementById('ordinaryNetworkTitle')?.textContent})));throw error;}
     const boundary=await page.evaluate(key=>({started:Game.__S?.flags?.started===true||Game.__S?.isStarted===true,capture:Game.OrdinaryWorld.captureStatus(),inert:document.getElementById('app').inert,checkpoint:JSON.parse(localStorage.getItem(key)).checkpoint}),local.key);
     assert.equal(boundary.started,false);assert.equal(boundary.capture,null);assert.equal(boundary.inert,true);assert.deepEqual(boundary.checkpoint.state,local.checkpoint.state);assert.deepEqual(boundary.checkpoint.economy,local.checkpoint.economy);assert.equal(boundary.checkpoint.total,local.checkpoint.total);local.checkpoint=boundary.checkpoint;
@@ -164,6 +169,42 @@ async function run(browser,tree,tls){
    }
    assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_public_messages').get().n,2);
    console.log(tree+' ORDINARY_PUBLIC_CHAT_BROWSER_PASS');
+   if(privateChatEnabled){
+    const secret='Личный секрет Альфы и Браво';
+    const dm=page=>page.locator('#ordinaryNetworkPrivateChat'),preview=page=>page.locator('#ordinaryNetworkPrivatePreview');
+    await chat(C).getByText(textB,{exact:true}).waitFor({state:'visible',timeout:15000});
+    await chat(A).getByRole('button',{name:'Личное сообщение: Fictional Bravo',exact:true}).click();
+    const field=dm(A).getByRole('textbox',{name:'Личное сетевое сообщение'});
+    await field.fill(secret);await dm(A).getByRole('button',{name:'Заслать',exact:true}).click();
+    await dm(A).getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});
+    await preview(B).getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});
+    await dm(B).locator('#ordinaryNetworkPrivateContacts').getByRole('button',{name:'Fictional Alpha',exact:true}).click();
+    await dm(B).getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});
+    const privateId=await dm(A).locator('article[data-message-id]').getAttribute('data-message-id');
+    assert.ok(privateId);
+    for(const page of [A,B]){
+     assert.equal(await dm(page).locator('article[data-message-id]').getAttribute('data-message-id'),privateId);
+     assert.equal(await preview(page).locator('article[data-message-id]').getAttribute('data-message-id'),privateId);
+    }
+    // Reload C as a fresh verified outsider and wait for its public history
+    // and private poll to complete. No secret content or message ID appears.
+    await C.reload({waitUntil:'domcontentloaded'});
+    await chat(C).getByText(textB,{exact:true}).waitFor({state:'visible',timeout:15000});
+    await dm(C).waitFor({state:'visible',timeout:15000});
+    await C.waitForFunction(()=>document.getElementById('ordinaryNetworkPrivateChat')?.dataset.historyReady==='true',null,{timeout:15000});
+    assert.equal(await C.getByText(secret,{exact:true}).count(),0);
+    assert.equal(await C.locator('article[data-message-id="'+privateId+'"]').count(),0);
+    for(const [page,peer] of [[A,'Fictional Bravo'],[B,'Fictional Alpha']]){
+     await page.reload({waitUntil:'domcontentloaded'});
+     await preview(page).getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});
+     await dm(page).locator('#ordinaryNetworkPrivateContacts').getByRole('button',{name:peer,exact:true}).click();
+     assert.equal(await dm(page).locator('article[data-message-id]').getAttribute('data-message-id'),privateId);
+     assert.equal(await preview(page).locator('article[data-message-id]').getAttribute('data-message-id'),privateId);
+    }
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_private_messages').get().n,1);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_public_messages').get().n,2);
+    console.log(tree+' ORDINARY_PRIVATE_CHAT_BROWSER_PASS');
+   }
   }
   await A.locator('#socialBattlesRoot .sb-opponent').waitFor({state:'visible',timeout:15000});
   await A.locator('.sb-opponent').selectOption(b);
@@ -240,6 +281,14 @@ async function run(browser,tree,tls){
     const checkpoint=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,local.key);
     assert.deepEqual(checkpoint,local.checkpoint);
     assert.equal(await page.evaluate(()=>window.Game?.__S?.flags?.started===true||window.Game?.__S?.isStarted===true),false);
+    if(privateChatEnabled&&i===0){
+     const secret="Личный секрет Альфы и Браво";
+     await page.locator('#ordinaryNetworkPrivatePreview').getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});
+     await page.locator('#ordinaryNetworkPrivateContacts').getByRole('button',{name:'Fictional Bravo',exact:true}).click();
+     await page.locator('#ordinaryNetworkPrivateChatLog').getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});
+     await page.evaluate(()=>Game.SocialSession.clearSession());
+     await page.waitForFunction(()=>document.getElementById('ordinaryNetworkPrivateChatLog')?.children.length===0&&document.getElementById('ordinaryNetworkPrivatePreview')?.hidden===true&&document.querySelector('#ordinaryNetworkPrivateChat input')?.disabled===true,null,{timeout:15000});
+    }
     await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:15000}),page.getByRole('button',{name:'Вернуться в локальную игру'}).click()]);
     await page.waitForFunction(()=>window.Game?.__S?.flags?.started===true||window.Game?.__S?.isStarted===true,null,{timeout:15000});
     await page.evaluate(()=>Game.UI.stopLoops());

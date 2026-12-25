@@ -269,12 +269,12 @@ jobs:
           test "$(git hash-object docs/ui/ui-boot.js)" = d8dae05c541975114b611e471cf0ee1e299187e2
           test "$(git hash-object docs/ui/ui-menu.js)" = 8165f59201cbcef75525e3f7d40b912b26850b7e
           test "$(git hash-object docs/ui/ui-core.js)" = 64eb18fd47c9f3b06b5efaa5bc51976b7dab43ee
-          test "$(git hash-object docs/ui/ordinary-gameplay-entry.local.js)" = 1677ecfca58fcc927a8106d02895c995c8f888d5
+          test "$(git hash-object docs/ui/ordinary-gameplay-entry.local.js)" = 6083f6e8ead9035e324c674922d49daaae81334a
           test "$(git hash-object AsyncScene/Web/index.html)" = 6ea0ef3d38e96de92d2944560deeeac716c9413b
           test "$(git hash-object AsyncScene/Web/ui/ui-boot.js)" = e1f016533b37be86e2b565336280b2f0b5d0ac3b
           test "$(git hash-object AsyncScene/Web/ui/ui-menu.js)" = b1d7d0a86c21ccefd0007589ed182b7674fd02e7
           test "$(git hash-object AsyncScene/Web/ui/ui-core.js)" = 64eb18fd47c9f3b06b5efaa5bc51976b7dab43ee
-          test "$(git hash-object AsyncScene/Web/ui/ordinary-gameplay-entry.local.js)" = 1677ecfca58fcc927a8106d02895c995c8f888d5
+          test "$(git hash-object AsyncScene/Web/ui/ordinary-gameplay-entry.local.js)" = 6083f6e8ead9035e324c674922d49daaae81334a
           test "$(git hash-object tests/ordinary-startup-mode.browser.test.mjs)" = d237769c66a31afbf69e0a072892894354a497c5
           export CHROMIUM="$(command -v chromium || command -v google-chrome)"
           test -n "$CHROMIUM"
@@ -348,3 +348,20 @@ jobs:
           node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           grep -Fxq 'docs ORDINARY_PUBLIC_CHAT_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_PUBLIC_CHAT_BROWSER_PASS' "$log"
+
+      - name: Actual ordinary private chat and permitted feed in both game copies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_PUBLIC_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_PRIVATE_CHAT_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_PRIVATE_CHAT_BROWSER_PASS' "$log"

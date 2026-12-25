@@ -75,8 +75,15 @@ function showUnavailable(UI){
   await G.SocialSpectator?.boot?.();
   if(cfg.publicChat===true){
    const module=await import("../social/ordinary-public-chat.local.mjs");
+   const privateModule=cfg.privateChat===true?await import("../social/ordinary-private-chat.local.mjs"):null;
    const fresh=await G.SocialSession.getSession(cfg.apiOrigin);
-   if(fresh?.sessionId===session.sessionId)module.mountOrdinaryPublicChat(target,cfg,session.sessionId);
+   if(fresh?.sessionId===session.sessionId){
+    let privateUI=null;
+    const ownActorId="ordinary-network-"+me.actorId;
+    const publicUI=module.mountOrdinaryPublicChat(target,cfg,session.sessionId,{ownActorId,
+      onRecipient:privateModule?(id,name)=>privateUI?.selectRecipient(id,name):null});
+    if(privateModule&&publicUI)privateUI=privateModule.mountOrdinaryPrivateChat(target,cfg,session.sessionId,ownActorId,publicUI);
+   }
   }
  })().catch(()=>{});
  // ui-boot is deferred before the social session/API/renderer scripts.

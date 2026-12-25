@@ -1,6 +1,6 @@
 // Isolated ordinary network text UI; existing signed API, ordinary mode and
 // chat bubble/composer classes. Never binds or modifies the local world.
-export function mountOrdinaryPublicChat(target,config,sessionId){
+export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null,onRecipient=null}={}){
  const G=window.Game,entry=G.OrdinaryGameplayEntry;
  if(!target||target!==entry?.networkMount?.()||!entry.acceptsSession(sessionId)||
     G.SocialConfig?.ordinaryDraftConfig?.()?.publicChat!==true)return;
@@ -12,7 +12,8 @@ export function mountOrdinaryPublicChat(target,config,sessionId){
  const log=el("div","chatLog");log.id="ordinaryNetworkPublicChatLog";log.setAttribute("role","log");log.style.minHeight="100px";log.style.maxHeight="300px";log.style.overflowY="auto";
  const form=el("form","chatInputRow");const input=el("input","input");input.type="text";input.placeholder="Пиши по теме.";input.maxLength=2000;input.setAttribute("aria-label","Сообщение в общий сетевой чат");
  const button=el("button","btn","Заслать");button.type="submit";const status=el("p");status.setAttribute("role","status");form.append(input,button);
- panel.append(heading,log,form,status);target.prepend(panel);
+ const privatePreview=el("div");privatePreview.id="ordinaryNetworkPrivatePreview";privatePreview.hidden=true;
+ panel.append(heading,log,privatePreview,form,status);target.prepend(panel);
  let disposed=false,after=0,sending=false,polling=false,timer=null,pending=null;
  const seen=new Set();
  const current=()=>!disposed&&entry.acceptsSession(sessionId)&&entry.networkMount()===target;
@@ -20,13 +21,15 @@ export function mountOrdinaryPublicChat(target,config,sessionId){
   if(!m||typeof m.messageId!=="string"||seen.has(m.messageId)||m.channel!=="public"||m.kind!=="text"||m.state!=="active"||
     typeof m.authorDisplayName!=="string"||typeof m.content?.text!=="string")return;
   seen.add(m.messageId);const bubble=el("article","bubble");bubble.dataset.messageId=m.messageId;
-  bubble.append(el("strong","",m.authorDisplayName),el("div","",m.content.text));log.append(bubble);
+  const name=onRecipient&&typeof m.authorActorId==="string"&&m.authorActorId!==ownActorId?el("button","btn",m.authorDisplayName):el("strong","",m.authorDisplayName);
+  if(name.tagName==="BUTTON"){name.type="button";name.setAttribute("aria-label","Личное сообщение: "+m.authorDisplayName);name.addEventListener("click",()=>onRecipient(m.authorActorId,m.authorDisplayName));}
+  bubble.append(name,el("div","",m.content.text));log.append(bubble);
   // Same bounded recent history convention as the existing ordinary local chat.
   while(log.children.length>200)log.firstElementChild.remove();
   log.scrollTop=log.scrollHeight;
  }
  function dispose(){
-  if(disposed)return;disposed=true;if(timer)clearTimeout(timer);api.dispose();log.replaceChildren();seen.clear();pending=null;input.value="";input.disabled=true;button.disabled=true;status.textContent="Сессия изменилась. Обнови страницу.";
+  if(disposed)return;disposed=true;if(timer)clearTimeout(timer);api.dispose();log.replaceChildren();privatePreview.replaceChildren();privatePreview.hidden=true;seen.clear();pending=null;input.value="";input.disabled=true;button.disabled=true;status.textContent="Сессия изменилась. Обнови страницу.";
   window.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);
  }
  window.addEventListener(G.SocialSession.SESSION_EVENT,dispose);
@@ -68,5 +71,5 @@ export function mountOrdinaryPublicChat(target,config,sessionId){
   }finally{sending=false;if(current())button.disabled=false;}
  });
  void poll();
- return {dispose};
+ return {dispose,panel,privatePreview};
 }
