@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git hash-object tools/test_ordinary_personal_canonical_browser.cjs)" = f1c72b42566cb6c72766147b199e8d015e559d6a
+          test "$(git hash-object tools/test_ordinary_personal_canonical_browser.cjs)" = 0dd99462da955c80dd2bae77f55ac252b18eaf64
           npm ci --ignore-scripts --no-audit --no-fund
           export CHROMIUM="$(command -v chromium || command -v google-chrome)"
           test -n "$CHROMIUM"

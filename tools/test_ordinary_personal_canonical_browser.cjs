@@ -8,6 +8,26 @@ const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=u
 function serve(tree){const base=path.resolve(root,tree);return http.createServer((req,res)=>{let pathname;try{pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);}catch(_){return res.writeHead(400).end();}if(pathname==='/AsyncScene/')pathname='/AsyncScene/index.html';if(!pathname.startsWith('/AsyncScene/'))return res.writeHead(404).end();const file=path.resolve(base,pathname.slice('/AsyncScene/'.length));if(!file.startsWith(base+path.sep))return res.writeHead(404).end();fs.readFile(file,(err,bytes)=>{if(err)return res.writeHead(404).end();res.writeHead(200,{'Content-Type':mime[path.extname(file)]||'application/octet-stream','Cache-Control':'no-store'});res.end(bytes);});});}
 async function normal(page){await page.waitForFunction(()=>typeof Game?.UI?.renderChatSmart==='function'&&typeof Game?.TacticalCombatV1?.resolve==='function'&&typeof window.TacticalCombatLifecycleV1?.createLifecycle==='function'&&typeof Game?.Events?.tick==='function',null,{timeout:15000});const already=await page.evaluate(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true);if(!already){const start=page.locator('#btnStart');await start.waitFor({state:'visible',timeout:12000});await start.click();}await page.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});assert.equal(await page.evaluate(()=>Game.__S.flags?.stage715Demo===true),false);assert.equal(await page.evaluate(()=>Game.SocialConfig.read().reason),'FLAG_OFF');await page.locator('#chatLog').waitFor({state:'visible',timeout:12000});}
 
+// #630 expands the selected lower panel full-screen, hiding the chat header.
+// Use the visible existing trophy button in the DM header when available;
+// otherwise collapse the selected panel by its actual tab and use the chat.
+async function showPublicChat(page){
+ if(await page.locator("#app").getAttribute("data-mobile-panel-focus")!==null){
+  const selected=page.locator('#mobilePanelTabs [aria-expanded="true"]');
+  await selected.waitFor({state:"visible",timeout:10000});assert.equal(await selected.count(),1);
+  await selected.click();
+ }
+ await page.locator("#chatLog").waitFor({state:"visible",timeout:10000});
+}
+async function openVisibleTrophyInbox(page,expectOne=false){
+ const dm=page.locator("#ordinaryTrophyDmBtn"),chat=page.locator("#ordinaryTrophyInboxBtn");
+ let button=dm;
+ if(!await button.isVisible()){await showPublicChat(page);button=chat;}
+ await button.waitFor({state:"visible",timeout:10000});
+ if(expectOne)assert.ok((await button.innerText()).includes("1"));
+ await button.click();
+ await page.locator("#dmBlock").waitFor({state:"visible",timeout:10000});
+}
 // One sticker in each existing channel, on the same completed-battle profile.
 // Catalogue/retry and all twelve assets have their own existing acceptance.
 async function sendIntegratedSticker(page,channel,title){
@@ -106,17 +126,15 @@ async function runCase(browser,tree,mode){
   assert.equal(immediate.dirty,true);assert.equal(immediate.result,result.result);assert.deepEqual(immediate.lines,result.sequence);assert.equal(immediate.me,result.mePoints);assert.equal(immediate.npc,result.npcPoints);
   console.log(tree+" PERSONAL_"+mode.toUpperCase()+"_TERMINAL_CHECKPOINT");
   if(mode==="direct"){
-   const inbox=page.locator("#ordinaryTrophyInboxBtn");await inbox.waitFor({state:"visible",timeout:10000});
-   assert.ok((await inbox.innerText()).includes("1"));
    assert.equal(await page.evaluate(id=>Game.__S.chat.filter(m=>m.trophyId===id).length,id),0);
    // Clear the fictional initial DM context, then open the system inbox.
    await page.evaluate(()=>Game.UI.closeDM());
-   await inbox.click();const dialog=page.locator("#dmBlock");await dialog.waitFor({state:"visible",timeout:10000});assert.ok((await page.locator("#dmTitle").innerText()).includes("Трофеи"));assert.equal(await page.locator("#dmInputRow").isVisible(),false);
-   await dialog.getByRole("button",{name:"Закрыть трофеи"}).click();assert.equal(await page.evaluate(()=>Game.__S.dm.trophyOpen===true),false);await inbox.click();
+   await openVisibleTrophyInbox(page,true);const dialog=page.locator("#dmBlock");assert.ok((await page.locator("#dmTitle").innerText()).includes("Трофеи"));assert.equal(await page.locator("#dmInputRow").isVisible(),false);
+   await dialog.getByRole("button",{name:"Закрыть трофеи"}).click();assert.equal(await page.evaluate(()=>Game.__S.dm.trophyOpen===true),false);await openVisibleTrophyInbox(page);
    const incoming=await page.evaluate(id=>{const S=Game.__S,p=S.players[id];if(S.dm.activeId)throw Error("unexpected ordinary active thread");Game.__A.pushDm(id,p.name,"Проверочная личная реплика",{isSystem:false,playerId:id});Game.UI.renderDM();return {unread:S.dm.unread[id],active:S.dm.activeId,system:S.dm.trophyOpen};},cue.id);
    assert.ok(incoming.unread>0);assert.equal(incoming.active,cue.id);assert.equal(incoming.system,true);
    await dialog.getByRole("button",{name:"К переписке"}).click();assert.equal(await page.locator("#dmInputRow").isVisible(),true);assert.ok((await page.locator("#dmLog").innerText()).includes("Проверочная личная реплика"));assert.equal(await page.evaluate(id=>Game.__S.dm.unread[id],cue.id),0);
-   await inbox.click();assert.ok((await page.locator("#dmTitle").innerText()).includes("Трофеи"));
+   await openVisibleTrophyInbox(page);assert.ok((await page.locator("#dmTitle").innerText()).includes("Трофеи"));
    const trophy=dialog.locator(".ordinaryTrophy[data-trophy-id]"),actualId=await trophy.getAttribute("data-trophy-id");assert.equal(actualId,id);assert.equal(await trophy.locator(".ordinaryTrophyResult").innerText(),"Победа");
    assert.deepEqual(await trophy.locator(".ordinaryTrophyQuote").allInnerTexts(),result.sequence.map(x=>x[2]));
    const img=await page.evaluate(async id=>{const T=Game.OrdinaryTrophies,b=T.png(T.get(id)),bytes=new Uint8Array(await b.arrayBuffer());return {type:b.type,size:b.size,mime:[...bytes.slice(0,8)]};},id);
@@ -132,7 +150,7 @@ async function runCase(browser,tree,mode){
    await trophy.getByRole("button",{name:"В чат"}).click();await page.locator("#dmLog .ordinaryTrophyExit").click();
    // The current mobile layout expands the selected lower panel full screen.
    // Return to the actual public chat by the same tab tap the player uses.
-   if(await page.locator("#app").getAttribute("data-mobile-panel-focus")!==null)await page.locator("#mobileTabDm").click();
+   await showPublicChat(page);
    const shared=page.locator("#chatLog .ordinaryTrophy[data-trophy-id]");await shared.waitFor({state:"visible",timeout:10000});assert.equal(await shared.getAttribute("data-trophy-id"),id);assert.equal(await shared.locator(".ordinaryTrophyResult").innerText(),"Победа");
    assert.equal(await page.evaluate(id=>Game.__S.chat.filter(m=>m.trophyId===id).length,id),1);
    console.log(tree+" PERSONAL_TROPHY_INBOX_SHARE_VISIBLE");
@@ -173,8 +191,9 @@ async function runCase(browser,tree,mode){
   assert.ok(restored,"one restored card required");assert.equal(restored.row.result,result.result);assert.deepEqual(restored.row.lines,result.sequence);assert.equal(restored.version,"tactical_v1");assert.equal(restored.actualResult,result.result);assert.equal(restored.mePoints,result.mePoints);assert.equal(restored.npcPoints,result.npcPoints);if(restored.live){assert.equal(restored.version,"tactical_v1");assert.deepEqual(restored.liveLines,result.sequence.map(x=>x[2]));}
   assert.deepEqual(errors,[]);console.log(tree+" PERSONAL_"+mode.toUpperCase()+"_RELOAD_VISIBLE");
   if(mode==="direct"){
+   await showPublicChat(page);
    await integratedStickerImage(page,'#chatLog img[data-sticker-id="046-0001"]');
-   const inbox=page.locator("#ordinaryTrophyInboxBtn");await inbox.waitFor({state:"visible",timeout:10000});await inbox.click();const dialog=page.locator("#dmBlock");const trophy=dialog.locator(".ordinaryTrophy[data-trophy-id]");
+   await openVisibleTrophyInbox(page);const dialog=page.locator("#dmBlock");const trophy=dialog.locator(".ordinaryTrophy[data-trophy-id]");
    console.log(tree+" TROPHY_RELOAD_OPEN_OBSERVED "+JSON.stringify(await page.evaluate(()=>{const S=Game.__S,b=document.getElementById("ordinaryTrophyInboxBtn"),d=document.getElementById("dmBlock"),box=document.getElementById("dmLog");return {open:S.dm.open,trophyOpen:S.dm.trophyOpen,active:!!S.dm.activeId,buttonHandler:typeof b.onclick,mainRows:Game.OrdinaryTrophies.list().length,viewRows:box.querySelectorAll(".ordinaryTrophy").length,tab:document.getElementById("blocks")?.dataset.activeTab,display:getComputedStyle(d).display,title:document.getElementById("dmTitle")?.textContent};})));
    await trophy.waitFor({state:"visible",timeout:10000});assert.equal(await trophy.getAttribute("data-trophy-id"),id);assert.deepEqual(await trophy.locator(".ordinaryTrophyQuote").allInnerTexts(),result.sequence.map(x=>x[2]));
    await trophy.getByRole("button",{name:"В чат"}).click();await page.locator("#dmLog .ordinaryTrophyExit").click();assert.equal(await page.evaluate(id=>Game.__S.chat.filter(m=>m.trophyId===id).length,id),1);
