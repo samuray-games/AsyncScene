@@ -50,6 +50,7 @@ jobs:
           node --test gameplay-server/test/ordinary-npc-style-judges.local.test.mjs
           for tree in docs AsyncScene/Web; do
             POLEMIA_TEST_TREE="$tree" node --test tools/test_ordinary_style_judges.mjs
+            POLEMIA_TEST_TREE="$tree" node --test tools/test_ordinary_vote_payment_native.mjs
           done
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
@@ -223,4 +224,5 @@ jobs:
           grep -Fxq 'docs RETURN_EXISTING_ORDINARY_LOCAL_WORLD PASS' "$log"
           grep -Fxq 'AsyncScene/Web COLD_ORDINARY_NETWORK_UNAVAILABLE_LOCAL_SAVE_UNTOUCHED PASS' "$log"
           grep -Fxq 'AsyncScene/Web RETURN_EXISTING_ORDINARY_LOCAL_WORLD PASS' "$log"
+
 
