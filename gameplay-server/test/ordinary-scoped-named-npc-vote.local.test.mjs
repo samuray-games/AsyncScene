@@ -42,6 +42,10 @@ const rankInfluence={y:0,o:6,r:15}[equalRank];
 
 const useD1=process.env.ORDINARY_NAMED_WORKERD==='1';
 const restartD1=process.env.ORDINARY_RESTART_D1==='1';
+const expiryD1=process.env.ORDINARY_TURN_EXPIRY_D1||'';
+assert.ok(['','created','waiting'].includes(expiryD1));
+const noVoteD1=process.env.ORDINARY_NO_VOTE_D1||'';
+assert.ok(['','immediate','recovery'].includes(noVoteD1));
 const insufficient=process.env.ORDINARY_NAMED_INSUFFICIENT==='1';
 const paidPersonal=process.env.ORDINARY_PAID_PERSONAL==='1';
 if(equalRank!=='y')assert.ok(signedAdmission&&signedChallenge&&signedMove&&signedStartup&&authoredFixture&&paidPersonal);
@@ -57,7 +61,9 @@ const viewerMinority=process.env.ORDINARY_VIEWER_MINORITY==='1';
 if(viewerMinority)assert.ok(paidViewerClose);
 const viewerChoice=viewerMinority?'A':'B';
 if(mixed)assert.ok(signedAdmission&&!paidPersonal&&!authoredFixture&&!signedMove&&!insufficient&&!paidFault);
-if(restartD1)assert.ok(useD1&&signedAdmission&&signedChallenge&&signedMove&&signedStartup&&authoredFixture&&paidPersonal&&!mixed&&!insufficient&&!paidFault&&!authoredBaseline&&!authoredDecisive);
+if(restartD1||expiryD1||noVoteD1)assert.ok(useD1&&signedAdmission&&signedChallenge&&signedMove&&signedStartup&&authoredFixture&&paidPersonal&&!mixed&&!insufficient&&!paidFault&&!authoredBaseline&&!authoredDecisive);
+if(expiryD1)assert.equal(restartD1,false);
+if(noVoteD1)assert.ok(!expiryD1&&!restartD1);
 const sqlite=useD1?null:new DatabaseSync(':memory:');
 let platform=null,tmp=null,reopenPlatform=null;
 let clock=Date.now();const initialNow=clock;
@@ -291,6 +297,81 @@ print(json.dumps(out))
   }
   const busy=await worker.fetch(await startupSign(0,43,'/v1/players?scope=challengeable'),env);assert.equal(busy.status,200);assert.deepEqual(await busy.json(),{players:[]});
  }
+ if(noVoteD1){
+  const before=await readOrdinaryProgressSnapshot(db);
+  const realNow=Date.now;
+  try{
+   // Same fixture clock for immediate normal reveal/finalize. In the recovery
+   // variant leave native reveal later than the fixture owner time briefly.
+   Date.now=()=>noVoteD1==='immediate'?clock:clock+1000;
+   for(const [side,attackType] of (noVoteD1==='immediate'?[['A','N'],['B','T']]:[['A','T'],['B','N']])){
+    const response=await worker.fetch(await signedBattleRequest(side,side==='A'?60:61,'POST',
+     {commandId:'fixture-no-vote-'+side,selection:{attackColor:equalRank,defenseColor:equalRank,attackType,defenseType:'C',role:'citizen'},
+      textIntent:{attack:{offerId:'attack_'+attackType},defense:{offerId:'defense_C'}}}),env);
+    assert.equal(response.status,200,await response.clone().text());
+   }
+  }finally{Date.now=realNow;}
+  const reveal=await db.prepare('SELECT phase,state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first();
+  assert.equal(reveal.phase,noVoteD1==='immediate'?'final':'revealed');
+  clock=Math.max(clock+1001,Date.now()+1);await worker.scheduled({},env);await worker.scheduled({},env);
+  const ended=await db.prepare('SELECT phase,state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first();
+  const final=JSON.parse(ended.state_json);
+  const expectedWinner=noVoteD1==='immediate'?'A_WIN':'B_WIN';
+  assert.equal(final.mechanicalOutcome,expectedWinner);assert.equal(final.socialVoteTrigger,'NONE');assert.equal(ended.phase,'final');assert.equal(final.recognizedOutcome,expectedWinner);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_social_votes WHERE battle_id=?').bind(battleId).first()).n,0);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_result WHERE battle_id=?').bind(battleId).first()).n,1);
+  const saved=await readOrdinaryProgressSnapshot(db);assert.equal(saved.snapshot.settled.length,before.snapshot.settled.length+1);
+  const {createOrdinaryEventHistoryDraft}=await import('../src/ordinary-progress/ordinary-event-history-draft.mjs');
+  const history=createOrdinaryEventHistoryDraft(db),events=await history(personA);
+  assert.equal(events.length,1);assert.deepEqual(events,await history(personB));
+  assert.equal(events[0].battleId,battleId);assert.equal(events[0].voteId,null);assert.equal(events[0].provenance,'native-final-event');assert.equal(events[0].recognizedOutcome,expectedWinner);
+  const wallets=saved.snapshot.players.filter(p=>p.actorId==='ordinary-network-'+personA||p.actorId==='ordinary-network-'+personB);
+  const win=wallets.find(p=>p.actorId==='ordinary-network-'+(expectedWinner==='A_WIN'?personA:personB)),lose=wallets.find(p=>p!==win);
+  assert.deepEqual([win.points,win.rep,win.wins,lose.points,lose.rep,lose.wins],[12,1,1,8,0,0]);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_result WHERE battle_id=?').bind(battleId).first()).n,1);
+
+  await worker.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+  for(const i of [0,1]){
+   const read=await worker.fetch(await signedBattleRequest(i===0?'A':'B',62,'GET'),env);assert.equal(read.status,200);const view=await read.json();assert.equal(view.phase,'final');assert.equal(view.recognizedOutcome,expectedWinner);
+   const list=await mine(i,63);assert.equal(list.battles[0].phase,'final');assert.equal(list.awaitingMyAction,0);
+  }
+  const available=await worker.fetch(await startupSign(0,64,'/v1/players?scope=challengeable'),env);
+  assert.equal(available.status,200);assert.deepEqual(await available.json(),{players:[{actorId:personB,displayName:'Fictional 1'}]});
+  console.log('ORDINARY_D1_NO_VOTE_FINAL_PASS',noVoteD1,expectedWinner);
+ }else if(expiryD1){
+  const before=await readOrdinaryProgressSnapshot(db);
+  if(expiryD1==='waiting'){
+   const move={commandId:'fixture-expiry-first-turn',selection:{attackColor:equalRank,defenseColor:equalRank,attackType:'N',defenseType:'C',role:'citizen'},
+    textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_C'}}};
+   const response=await worker.fetch(await signedBattleRequest('A',55,'POST',move),env);assert.equal(response.status,200,await response.clone().text());
+  }
+  const open=await db.prepare('SELECT phase,state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first();
+  assert.equal(open.phase,expiryD1);
+  clock=JSON.parse(open.state_json).deadlineAt+1;
+  const now=Date.now;
+  try{Date.now=()=>clock;await worker.scheduled({},env);await worker.scheduled({},env);}finally{Date.now=now;}
+  const ended=await db.prepare('SELECT phase,state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first();
+  assert.equal(ended.phase,'expired');
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_social_votes WHERE battle_id=?').bind(battleId).first()).n,0);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_result WHERE battle_id=?').bind(battleId).first()).n,0);
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
+  for(const i of [0,1]){
+   const list=await mine(i,56);assert.equal(list.awaitingMyAction,0);assert.equal(list.battles[0].phase,'expired');
+   const read=await worker.fetch(await signedBattleRequest(i===0?'A':'B',57,'GET'),env);assert.equal(read.status,200);assert.equal((await read.json()).phase,'expired');
+  }
+  const available=await worker.fetch(await startupSign(0,58,'/v1/players?scope=challengeable'),env);
+  assert.equal(available.status,200);assert.deepEqual(await available.json(),{players:[{actorId:personB,displayName:'Fictional 1'}]});
+  const nextId='a1000000-0000-4000-8000-000000000091';
+  const box={Game:{}};box.window=box;vm.runInNewContext(readFileSync(new URL('../../docs/ordinary-territory.js',import.meta.url),'utf8'),box);
+  const {createOrdinaryStagingCompositionDraft}=await import('../src/ordinary-progress/ordinary-staging-composition-draft.mjs');
+  const app=createOrdinaryStagingCompositionDraft({env:{...env,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging',ALLOWED_ORIGIN:env.SIGNED_VOTE_API_ORIGIN},
+   fixturePeople:[...signedEligible.values()],now:()=>clock,checkPair:box.Game.OrdinaryTerritory.checkPair,isOrdinaryPairAvailable:(a,b)=>a===personA&&b===personB,
+   buildGenesis:({createdAt,participants})=>lc.createBattle({battleId:nextId,createdAt,deadlineAt:createdAt+600000,participants}).state,namedJudgeRoster,config});
+  const next=await app.fetch(await signedProfileFixtureRequest(sessions[0],{n:59,path:'/v1/battles',body:JSON.stringify({opponentActorId:personB,clientOperationId:'ordinary-fixture-next-after-expiry'}),now:clock,origin:env.SIGNED_VOTE_API_ORIGIN}));
+  assert.equal(next.status,201,await next.clone().text());assert.deepEqual(await next.json(),{battleId:nextId,replayed:false});
+  assert.equal((await db.prepare('SELECT phase FROM gameplay_battles WHERE battle_id=?').bind(nextId).first()).phase,'created');
+  console.log('ORDINARY_D1_TURN_EXPIRY_RELEASE_PASS',expiryD1);
+ }else{
  if(authoredFixture){
   const post=(path,token,body)=>worker.fetch(new Request('https://fictional.example'+path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
   const catalog=buildOrdinaryBattleCatalog(playerLine);
@@ -607,6 +688,7 @@ print(json.dumps(out))
  console.log(useD1?'ORDINARY_NAMED_WORKERD_D1_PASS':'ORDINARY_NAMED_SQLITE_PASS');if(equalRank!=='y')console.log('ORDINARY_EQUAL_RANK_FULL_CYCLE_PASS',equalRank,rankZone);
  if(rawPersonState)console.log(useD1?'ORDINARY_NATIVE_PERSON_WORKERD_PASS':'ORDINARY_NATIVE_PERSON_SQLITE_PASS');
  console.log('ORDINARY_SCOPED_NATIVE_NPC_VOTE',JSON.stringify({nativeGenesis:true,separateOrdinaryProgress:true,nativePersonState:rawPersonState,distinctGameActorsAndPersons:!rawPersonState,nativeVote:close,recognized,revision:saved.revision,receiptCount:saved.snapshot.settled.length,initialNow,clock}));
+ }
  }
  }
 }finally{

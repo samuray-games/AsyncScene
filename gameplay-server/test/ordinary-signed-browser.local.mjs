@@ -36,6 +36,8 @@ const {config}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fiction
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.jpg':'image/jpeg'};
 const a='a2000000-0000-4000-8000-000000000001', b='a2000000-0000-4000-8000-000000000002',c='a2000000-0000-4000-8000-000000000003';
 const mixed=process.env.ORDINARY_BROWSER_MIXED==='1';
+const noVote=process.env.ORDINARY_BROWSER_NO_VOTE==='1';
+if(noVote)assert.ok(!mixed&&process.env.ORDINARY_EXPLICIT_MODE==='1');
 const equalRank=process.env.ORDINARY_BROWSER_EQUAL_RANK||'y';
 assert.ok(['y','o','r'].includes(equalRank));
 const rankZone={y:'pond',o:'yard',r:'district'}[equalRank];
@@ -131,7 +133,7 @@ async function run(browser,tree,tls){
    readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,()=>clock,loader),
    signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,...(process.env.ORDINARY_EXPLICIT_MODE==='1'?{ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db,{includeVoteId:true}),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db),readOrdinaryViewerDialogue:createOrdinarySpectatorDialogueDraft(db),readOrdinaryEventHistory:createOrdinaryEventHistoryDraft(db),...(repeatVoter?{prepareOrdinaryViewerEffect:createOrdinaryRepeatViewerEffect(db,config)}:{})}:{})})});
   }
-  const pages=[];const errors=[];const localSaves=[];
+  const pages=[];const errors=[];const localSaves=[];const browserPhase=new Map();
 
   if(mixed)assert.ok(explicit);
   if(publicChatEnabled)assert.ok(explicit&&!mixed);
@@ -142,7 +144,14 @@ async function run(browser,tree,tls){
   for(const [i,personId] of (mixed||privateChatEnabled?[a,b,c]:[a,b]).entries()){
    const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
    contexts.push(context);await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
-   const page=await context.newPage();page.on('pageerror',e=>errors.push(tree+' '+i+': '+e.message));pages.push(page);
+   const page=await context.newPage();browserPhase.set(page,'initial');
+   page.on('pageerror',e=>{errors.push(tree+' '+i+': '+e.message);console.log(tree+' PAGE_ERROR_PHASE '+i+' '+browserPhase.get(page)+' '+e.message);});
+   if(process.env.BROWSER_ENGINE==='webkit'&&privateChatEnabled)page.on('requestfailed',r=>{
+    const url=new URL(r.url());
+    if(url.origin===origin&&/^\/v1\/ordinary\/(public|private)-messages$/.test(url.pathname))
+     console.log(tree+' CHAT_REQUEST_FAILED '+i+' '+browserPhase.get(page)+' '+url.pathname+' '+(r.failure()?.errorText||'unknown'));
+   });
+   pages.push(page);
    await page.goto(origin+'/AsyncScene/'+(explicit?'?play=local':''),{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>typeof window.Game?.SocialSession?.ensureDeviceKey==='function',{},{timeout:15000});
    const device=await page.evaluate(()=>Game.SocialSession.ensureDeviceKey());
@@ -391,7 +400,7 @@ async function run(browser,tree,tls){
   await cardA.getByLabel('Тип атаки',{exact:true}).selectOption('N');
   await cardA.getByLabel('Тип защиты',{exact:true}).selectOption('C');
   const line='Я готов обсудить факты и ответить за свои слова.';
-  if(!mixed){const plate=cardA.getByRole('textbox',{name:'Реплика, нажми чтобы изменить'}).first();
+  if(!mixed&&!noVote){const plate=cardA.getByRole('textbox',{name:'Реплика, нажми чтобы изменить'}).first();
   await plate.click();await plate.fill(line);await plate.press('Enter');}
   await cardA.getByRole('button',{name:'Готово',exact:true}).click();
   await A.waitForFunction(id=>window.Game?.SocialBattles?.controller?.state?.views?.get(id)?.selfCommitted===true,id,{timeout:15000});
@@ -425,6 +434,29 @@ async function run(browser,tree,tls){
    assert.equal(await B.locator('#socialBattlesRoot .sb-card[data-battle-id="'+id+'"]').count(),1);
    console.log(tree+' ORDINARY_OWN_BATTLE_NAVIGATION_BROWSER_PASS');
   }
+  if(noVote){
+   clock=Math.max(clock+1000,Date.now()+1);await worker.scheduled({},env);await worker.scheduled({},env);
+   const stored=JSON.parse(sqlite.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(id).state_json);
+   assert.equal(stored.phase,'final');assert.equal(stored.recognizedOutcome,'A_WIN');assert.equal(stored.socialVoteTrigger,'NONE');
+   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM gameplay_social_votes WHERE battle_id=?').get(id).n,0);
+   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_result WHERE battle_id=?').get(id).n,1);
+   const saved=await readOrdinaryProgressSnapshot(db),history=createOrdinaryEventHistoryDraft(db);
+   assert.equal(saved.snapshot.settled.length,1);
+   const events=await history(a);assert.equal(events.length,1);assert.deepEqual(events,await history(b));
+   assert.equal(events[0].voteId,null);assert.equal(events[0].recognizedOutcome,'A_WIN');assert.equal(events[0].provenance,'native-final-event');
+   for(const [page,expected] of [[A,12],[B,8]]){
+    await page.reload({waitUntil:'domcontentloaded'});
+    const card=page.locator('.sb-card[data-battle-id="'+id+'"]');await card.waitFor({state:'visible',timeout:15000});
+    if(!await card.locator('.sb-body').count())await card.locator('.sb-card-head').click();
+    await card.locator('.sb-recognized-outcome').waitFor({state:'visible',timeout:15000});
+    assert.match(await card.locator('.sb-recognized-outcome').innerText(),/Fictional Alpha/);
+    assert.equal(await card.locator('.sb-dialogue .sb-plate').count(),4);
+    await page.waitForFunction(want=>window.Game?.SocialBattles?.controller?.state?.me?.ordinaryProgress?.progress?.points===want,expected,{timeout:15000});
+    await page.waitForFunction(want=>document.getElementById('mePoints')?.textContent===String(want),expected,{timeout:15000});
+   }
+   await worker.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+   console.log(tree+' ORDINARY_NO_VOTE_FINAL_BROWSER_PASS');
+  }else{
   const vote=sqlite.prepare('SELECT d.deadline_at_ms,v.trigger_reason FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').get(id);
   assert.equal(vote.trigger_reason,mixed?'DRAW':'AUTHORED_TEXT');
   if(mixed){
@@ -493,6 +525,7 @@ async function run(browser,tree,tls){
   assert.equal(result.final_choice,'B');assert.ok(result.count_b>=4&&result.count_b<=5);
   const expectedA=6+Math.floor((7-result.count_b)/2),expectedB=14+Math.ceil((7-result.count_b)/2);
   for(const [page,side,expected] of [[A,'A',expectedA],[B,'B',expectedB]]){
+   browserPhase.set(page,'final-reload');
    await page.reload({waitUntil:'domcontentloaded'});
    const card=page.locator('.sb-card[data-battle-id="'+id+'"]');await card.waitFor({state:'visible',timeout:15000});
    if(!await card.locator('.sb-body').count())await card.locator('.sb-card-head').click();
@@ -567,6 +600,7 @@ async function run(browser,tree,tls){
     console.log(tree+' ORDINARY_REPEAT_VIEWER_BROWSER_PASS');
    }
   }
+  }
   if(explicit){
    for(const [i,page] of pages.entries()){
     const local=localSaves[i];
@@ -578,9 +612,11 @@ async function run(browser,tree,tls){
      await page.locator('#ordinaryNetworkPrivatePreview').getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});
      await page.locator('#ordinaryNetworkPrivateContacts').getByRole('button',{name:'Fictional Bravo',exact:true}).click();
      await page.locator('#ordinaryNetworkPrivateChatLog').getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});
+     browserPhase.set(page,'clear-session');
      await page.evaluate(()=>Game.SocialSession.clearSession());
      await page.waitForFunction(()=>document.getElementById('ordinaryNetworkPrivateChatLog')?.children.length===0&&document.getElementById('ordinaryNetworkPrivatePreview')?.hidden===true&&document.querySelector('#ordinaryNetworkPrivateChat input')?.disabled===true,null,{timeout:15000});
     }
+    browserPhase.set(page,'return-local');
     await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:15000}),page.getByRole('button',{name:'Вернуться в локальную игру'}).click()]);
     await page.waitForFunction(()=>window.Game?.__S?.flags?.started===true||window.Game?.__S?.isStarted===true,null,{timeout:15000});
     await page.evaluate(()=>Game.UI.stopLoops());

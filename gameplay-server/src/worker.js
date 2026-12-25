@@ -1,5 +1,5 @@
 // Isolated ordinary product fixture integration, not the real Worker.
-import {runJointFixtureTransition,runJointFixtureVoteClose,planJointFixtureNamedNpcVotes} from "./ordinary-progress/ordinary-joint-draft.local.mjs";
+import {runJointFixtureTransition,runJointFixtureVoteClose,planJointFixtureNamedNpcVotes,hasScopedOrdinaryFixture} from "./ordinary-progress/ordinary-joint-draft.local.mjs";
 // Chat 03B2 PRIVATE ALPHA PROTOTYPE. NOT DEPLOYED.
 // Separate gameplay D1, separate admin secret; never telemetry owner credentials.
 // Participants authenticate by server-minted, battle-scoped random capabilities.
@@ -772,12 +772,28 @@ const signedPilotOriginSQL = `
     AND json_extract(b.state_json,'$.participants.B.id')=c.opponent_id
 `;
 
-// Candidate-only: persist a mechanical winner for the signed pilot when no vote is required.
-async function finalizeSignedNoVote(db, id, now) {
+// Separate ordinary scope; the existing pilot origin and owner fence remain unchanged.
+const ordinarySignedOriginSQL = `
+  FROM gameplay_battles b
+  JOIN ordinary_draft_battle_scope s ON s.battle_id=b.battle_id
+  JOIN ordinary_draft_chat_battle_creates c ON c.battle_id=b.battle_id
+  JOIN gameplay_battle_text_catalogs cat ON cat.battle_id=b.battle_id AND cat.sealed=1
+  JOIN gameplay_battle_persons pa ON pa.battle_id=b.battle_id AND pa.side='A' AND pa.person_id=c.actor_id
+  JOIN gameplay_battle_persons pb ON pb.battle_id=b.battle_id AND pb.side='B' AND pb.person_id=c.opponent_id
+  WHERE json_extract(c.genesis_json,'$.battleId')=b.battle_id
+    AND json_extract(c.genesis_json,'$.participants.A.id')=c.actor_id
+    AND json_extract(c.genesis_json,'$.participants.B.id')=c.opponent_id
+    AND json_extract(b.state_json,'$.battleId')=b.battle_id
+    AND json_extract(b.state_json,'$.participants.A.id')=c.actor_id
+    AND json_extract(b.state_json,'$.participants.B.id')=c.opponent_id
+`;
+
+// One native finalization algorithm for an already-established game origin.
+async function finalizeNoVoteFromOrigin(db, id, now, originSQL) {
   if (!Number.isSafeInteger(now) || now < 0) return false;
   const commandId = "system:finalize:" + id;
   for (let attempt = 0; attempt < MAX_COMMAND_RETRIES; attempt++) {
-    const row = await db.prepare(`SELECT b.version,b.state_json,b.updated_at_ms ${signedPilotOriginSQL} AND b.battle_id=?`).bind(id).first();
+    const row = await db.prepare(`SELECT b.version,b.state_json,b.updated_at_ms ${originSQL} AND b.battle_id=?`).bind(id).first();
     if (!row || now < row.updated_at_ms) return false;
     const restored = lifecycle.restore(row.state_json);
     if (!restored.ok || restored.state.version !== row.version) throw Error("CORRUPT_BATTLE");
@@ -800,6 +816,26 @@ async function finalizeSignedNoVote(db, id, now) {
     }
   }
   return false;
+}
+
+function finalizeSignedNoVote(db,id,now){
+  return finalizeNoVoteFromOrigin(db,id,now,signedPilotOriginSQL);
+}
+function finalizeOrdinaryNoVote(db,id,now){
+  if(!hasScopedOrdinaryFixture(db))return false;
+  return finalizeNoVoteFromOrigin(db,id,now,ordinarySignedOriginSQL);
+}
+async function recoverOrdinaryNoVotes(db,now){
+  if(!hasScopedOrdinaryFixture(db))return;
+  const rows=await db.prepare(`SELECT b.battle_id ${ordinarySignedOriginSQL}
+    AND b.phase='revealed' AND json_extract(b.state_json,'$.socialVoteTrigger')='NONE'
+    AND json_extract(b.state_json,'$.socialOutcome')='NONE'
+    AND json_extract(b.state_json,'$.recognizedOutcome')='PENDING'
+    ORDER BY b.updated_at_ms,b.battle_id LIMIT 100`).all();
+  for(const row of rows.results||[]){
+    try{await finalizeOrdinaryNoVote(db,row.battle_id,now);}
+    catch(_){ /* next existing scheduled recovery retries */ }
+  }
 }
 
 // Recovery for the current signed pilot only. Older replays (including a
@@ -1518,6 +1554,7 @@ export function createGameplayWorker({ invitedEntry = null, signedVote = null, r
           const now = voteClosure.now();
           if (!Number.isSafeInteger(now) || now < 0) return;
           await recoverExpiredSocialVotes(env.DB, now, socialVotePolicy(env));
+          await recoverOrdinaryNoVotes(env.DB,now);
         } catch (_) { /* no fallback policy; next approved run may retry */ }
       }
     },
@@ -1677,6 +1714,7 @@ export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePo
       try {
         await applySystem(env.DB,battleId,"reveal",votePolicy);
         if (pilotScope === SIGNED_PILOT_FINALIZE) await finalizeSignedNoVote(env.DB,battleId,now());
+        else await finalizeOrdinaryNoVote(env.DB,battleId,now());
       } catch (_) { /* existing current-pilot recovery owns reveal and finalization */ }
     },
   });

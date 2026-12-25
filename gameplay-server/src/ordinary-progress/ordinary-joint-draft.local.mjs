@@ -7,7 +7,7 @@ export function registerScopedOrdinaryFixture(db,persistence,now,{namedJudgeRost
  if(namedJudgeRoster!==undefined&&!Array.isArray(namedJudgeRoster))throw TypeError("named fixture roster must be an array");
  if(paidPersonal&&!Array.isArray(namedJudgeRoster))throw TypeError("paid fixture needs ordinary roster");
  if(paidViewerMixed&&!paidPersonal)throw TypeError("mixed fixture requires paid personal owner");
- fixtures.set(db,{runNativeTransition:(stmt,state)=>persistence.runNativeTransition(stmt,state,now()),
+ fixtures.set(db,{scopedOrdinary:true,runNativeTransition:(stmt,state)=>persistence.runNativeTransition(stmt,state,now()),
  runNativeVoteClose:async(stmts,id,winner,rows)=>{
    const payment=paidViewerMixed?{namedRows:rows,viewerRows:await readPaidViewers(db,id)}:paidPersonal?rows:null;
    return persistence.runNativeVoteClose(stmts,id,winner,now(),payment);
@@ -42,6 +42,7 @@ export async function planJointFixtureNamedNpcVotes(db,voteId,inputs){
  return planNamedFixtureNpcVotes({...inputs,roster,state:JSON.parse(row.state_json),existingNpcIds:(previous.results||[]).map(x=>x.ordinary_npc_id)});
 }
 export function registerOrdinaryJointFixture(db,config){fixtures.set(db,createOrdinaryBattlePersistence(db,config));}
+export function hasScopedOrdinaryFixture(db){return fixtures.get(db)?.scopedOrdinary===true;}
 export async function runJointFixtureTransition(db,statement,state){
  const persistence=fixtures.get(db);
  return persistence?persistence.runNativeTransition(statement,state):statement.run();
