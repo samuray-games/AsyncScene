@@ -42,3 +42,28 @@ export function createOrdinaryNetworkEntry(db, establishedPerson) {
 
   return Object.freeze({ readOwnOrdinaryProfile, enterNewOrdinaryProfile });
 }
+
+// Business response composition for an existing established person record.
+// The ordinary application owner provides its own current display metadata;
+// this does not invent colors, alter identity, add a route or authenticate.
+export function createOrdinaryNetworkProfileView(db, establishedPerson) {
+  const entry = createOrdinaryNetworkEntry(db, establishedPerson);
+  const {displayName, allowedColors} = establishedPerson;
+  if (typeof displayName !== 'string' || Array.from(displayName).length < 1 ||
+      Array.from(displayName).length > 64 || !Array.isArray(allowedColors) ||
+      allowedColors.length < 1 || allowedColors.length > 4 ||
+      !allowedColors.every(color => ['y','o','r','k'].includes(color))) {
+    throw new Error('Established ordinary game profile metadata required');
+  }
+  const colors = [...allowedColors];
+  const withMetadata = profile => ({...profile, displayName, allowedColors:[...colors]});
+  return Object.freeze({
+    async readOwnOrdinaryProfile() {
+      return withMetadata(await entry.readOwnOrdinaryProfile());
+    },
+    async enterNewOrdinaryProfile() {
+      const admission = await entry.enterNewOrdinaryProfile();
+      return {...admission, profile:withMetadata(admission.profile)};
+    }
+  });
+}
