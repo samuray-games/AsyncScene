@@ -9,13 +9,14 @@ import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {ordinaryCharacterJudgeIds} from '../src/ordinary-progress/ordinary-npc-style-judges.local.mjs';
-import { createGameplayWorker } from '../src/worker.js';
+import { createGameplayWorker,prepareSignedChatCommitForWorker,prepareSignedChatBattleReadForWorker } from '../src/worker.js';
 import { registerScopedOrdinaryFixture } from '../src/ordinary-progress/ordinary-joint-draft.local.mjs';
 import { createOrdinaryNetworkEntry } from '../src/ordinary-progress/ordinary-network-entry.mjs';
 import { readOrdinaryProgressSnapshot } from '../src/ordinary-progress/ordinary-progress-store.mjs';
 import { createOrdinaryScopedBattlePersistence } from '../src/ordinary-progress/ordinary-scoped-battle-persistence.mjs';
 const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
 const {config}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8'));
+import {ordinarySignedBattleLoader} from '../src/ordinary-progress/ordinary-signed-move-draft.mjs';
 import {createOrdinaryChallengeDraft} from '../src/ordinary-progress/ordinary-challenge-draft.mjs';
 import {createOrdinaryProfileAdmissionDraft} from '../src/ordinary-progress/ordinary-profile-admission-draft.mjs';
 import {insertFictionalProfileSession,signedProfileFixtureRequest} from './fixtures/ordinary-progress/ordinary-profile-signing-fixture.mjs';
@@ -27,6 +28,7 @@ const authoredOverlay=process.env.ORDINARY_AUTHORED_OVERLAY==='1';
 const authoredDecisive=process.env.ORDINARY_AUTHORED_DECISIVE==='1';
 const signedAdmission=process.env.ORDINARY_SIGNED_ADMISSION==='1';
 const signedChallenge=process.env.ORDINARY_SIGNED_CHALLENGE==='1';
+const signedMove=process.env.ORDINARY_SIGNED_MOVE==='1';
 const useD1=process.env.ORDINARY_NAMED_WORKERD==='1';
 const insufficient=process.env.ORDINARY_NAMED_INSUFFICIENT==='1';
 const paidPersonal=process.env.ORDINARY_PAID_PERSONAL==='1';
@@ -40,6 +42,7 @@ try{
  ...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-named-judge-fixture.sql'].map(f=>new URL('./fixtures/ordinary-progress/'+f,import.meta.url))];
  if(signedAdmission)files.push(new URL('../production/identity-session-schema.sql',import.meta.url),new URL('./fixtures/ordinary-progress/ordinary-profile-admission-draft.sql',import.meta.url));
  if(signedChallenge)files.push(new URL('./fixtures/ordinary-progress/ordinary-challenge-draft.sql',import.meta.url));
+ if(signedMove)files.push(...['owner-battle-pair-schema.sql','chat-battle-create-effect.sql','chat-battle-commit-effect.sql'].map(f=>new URL('../production/'+f,import.meta.url)),new URL('./fixtures/ordinary-progress/ordinary-signed-move-draft.sql',import.meta.url));
  if((authoredFixture&&!authoredBaseline)||authoredOverlay)files.push(new URL('./fixtures/ordinary-progress/ordinary-authored-draw-recognition-draft.sql',import.meta.url));
  function bind(sql,args=[]){return {sql,args,bind(...v){return bind(sql,v)},run(){const r=sqlite.prepare(sql).run(...args);return {success:true,meta:{changes:Number(r.changes)}}},all(){return {success:true,results:sqlite.prepare(sql).all(...args).map(row=>({...row}))}},first(){const r=sqlite.prepare(sql).get(...args);return r?{...r}:null}}}
  let db;
@@ -78,13 +81,14 @@ print(json.dumps(out))
  }
  const personA='a2000000-0000-4000-8000-000000000001',personB='a2000000-0000-4000-8000-000000000002';
  const a=createOrdinaryNetworkEntry(db,{personId:personA}),b=createOrdinaryNetworkEntry(db,{personId:personB});
- let signedOwner=null,sessions=null,sign=null,challengeArgs=null;
+ let signedOwner=null,sessions=null,sign=null,challengeArgs=null,signedEligible=null;
  let A,B;
  if(signedAdmission){
   assert.equal(process.env.ORDINARY_NATIVE_PERSON_STATE,'1');
   const origin='https://ordinary-admission.example';
   sessions=await Promise.all([personA,personB].map((personId,i)=>insertFictionalProfileSession(db,{personId,tag:'battle_'+i,now:clock,origin})));
   const eligible=new Map([personA,personB].map((personId,i)=>[personId,{personId,role:'citizen',displayName:'Fictional '+i}]));
+  signedEligible=eligible;
   challengeArgs={db,expectedDestinationOrigin:origin,approvedSettings:{maxClockSkewMs:60000,maxBodyBytes:1024},now:()=>clock,resolveOrdinaryAdmission:id=>eligible.get(id)};
   signedOwner=createOrdinaryProfileAdmissionDraft(challengeArgs);
   sign=(i,n,method)=>signedProfileFixtureRequest(sessions[i],{n,method,now:clock,origin});
@@ -123,7 +127,7 @@ print(json.dumps(out))
   assert.ok(signedAdmission&&paidPersonal&&!insufficient&&!paidFault&&rawPersonState);
   // Fixture-issued per-battle capabilities only, consumed by the existing
   // native writer. The separate ordinary signed commit route is NOT assumed.
-  for(const [side,id] of [['A',nativeA],['B',nativeB]]){
+  if(!signedMove)for(const [side,id] of [['A',nativeA],['B',nativeB]]){
    const token=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
    const digest=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))).toString('hex');
    capTokens.set(side,token);
@@ -145,7 +149,7 @@ print(json.dumps(out))
   state=JSON.parse((await db.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first()).state_json);
   // Only the disposable writer test uses these synthetic per-battle capabilities.
   // The signed ordinary create operation itself grants none.
-  await db.batch(capWrites);
+  if(capWrites.length)await db.batch(capWrites);
  }else{
   await persistence.runOrdinaryCreation([
    db.prepare('INSERT INTO gameplay_create_battle (battle_id,initial_state_json,creation_event_json,trusted_now_ms) VALUES (?,?,?,?)').bind(battleId,JSON.stringify(state),JSON.stringify(state.events[0]),clock),
@@ -157,26 +161,54 @@ print(json.dumps(out))
  const scope=await db.prepare('SELECT battle_id FROM ordinary_draft_battle_scope WHERE battle_id=?').bind(battleId).first();assert.equal(scope.battle_id,battleId);
  const persons=await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_persons WHERE battle_id=?').bind(battleId).first();assert.equal(persons.n,2);
  const people=await db.prepare('SELECT side,person_id FROM gameplay_battle_persons WHERE battle_id=? ORDER BY side').bind(battleId).all();assert.deepEqual(people.results,[{side:'A',person_id:personA},{side:'B',person_id:personB}]);
- const worker=createGameplayWorker({voteClosure:{db,now:()=>clock}});
  const env={DB:db,ALLOWED_ORIGIN:'https://fictional.example',ADMIN_CONTROL_TOKEN:'fictional-test-only'.padEnd(32,'_'),COMMIT_WINDOW_MS:'60000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
+ const adapters={voteClosure:{db,now:()=>clock}};
+ let signedBattleRequest=null;
+ if(signedMove){
+  assert.ok(signedChallenge&&signedAdmission&&authoredFixture);
+  Object.assign(env,{SIGNED_VOTE_API_ORIGIN:challengeArgs.expectedDestinationOrigin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'4096'});
+  const load=ordinarySignedBattleLoader(challengeArgs.resolveOrdinaryAdmission);
+  adapters.signedChatCommit=prepareSignedChatCommitForWorker(env,()=>clock,()=>({quorum:7,durationMs:60000}),null,load);
+  adapters.readSignedChatBattle=prepareSignedChatBattleReadForWorker(env,()=>clock,load);
+  signedBattleRequest=(side,n,method,body)=>signedProfileFixtureRequest(sessions[side==='A'?0:1],
+   {n,method,body:body===undefined?'':JSON.stringify(body),now:clock,origin:env.SIGNED_VOTE_API_ORIGIN,
+    path:'/v1/battles/'+battleId+(method==='POST'?'/commit':'')});
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_capabilities WHERE battle_id=?').bind(battleId).first()).n,0);
+ }
+ const worker=createGameplayWorker(adapters);
  if(authoredFixture){
   const post=(path,token,body)=>worker.fetch(new Request('https://fictional.example'+path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
   const catalog=buildOrdinaryBattleCatalog(playerLine);
   const pinned=await post('/v1/admin/battles/'+battleId+'/text-offers',env.ADMIN_CONTROL_TOKEN,catalog);
   assert.equal(pinned.status,201,await pinned.clone().text());
   const authored='Я готов обсудить факты и ответить за свои слова.';
+  const commit=async(side,n,body)=>signedMove?worker.fetch(await signedBattleRequest(side,n,'POST',body),env):post('/v1/battles/'+battleId+'/commit',capTokens.get(side),body);
+  const read=async(side,n)=>signedMove?worker.fetch(await signedBattleRequest(side,n,'GET'),env):worker.fetch(new Request('https://fictional.example/v1/battles/'+battleId,{headers:{Authorization:'Bearer '+capTokens.get(side)}}),env);
+  if(signedMove){
+   const outsider=await insertFictionalProfileSession(db,{personId:'a2000000-0000-4000-8000-000000000007',tag:'outsider',now:clock,origin:env.SIGNED_VOTE_API_ORIGIN});
+   // A legitimate separately admitted ordinary person is still not a fighter.
+   signedEligible.set(outsider.personId,{personId:outsider.personId,role:'citizen',displayName:'Fictional observer'});
+   assert.equal((await signedOwner.enter(await signedProfileFixtureRequest(outsider,{n:30,now:clock,origin:env.SIGNED_VOTE_API_ORIGIN}))).status,200);
+   const out=await worker.fetch(await signedProfileFixtureRequest(outsider,{n:31,method:'GET',now:clock,origin:env.SIGNED_VOTE_API_ORIGIN,path:'/v1/battles/'+battleId}),env);
+   assert.equal(out.status,401);
+   const outMove=await worker.fetch(await signedProfileFixtureRequest(outsider,{n:38,method:'POST',body:JSON.stringify({commandId:'fixture-observer',selection:{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'C',role:'citizen'},textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_C'}}}),now:clock,origin:env.SIGNED_VOTE_API_ORIGIN,path:'/v1/battles/'+battleId+'/commit'}),env);
+   assert.equal(outMove.status,404);
+   const bad=await commit('A',32,{commandId:'fixture-invalid-color',selection:{attackColor:'o',defenseColor:'o',attackType:'N',defenseType:'C',role:'citizen'},textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_C'}}});
+   assert.equal(bad.status,409);
+   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_text_commits WHERE battle_id=?').bind(battleId).first()).n,0);
+  }
   for(const [side,attackType,defenseType] of [['A','N','C'],['B','T',authoredDecisive?'C':'S']]){
    const body={commandId:'fixture-authored-'+side,selection:{attackColor:'y',defenseColor:'y',attackType,defenseType,role:'citizen'},
     textIntent:{attack:{offerId:'attack_'+attackType,...(side==='A'?{finalText:authored}:{})},defense:{offerId:'defense_'+defenseType}}};
-   const response=await post('/v1/battles/'+battleId+'/commit',capTokens.get(side),body);
+   const response=await commit(side,side==='A'?33:34,body);
    assert.equal(response.status,200,await response.clone().text());
    const accepted=await response.json();
    assert.equal(accepted.replayed,false);
    if(side==='A'){
-    const repeat=await post('/v1/battles/'+battleId+'/commit',capTokens.get(side),body);
+    const repeat=await commit(side,35,body);
     assert.equal(repeat.status,200);assert.equal((await repeat.json()).replayed,true);
     assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_text_commits WHERE battle_id=?').bind(battleId).first()).n,1);
-    const otherBefore=await worker.fetch(new Request('https://fictional.example/v1/battles/'+battleId,{headers:{Authorization:'Bearer '+capTokens.get('B')}}),env);
+    const otherBefore=await read('B',36);
     assert.equal(otherBefore.status,200);
     assert.ok(!(await otherBefore.text()).includes(authored));
 
@@ -184,6 +216,11 @@ print(json.dumps(out))
   }
   const rows=(await db.prepare('SELECT side,attack_text,attack_words_edited,defense_text FROM gameplay_battle_text_commits WHERE battle_id=? ORDER BY side').bind(battleId).all()).results;
   assert.equal(rows.length,2);assert.equal(rows[0].attack_text,authored);assert.equal(rows[0].attack_words_edited,1);assert.equal(rows[1].attack_words_edited,0);
+  if(signedMove){
+   const provenance=(await db.prepare('SELECT side,signed_session_id,signed_nonce FROM gameplay_battle_text_commits WHERE battle_id=? ORDER BY side').bind(battleId).all()).results;
+   assert.equal(provenance.length,2);
+   for(const [i,row] of provenance.entries()){assert.equal(row.signed_session_id,sessions[i].sessionId);assert.ok(row.signed_nonce);}
+  }
   const savedState=JSON.parse((await db.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first()).state_json);
   assert.equal(savedState.socialVoteTrigger,authoredDecisive?'AUTHORED_TEXT':'BOTH');
   assert.equal(savedState.mechanicalOutcome,authoredDecisive?'A_WIN':'DRAW');
@@ -226,7 +263,7 @@ print(json.dumps(out))
  assert.equal((await winner.readOwnOrdinaryProfile()).ordinaryProgress.progress.points,expectedWinner);
  assert.equal((await loser.readOwnOrdinaryProfile()).ordinaryProgress.progress.points,expectedLoser);
  assert.equal(saved.snapshot.settled.length,1);assert.equal(saved.snapshot.settled[0],battleId);
- assert.equal(saved.revision,3);
+ assert.equal(saved.revision,signedMove?4:3);
  if(paidPersonal){
   assert.equal(close.final_choice,'B');
   const byId=new Map(saved.snapshot.players.map(p=>[p.actorId,p]));
@@ -260,13 +297,14 @@ print(json.dumps(out))
    assert.equal(rows.length,2);assert.equal(rows[0].attack_words_edited,1);
    const views=[];
    for(const side of ['A','B']){
-    const read=await worker.fetch(new Request('https://fictional.example/v1/battles/'+battleId,{headers:{Authorization:'Bearer '+capTokens.get(side)}}),env);
+    const read=signedMove?await worker.fetch(await signedBattleRequest(side,37,'GET'),env):await worker.fetch(new Request('https://fictional.example/v1/battles/'+battleId,{headers:{Authorization:'Bearer '+capTokens.get(side)}}),env);
     assert.equal(read.status,200);const view=await read.json();
     assert.equal(view.recognizedOutcome,'B_WIN');
     assert.equal(view.committedTexts.A.attack.text,rows[0].attack_text);
     views.push(view.committedTexts);
    }
    assert.deepEqual(views[0],views[1]);
+   if(signedMove)console.log(useD1?'ORDINARY_SIGNED_MOVE_D1_PASS':'ORDINARY_SIGNED_MOVE_SQLITE_PASS');
    if(signedChallenge)console.log(useD1?'ORDINARY_SIGNED_CHALLENGE_D1_PASS':'ORDINARY_SIGNED_CHALLENGE_SQLITE_PASS');
    console.log(authoredDecisive?(useD1?'ORDINARY_AUTHORED_DECISIVE_D1_PASS':'ORDINARY_AUTHORED_DECISIVE_SQLITE_PASS'):(useD1?'ORDINARY_AUTHORED_NATIVE_D1_PASS':'ORDINARY_AUTHORED_NATIVE_SQLITE_PASS'));
   }

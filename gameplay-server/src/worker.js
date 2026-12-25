@@ -1599,9 +1599,9 @@ async function ranklessParticipantProjection(db,row,actor,view) {
   return {...view,selfSide:row.side,participantNames:{self:pair.selfName,opponent:pair.opponentName}};
 }
 
-export function prepareSignedChatBattleReadForWorker(env, now = () => Date.now()) {
+export function prepareSignedChatBattleReadForWorker(env, now = () => Date.now(), loadBattle = undefined) {
   return createSignedChatBattleRead({
-    db: env.DB, now, expectedDestinationOrigin: env.SIGNED_VOTE_API_ORIGIN,
+    db: env.DB, now, expectedDestinationOrigin: env.SIGNED_VOTE_API_ORIGIN, loadBattle,
     approvedSettings: {
       maxClockSkewMs: Number(env.SIGNED_VOTE_MAX_CLOCK_SKEW_MS),
       maxBodyBytes: Number(env.SIGNED_VOTE_MAX_BODY_BYTES),
@@ -1619,9 +1619,9 @@ export function prepareSignedChatBattleReadForWorker(env, now = () => Date.now()
   });
 }
 
-export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePolicy=null, pilotScope=null) {
+export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePolicy=null, pilotScope=null, loadBattle=undefined) {
   return createSignedChatBattleCommit({
-    db:env.DB,now,expectedDestinationOrigin:env.SIGNED_VOTE_API_ORIGIN,
+    db:env.DB,now,expectedDestinationOrigin:env.SIGNED_VOTE_API_ORIGIN,loadBattle,
     approvedSettings:{maxClockSkewMs:Number(env.SIGNED_VOTE_MAX_CLOCK_SKEW_MS),
       maxBodyBytes:Number(env.SIGNED_VOTE_MAX_BODY_BYTES)},
     readBody:parseBody,
