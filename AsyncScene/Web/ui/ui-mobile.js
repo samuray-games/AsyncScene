@@ -548,12 +548,25 @@ window.Game = window.Game || {};
         if (node) countObserver.observe(node, { childList: true, characterData: true, subtree: true });
       }
     }
+    // Reconcile desktop layout preferences whenever the viewport mode changes;
+    // selection itself remains page-local and never writes saved panel sizes.
+    const syncLegacyPresentation = () => {
+      const UI = Game.UI;
+      for (const key of ORDER) {
+        const panel = panelElement(key);
+        if (panel) UI?.applyPanelSizeClasses?.(panel, key);
+      }
+      UI?.syncEventsPanelVisibility?.();
+      UI?.updatePanelOverlayState?.();
+    };
     syncA11yAndVisibility();
+    syncLegacyPresentation();
     const mq = window.matchMedia ? window.matchMedia(QUERY) : null;
     const onViewportChange = () => {
       if (!isMobile()) setChatFocus(false);
       if (toggle) toggle.disabled = !isMobile();
       syncA11yAndVisibility();
+      syncLegacyPresentation();
       if (Game.UI && typeof Game.UI.ensureMobilePinnedChatLayout === "function") Game.UI.ensureMobilePinnedChatLayout();
     };
     if (mq && mq.addEventListener) mq.addEventListener("change", onViewportChange);

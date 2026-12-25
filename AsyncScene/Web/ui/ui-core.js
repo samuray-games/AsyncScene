@@ -2084,9 +2084,7 @@ window.Game = window.Game || {};
 
       // Restore events collapsed state after events render
       try{
-        const body = $("eventsBody");
-        const collapsed = UI.getEventsCollapsed ? UI.getEventsCollapsed() : false;
-        if (body) body.classList.toggle("hidden", !!collapsed);
+        UI.syncEventsPanelVisibility();
       }catch(_){}
 
       if (UI.renderLocations) UI.renderLocations();
@@ -2130,6 +2128,15 @@ window.Game = window.Game || {};
   // Kept as a compatibility no-op. Responsive layout no longer writes UI sizes
   // into the persisted game state; mobile preferences live for this page session.
   UI.applyMobilePanelDefaults = function(){ return false; };
+
+  // The lower mobile tab controller owns visibility. A desktop collapse
+  // preference must survive the session without hiding the selected tab.
+  UI.syncEventsPanelVisibility = function(){
+    const body = $("eventsBody");
+    const mobile = UI.isMobilePanelMode() && document.getElementById("mobilePanelTabs");
+    const collapsed = !mobile && UI.getEventsCollapsed?.();
+    if (body) body.classList.toggle("hidden", !!collapsed);
+  };
 
   function __getSizesFromState(){
     // Preferred source: Game.__A (state.js)
@@ -2177,6 +2184,9 @@ window.Game = window.Game || {};
       applyNow();
       return;
     }
+
+    // Desktop header and size buttons are two views of the same preference.
+    if (k === "events" && UI.setEventsCollapsed) UI.setEventsCollapsed(s === "collapsed");
 
     // Preferred: StateAPI setter
     try{
@@ -2227,7 +2237,9 @@ window.Game = window.Game || {};
   // Modules can call this after they render their panel wrapper.
   UI.applyPanelSizeClasses = function(el, key){
     if (!el) return;
-    const size = UI.getPanelSize(key);
+    const mobileTab = UI.isMobilePanelMode() && document.getElementById("mobilePanelTabs") &&
+      ["dm", "battles", "events"].includes(key);
+    const size = mobileTab ? "medium" : UI.getPanelSize(key);
     el.classList.toggle("panel--collapsed", size === "collapsed");
     el.classList.toggle("panel--medium", size === "medium");
     el.classList.toggle("panel--full", size === "max");
@@ -2294,6 +2306,7 @@ window.Game = window.Game || {};
   };
 
   function __hasVisibleMaxPanel(blocks){
+    if (UI.isMobilePanelMode() && document.getElementById("mobilePanelTabs")) return false;
     const list = Array.from(blocks.querySelectorAll(".block.panel--full, .panel.panel--full, .block.size-max, .panel.size-max"));
     return list.some(el => {
       try {
