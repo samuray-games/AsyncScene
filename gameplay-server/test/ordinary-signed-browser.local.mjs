@@ -28,6 +28,7 @@ import {createOrdinaryMessageRevisionDraft} from '../src/ordinary-progress/ordin
 import {createOrdinaryMessageMoveDraft} from '../src/ordinary-progress/ordinary-message-move-draft.mjs';
 import {createOrdinaryEventHistoryDraft,createOrdinaryNpcWitnessHistoryDraft} from '../src/ordinary-progress/ordinary-event-history-draft.mjs';
 import {installOrdinaryRepeatViewerEffect,createOrdinaryRepeatViewerEffect} from '../src/ordinary-progress/ordinary-repeat-viewer-effect-draft.mjs';
+import {createOrdinaryStagingCompositionDraft} from '../src/ordinary-progress/ordinary-staging-composition-draft.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
@@ -67,7 +68,7 @@ function makeTLS(){
 async function run(browser,tree,tls){
  const {db,sqlite}=open(),contexts=[];
  if(repeatVoter){assert.ok(mixed);await installOrdinaryRepeatViewerEffect(db);}
- let clock=Date.now(),origin,profileOwner,publicChat,privateChat,revisionOwner,moveOwner,worker,env;
+ let clock=Date.now(),origin,profileOwner,publicChat,privateChat,revisionOwner,moveOwner,worker,env,staging;
  const staticRoot=resolve(root,tree);
  const server=https.createServer({key:tls.key,cert:tls.cert},async(req,res)=>{
   try{
@@ -76,7 +77,7 @@ async function run(browser,tree,tls){
     const chunks=[];for await(const chunk of req)chunks.push(chunk);
     const body=Buffer.concat(chunks);
     const request=new Request(url,{method:req.method,headers:req.headers,...(!['GET','HEAD'].includes(req.method)?{body}: {})});
-    const response=url.pathname==='/v1/ordinary-profile'?await profileOwner.enter(request):url.pathname==='/v1/ordinary/public-messages'&&publicChat?await publicChat(request):url.pathname==='/v1/ordinary/private-messages'&&privateChat?await privateChat(request):url.pathname.endsWith('/move-to-dm')&&moveOwner?await moveOwner(request):url.pathname.startsWith('/v1/ordinary/messages/')&&revisionOwner?await revisionOwner(request):await worker.fetch(request,env);
+    const response=staging?await staging.fetch(request):url.pathname==='/v1/ordinary-profile'?await profileOwner.enter(request):url.pathname==='/v1/ordinary/public-messages'&&publicChat?await publicChat(request):url.pathname==='/v1/ordinary/private-messages'&&privateChat?await privateChat(request):url.pathname.endsWith('/move-to-dm')&&moveOwner?await moveOwner(request):url.pathname.startsWith('/v1/ordinary/messages/')&&revisionOwner?await revisionOwner(request):await worker.fetch(request,env);
     res.writeHead(response.status,Object.fromEntries(response.headers));return res.end(Buffer.from(await response.arrayBuffer()));
    }
    const pathname=decodeURIComponent(url.pathname);
@@ -98,13 +99,22 @@ async function run(browser,tree,tls){
   const eligible=new Map([[a,{personId:a,role:'citizen',displayName:'Fictional Alpha'}],[b,{personId:b,role:'citizen',displayName:'Fictional Bravo'}]]);
   if(mixed||privateChatEnabled)eligible.set(c,{personId:c,role:'citizen',displayName:'Fictional Viewer'});
  const args={db,expectedDestinationOrigin:origin,approvedSettings:{maxClockSkewMs:300000,maxBodyBytes:4096},now:()=>clock,resolveOrdinaryAdmission:id=>eligible.get(id),isOrdinaryPairAvailable:(x,y)=>x===a&&y===b,checkPair:territory.Game.OrdinaryTerritory.checkPair};
+  const explicit=process.env.ORDINARY_EXPLICIT_MODE==='1';
+  env={DB:db,ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'300000',SIGNED_VOTE_MAX_BODY_BYTES:'4096',ADMIN_CONTROL_TOKEN:'fixture-only-control-token'.padEnd(40,'_'),COMMIT_WINDOW_MS:'600000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
+  if(explicit){
+   env.ORDINARY_STAGING_ONLY='fictional-ordinary-staging';
+   staging=createOrdinaryStagingCompositionDraft({env,fixturePeople:[...eligible.values()],now:()=>clock,
+    checkPair:args.checkPair,isOrdinaryPairAvailable:args.isOrdinaryPairAvailable,namedJudgeRoster:roster,config,mixed,repeatVoter,
+    publicChat:publicChatEnabled,privateChat:privateChatEnabled,revisionChat:revisionEnabled,moveChat:moveEnabled,
+    buildGenesis({createdAt,participants}){const r=lc.createBattle({battleId:crypto.randomUUID(),createdAt,deadlineAt:createdAt+600000,participants});return r.ok?r.state:null}});
+   worker=staging;
+  }else{
   const startup=createOrdinarySignedStartupDraft(args);
   if(publicChatEnabled)publicChat=createOrdinaryPublicChatDraft({...args,revisionReads:revisionEnabled});
   if(privateChatEnabled)privateChat=createOrdinaryPrivateChatDraft({...args,revisionReads:revisionEnabled});
   if(revisionEnabled)revisionOwner=createOrdinaryMessageRevisionDraft(args);
   if(moveEnabled)moveOwner=createOrdinaryMessageMoveDraft(args);
   profileOwner=createOrdinaryProfileAdmissionDraft({...args,readOrdinaryStartup:startup.read});
-  env={DB:db,ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'300000',SIGNED_VOTE_MAX_BODY_BYTES:'4096',ADMIN_CONTROL_TOKEN:'fixture-only-control-token'.padEnd(40,'_'),COMMIT_WINDOW_MS:'600000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
   const challenge=createOrdinaryChallengeDraft({...args,ensureCatalog:prepareNativeChatCatalogForWorker(env,playerLine),
    buildGenesis({createdAt,participants}){const r=lc.createBattle({battleId:crypto.randomUUID(),createdAt,deadlineAt:createdAt+600000,participants});return r.ok?r.state:null}});
   const loader=ordinarySignedBattleLoader(args.resolveOrdinaryAdmission);
@@ -114,7 +124,9 @@ async function run(browser,tree,tls){
    signedChatCommit:prepareSignedChatCommitForWorker(env,()=>clock,()=>({quorum:7,durationMs:60000}),null,loader),
    readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,()=>clock,loader),
    signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,...(process.env.ORDINARY_EXPLICIT_MODE==='1'?{ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db,{includeVoteId:true}),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db),readOrdinaryViewerDialogue:createOrdinarySpectatorDialogueDraft(db),readOrdinaryEventHistory:createOrdinaryEventHistoryDraft(db),...(repeatVoter?{prepareOrdinaryViewerEffect:createOrdinaryRepeatViewerEffect(db,config)}:{})}:{})})});
-  const pages=[];const errors=[];const localSaves=[];const explicit=process.env.ORDINARY_EXPLICIT_MODE==='1';
+  }
+  const pages=[];const errors=[];const localSaves=[];
+
   if(mixed)assert.ok(explicit);
   if(publicChatEnabled)assert.ok(explicit&&!mixed);
   if(privateChatEnabled)assert.ok(publicChatEnabled);
@@ -549,6 +561,7 @@ async function run(browser,tree,tls){
     assert.equal(await page.locator('#ordinaryNetworkBattleMount').count(),0);
    }
    console.log(tree+' ORDINARY_EXPLICIT_MODE_BROWSER_CYCLE_PASS');
+   console.log(tree+' ORDINARY_STAGING_COMPOSED_BROWSER_PASS');
   }
   assert.deepEqual(errors,[]);
   console.log(tree+' ORDINARY_SIGNED_BROWSER_CYCLE_PASS');

@@ -23,6 +23,14 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
+      - name: Fictional staging composition boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-staging-composition-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_STAGING_COMPOSITION_BOUNDARY_PASS' "$log"
       - name: Existing ordinary local product checks on the combined exact head
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
@@ -357,6 +365,8 @@ jobs:
           node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           grep -Fxq 'docs ORDINARY_EXPLICIT_MODE_BROWSER_CYCLE_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_EXPLICIT_MODE_BROWSER_CYCLE_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_STAGING_COMPOSED_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_STAGING_COMPOSED_BROWSER_PASS' "$log"
 
 
       - name: Actual paid fictional viewer votes and sees saved result in both game copies
