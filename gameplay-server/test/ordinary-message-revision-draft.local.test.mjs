@@ -74,6 +74,11 @@ try{
  const pubHistory=await (await history(b,12,pm.messageId)).json();assert.deepEqual(pubHistory.versions.map(r=>r.text),[initialPublic,'Изменено публично']);
  const revised=(await (await publicList(c,13)).json()).messages[0];assert.equal(revised.messageId,pm.messageId);assert.equal(revised.revision,2);assert.equal(revised.content.text,'Изменено публично');
  const privateEdited=await edit(a,14,dm0.messageId,'ordinary_edit_private_0001',1,'Личное исправлено');assert.equal(privateEdited.status,200);
+ const pDelta=await (await pub(await request(b,40,'GET',pubPath+'?after=1&revisionAfter=0'))).json();
+ assert.deepEqual(pDelta.messages,[]);assert.equal(pDelta.changes.length,1);assert.equal(pDelta.changes[0].messageId,pm.messageId);assert.equal(pDelta.changes[0].revision,2);assert.equal(pDelta.nextRevisionAfter,1);
+ const dDelta=await (await dm(await request(b,41,'GET',dmPath+'?after=1&revisionAfter=0'))).json();
+ assert.deepEqual(dDelta.messages,[]);assert.equal(dDelta.changes.length,1);assert.equal(dDelta.changes[0].messageId,dm0.messageId);assert.equal(dDelta.nextRevisionAfter,1);
+ const noDelta=await (await dm(await request(c,42,'GET',dmPath+'?after=0&revisionAfter=0'))).json();assert.deepEqual(noDelta.changes,[]);assert.equal(noDelta.nextRevisionAfter,0);
  const denied=await history(c,15,dm0.messageId),missing=await history(c,16,crypto.randomUUID());assert.equal(denied.status,404);assert.equal(missing.status,404);assert.deepEqual(await denied.json(),await missing.json());
  assert.deepEqual((await (await history(b,17,dm0.messageId)).json()).versions.map(r=>r.text),[privateSentinel,'Личное исправлено']);
  const updated=(await (await privateList(b,18)).json()).messages[0];assert.equal(updated.messageId,dm0.messageId);assert.equal(updated.content.text,'Личное исправлено');
@@ -82,6 +87,7 @@ try{
  const delRetry=await remove(a,21,pm.messageId,'ordinary_delete_public_0001',2);assert.equal(delRetry.status,200);assert.deepEqual(await delRetry.json(),d);
  const tombstone=(await (await publicList(b,22)).json()).messages[0];assert.equal(tombstone.messageId,pm.messageId);assert.equal(tombstone.state,'deleted');assert.equal(tombstone.content,null);assert.equal(tombstone.revision,3);
  assert.deepEqual(await (await history(b,23,pm.messageId)).json(),{messageId:pm.messageId,revision:3,state:'deleted',versions:[]});
+ const pTomb=await (await pub(await request(b,43,'GET',pubPath+'?after=1&revisionAfter=1'))).json();assert.deepEqual(pTomb.messages,[]);assert.equal(pTomb.changes[0].state,'deleted');assert.equal(pTomb.changes[0].content,null);assert.equal(pTomb.nextRevisionAfter,2);
  assert.equal((await edit(a,24,pm.messageId,'ordinary_edit_deleted_0001',3,'Воскресить')).status,409);
  assert.equal((await db.prepare('SELECT text FROM ordinary_draft_public_messages WHERE message_id=?').bind(pm.messageId).first()).text,initialPublic);
  assert.equal((await remove(b,25,dm0.messageId,'ordinary_delete_other_0001',2)).status,404);
@@ -89,6 +95,8 @@ try{
  const privateDeleted=await remove(a,27,dm0.messageId,'ordinary_delete_private_0001',2);assert.equal(privateDeleted.status,200);assert.equal((await privateDeleted.json()).state,'deleted');
  const privateTombstone=(await (await privateList(b,28)).json()).messages[0];assert.equal(privateTombstone.messageId,dm0.messageId);assert.equal(privateTombstone.state,'deleted');assert.equal(privateTombstone.content,null);
  assert.deepEqual(await (await history(b,29,dm0.messageId)).json(),{messageId:dm0.messageId,revision:3,state:'deleted',versions:[]});
+ const dTomb=await (await dm(await request(b,44,'GET',dmPath+'?after=1&revisionAfter=1'))).json();assert.deepEqual(dTomb.messages,[]);assert.equal(dTomb.changes[0].state,'deleted');assert.equal(dTomb.changes[0].content,null);assert.equal(dTomb.nextRevisionAfter,2);
+ const noTomb=await (await dm(await request(c,45,'GET',dmPath+'?after=0&revisionAfter=0'))).json();assert.deepEqual(noTomb.changes,[]);assert.equal(noTomb.nextRevisionAfter,0);
  assert.deepEqual((await (await privateList(c,30)).json()).messages,[]);
  assert.equal((await db.prepare('SELECT text FROM ordinary_draft_private_messages WHERE message_id=?').bind(dm0.messageId).first()).text,privateSentinel);
  const reuse=await pub(await request(a,31,'POST',pubPath,{type:'message.create',clientOperationId:'ordinary_edit_public_0001',content:{text:'Смена операции'}}));assert.equal(reuse.status,403);

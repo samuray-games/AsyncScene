@@ -1,5 +1,6 @@
 // Isolated ordinary network text UI; existing signed API, ordinary mode and
 // chat bubble/composer classes. Never binds or modifies the local world.
+import {bindOrdinaryMessageActions} from "./ordinary-message-actions.local.mjs";
 export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null,onRecipient=null}={}){
  const G=window.Game,entry=G.OrdinaryGameplayEntry;
  if(!target||target!==entry?.networkMount?.()||!entry.acceptsSession(sessionId)||
@@ -14,15 +15,19 @@ export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null
  const button=el("button","btn","Заслать");button.type="submit";const status=el("p");status.setAttribute("role","status");form.append(input,button);
  const privatePreview=el("div");privatePreview.id="ordinaryNetworkPrivatePreview";privatePreview.hidden=true;
  panel.append(heading,log,privatePreview,form,status);target.prepend(panel);
- let disposed=false,after=0,sending=false,polling=false,timer=null,pending=null;
- const seen=new Set();
+ let disposed=false,after=0,revisionAfter=0,sending=false,polling=false,timer=null,pending=null;
+ const seen=new Map();
  const current=()=>!disposed&&entry.acceptsSession(sessionId)&&entry.networkMount()===target;
- function put(m){
-  if(!m||typeof m.messageId!=="string"||seen.has(m.messageId)||m.channel!=="public"||m.kind!=="text"||m.state!=="active"||
-    typeof m.authorDisplayName!=="string"||typeof m.content?.text!=="string")return;
-  seen.add(m.messageId);const bubble=el("article","bubble");bubble.dataset.messageId=m.messageId;
+ function put(m,{change=false}={}){
+  if(!m||typeof m.messageId!=="string"||m.channel!=="public"||m.kind!=="text"||!["active","deleted"].includes(m.state)||
+    typeof m.authorDisplayName!=="string"||m.state==="active"&&typeof m.content?.text!=="string"||
+    !Number.isSafeInteger(m.revision)||m.revision<1)return;
+  const old=seen.get(m.messageId);
+  if(old&&old.revision>=m.revision||change&&!old)return;
+  if(old&&!old.node?.isConnected){old.revision=m.revision;return;}
+  const bubble=el("article","bubble");bubble.dataset.messageId=m.messageId;bubble.dataset.revision=String(m.revision);
   const meta=el("div","meta");meta.append(el("strong","name",m.authorDisplayName));
-  if(onRecipient&&typeof m.authorActorId==="string"&&m.authorActorId!==ownActorId){
+  if(m.state==="active"&&onRecipient&&typeof m.authorActorId==="string"&&m.authorActorId!==ownActorId){
    const actions=el("span");
    const dm=el("button","btn","✉ ЛС");dm.type="button";dm.style.pointerEvents="auto";
    dm.setAttribute("aria-label","Личное сообщение: "+m.authorDisplayName);dm.addEventListener("click",()=>onRecipient(m.authorActorId,m.authorDisplayName));
@@ -32,10 +37,13 @@ export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null
   }
   // Existing .bubble * intentionally disables pointer events for old chat
   // bubbles; only these explicit ordinary network controls override it.
-  bubble.append(meta,el("div","txt",m.content.text));log.append(bubble);
+  bubble.append(meta,el("div","txt",m.state==="deleted"?"Сообщение удалено":m.content.text));
+  if(config.revisionChat===true)bindOrdinaryMessageActions(bubble,m,{api,ownActorId,current,refresh:poll,status});
+  if(old)old.node.replaceWith(bubble);else log.append(bubble);
+  seen.set(m.messageId,{revision:m.revision,node:bubble});
   // Same bounded recent history convention as the existing ordinary local chat.
-  while(log.children.length>200)log.firstElementChild.remove();
-  log.scrollTop=log.scrollHeight;
+  while(log.children.length>200){const first=log.firstElementChild;const item=seen.get(first.dataset.messageId);if(item)item.node=null;first.remove();}
+  if(!old)log.scrollTop=log.scrollHeight;
  }
  function dispose(){
   if(disposed)return;disposed=true;if(timer)clearTimeout(timer);api.dispose();log.replaceChildren();privatePreview.replaceChildren();privatePreview.hidden=true;seen.clear();pending=null;input.value="";input.disabled=true;button.disabled=true;status.textContent="Сессия изменилась. Обнови страницу.";
@@ -48,13 +56,17 @@ export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null
   polling=true;if(timer)clearTimeout(timer);
   try{
    for(let i=0;i<4;i++){
-    const result=await api.listOrdinaryPublicMessages(after);
+    const result=await api.listOrdinaryPublicMessages(after,config.revisionChat===true?revisionAfter:null);
     if(!current())return;
     if(!Array.isArray(result?.messages)||!Number.isSafeInteger(result.nextAfter)||result.nextAfter<after||typeof result.hasMore!=="boolean"||
       (result.hasMore&&result.nextAfter===after))throw Error("CHAT_HISTORY_INVALID");
-    result.messages.forEach(put);after=result.nextAfter;
+    result.messages.forEach(m=>put(m));after=result.nextAfter;
+    if(config.revisionChat===true){
+     if(!Array.isArray(result.changes)||!Number.isSafeInteger(result.nextRevisionAfter)||result.nextRevisionAfter<revisionAfter||typeof result.hasMoreChanges!=="boolean"||(result.hasMoreChanges&&result.nextRevisionAfter===revisionAfter))throw Error("CHAT_REVISION_INVALID");
+     result.changes.forEach(m=>put(m,{change:true}));revisionAfter=result.nextRevisionAfter;
+    }
     if(status.textContent==="История чата пока недоступна.")status.textContent="";
-    if(!result.hasMore)break;
+    if(!result.hasMore&&!result.hasMoreChanges)break;
    }
   }catch(e){
    if(e?.status===401||e?.status===403){dispose();return;}

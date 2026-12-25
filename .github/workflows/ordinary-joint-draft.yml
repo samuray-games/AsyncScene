@@ -377,3 +377,22 @@ jobs:
           node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           grep -Fxq 'docs ORDINARY_PRIVATE_CHAT_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_PRIVATE_CHAT_BROWSER_PASS' "$log"
+
+      - name: Actual ordinary message revisions propagate to open browser views
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_PUBLIC_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+          ORDINARY_BROWSER_REVISION: '1'
+        shell: bash
+          # marker is required in both copies
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_MESSAGE_REVISION_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_MESSAGE_REVISION_BROWSER_PASS' "$log"

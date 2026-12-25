@@ -121,20 +121,27 @@
         return result.eligible;
       },
       castVote,
-      listOrdinaryPublicMessages: after => {
+      listOrdinaryPublicMessages: (after,revisionAfter=null) => {
         if(!Number.isSafeInteger(after)||after<0)throw new SocialApiError("INVALID_CURSOR",0);
-        return request("GET","/v1/ordinary/public-messages?after="+String(after));
+        if(revisionAfter!==null&&(!Number.isSafeInteger(revisionAfter)||revisionAfter<0))throw new SocialApiError("INVALID_CURSOR",0);
+        return request("GET","/v1/ordinary/public-messages?after="+String(after)+(revisionAfter===null?"":"&revisionAfter="+String(revisionAfter)));
       },
       sendOrdinaryPublicMessage: (clientOperationId,text) =>
         withRetry(() => request("POST","/v1/ordinary/public-messages",
           {type:"message.create",clientOperationId,content:{text}})),
-      listOrdinaryPrivateMessages: after => {
+      listOrdinaryPrivateMessages: (after,revisionAfter=null) => {
         if(!Number.isSafeInteger(after)||after<0)throw new SocialApiError("INVALID_CURSOR",0);
-        return request("GET","/v1/ordinary/private-messages?after="+String(after));
+        if(revisionAfter!==null&&(!Number.isSafeInteger(revisionAfter)||revisionAfter<0))throw new SocialApiError("INVALID_CURSOR",0);
+        return request("GET","/v1/ordinary/private-messages?after="+String(after)+(revisionAfter===null?"":"&revisionAfter="+String(revisionAfter)));
       },
       sendOrdinaryPrivateMessage: (clientOperationId,recipientActorId,text) =>
         withRetry(() => request("POST","/v1/ordinary/private-messages",
           {type:"message.create",clientOperationId,recipientActorId,content:{text}})),
+      getOrdinaryMessageHistory: id => request("GET","/v1/ordinary/messages/"+enc(id)+"/history"),
+      editOrdinaryMessage: (id,clientOperationId,expectedRevision,text) =>
+        withRetry(()=>request("PATCH","/v1/ordinary/messages/"+enc(id),{clientOperationId,expectedRevision,content:{text}})),
+      deleteOrdinaryMessage: (id,clientOperationId,expectedRevision) =>
+        withRetry(()=>request("DELETE","/v1/ordinary/messages/"+enc(id),{clientOperationId,expectedRevision})),
       createBattle: (opponentActorId, clientOperationId) =>
         withRetry(() => request("POST", "/v1/battles", { opponentActorId, clientOperationId })),
       commit: (battleId, commandId, selection, textIntent) =>

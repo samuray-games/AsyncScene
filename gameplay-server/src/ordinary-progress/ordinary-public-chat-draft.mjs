@@ -48,9 +48,10 @@ export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,appr
   return send({ok:true,clientOperationId:value.clientOperationId,message:wire(saved)});
  }
  async function list(request,url){
-  if(!/^\?after=(0|[1-9]\d{0,14})$/.test(url.search))return send({error:'INVALID_CURSOR'},400);
-  const after=Number(url.search.slice(7));
-  if(!Number.isSafeInteger(after)||after<0)return send({error:'INVALID_CURSOR'},400);
+  const cursor=/^\?after=(0|[1-9]\d{0,14})(?:&revisionAfter=(0|[1-9]\d{0,14}))?$/.exec(url.search);
+  if(!cursor||cursor[2]!==undefined&&!revisionReads)return send({error:'INVALID_CURSOR'},400);
+  const after=Number(cursor[1]),revisionAfter=cursor[2]===undefined?null:Number(cursor[2]);
+  if(!Number.isSafeInteger(after)||after<0||revisionAfter!==null&&(!Number.isSafeInteger(revisionAfter)||revisionAfter<0))return send({error:'INVALID_CURSOR'},400);
   const readSeam={...seam,expectedMethod:'GET',expectedPath:url.pathname+url.search};
   const session=createSessionEffectStore(readSeam);
   const verify=createK1RequestVerifier({...readSeam,resolveTrustedSession:session.resolveTrustedSession});
@@ -61,8 +62,15 @@ export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,appr
   const admitted=await db.prepare('SELECT 1 AS present FROM ordinary_draft_profile_admission WHERE person_id=?').bind(personId).first();
   if(!admitted?.present)return send({error:'UNAUTHORIZED'},401);
   const rows=(await db.prepare(`SELECT m.* FROM ${revisionReads?'ordinary_draft_message_current':'ordinary_draft_public_messages'} m WHERE m.sequence>? ${revisionReads?"AND m.channel='public'":''} AND EXISTS (SELECT 1 FROM ordinary_draft_profile_admission a WHERE a.person_id=?) ORDER BY m.sequence LIMIT 51`).bind(after,personId).all()).results;
-  const items=rows.slice(0,50);
-  return send({messages:items.map(wire),nextAfter:items.at(-1)?.sequence??after,hasMore:rows.length>50});
+  const items=rows.slice(0,50),response={messages:items.map(wire),nextAfter:items.at(-1)?.sequence??after,hasMore:rows.length>50};
+  if(revisionAfter!==null){
+   const changes=(await db.prepare(`SELECT * FROM (SELECT m.*,ROW_NUMBER() OVER(ORDER BY r.rowid) AS revision_pos
+    FROM ordinary_draft_message_revision r JOIN ordinary_draft_message_current m ON m.message_id=r.message_id
+    WHERE m.channel='public' AND EXISTS(SELECT 1 FROM ordinary_draft_profile_admission a WHERE a.person_id=?))
+    WHERE revision_pos>? ORDER BY revision_pos LIMIT 51`).bind(personId,revisionAfter).all()).results;
+   const page=changes.slice(0,50);Object.assign(response,{changes:page.map(wire),nextRevisionAfter:page.at(-1)?.revision_pos??revisionAfter,hasMoreChanges:changes.length>50});
+  }
+  return send(response);
  }
  return async function handle(request){
   const url=new URL(request.url);

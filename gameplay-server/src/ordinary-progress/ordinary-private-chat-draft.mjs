@@ -51,9 +51,9 @@ export function createOrdinaryPrivateChatDraft({db,expectedDestinationOrigin,app
   return row?send({ok:true,clientOperationId:value.clientOperationId,message:wire(row)}):send({error:'MESSAGE_UNAVAILABLE'},503);
  }
  async function list(request,url){
-  const match=/^\?(?:conversation=([0-9a-f-]{36})&)?after=(0|[1-9]\d{0,14})$/.exec(url.search);
-  if(!match||match[1]&&!opaqueId(match[1]))return send({error:'INVALID_CURSOR'},400);
-  const conversation=match[1]||null,after=Number(match[2]);
+  const match=/^\?(?:conversation=([0-9a-f-]{36})&)?after=(0|[1-9]\d{0,14})(?:&revisionAfter=(0|[1-9]\d{0,14}))?$/.exec(url.search);
+  if(!match||match[1]&&!opaqueId(match[1])||match[3]!==undefined&&!revisionReads)return send({error:'INVALID_CURSOR'},400);
+  const conversation=match[1]||null,after=Number(match[2]),revisionAfter=match[3]===undefined?null:Number(match[3]);
   const readSeam={...seam,expectedMethod:'GET',expectedPath:url.pathname+url.search};
   const session=createSessionEffectStore(readSeam);
   const verify=createK1RequestVerifier({...readSeam,resolveTrustedSession:session.resolveTrustedSession});
@@ -70,8 +70,16 @@ export function createOrdinaryPrivateChatDraft({db,expectedDestinationOrigin,app
      ${membership} ${conversation?'WHERE m.conversation_id=?':''})
      WHERE mailbox_pos>? ORDER BY mailbox_pos LIMIT 51`)
     .bind(personId,...(conversation?[conversation]:[]),after).all()).results;
-  const items=rows.slice(0,50);
-  return send({messages:items.map(wire),nextAfter:items.at(-1)?.mailbox_pos??after,hasMore:rows.length>50});
+  const items=rows.slice(0,50),response={messages:items.map(wire),nextAfter:items.at(-1)?.mailbox_pos??after,hasMore:rows.length>50};
+  if(revisionAfter!==null){
+   const changes=(await db.prepare(`SELECT * FROM (SELECT m.*,ROW_NUMBER() OVER(ORDER BY r.rowid) AS revision_pos
+    FROM ordinary_draft_message_revision r JOIN ordinary_draft_message_current m ON m.message_id=r.message_id
+    JOIN ordinary_draft_profile_admission a ON a.person_id=? AND a.actor_id IN (m.author_actor_id,m.recipient_actor_id)
+    WHERE m.channel='private' ${conversation?'AND m.conversation_id=?':''})
+    WHERE revision_pos>? ORDER BY revision_pos LIMIT 51`).bind(personId,...(conversation?[conversation]:[]),revisionAfter).all()).results;
+   const page=changes.slice(0,50);Object.assign(response,{changes:page.map(wire),nextRevisionAfter:page.at(-1)?.revision_pos??revisionAfter,hasMoreChanges:changes.length>50});
+  }
+  return send(response);
  }
  return async request=>{
   const url=new URL(request.url);
