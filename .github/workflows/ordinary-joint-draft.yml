@@ -397,6 +397,7 @@ jobs:
           ORDINARY_BROWSER_PUBLIC_CHAT: '1'
           ORDINARY_BROWSER_PRIVATE_CHAT: '1'
           ORDINARY_BROWSER_REVISION: '1'
+          ORDINARY_BROWSER_MOVE: '1'
         shell: bash
           # marker is required in both copies
         run: |
@@ -408,3 +409,5 @@ jobs:
           node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           grep -Fxq 'docs ORDINARY_MESSAGE_REVISION_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_MESSAGE_REVISION_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_MESSAGE_MOVE_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_MESSAGE_MOVE_BROWSER_PASS' "$log"

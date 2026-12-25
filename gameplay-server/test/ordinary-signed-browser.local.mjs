@@ -25,6 +25,7 @@ import {readOrdinaryProgressSnapshot} from '../src/ordinary-progress/ordinary-pr
 import {createOrdinaryPublicChatDraft} from '../src/ordinary-progress/ordinary-public-chat-draft.mjs';
 import {createOrdinaryPrivateChatDraft} from '../src/ordinary-progress/ordinary-private-chat-draft.mjs';
 import {createOrdinaryMessageRevisionDraft} from '../src/ordinary-progress/ordinary-message-revision-draft.mjs';
+import {createOrdinaryMessageMoveDraft} from '../src/ordinary-progress/ordinary-message-move-draft.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
@@ -35,6 +36,7 @@ const mixed=process.env.ORDINARY_BROWSER_MIXED==='1';
 const publicChatEnabled=process.env.ORDINARY_BROWSER_PUBLIC_CHAT==='1';
 const privateChatEnabled=process.env.ORDINARY_BROWSER_PRIVATE_CHAT==='1';
 const revisionEnabled=process.env.ORDINARY_BROWSER_REVISION==='1';
+const moveEnabled=process.env.ORDINARY_BROWSER_MOVE==='1';
 function open(){
  const sqlite=new DatabaseSync(':memory:');
  sqlite.exec('PRAGMA foreign_keys=ON');
@@ -48,6 +50,7 @@ function open(){
  }
  if(privateChatEnabled)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-private-chat-draft.sql',import.meta.url),'utf8'));
  if(revisionEnabled)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-message-revision-draft.sql',import.meta.url),'utf8'));
+ if(moveEnabled)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-message-move-draft.sql',import.meta.url),'utf8'));
  const bind=(s,args=[])=>({s,args,bind(...v){return bind(s,v)},run(){const r=sqlite.prepare(s).run(...args);return {success:true,meta:{changes:Number(r.changes)}}},first(){return sqlite.prepare(s).get(...args)??null},all(){return {success:true,results:sqlite.prepare(s).all(...args)}}});
  const db={prepare(s){return bind(s)},async batch(stmts){sqlite.exec('BEGIN IMMEDIATE');try{const out=stmts.map(s=>/^\s*SELECT\b/i.test(s.s)?s.all():s.run());sqlite.exec('COMMIT');return out}catch(e){sqlite.exec('ROLLBACK');throw e}}};
  return {db,sqlite};
@@ -59,7 +62,7 @@ function makeTLS(){
 }
 async function run(browser,tree,tls){
  const {db,sqlite}=open(),contexts=[];
- let clock=Date.now(),origin,profileOwner,publicChat,privateChat,revisionOwner,worker,env;
+ let clock=Date.now(),origin,profileOwner,publicChat,privateChat,revisionOwner,moveOwner,worker,env;
  const staticRoot=resolve(root,tree);
  const server=https.createServer({key:tls.key,cert:tls.cert},async(req,res)=>{
   try{
@@ -68,7 +71,7 @@ async function run(browser,tree,tls){
     const chunks=[];for await(const chunk of req)chunks.push(chunk);
     const body=Buffer.concat(chunks);
     const request=new Request(url,{method:req.method,headers:req.headers,...(!['GET','HEAD'].includes(req.method)?{body}: {})});
-    const response=url.pathname==='/v1/ordinary-profile'?await profileOwner.enter(request):url.pathname==='/v1/ordinary/public-messages'&&publicChat?await publicChat(request):url.pathname==='/v1/ordinary/private-messages'&&privateChat?await privateChat(request):url.pathname.startsWith('/v1/ordinary/messages/')&&revisionOwner?await revisionOwner(request):await worker.fetch(request,env);
+    const response=url.pathname==='/v1/ordinary-profile'?await profileOwner.enter(request):url.pathname==='/v1/ordinary/public-messages'&&publicChat?await publicChat(request):url.pathname==='/v1/ordinary/private-messages'&&privateChat?await privateChat(request):url.pathname.endsWith('/move-to-dm')&&moveOwner?await moveOwner(request):url.pathname.startsWith('/v1/ordinary/messages/')&&revisionOwner?await revisionOwner(request):await worker.fetch(request,env);
     res.writeHead(response.status,Object.fromEntries(response.headers));return res.end(Buffer.from(await response.arrayBuffer()));
    }
    const pathname=decodeURIComponent(url.pathname);
@@ -94,6 +97,7 @@ async function run(browser,tree,tls){
   if(publicChatEnabled)publicChat=createOrdinaryPublicChatDraft({...args,revisionReads:revisionEnabled});
   if(privateChatEnabled)privateChat=createOrdinaryPrivateChatDraft({...args,revisionReads:revisionEnabled});
   if(revisionEnabled)revisionOwner=createOrdinaryMessageRevisionDraft(args);
+  if(moveEnabled)moveOwner=createOrdinaryMessageMoveDraft(args);
   profileOwner=createOrdinaryProfileAdmissionDraft({...args,readOrdinaryStartup:startup.read});
   env={DB:db,ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'300000',SIGNED_VOTE_MAX_BODY_BYTES:'4096',ADMIN_CONTROL_TOKEN:'fixture-only-control-token'.padEnd(40,'_'),COMMIT_WINDOW_MS:'600000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
   const challenge=createOrdinaryChallengeDraft({...args,ensureCatalog:prepareNativeChatCatalogForWorker(env,playerLine),
@@ -110,6 +114,7 @@ async function run(browser,tree,tls){
   if(publicChatEnabled)assert.ok(explicit&&!mixed);
   if(privateChatEnabled)assert.ok(publicChatEnabled);
   if(revisionEnabled)assert.ok(privateChatEnabled);
+  if(moveEnabled)assert.ok(revisionEnabled);
   for(const [i,personId] of (mixed||privateChatEnabled?[a,b,c]:[a,b]).entries()){
    const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
    contexts.push(context);await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
@@ -122,15 +127,15 @@ async function run(browser,tree,tls){
    sqlite.prepare('INSERT INTO gameplay_identity_actor_security VALUES (?,1,1,NULL,?)').run(personId,clock);
    sqlite.prepare('INSERT INTO gameplay_identity_devices VALUES (?,?,1,?,NULL,?)').run(deviceId,personId,JSON.stringify(device.publicJwk),clock);
    sqlite.prepare('INSERT INTO gameplay_identity_sessions VALUES (?,?,?,?,1,1,1,?,?,NULL)').run(sessionId,personId,deviceId,origin,clock,clock+900000);
-   const admitted=await page.evaluate(async ({sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled})=>{
+   const admitted=await page.evaluate(async ({sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled,moveEnabled})=>{
     await Game.SocialSession.setSession(sessionId,origin);
     const path='/v1/ordinary-profile',bodyText=JSON.stringify({action:'enter'});
     const headers=await Game.SocialSession.signRequest({method:'POST',path,bodyText,sessionId});
     const res=await fetch(path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:bodyText});
     const result=await res.json();
-    localStorage.setItem(Game.SocialConfig.STORAGE_KEY,JSON.stringify({enabled:true,apiOrigin:origin,...(publicChatEnabled?{ordinaryPublicChat:true}:{}) ,...(privateChatEnabled?{ordinaryPrivateChat:true}:{}) ,...(revisionEnabled?{ordinaryRevisionChat:true}:{})}));
+    localStorage.setItem(Game.SocialConfig.STORAGE_KEY,JSON.stringify({enabled:true,apiOrigin:origin,...(publicChatEnabled?{ordinaryPublicChat:true}:{}) ,...(privateChatEnabled?{ordinaryPrivateChat:true}:{}) ,...(revisionEnabled?{ordinaryRevisionChat:true}:{}) ,...(moveEnabled?{ordinaryMoveChat:true}:{})}));
     return {status:res.status,result};
-   },{sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled});
+   },{sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled,moveEnabled});
    assert.equal(admitted.status,200,JSON.stringify(admitted));assert.equal(admitted.result.actorId,personId);
    assert.equal(admitted.result.ordinaryProgress.progress.points,10);
    if(explicit){
@@ -254,6 +259,40 @@ async function run(browser,tree,tls){
      await row(A,preview,privateId).getByText(editedPrivate,{exact:true}).waitFor({state:'visible',timeout:15000});
      assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_message_revision').get().n,3);
      console.log(tree+' ORDINARY_MESSAGE_REVISION_BROWSER_PASS');
+     if(moveEnabled){
+      const movedText='Реплика для переноса в личку';
+      await say(A,movedText);
+      for(const page of [A,B,C])await chat(page).getByText(movedText,{exact:true}).waitFor({state:'visible',timeout:15000});
+      const sourceId=await chat(A).locator('article').filter({hasText:movedText}).getAttribute('data-message-id');
+      await row(A,chat,sourceId).click({button:'right'});
+      await row(A,chat,sourceId).getByRole('button',{name:'Перенести в личку',exact:true}).click();
+      assert.equal(await row(A,chat,sourceId).getByLabel('Получатель личного сообщения').inputValue(),'');
+      assert.equal(await row(A,chat,sourceId).getByRole('button',{name:'Перенести',exact:true}).isDisabled(),true);
+      await row(A,chat,sourceId).getByLabel('Получатель личного сообщения').selectOption({label:'Fictional Bravo'});
+      await row(A,chat,sourceId).getByRole('button',{name:'Перенести',exact:true}).click();
+      for(const page of [A,B,C]){
+       await row(page,chat,sourceId).getByText('Сообщение удалено',{exact:true}).waitFor({state:'visible',timeout:15000});
+       assert.equal(await row(page,chat,sourceId).getAttribute('data-revision'),'2');
+      }
+      const movedId=sqlite.prepare('SELECT private_message_id FROM ordinary_draft_message_move WHERE original_message_id=?').get(sourceId).private_message_id;
+      assert.notEqual(movedId,sourceId);
+      for(const page of [A,B])await row(page,preview,movedId).getByText(movedText,{exact:true}).waitFor({state:'visible',timeout:15000});
+      assert.equal(await C.locator('article[data-message-id="'+movedId+'"]').count(),0);
+      assert.equal(await C.getByText(movedText,{exact:true}).count(),0);
+      for(const [page,peer] of [[A,'Fictional Bravo'],[B,'Fictional Alpha']]){
+       await page.reload({waitUntil:'domcontentloaded'});
+       await row(page,preview,movedId).getByText(movedText,{exact:true}).waitFor({state:'visible',timeout:15000});
+       await dm(page).locator('#ordinaryNetworkPrivateContacts').getByRole('button',{name:peer,exact:true}).click();
+       await row(page,dm,movedId).getByText(movedText,{exact:true}).waitFor({state:'visible',timeout:15000});
+      }
+      await C.reload({waitUntil:'domcontentloaded'});
+      await row(C,chat,sourceId).getByText('Сообщение удалено',{exact:true}).waitFor({state:'visible',timeout:15000});
+      await C.waitForFunction(()=>document.getElementById('ordinaryNetworkPrivateChat')?.dataset.historyReady==='true',null,{timeout:15000});
+      assert.equal(await C.locator('article[data-message-id="'+movedId+'"]').count(),0);
+      assert.equal(await C.getByText(movedText,{exact:true}).count(),0);
+      assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_message_move').get().n,1);
+      console.log(tree+' ORDINARY_MESSAGE_MOVE_BROWSER_PASS');
+     }
     }
    }
   }

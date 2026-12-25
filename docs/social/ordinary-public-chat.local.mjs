@@ -16,12 +16,13 @@ export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null
  const privatePreview=el("div");privatePreview.id="ordinaryNetworkPrivatePreview";privatePreview.hidden=true;
  panel.append(heading,log,privatePreview,form,status);target.prepend(panel);
  let disposed=false,after=0,revisionAfter=0,sending=false,polling=false,timer=null,pending=null;
- const seen=new Map();
+ const seen=new Map(), recipients=new Map();
  const current=()=>!disposed&&entry.acceptsSession(sessionId)&&entry.networkMount()===target;
  function put(m,{change=false}={}){
   if(!m||typeof m.messageId!=="string"||m.channel!=="public"||m.kind!=="text"||!["active","deleted"].includes(m.state)||
     typeof m.authorDisplayName!=="string"||m.state==="active"&&typeof m.content?.text!=="string"||
     !Number.isSafeInteger(m.revision)||m.revision<1)return;
+  if(m.state==="active"&&m.authorActorId!==ownActorId&&typeof m.authorActorId==="string")recipients.set(m.authorActorId,m.authorDisplayName);
   const old=seen.get(m.messageId);
   if(old&&old.revision>=m.revision||change&&!old)return;
   if(old&&!old.node?.isConnected){old.revision=m.revision;return;}
@@ -38,7 +39,7 @@ export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null
   // Existing .bubble * intentionally disables pointer events for old chat
   // bubbles; only these explicit ordinary network controls override it.
   bubble.append(meta,el("div","txt",m.state==="deleted"?"Сообщение удалено":m.content.text));
-  if(config.revisionChat===true)bindOrdinaryMessageActions(bubble,m,{api,ownActorId,current,refresh:poll,status});
+  if(config.revisionChat===true)bindOrdinaryMessageActions(bubble,m,{api,ownActorId,current,refresh:poll,status,moveRecipients:config.moveChat===true&&config.privateChat===true?()=>[...recipients.entries()]:null});
   if(old)old.node.replaceWith(bubble);else log.append(bubble);
   seen.set(m.messageId,{revision:m.revision,node:bubble});
   // Same bounded recent history convention as the existing ordinary local chat.
@@ -46,7 +47,7 @@ export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null
   if(!old)log.scrollTop=log.scrollHeight;
  }
  function dispose(){
-  if(disposed)return;disposed=true;if(timer)clearTimeout(timer);api.dispose();log.replaceChildren();privatePreview.replaceChildren();privatePreview.hidden=true;seen.clear();pending=null;input.value="";input.disabled=true;button.disabled=true;status.textContent="Сессия изменилась. Обнови страницу.";
+  if(disposed)return;disposed=true;if(timer)clearTimeout(timer);api.dispose();log.replaceChildren();privatePreview.replaceChildren();privatePreview.hidden=true;seen.clear();recipients.clear();pending=null;input.value="";input.disabled=true;button.disabled=true;status.textContent="Сессия изменилась. Обнови страницу.";
   window.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);
  }
  window.addEventListener(G.SocialSession.SESSION_EVENT,dispose);
