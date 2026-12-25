@@ -431,6 +431,14 @@ console.warn("UI_RESPECT_HOOKS_READY", {
     if (id.length > 128 || Object.values(S.dm.logs).some(log => Array.isArray(log) && log.some(line => line?.id === id))) return;
     row.id = id;
     row.ownOrdinaryText = true;
+    return row;
+  }
+  // Capture after the entire existing ordinary composer/reply action, never
+  // from the generic append routine or an unproven old row. A failed/pending
+  // checkpoint leaves the current visible send intact; no retry or toast.
+  function captureOwnDmComposerText(peerId, row) {
+    if (!row || findEditableOwnDmText(getS(), peerId, row.id) !== row) return;
+    try { Game.OrdinaryWorld.captureConfirmed(); } catch (_) {}
   }
   function findEditableOwnDmText(S, peerId, messageId) {
     if (!boundOrdinaryDmTextOwner(S, peerId) || typeof messageId !== "string") return null;
@@ -1671,7 +1679,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
         const curId = (getS().dm && getS().dm.withId) ? getS().dm.withId : withId;
         if (!curId) return;
         const target = getS().players[curId];
-        appendOrdinaryDmComposerText(curId, text);
+        const ownText = appendOrdinaryDmComposerText(curId, text);
         try {
           if (Game.__A && typeof Game.__A.handleBattleProvocationZeroPoints === "function") {
             Game.__A.handleBattleProvocationZeroPoints({
@@ -1752,6 +1760,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
               UI.renderDM();
               dmInput.value = "";
               requestAll();
+              captureOwnDmComposerText(curId, ownText);
               return;
             }
           } catch (_) {}
@@ -1774,6 +1783,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
         }
         UI.renderDM();
         dmInput.value = "";
+        captureOwnDmComposerText(curId, ownText);
       };
       dmInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) dmSend.click();
