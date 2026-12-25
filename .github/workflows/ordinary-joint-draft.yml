@@ -94,6 +94,8 @@ jobs:
           grep -Fxq 'ORDINARY_AUTHORED_BASELINE_D1_PASS' "$log"
           ORDINARY_AUTHORED_FIXTURE=1 ORDINARY_AUTHORED_DECISIVE=1 ORDINARY_SIGNED_ADMISSION=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_AUTHORED_DECISIVE_D1_PASS' "$log"
+          ORDINARY_SIGNED_CHALLENGE=1 ORDINARY_AUTHORED_FIXTURE=1 ORDINARY_AUTHORED_DECISIVE=1 ORDINARY_SIGNED_ADMISSION=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_SIGNED_CHALLENGE_D1_PASS' "$log"
           ORDINARY_AUTHORED_OVERLAY=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_AUTHORED_LEGACY_DRAW_D1_PASS' "$log"
           ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_NAMED_INSUFFICIENT=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"

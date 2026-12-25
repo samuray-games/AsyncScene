@@ -12,8 +12,7 @@ export async function insertFictionalProfileSession(db,{personId,tag,now,origin}
  ]);
  return {personId,sessionId,key};
 }
-export async function signedProfileFixtureRequest(id,{n,method='POST',body='{"action":"enter"}',now,origin}){
- const path=method==='GET'?'/v1/me':'/v1/ordinary-profile';
+export async function signedProfileFixtureRequest(id,{n,method='POST',body='{"action":"enter"}',now,origin,path=method==='GET'?'/v1/me':'/v1/ordinary-profile'}){
  const text=method==='GET'?'':body;
  const hash=Buffer.from(await webcrypto.subtle.digest('SHA-256',new TextEncoder().encode(text))).toString('hex');
  const nonce='fictional_nonce_'+String(n).padStart(4,'0');

@@ -1,0 +1,55 @@
+-- Disposable ordinary challenge writer. No numbered migration. Supports
+-- only the equal yellow beginner scenario in the existing default pond.
+-- The old rankless pair, signed session rules and capability writer remain
+-- separate and unchanged.
+CREATE TABLE ordinary_draft_chat_battle_creates (
+  actor_id TEXT NOT NULL REFERENCES ordinary_draft_profile_admission(person_id),
+  operation_id TEXT NOT NULL,
+  opponent_id TEXT NOT NULL REFERENCES ordinary_draft_profile_admission(person_id),
+  battle_id TEXT NOT NULL UNIQUE REFERENCES gameplay_battles(battle_id) DEFERRABLE INITIALLY DEFERRED,
+  created_at_ms INTEGER NOT NULL,
+  genesis_json TEXT NOT NULL CHECK(json_valid(genesis_json)),
+  PRIMARY KEY(actor_id,operation_id),
+  CHECK(actor_id<>opponent_id)
+);
+CREATE TRIGGER ordinary_draft_chat_battle_create
+AFTER INSERT ON ordinary_draft_chat_battle_creates
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM ordinary_draft_profile_admission a
+    JOIN ordinary_draft_profile_admission b ON b.person_id=NEW.opponent_id
+    JOIN ordinary_draft_progress pa ON pa.actor_id=a.actor_id
+    JOIN ordinary_draft_progress pb ON pb.actor_id=b.actor_id
+    WHERE a.person_id=NEW.actor_id AND a.territory_id='pond' AND b.territory_id='pond'
+      AND pa.role='citizen' AND pb.role='citizen'
+      AND pa.influence BETWEEN 0 AND 5 AND pb.influence BETWEEN 0 AND 5
+      AND json_extract(NEW.genesis_json,'$.participants.A.id')=NEW.actor_id
+      AND json_extract(NEW.genesis_json,'$.participants.B.id')=NEW.opponent_id
+      AND json_extract(NEW.genesis_json,'$.participants.A.role')='citizen'
+      AND json_extract(NEW.genesis_json,'$.participants.B.role')='citizen'
+      AND json_extract(NEW.genesis_json,'$.battleId')=NEW.battle_id
+  ) THEN RAISE(ABORT,'ORDINARY_BEGINNER_PAIR_UNAVAILABLE') END;
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM ordinary_draft_battle_scope s
+    JOIN gameplay_battles b ON b.battle_id=s.battle_id
+    JOIN gameplay_battle_persons p ON p.battle_id=s.battle_id
+    WHERE p.person_id IN (NEW.actor_id,NEW.opponent_id)
+      AND b.phase NOT IN ('final','expired')
+      AND NOT EXISTS (SELECT 1 FROM gameplay_closed_draw_recognition r WHERE r.battle_id=b.battle_id)
+  ) THEN RAISE(ABORT,'ORDINARY_PARTICIPANT_BUSY') END;
+  INSERT INTO gameplay_create_battle
+    (battle_id,initial_state_json,creation_event_json,trusted_now_ms)
+  VALUES (NEW.battle_id,NEW.genesis_json,json_extract(NEW.genesis_json,'$.events[0]'),NEW.created_at_ms);
+  INSERT INTO gameplay_battle_persons(battle_id,side,person_id)
+    VALUES(NEW.battle_id,'A',NEW.actor_id),(NEW.battle_id,'B',NEW.opponent_id);
+  INSERT INTO ordinary_draft_battle_scope(battle_id) VALUES(NEW.battle_id);
+END;
+CREATE TRIGGER ordinary_draft_chat_battle_create_immutable
+BEFORE UPDATE ON ordinary_draft_chat_battle_creates
+WHEN NEW.actor_id<>OLD.actor_id OR NEW.operation_id<>OLD.operation_id OR NEW.opponent_id<>OLD.opponent_id
+  OR NEW.battle_id<>OLD.battle_id OR NEW.created_at_ms<>OLD.created_at_ms OR NEW.genesis_json<>OLD.genesis_json
+BEGIN SELECT RAISE(ABORT,'ORDINARY_CREATE_IMMUTABLE'); END;
+
+CREATE TRIGGER ordinary_draft_chat_battle_create_no_delete
+BEFORE DELETE ON ordinary_draft_chat_battle_creates
+BEGIN SELECT RAISE(ABORT,'ORDINARY_CREATE_IMMUTABLE'); END;

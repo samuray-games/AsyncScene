@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {insertFictionalProfileSession,signedProfileFixtureRequest} from './fixtures/ordinary-progress/ordinary-profile-signing-fixture.mjs';
+import vm from 'node:vm';
+import {createOrdinaryChallengeDraft} from '../src/ordinary-progress/ordinary-challenge-draft.mjs';
 import {createOrdinaryProfileAdmissionDraft} from '../src/ordinary-progress/ordinary-profile-admission-draft.mjs';
 import {readOrdinaryProgressSnapshot} from '../src/ordinary-progress/ordinary-progress-store.mjs';
 import {assertValid} from '../../tools/social_wire_schema.mjs';
@@ -15,7 +17,7 @@ function open(){
  const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
  for(const name of readdirSync(new URL('../migrations/',import.meta.url)).sort())sql.exec(read('../migrations/'+name));
  sql.exec(read('../production/identity-session-schema.sql'));
- for(const name of ['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql'])sql.exec(read('./fixtures/ordinary-progress/'+name));
+ for(const name of ['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-challenge-draft.sql'])sql.exec(read('./fixtures/ordinary-progress/'+name));
  const bind=(s,args=[])=>({s,args,bind(...v){return bind(s,v)},run(){const r=sql.prepare(s).run(...args);return {success:true,meta:{changes:Number(r.changes)}}},first(){return sql.prepare(s).get(...args)??null},all(){return {success:true,results:sql.prepare(s).all(...args)}}});
  const db={prepare(s){return bind(s)},async batch(stmts){sql.exec('BEGIN IMMEDIATE');try{const out=stmts.map(s=>/^\s*SELECT\b/i.test(s.s)?s.all():s.run());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}};
  return {db,sql};
@@ -70,5 +72,60 @@ test('existing signed person explicitly enters a separate ordinary draft; read a
   assert.equal((await owner.readOwn(await request(pilot,10,'GET'))).status,503);
 
   console.log('ORDINARY_PROFILE_ADMISSION_DRAFT_PASS');
+ }finally{sql.close()}
+});
+
+test('established fictional ordinary profiles use one real signed beginner challenge; no pilot or duplicate fight',async()=>{
+ const {db,sql}=open();
+ try{
+  await import('../../docs/conflict/tactical-resolver.js');
+  await import('../../docs/conflict/tactical-lifecycle.js');
+  const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
+  const box={Game:{}};box.window=box;
+  vm.runInNewContext(readFileSync(new URL('../../docs/ordinary-territory.js',import.meta.url),'utf8'),box);
+  assert.equal(box.Game.OrdinaryTerritory.defaultZone('y'),'pond');
+  const identity=tag=>insertFictionalProfileSession(db,{personId:'fictional_challenge_'+tag,tag:'challenge_'+tag,now,origin});
+  const a=await identity('alpha'),b=await identity('bravo'),c=await identity('charlie'),pilot=await identity('pilot');
+  const metadata=new Map([a,b,c].map((id,i)=>[id.personId,{personId:id.personId,displayName:'Fictional '+i,role:'citizen'}]));
+  const ownerArgs={db,expectedDestinationOrigin:origin,approvedSettings:settings,now:()=>now,resolveOrdinaryAdmission:id=>metadata.get(id)};
+  const profileOwner=createOrdinaryProfileAdmissionDraft(ownerArgs);
+  const available=new Set([a.personId+':'+b.personId,b.personId+':'+a.personId,a.personId+':'+c.personId]);
+  const challenge=createOrdinaryChallengeDraft({...ownerArgs,
+    isOrdinaryPairAvailable:(x,y)=>available.has(x+':'+y),
+    checkPair:box.Game.OrdinaryTerritory.checkPair,
+    buildGenesis({participants,createdAt}){const r=lc.createBattle({battleId:crypto.randomUUID(),participants,createdAt,deadlineAt:createdAt+60000});return r.ok?r.state:null;}
+  });
+  // Promise explicitly awaited so the same native verifier receives Request.
+  for(const [id,n] of [[a,1],[b,2],[c,3]])assert.equal((await profileOwner.enter(await signedProfileFixtureRequest(id,{n,now,origin}))).status,200);
+  const send=async(id,opponent,n,operation)=>challenge(await signedProfileFixtureRequest(id,{n,origin,now,path:'/v1/battles',body:JSON.stringify({opponentActorId:opponent.personId,clientOperationId:operation})}));
+  const count=()=>sql.prepare('SELECT COUNT(*) AS n FROM gameplay_battles').get().n;
+  assert.equal((await send(a,pilot,4,'invalid-pilot')).status,404);assert.equal(count(),0);
+  assert.equal((await send(pilot,b,5,'invalid-pilot')).status,404);assert.equal(count(),0);
+  // An existing profile outside this fixture game owner's available pair is not a challengeable opponent.
+  assert.equal((await send(c,b,6,'unavailable')).status,404);assert.equal(count(),0);
+  sql.prepare("UPDATE ordinary_draft_profile_admission SET territory_id='yard' WHERE person_id=?").run(b.personId);
+  assert.equal((await send(a,b,7,'away')).status,404);assert.equal(count(),0);
+  sql.prepare("UPDATE ordinary_draft_profile_admission SET territory_id='pond' WHERE person_id=?").run(b.personId);
+  sql.prepare('UPDATE ordinary_draft_progress SET influence=6 WHERE actor_id=?').run('ordinary-network-'+b.personId);
+  assert.equal((await send(a,b,13,'orange')).status,404);assert.equal(count(),0);
+  assert.equal(sql.prepare('SELECT territory_id FROM ordinary_draft_profile_admission WHERE person_id=?').get(b.personId).territory_id,'pond');
+  sql.prepare('UPDATE ordinary_draft_progress SET influence=0 WHERE actor_id=?').run('ordinary-network-'+b.personId);
+  const before=await readOrdinaryProgressSnapshot(db);
+  const created=await send(a,b,8,'challenge-1');assert.equal(created.status,201,await created.clone().text());
+  const receipt=await created.json();assert.equal(receipt.replayed,false);assertValid('createBattleResponse',receipt);
+  assert.equal(count(),1);
+  const battle=sql.prepare('SELECT phase,state_json FROM gameplay_battles WHERE battle_id=?').get(receipt.battleId);
+  const native=JSON.parse(battle.state_json);assert.equal(battle.phase,'created');
+  assert.equal(native.participants.A.id,a.personId);assert.equal(native.participants.B.id,b.personId);
+  assert.ok(sql.prepare('SELECT 1 FROM ordinary_draft_battle_scope WHERE battle_id=?').get(receipt.battleId));
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_persons WHERE battle_id=?').get(receipt.battleId).n,2);
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
+  const repeated=await send(a,b,9,'challenge-1');assert.equal(repeated.status,200);
+  assert.deepEqual(await repeated.json(),{battleId:receipt.battleId,replayed:true});assert.equal(count(),1);
+  assert.equal((await send(a,c,10,'challenge-1')).status,409);assert.equal(count(),1);
+  assert.equal((await send(b,a,11,'busy-peer')).status,409);assert.equal(count(),1);
+  assert.equal((await send(a,c,12,'busy-self')).status,409);assert.equal(count(),1);
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
+  console.log('ORDINARY_SIGNED_CHALLENGE_DRAFT_PASS');
  }finally{sql.close()}
 });

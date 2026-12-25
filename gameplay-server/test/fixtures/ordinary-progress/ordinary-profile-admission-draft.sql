@@ -5,7 +5,8 @@
 CREATE TABLE ordinary_draft_profile_admission (
   person_id TEXT PRIMARY KEY REFERENCES gameplay_persons(person_id),
   actor_id TEXT NOT NULL UNIQUE CHECK(actor_id='ordinary-network-'||person_id),
-  display_name TEXT NOT NULL CHECK(length(display_name) BETWEEN 1 AND 48)
+  display_name TEXT NOT NULL CHECK(length(display_name) BETWEEN 1 AND 48),
+  territory_id TEXT NOT NULL DEFAULT 'pond' CHECK(territory_id IN ('pond','yard','district','center'))
 );
 CREATE TRIGGER ordinary_draft_profile_admit
 AFTER INSERT ON ordinary_draft_profile_admission
