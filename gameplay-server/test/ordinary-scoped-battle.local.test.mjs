@@ -20,14 +20,17 @@ try {
  assert.deepEqual(schema().filter(x=>!x.name.startsWith('ordinary_draft_')),beforeSchema);
  function bind(sql,args=[]){return {sql,args,bind(...v){return bind(sql,v)},run(){const r=sqlite.prepare(sql).run(...args);return {success:true,meta:{changes:Number(r.changes)}}},all(){return {success:true,results:sqlite.prepare(sql).all(...args).map(row=>({...row}))}},first(){const r=sqlite.prepare(sql).get(...args);return r?{...r}:null}}}
  const db={prepare(sql){return bind(sql)},async batch(stmts){sqlite.exec('BEGIN');try{const out=stmts.map(s=>/^\s*SELECT\b/i.test(s.sql)?s.all():s.run());sqlite.exec('COMMIT');return out}catch(e){sqlite.exec('ROLLBACK');throw e}}};
- const a=createOrdinaryNetworkEntry(db,{personId:'fictional-a'}),b=createOrdinaryNetworkEntry(db,{personId:'fictional-b'});
+ const personA='a2000000-0000-4000-8000-000000000001',personB='a2000000-0000-4000-8000-000000000002';
+ const a=createOrdinaryNetworkEntry(db,{personId:personA}),b=createOrdinaryNetworkEntry(db,{personId:personB});
  const A=(await a.enterNewOrdinaryProfile()).profile.actorId,B=(await b.enterNewOrdinaryProfile()).profile.actorId;
  const persistence=createOrdinaryScopedBattlePersistence(db,config);
+ for(const id of [personA,personB]) await db.prepare('INSERT INTO gameplay_persons(person_id,created_at_ms) VALUES (?,?)').bind(id,now).run();
  const initial=await readOrdinaryProgressSnapshot(db);
  function create(id){const result=lc.createBattle({battleId:id,deadlineAt:now+60000,createdAt:now,participants:{A:{id:A,role:'citizen'},B:{id:B,role:'citizen'}}});assert.ok(result.ok);return result.state;}
- // This test supplies the fictional native-shaped creation and saved-state
- // statements. It is NOT a test of the real HTTP/participant command owner.
- function insert(s){return db.prepare('INSERT INTO gameplay_battles (battle_id,version,rules_version,phase,state_json,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?,?,?)').bind(s.battleId,s.version,s.rulesVersion,s.phase,JSON.stringify(s),now,now);}
+ // Actual existing native genesis SQL on a disposable test DB; the
+ // remaining participant moves are native lifecycle fixture states, not HTTP.
+ function nativeGenesis(s){return [db.prepare('INSERT INTO gameplay_create_battle (battle_id,initial_state_json,creation_event_json,trusted_now_ms) VALUES (?,?,?,?)').bind(s.battleId,JSON.stringify(s),JSON.stringify(s.events[0]),now),db.prepare('INSERT INTO gameplay_battle_persons (battle_id,side,person_id) VALUES (?,?,?)').bind(s.battleId,'A',personA),db.prepare('INSERT INTO gameplay_battle_persons (battle_id,side,person_id) VALUES (?,?,?)').bind(s.battleId,'B',personB)];}
+ async function assertGenesis(s){const row=await db.prepare('SELECT phase,version FROM gameplay_battles WHERE battle_id=?').bind(s.battleId).first();assert.deepEqual(row,{phase:'created',version:0});const count=await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_persons WHERE battle_id=?').bind(s.battleId).first();assert.equal(count.n,2);const people=await db.prepare('SELECT side,person_id FROM gameplay_battle_persons WHERE battle_id=? ORDER BY side').bind(s.battleId).all();assert.deepEqual(people.results,[{side:'A',person_id:personA},{side:'B',person_id:personB}]);const outbox=await db.prepare('SELECT COUNT(*) AS n FROM gameplay_event_outbox WHERE battle_id=?').bind(s.battleId).first();assert.equal(outbox.n,1);}
  function final(s){
   for(const [type,actor,selection] of [['commit',A,{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'S',role:'citizen'}],['commit',B,{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'C',role:'citizen'}],['reveal','system',null],['finalize','system',null]]){
    const cmd={type,actorId:actor,participantId:actor==='system'?null:actor,commandId:type+':'+actor,expectedVersion:s.version};
@@ -38,12 +41,12 @@ try {
   assert.equal(s.recognizedOutcome,'A_WIN');return s;
  }
  function write(s){return db.prepare('UPDATE gameplay_battles SET version=?,phase=?,state_json=?,updated_at_ms=? WHERE battle_id=?').bind(s.version,s.phase,JSON.stringify(s),now,s.battleId);}
- const old=create('fictional-old-mode');await insert(old).run();
+ const old=create('a1000000-0000-4000-8000-000000000001');await db.batch(nativeGenesis(old));await assertGenesis(old);
  const oldFinal=final(old);await persistence.runNativeTransition(write(oldFinal),oldFinal,now);
  assert.deepEqual(await readOrdinaryProgressSnapshot(db),initial);
  assert.equal((await db.prepare('SELECT phase FROM gameplay_battles WHERE battle_id=?').bind(oldFinal.battleId).first()).phase,'final');
- const newBattle=create('fictional-new-ordinary-mode');
- await persistence.runOrdinaryCreation([insert(newBattle)],newBattle);
+ const newBattle=create('a1000000-0000-4000-8000-000000000002');
+ await persistence.runOrdinaryCreation(nativeGenesis(newBattle),newBattle);await assertGenesis(newBattle);
  assert.ok(await db.prepare('SELECT battle_id FROM ordinary_draft_battle_scope WHERE battle_id=?').bind(newBattle.battleId).first());
  const state=final(newBattle);await persistence.runNativeTransition(write(state),state,now);
  const saved=await readOrdinaryProgressSnapshot(db);
@@ -56,5 +59,5 @@ try {
  await persistence.runNativeTransition(write(state),state,now+1000);
  assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
  assert.equal((await db.prepare('SELECT phase FROM gameplay_battles WHERE battle_id=?').bind(state.battleId).first()).phase,'final');
- console.log('ORDINARY_SCOPE_DRAFT_FIXTURE',JSON.stringify({oldFinal:oldFinal.recognizedOutcome,oldAccountingUnchanged:true,previousSchemaObjects:beforeSchema.length,newFinal:state.recognizedOutcome,winner,loser,receiptCount:saved.snapshot.settled.length,revision:saved.revision}));
+ console.log('ORDINARY_SCOPE_DRAFT_FIXTURE',JSON.stringify({oldFinal:oldFinal.recognizedOutcome,oldAccountingUnchanged:true,nativeGenesis:true,distinctGameActorsAndPersons:true,previousSchemaObjects:beforeSchema.length,newFinal:state.recognizedOutcome,winner,loser,receiptCount:saved.snapshot.settled.length,revision:saved.revision}));
 }finally{sqlite.close()}
