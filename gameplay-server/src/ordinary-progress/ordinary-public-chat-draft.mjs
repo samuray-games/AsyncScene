@@ -16,11 +16,12 @@ async function readBody(request,max){
  return JSON.parse(text+decoder.decode());
 }
 function wire(row){
- const shaped=createPublicMessage({messageId:row.message_id,conversationId,authorActorId:row.author_actor_id,authorDisplayName:row.author_display_name,createdAtServer:row.created_at_server,content:{text:row.text}});
+ if(row.state==='deleted')return {messageId:row.message_id,schemaVersion:1,conversationId,channel:'public',authorActorId:row.author_actor_id,authorDisplayName:row.author_display_name,kind:'text',content:null,createdAtServer:row.created_at_server,revision:row.revision,state:'deleted'};
+ const shaped=createPublicMessage({messageId:row.message_id,conversationId,authorActorId:row.author_actor_id,authorDisplayName:row.author_display_name,createdAtServer:row.created_at_server,revision:row.revision??1,content:{text:row.text}});
  if(!shaped.ok)throw Error('ordinary saved message invalid');
  return shaped.message;
 }
-export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission}){
+export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission,revisionReads=false}){
  if(typeof resolveOrdinaryAdmission!=='function')throw TypeError('existing ordinary owner required');
  const seam={db,expectedDestinationOrigin,approvedSettings,now,createK1Verifier:createK1RequestVerifier};
  const ownerAllows=id=>{const p=resolveOrdinaryAdmission(id);return p?.personId===id&&p.role==='citizen';};
@@ -59,7 +60,7 @@ export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,appr
   // Admission is checked in the same actual read query; no legacy messages.
   const admitted=await db.prepare('SELECT 1 AS present FROM ordinary_draft_profile_admission WHERE person_id=?').bind(personId).first();
   if(!admitted?.present)return send({error:'UNAUTHORIZED'},401);
-  const rows=(await db.prepare('SELECT m.* FROM ordinary_draft_public_messages m WHERE m.sequence>? AND EXISTS (SELECT 1 FROM ordinary_draft_profile_admission a WHERE a.person_id=?) ORDER BY m.sequence LIMIT 51').bind(after,personId).all()).results;
+  const rows=(await db.prepare(`SELECT m.* FROM ${revisionReads?'ordinary_draft_message_current':'ordinary_draft_public_messages'} m WHERE m.sequence>? ${revisionReads?"AND m.channel='public'":''} AND EXISTS (SELECT 1 FROM ordinary_draft_profile_admission a WHERE a.person_id=?) ORDER BY m.sequence LIMIT 51`).bind(after,personId).all()).results;
   const items=rows.slice(0,50);
   return send({messages:items.map(wire),nextAfter:items.at(-1)?.sequence??after,hasMore:rows.length>50});
  }

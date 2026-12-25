@@ -21,8 +21,8 @@ async function readBody(request,max){
 }
 const wire=r=>({messageId:r.message_id,schemaVersion:1,conversationId:r.conversation_id,channel:'private',
  authorActorId:r.author_actor_id,authorDisplayName:r.author_display_name,recipientActorId:r.recipient_actor_id,
- recipientDisplayName:r.recipient_display_name,kind:'text',content:{text:r.text},createdAtServer:r.created_at_server,revision:1,state:'active'});
-export function createOrdinaryPrivateChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission}){
+ recipientDisplayName:r.recipient_display_name,kind:'text',content:r.state==='deleted'?null:{text:r.text},createdAtServer:r.created_at_server,revision:r.revision??1,state:r.state??'active'});
+export function createOrdinaryPrivateChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission,revisionReads=false}){
  if(typeof resolveOrdinaryAdmission!=='function')throw TypeError('existing ordinary owner required');
  const ownerAllows=id=>{const p=resolveOrdinaryAdmission(id);return p?.personId===id&&p.role==='citizen';};
  const seam={db,expectedDestinationOrigin,approvedSettings,now,createK1Verifier:createK1RequestVerifier};
@@ -59,7 +59,7 @@ export function createOrdinaryPrivateChatDraft({db,expectedDestinationOrigin,app
   const verify=createK1RequestVerifier({...readSeam,resolveTrustedSession:session.resolveTrustedSession});
   const checked=await verify(request),personId=checked?.verifiedRequest?.actorId;
   if(checked?.ok!==true||!ownerAllows(personId))return send({error:'UNAUTHORIZED'},401);
-  const membership='FROM ordinary_draft_private_messages m JOIN ordinary_draft_profile_admission a ON a.person_id=? AND a.actor_id IN (m.author_actor_id,m.recipient_actor_id)';
+  const membership=`FROM ${revisionReads?'ordinary_draft_message_current':'ordinary_draft_private_messages'} m JOIN ordinary_draft_profile_admission a ON a.person_id=? AND a.actor_id IN (m.author_actor_id,m.recipient_actor_id) ${revisionReads?"AND m.channel='private'":''}`;
   const admitted=await db.prepare('SELECT 1 AS present FROM ordinary_draft_profile_admission WHERE person_id=?').bind(personId).first();
   if(!admitted?.present)return send({error:'UNAUTHORIZED'},401);
   if(conversation&&!(await db.prepare(`SELECT 1 AS present ${membership} WHERE m.conversation_id=? LIMIT 1`).bind(personId,conversation).first())?.present)

@@ -15,7 +15,7 @@ const useD1=process.env.ORDINARY_PRIVATE_CHAT_WORKERD==='1';
 const sql=useD1?null:new DatabaseSync(':memory:');
 let platform=null,tmp=null,db;
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
-const files=[...readdirSync(new URL('../migrations/',import.meta.url)).sort().map(name=>'../migrations/'+name),'../production/identity-session-schema.sql',...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-public-chat-draft.sql','ordinary-private-chat-draft.sql'].map(name=>'./fixtures/ordinary-progress/'+name)];
+const files=[...readdirSync(new URL('../migrations/',import.meta.url)).sort().map(name=>'../migrations/'+name),'../production/identity-session-schema.sql',...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-message-operation-draft.sql','ordinary-public-chat-draft.sql','ordinary-private-chat-draft.sql'].map(name=>'./fixtures/ordinary-progress/'+name)];
 if(useD1){
  const {getPlatformProxy}=await import('wrangler');
  tmp=mkdtempSync(join(tmpdir(),'ordinary-private-chat-d1-'));
@@ -93,6 +93,18 @@ try{
  const conversationB=await (await list(b,31,m.conversationId)).json();assert.equal(conversationB.nextAfter,2);assert.deepEqual(conversationB.messages,[m,other]);
  const foreignCursor=await (await list(c,32,null,mailboxA.nextAfter)).json();assert.deepEqual(foreignCursor.messages,[]);
  assert.equal(await count(),3);
+ // Same author cannot redirect one operation between public and private.
+ // The public feed is still empty of all prior DM content.
+ const sendPublic=async(i,n,key,text)=>publicChat(await signedProfileFixtureRequest(i,{n,now,origin,path:'/v1/ordinary/public-messages',body:JSON.stringify({type:'message.create',clientOperationId:key,content:{text}})}));
+ assert.equal((await sendPublic(a,33,operation,sentinel)).status,403);
+ const publicKey='ordinary_public_shared_key_1';
+ const pub=await sendPublic(a,34,publicKey,'Обычная фраза');assert.equal(pub.status,200);const publicAck=await pub.json();
+ assert.notEqual(publicAck.message.messageId,m.messageId);
+ assert.equal((await send(a,35,content(c,'Смена канала',publicKey))).status,403);
+ const publicRepeat=await sendPublic(a,36,publicKey,'Обычная фраза');assert.equal(publicRepeat.status,200);assert.deepEqual(await publicRepeat.json(),publicAck);
+ assert.equal(await count(),3);
+ const receipts=(await db.prepare('SELECT kind,entity_id FROM ordinary_draft_message_operation ORDER BY kind,entity_id').all()).results;
+ assert.equal(receipts.length,4);assert.equal(new Set(receipts.map(r=>r.entity_id)).size,4);
  owners.delete(a.personId);assert.equal((await list(a,27)).status,401);assert.equal((await send(a,28,content(c,'Отозван','ordinary_dm_revoked_0001'))).status,403);
  assert.equal(await count(),3);
  console.log(useD1?'ORDINARY_PRIVATE_CHAT_SIGNED_D1_PASS':'ORDINARY_PRIVATE_CHAT_SIGNED_SQLITE_PASS');

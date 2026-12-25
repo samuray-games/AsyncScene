@@ -21,3 +21,17 @@ BEGIN SELECT RAISE(ABORT,'ORDINARY_MESSAGE_IMMUTABLE'); END;
 CREATE TRIGGER ordinary_draft_public_message_no_delete
 BEFORE DELETE ON ordinary_draft_public_messages
 BEGIN SELECT RAISE(ABORT,'ORDINARY_MESSAGE_IMMUTABLE'); END;
+
+-- Same verified author operation cannot switch channel. Same-channel replay
+-- is still decided by the original row's exact canonical operation.
+CREATE TRIGGER ordinary_draft_public_operation_scope
+BEFORE INSERT ON ordinary_draft_public_messages
+WHEN EXISTS(SELECT 1 FROM ordinary_draft_message_operation r
+ WHERE r.author_actor_id=NEW.author_actor_id AND r.client_operation_id=NEW.client_operation_id AND r.kind<>'public.create')
+BEGIN SELECT RAISE(ABORT,'ORDINARY_MESSAGE_OPERATION_CONFLICT'); END;
+CREATE TRIGGER ordinary_draft_public_operation_receipt
+AFTER INSERT ON ordinary_draft_public_messages
+BEGIN
+ INSERT INTO ordinary_draft_message_operation(author_actor_id,client_operation_id,kind,entity_id)
+ VALUES(NEW.author_actor_id,NEW.client_operation_id,'public.create',NEW.message_id);
+END;

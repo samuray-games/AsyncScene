@@ -14,7 +14,7 @@ const useD1=process.env.ORDINARY_PUBLIC_CHAT_WORKERD==='1';
 const sql=useD1?null:new DatabaseSync(':memory:');
 let platform=null,tmp=null,db;
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
-const files=[...readdirSync(new URL('../migrations/',import.meta.url)).sort().map(name=>'../migrations/'+name),'../production/identity-session-schema.sql',...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-public-chat-draft.sql'].map(name=>'./fixtures/ordinary-progress/'+name)];
+const files=[...readdirSync(new URL('../migrations/',import.meta.url)).sort().map(name=>'../migrations/'+name),'../production/identity-session-schema.sql',...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-message-operation-draft.sql','ordinary-public-chat-draft.sql'].map(name=>'./fixtures/ordinary-progress/'+name)];
 if(useD1){
  const {getPlatformProxy}=await import('wrangler');
  tmp=mkdtempSync(join(tmpdir(),'ordinary-public-chat-d1-'));
