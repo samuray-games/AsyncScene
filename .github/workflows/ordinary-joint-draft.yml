@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          node --test gameplay-server/test/dot-combined-outcome-regression.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-candidate.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-valid-session.probe.mjs gameplay-server/test/ordinary-progress-plan.test.mjs gameplay-server/test/ordinary-storage-draft.local.test.mjs gameplay-server/test/ordinary-d1-batch-plan.local.test.mjs gameplay-server/test/ordinary-first-fictional-battle.test.mjs gameplay-server/test/ordinary-incremental-fictional-citizen.test.mjs
+          node --test gameplay-server/test/dot-combined-outcome-regression.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-candidate.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-valid-session.probe.mjs gameplay-server/test/ordinary-progress-plan.test.mjs gameplay-server/test/ordinary-storage-draft.local.test.mjs gameplay-server/test/ordinary-d1-batch-plan.local.test.mjs gameplay-server/test/ordinary-first-fictional-battle.test.mjs gameplay-server/test/ordinary-incremental-fictional-citizen.test.mjs gameplay-server/test/ordinary-progress-view.local.test.mjs
       - name: Install pinned Wrangler for disposable local D1 fixtures
         env:
           WRANGLER_SEND_METRICS: 'false'
