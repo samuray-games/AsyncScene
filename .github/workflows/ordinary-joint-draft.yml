@@ -382,6 +382,8 @@ jobs:
           grep -Fxq 'AsyncScene/Web ORDINARY_OWN_BATTLE_NAVIGATION_BROWSER_PASS' "$log"
           grep -Fxq 'docs ORDINARY_TERMINAL_EVENT_HISTORY_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_TERMINAL_EVENT_HISTORY_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_DIRECT_NPC_WITNESS_HISTORY_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_DIRECT_NPC_WITNESS_HISTORY_PASS' "$log"
           ORDINARY_BROWSER_REPEAT_VOTER=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           grep -Fxq 'docs ORDINARY_REPEAT_VIEWER_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_REPEAT_VIEWER_BROWSER_PASS' "$log"
