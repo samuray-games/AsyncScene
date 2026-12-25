@@ -63,3 +63,16 @@ jobs:
           grep -Fxq '# pass 4' "$log"
           grep -Fxq '# fail 0' "$log"
           grep -Fxq '# skipped 0' "$log"
+      - name: Composed ordinary weekly progression with actual local workerd
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap gameplay-server/test/ordinary-weekly-composed.local.test.mjs | tee "$log"
+          grep -Fxq '# tests 6' "$log"
+          grep -Fxq '# pass 6' "$log"
+          grep -Fxq '# fail 0' "$log"
+          grep -Fxq '# skipped 0' "$log"
