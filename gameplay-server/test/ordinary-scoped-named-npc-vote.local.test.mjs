@@ -24,6 +24,7 @@ import {insertFictionalProfileSession,signedProfileFixtureRequest} from './fixtu
 import {buildOrdinaryBattleCatalog} from '../production/ordinary-battle-catalog.mjs';
 import {playerLine} from '../production/first-battle-existing-lines.mjs';
 import {createSignedSpectatorVoteHandler} from '../production/signed-spectator-ballot-store.mjs';
+import {createOrdinarySpectatorResultDraft,createOrdinarySpectatorNamesDraft} from '../src/ordinary-progress/ordinary-spectator-result-draft.mjs';
 const authoredFixture=process.env.ORDINARY_AUTHORED_FIXTURE==='1';
 const authoredBaseline=process.env.ORDINARY_AUTHORED_BASELINE==='1';
 const authoredOverlay=process.env.ORDINARY_AUTHORED_OVERLAY==='1';
@@ -205,7 +206,7 @@ print(json.dumps(out))
  let viewer=null,poorViewer=null,establishedViewer=null,secondViewer=null;
  if(mixed){
   Object.assign(env,{SIGNED_VOTE_API_ORIGIN:challengeArgs.expectedDestinationOrigin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'1024'});
-  adapters.signedVote=createSignedSpectatorVoteHandler({...challengeArgs,requireVoteWindow:true});
+  adapters.signedVote=createSignedSpectatorVoteHandler({...challengeArgs,requireVoteWindow:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db)});
   viewer=await insertFictionalProfileSession(db,{personId:'a2000000-0000-4000-8000-000000000009',tag:'mixed_viewer',now:clock,origin:env.SIGNED_VOTE_API_ORIGIN});
   signedEligible.set(viewer.personId,{personId:viewer.personId,role:'citizen',displayName:'Fictional viewer'});
   assert.equal((await signedOwner.enter(await signedProfileFixtureRequest(viewer,{n:1,now:clock,origin:env.SIGNED_VOTE_API_ORIGIN}))).status,200);
@@ -317,6 +318,8 @@ print(json.dumps(out))
   const d=await get(viewer,2,'/v1/battles?scope=public');
   assert.equal(d.status,200);assert.deepEqual((await d.json()).battles,[{battleId,phase:'revealed'}]);
   const eligibility=await get(viewer,3,'/v1/battles/'+battleId+'/votes');assert.equal(eligibility.status,200);assert.equal((await eligibility.json()).eligible,true);
+  const openView=await get(viewer,8,'/v1/battles/'+battleId);
+  assert.equal(openView.status,200);assert.deepEqual(await openView.json(),{battleId,phase:'revealed',participantNames:{A:'Fictional 0',B:'Fictional 1'},vote:{status:'open',eligible:true}});
   const self=await get(sessions[0],47,'/v1/battles/'+battleId+'/votes');assert.equal(self.status,200);assert.equal((await self.json()).eligible,false);
   assert.notEqual((await cast(sessions[0],48,'A')).status,200);
   const beforeCast=paidViewerCast?await readOrdinaryProgressSnapshot(db):null;
@@ -447,7 +450,21 @@ print(json.dumps(out))
   }
  }
  assert.deepEqual((await db.prepare('SELECT ordinary_npc_id,ordinary_judge_version,choice FROM gameplay_social_npc_ballots WHERE vote_id=? ORDER BY fixture_slot').bind(vote.vote_id).all()).results,named.results);
- if(mixed){const stored=await db.prepare('SELECT person_id,choice FROM gameplay_social_ballots WHERE vote_id=?').bind(vote.vote_id).all();assert.deepEqual(stored.results,[{person_id:viewer.personId,choice:viewerChoice}]);console.log(useD1?'ORDINARY_MIXED_QUORUM_D1_PASS':'ORDINARY_MIXED_QUORUM_SQLITE_PASS');}
+ if(mixed){
+  const stored=await db.prepare('SELECT person_id,choice FROM gameplay_social_ballots WHERE vote_id=?').bind(vote.vote_id).all();
+  assert.deepEqual(stored.results,[{person_id:viewer.personId,choice:viewerChoice}]);
+  const directory=async(actor,n)=>worker.fetch(await signedProfileFixtureRequest(actor,{n,method:'GET',path:'/v1/battles?scope=public',now:clock,origin:env.SIGNED_VOTE_API_ORIGIN}),env);
+  const res=await directory(viewer,6);assert.equal(res.status,200);
+  const expected={battles:[],chatResult:{battleId,winnerName:close.final_choice==='A'?'Fictional 0':'Fictional 1',winnerVotes:Math.max(close.count_a,close.count_b),otherVotes:Math.min(close.count_a,close.count_b)}};
+  assert.deepEqual(await res.json(),expected);
+  const again=await directory(viewer,7);assert.equal(again.status,200);assert.deepEqual(await again.json(),expected);
+  for(const actor of [sessions[0],sessions[1],poorViewer,establishedViewer,secondViewer].filter(Boolean)){
+   const noView=await directory(actor,49);assert.equal(noView.status,200);assert.deepEqual(await noView.json(),{battles:[]});
+  }
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+  console.log(useD1?'ORDINARY_VIEWER_SAVED_RESULT_D1_PASS':'ORDINARY_VIEWER_SAVED_RESULT_SQLITE_PASS');
+  console.log(useD1?'ORDINARY_MIXED_QUORUM_D1_PASS':'ORDINARY_MIXED_QUORUM_SQLITE_PASS');
+ }
  console.log('ORDINARY_NAMED_FIXTURE_ROWS',JSON.stringify(named.results));
  if(authoredOverlay&&!authoredFixture)console.log(useD1?'ORDINARY_AUTHORED_LEGACY_DRAW_D1_PASS':'ORDINARY_AUTHORED_LEGACY_DRAW_SQLITE_PASS');
  console.log(useD1?'ORDINARY_NAMED_WORKERD_D1_PASS':'ORDINARY_NAMED_SQLITE_PASS');

@@ -313,7 +313,8 @@ export function createSignedSpectatorBallotStore({
 /** Compose the existing route and transaction using the same trusted database. */
 export function createSignedSpectatorVoteHandler(options) {
   const { db, expectedDestinationOrigin, approvedSettings,
-    now = () => Date.now(), cryptoProvider = globalThis.crypto, requireVoteWindow = false } = options;
+    now = () => Date.now(), cryptoProvider = globalThis.crypto, requireVoteWindow = false,
+    readOrdinaryViewerResult = null, readOrdinaryViewerNames = null } = options;
   const voteTransaction = createSignedSpectatorBallotStore(options);
   function verifyProof(request, { expectedMethod, expectedPath }) {
     const seam = {
@@ -354,7 +355,11 @@ export function createSignedSpectatorVoteHandler(options) {
       const found = await db.prepare(`SELECT v.battle_id AS battleId ${openSpectatorVoteFrom(requireVoteWindow)}
         ORDER BY v.battle_id LIMIT 2`).bind(nowMs, actorId).all();
       const battles = found.results.map(row => ({ battleId: row.battleId, phase: "revealed" }));
-      const chatResult = requireVoteWindow && !battles.length ? await readChatResult(db, actorId) : null;
+      // Explicit ordinary draft adapter only. It owns this projection when
+      // supplied; never fall back to an old pilot result for ordinary mode.
+      // The same verified person is passed, never a client-supplied identity.
+      const chatResult = requireVoteWindow && !battles.length
+        ? (typeof readOrdinaryViewerResult === "function" ? await readOrdinaryViewerResult(actorId) : await readChatResult(db, actorId)) : null;
       return Response.json(chatResult ? { battles, chatResult } : { battles }, { headers });
     }
     const eligible = await readSpectatorVoteEligibility(db, { battleId, actorId, nowMs, requireVoteWindow });
@@ -369,7 +374,9 @@ export function createSignedSpectatorVoteHandler(options) {
       vote.myBallot = row.myBallot;
       vote.eligible = false;
     }
+    const participantNames = typeof readOrdinaryViewerNames === "function"
+      ? await readOrdinaryViewerNames(actorId,battleId) : null;
     return Response.json({ battleId, phase: "revealed",
-      participantNames: { A: "Сторона А", B: "Сторона Б" }, vote }, { headers });
+      participantNames: participantNames || { A: "Сторона А", B: "Сторона Б" }, vote }, { headers });
   };
 }
