@@ -164,7 +164,7 @@ async function runTree(browser,tree){
    const chatButton=page.locator('#ordinaryChatStickerBtn');assert.equal(await chatButton.getAttribute('title'),'Стикеры · сохранение не подтверждено');
    await chatButton.tap();
    const temporary=page.locator('#ordinaryStickerDialog');await temporary.waitFor({state:'visible'});
-   assert.equal(await temporary.getByRole('status').innerText(),'Стикеры появятся в текущей игре. Сохранение после перезагрузки не подтверждено.');
+   assert.equal(await temporary.locator(':scope > p[role="status"]').innerText(),'Стикеры появятся в текущей игре. Сохранение после перезагрузки не подтверждено.');
    const card=temporary.locator('.card').filter({has:page.locator('.name',{hasText:chatTitle})});await card.waitFor({state:'visible'});await card.getByRole('button',{name:'Отправить',exact:true}).tap();
    await temporary.waitFor({state:'hidden'});
    await fullImage(page.locator('#chatLog img[data-sticker-id="'+chatId+'"]').last());
