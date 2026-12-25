@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fictional ordinary saved-result renderer fixture</title>
+<link rel="stylesheet" href="/social-battles.css">
+<style>
+:root{--text:#111827;--muted:#475569;--bg:#fff;--rcol:#b91c1c;--chipNeutralBg:#f1f5f9;--chipNeutralBorder:#cbd5e1;--chipHiddenBg:#fff}
+*{box-sizing:border-box}body{margin:0;padding:12px;background:var(--bg);font:16px system-ui}
+#chatLog{max-width:100%;max-height:740px;overflow:auto;display:flex;flex-direction:column}#battlesBlock{max-width:100%}
+</style>
+<body><main><div id="chatLog"></div><section id="battlesBlock"><div id="battlesBody"></div></section></main>
+<script id="fixture-data" type="application/json">__SAVED_FIXTURE_JSON__</script>
+<script>
+// Fixture shell/transport only. No external requests; the original renderer
+// performs its normal boot/read/render flow. No actual session or account.
+const fixture=JSON.parse(document.getElementById('fixture-data').textContent);
+const record={me:0,list:0,get:0,writes:0};
+window.fixtureReads=record;
+const copy=x=>structuredClone(x);
+window.Game={
+ SocialConfig:{read:()=>({enabled:true,apiOrigin:'fictional-local-fixture'})},
+ SocialSession:{getSession:async()=>({sessionId:'fictional-ui-fixture'})},
+ SocialApi:{create:()=>({
+  me:async()=>{record.me++;return copy(fixture.me)},players:async()=>({players:[]}),
+  listBattles:async()=>{record.list++;return {battles:[copy(fixture.summary)],awaitingMyAction:0}},
+  getBattle:async(id)=>{record.get++;if(id!==fixture.view.battleId)throw Error('fixture mismatch');return copy(fixture.view)},
+  createBattle:async()=>{record.writes++;throw Error('read-only fixture')},
+  commit:async()=>{record.writes++;throw Error('read-only fixture')}
+ })}
+};
+</script>
+<script src="/tactical-resolver.js"></script>
+<script src="/social-battles-ui.js"></script>
+</body></html>

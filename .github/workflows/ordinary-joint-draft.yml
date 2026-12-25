@@ -76,3 +76,23 @@ jobs:
           grep -Fxq '# pass 6' "$log"
           grep -Fxq '# fail 0' "$log"
           grep -Fxq '# skipped 0' "$log"
+      - name: Render saved ordinary result in both fictional player views
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object docs/conflict/tactical-resolver.js)" = be66af4ca1075653261d37d7384108a48fe9de1a
+          test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
+          test "$(git hash-object docs/social/social-battles-ui.js)" = e57d42486e33315048f40b5bee8aea5c20a7740e
+          test "$(git hash-object docs/social/social-battles.css)" = d9e20099f7bd57cdba739f49e034cd699e658279
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-saved-result-renderer.local.mjs | tee "$log"
+          grep -Fxq 'A NATIVE_SAVED_RESULT_RENDER_RELOAD PASS' "$log"
+          grep -Fxq 'B NATIVE_SAVED_RESULT_RENDER_RELOAD PASS' "$log"
+          grep -Fxq 'BOTH_PERSPECTIVES_RENDERED_FROM_UNCHANGED_SQLITE PASS' "$log"
