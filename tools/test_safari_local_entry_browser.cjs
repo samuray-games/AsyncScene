@@ -15,13 +15,26 @@ function serve(tree){
  });
  return {server,count:()=>apiCalls};
 }
-async function normal(page){
+async function normal(page,allowRecovery=false){
  await page.waitForFunction(()=>typeof Game?.UI?.renderChatSmart==='function'&&typeof Game?.SocialSession?.getSession==='function',null,{timeout:18000});
- const already=await page.evaluate(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true);
- if(!already){const b=page.locator('#btnStart');await b.waitFor({state:'visible',timeout:12000});await b.click();}
- await page.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});
+ const status=()=>page.evaluate(()=>({started:Game.__S?.flags?.started===true||Game.__S?.isStarted===true,recovery:!!document.getElementById('ordinaryWorldRecoveryNotice')}));
+ let state=await status();
+ if(!state.started&&!state.recovery){const b=page.locator('#btnStart');await b.waitFor({state:'visible',timeout:12000});await b.click();}
+ await page.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true||!!document.getElementById('ordinaryWorldRecoveryNotice'),null,{timeout:15000});
+ state=await status();
+ if(state.recovery){
+  const notice=await page.locator('#ordinaryWorldRecoveryNotice').innerText();
+  assert.ok(allowRecovery,'unexpected local recovery: '+notice);
+  // The fixture switches the old flag while a local session is marked dirty.
+  // The existing recovery owner must ask, not silently reset that save.
+  const recover=page.getByRole('button',{name:'Восстановить последнее сохранение',exact:true});
+  await recover.waitFor({state:'visible',timeout:5000});
+  await recover.click();
+  await page.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});
+ }
  assert.equal(await page.evaluate(()=>Game.SocialConfig.read().reason),'FLAG_OFF');
  await page.locator('#chatLog').waitFor({state:'visible',timeout:12000});
+ return state.recovery;
 }
 async function run(browser,tree){
  const {server,count}=serve(tree);await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
@@ -51,7 +64,10 @@ async function run(browser,tree){
   assert.ok(await page.locator('#socialBattlesRoot .sb-error').count());
   const before=count();
   await escape.click();await page.waitForURL('**/AsyncScene/?play=local&v=safari-local-20261225');
-  await normal(page);
+  const saveAtEscape=await page.evaluate(()=>window.__ordinarySaveAtNavigation);
+  assert.equal(saveAtEscape,initial.save);
+  const recovered=await normal(page,true);
+  assert.equal(recovered,true,'dirty checkpoint should require existing recovery choice');
   const restored=await page.evaluate(async ({origin,key})=>{
    Game.UI.stopLoops();
    return {flag:localStorage.getItem(Game.SocialConfig.STORAGE_KEY),
@@ -60,7 +76,7 @@ async function run(browser,tree){
     name:Game.__S.me.name,points:Game.__S.me.points,world:!!localStorage.getItem(key)};
   },{origin,key:initial.key});
   assert.equal(restored.flag,initial.flag);assert.equal(restored.pref,'1');
-  assert.equal(restored.save,initial.save);assert.equal(restored.name,initial.name);assert.equal(restored.points,initial.points);assert.equal(restored.world,true);
+  assert.equal(restored.name,initial.name);assert.equal(restored.points,initial.points);assert.equal(restored.world,true);
   assert.deepEqual(restored.session,{sessionId:'fictional-old-session-001'});assert.deepEqual(restored.device,initial.device);
   assert.equal(count(),before,'local escape must stop social requests');
   assert.equal(await page.locator('#socialBattlesRoot').count(),0);
