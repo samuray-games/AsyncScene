@@ -356,6 +356,8 @@ jobs:
           node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           grep -Fxq 'docs ORDINARY_MIXED_VIEWER_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_MIXED_VIEWER_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_REVEALED_SPECTATOR_DIALOGUE_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_REVEALED_SPECTATOR_DIALOGUE_BROWSER_PASS' "$log"
 
       - name: Actual ordinary shared public chat in both game copies
         env:

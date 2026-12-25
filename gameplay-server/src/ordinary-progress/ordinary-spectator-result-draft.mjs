@@ -44,3 +44,25 @@ export function createOrdinarySpectatorNamesDraft(db){
   return row||null;
  };
 }
+
+// Read four already revealed canonical texts only within the existing
+// authorized ordinary open spectator scope; no participant tactics/offers.
+export function createOrdinarySpectatorDialogueDraft(db){
+ return async function readVerifiedOrdinaryViewerDialogue(actorId,battleId){
+  if(typeof actorId!=='string'||!actorId||actorId.length>64||typeof battleId!=='string'||!battleId)return null;
+  const rows=await db.prepare(`
+   SELECT t.side,t.attack_text AS attack,t.defense_text AS defense
+   FROM ordinary_draft_battle_scope s
+   JOIN gameplay_battles battle ON battle.battle_id=s.battle_id AND battle.phase='revealed'
+   JOIN gameplay_battle_spectator_capabilities c ON c.battle_id=s.battle_id AND c.person_id=? AND c.status='active'
+   JOIN ordinary_draft_profile_admission viewer ON viewer.person_id=c.person_id
+   JOIN gameplay_battle_text_commits t ON t.battle_id=s.battle_id AND t.signed_session_id IS NOT NULL
+   WHERE s.battle_id=? AND NOT EXISTS(
+    SELECT 1 FROM gameplay_battle_persons participant WHERE participant.battle_id=s.battle_id AND participant.person_id=c.person_id)
+   ORDER BY t.side
+  `).bind(actorId,battleId).all();
+  const pair=rows.results||[];
+  if(pair.length!==2||pair[0].side!=='A'||pair[1].side!=='B'||pair.some(x=>typeof x.attack!=='string'||typeof x.defense!=='string'||!x.attack||!x.defense))return null;
+  return Object.fromEntries(pair.map(x=>[x.side,{attack:{text:x.attack},defense:{text:x.defense}}]));
+ };
+}

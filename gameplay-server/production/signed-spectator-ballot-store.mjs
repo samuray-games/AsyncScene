@@ -324,7 +324,7 @@ export function createSignedSpectatorBallotStore({
 export function createSignedSpectatorVoteHandler(options) {
   const { db, expectedDestinationOrigin, approvedSettings,
     now = () => Date.now(), cryptoProvider = globalThis.crypto, requireVoteWindow = false,
-    readOrdinaryViewerResult = null, readOrdinaryViewerNames = null, ordinaryOnly=false } = options;
+    readOrdinaryViewerResult = null, readOrdinaryViewerNames = null, readOrdinaryViewerDialogue = null, ordinaryOnly=false } = options;
   const voteTransaction = createSignedSpectatorBallotStore(options);
   function verifyProof(request, { expectedMethod, expectedPath }) {
     const seam = {
@@ -364,7 +364,14 @@ export function createSignedSpectatorVoteHandler(options) {
       // Never enumerate the general battle table.
       const found = await db.prepare(`SELECT v.battle_id AS battleId ${openSpectatorVoteFrom(requireVoteWindow,ordinaryOnly)}
         ORDER BY v.battle_id LIMIT 2`).bind(nowMs, actorId).all();
-      const battles = found.results.map(row => ({ battleId: row.battleId, phase: "revealed" }));
+      const battles = await Promise.all(found.results.map(async row => {
+        const projected={battleId:row.battleId,phase:"revealed"};
+        if(ordinaryOnly&&typeof readOrdinaryViewerDialogue==="function"&&typeof readOrdinaryViewerNames==="function"){
+          const names=await readOrdinaryViewerNames(actorId,row.battleId);
+          return {...projected,participantNames:names||{A:"Сторона А",B:"Сторона Б"},voteStatus:"open"};
+        }
+        return projected;
+      }));
       // Explicit ordinary draft adapter only. It owns this projection when
       // supplied; never fall back to an old pilot result for ordinary mode.
       // The same verified person is passed, never a client-supplied identity.
@@ -386,7 +393,10 @@ export function createSignedSpectatorVoteHandler(options) {
     }
     const participantNames = typeof readOrdinaryViewerNames === "function"
       ? await readOrdinaryViewerNames(actorId,battleId) : null;
+    const dialogue=ordinaryOnly&&typeof readOrdinaryViewerDialogue==="function"
+      ? await readOrdinaryViewerDialogue(actorId,battleId):null;
     return Response.json({ battleId, phase: "revealed",
-      participantNames: participantNames || { A: "Сторона А", B: "Сторона Б" }, vote }, { headers });
+      participantNames: participantNames || { A: "Сторона А", B: "Сторона Б" }, vote,
+      ...(dialogue?{dialogue}:{}) }, { headers });
   };
 }
