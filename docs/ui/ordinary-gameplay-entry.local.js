@@ -73,6 +73,11 @@ function showUnavailable(UI){
   info.textContent="Отдельный сетевой профиль. Локальная игра не запущена.";
   panel.append(target);await G.SocialBattles?.boot?.();
   await G.SocialSpectator?.boot?.();
+  if(cfg.publicChat===true){
+   const module=await import("../social/ordinary-public-chat.local.mjs");
+   const fresh=await G.SocialSession.getSession(cfg.apiOrigin);
+   if(fresh?.sessionId===session.sessionId)module.mountOrdinaryPublicChat(target,cfg,session.sessionId);
+  }
  })().catch(()=>{});
  // ui-boot is deferred before the social session/API/renderer scripts.
  // At readyState "interactive" they may not have executed yet.

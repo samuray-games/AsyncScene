@@ -22,6 +22,7 @@ import {ordinarySignedBattleLoader} from '../src/ordinary-progress/ordinary-sign
 import {createOrdinaryScopedBattlePersistence} from '../src/ordinary-progress/ordinary-scoped-battle-persistence.mjs';
 import {registerScopedOrdinaryFixture} from '../src/ordinary-progress/ordinary-joint-draft.local.mjs';
 import {readOrdinaryProgressSnapshot} from '../src/ordinary-progress/ordinary-progress-store.mjs';
+import {createOrdinaryPublicChatDraft} from '../src/ordinary-progress/ordinary-public-chat-draft.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
@@ -29,6 +30,7 @@ const {config}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fiction
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.jpg':'image/jpeg'};
 const a='a2000000-0000-4000-8000-000000000001', b='a2000000-0000-4000-8000-000000000002',c='a2000000-0000-4000-8000-000000000003';
 const mixed=process.env.ORDINARY_BROWSER_MIXED==='1';
+const publicChatEnabled=process.env.ORDINARY_BROWSER_PUBLIC_CHAT==='1';
 function open(){
  const sqlite=new DatabaseSync(':memory:');
  sqlite.exec('PRAGMA foreign_keys=ON');
@@ -36,6 +38,7 @@ function open(){
  for(const f of ['identity-session-schema.sql','owner-battle-pair-schema.sql','chat-battle-create-effect.sql','chat-battle-commit-effect.sql'])sqlite.exec(readFileSync(new URL('../production/'+f,import.meta.url),'utf8'));
  for(const f of ['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-named-judge-fixture.sql','ordinary-profile-admission-draft.sql','ordinary-challenge-draft.sql','ordinary-signed-move-draft.sql','ordinary-authored-draw-recognition-draft.sql'])sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/'+f,import.meta.url),'utf8'));
  if(mixed)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-viewer-vote-charge-draft.sql',import.meta.url),'utf8'));
+ if(publicChatEnabled)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-public-chat-draft.sql',import.meta.url),'utf8'));
  const bind=(s,args=[])=>({s,args,bind(...v){return bind(s,v)},run(){const r=sqlite.prepare(s).run(...args);return {success:true,meta:{changes:Number(r.changes)}}},first(){return sqlite.prepare(s).get(...args)??null},all(){return {success:true,results:sqlite.prepare(s).all(...args)}}});
  const db={prepare(s){return bind(s)},async batch(stmts){sqlite.exec('BEGIN IMMEDIATE');try{const out=stmts.map(s=>/^\s*SELECT\b/i.test(s.s)?s.all():s.run());sqlite.exec('COMMIT');return out}catch(e){sqlite.exec('ROLLBACK');throw e}}};
  return {db,sqlite};
@@ -47,7 +50,7 @@ function makeTLS(){
 }
 async function run(browser,tree,tls){
  const {db,sqlite}=open(),contexts=[];
- let clock=Date.now(),origin,profileOwner,worker,env;
+ let clock=Date.now(),origin,profileOwner,publicChat,worker,env;
  const staticRoot=resolve(root,tree);
  const server=https.createServer({key:tls.key,cert:tls.cert},async(req,res)=>{
   try{
@@ -56,7 +59,7 @@ async function run(browser,tree,tls){
     const chunks=[];for await(const chunk of req)chunks.push(chunk);
     const body=Buffer.concat(chunks);
     const request=new Request(url,{method:req.method,headers:req.headers,...(!['GET','HEAD'].includes(req.method)?{body}: {})});
-    const response=url.pathname==='/v1/ordinary-profile'?await profileOwner.enter(request):await worker.fetch(request,env);
+    const response=url.pathname==='/v1/ordinary-profile'?await profileOwner.enter(request):url.pathname==='/v1/ordinary/public-messages'&&publicChat?await publicChat(request):await worker.fetch(request,env);
     res.writeHead(response.status,Object.fromEntries(response.headers));return res.end(Buffer.from(await response.arrayBuffer()));
    }
    const pathname=decodeURIComponent(url.pathname);
@@ -79,6 +82,7 @@ async function run(browser,tree,tls){
   if(mixed)eligible.set(c,{personId:c,role:'citizen',displayName:'Fictional Viewer'});
  const args={db,expectedDestinationOrigin:origin,approvedSettings:{maxClockSkewMs:300000,maxBodyBytes:4096},now:()=>clock,resolveOrdinaryAdmission:id=>eligible.get(id),isOrdinaryPairAvailable:(x,y)=>x===a&&y===b,checkPair:territory.Game.OrdinaryTerritory.checkPair};
   const startup=createOrdinarySignedStartupDraft(args);
+  if(publicChatEnabled)publicChat=createOrdinaryPublicChatDraft(args);
   profileOwner=createOrdinaryProfileAdmissionDraft({...args,readOrdinaryStartup:startup.read});
   env={DB:db,ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'300000',SIGNED_VOTE_MAX_BODY_BYTES:'4096',ADMIN_CONTROL_TOKEN:'fixture-only-control-token'.padEnd(40,'_'),COMMIT_WINDOW_MS:'600000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
   const challenge=createOrdinaryChallengeDraft({...args,ensureCatalog:prepareNativeChatCatalogForWorker(env,playerLine),
@@ -92,6 +96,7 @@ async function run(browser,tree,tls){
    signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,...(process.env.ORDINARY_EXPLICIT_MODE==='1'?{ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db)}:{})})});
   const pages=[];const errors=[];const localSaves=[];const explicit=process.env.ORDINARY_EXPLICIT_MODE==='1';
   if(mixed)assert.ok(explicit);
+  if(publicChatEnabled)assert.ok(explicit&&!mixed);
   for(const [i,personId] of (mixed?[a,b,c]:[a,b]).entries()){
    const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
    contexts.push(context);await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
@@ -104,15 +109,15 @@ async function run(browser,tree,tls){
    sqlite.prepare('INSERT INTO gameplay_identity_actor_security VALUES (?,1,1,NULL,?)').run(personId,clock);
    sqlite.prepare('INSERT INTO gameplay_identity_devices VALUES (?,?,1,?,NULL,?)').run(deviceId,personId,JSON.stringify(device.publicJwk),clock);
    sqlite.prepare('INSERT INTO gameplay_identity_sessions VALUES (?,?,?,?,1,1,1,?,?,NULL)').run(sessionId,personId,deviceId,origin,clock,clock+900000);
-   const admitted=await page.evaluate(async ({sessionId,origin})=>{
+   const admitted=await page.evaluate(async ({sessionId,origin,publicChatEnabled})=>{
     await Game.SocialSession.setSession(sessionId,origin);
     const path='/v1/ordinary-profile',bodyText=JSON.stringify({action:'enter'});
     const headers=await Game.SocialSession.signRequest({method:'POST',path,bodyText,sessionId});
     const res=await fetch(path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:bodyText});
     const result=await res.json();
-    localStorage.setItem(Game.SocialConfig.STORAGE_KEY,JSON.stringify({enabled:true,apiOrigin:origin}));
+    localStorage.setItem(Game.SocialConfig.STORAGE_KEY,JSON.stringify({enabled:true,apiOrigin:origin,...(publicChatEnabled?{ordinaryPublicChat:true}:{})}));
     return {status:res.status,result};
-   },{sessionId,origin});
+   },{sessionId,origin,publicChatEnabled});
    assert.equal(admitted.status,200,JSON.stringify(admitted));assert.equal(admitted.result.actorId,personId);
    assert.equal(admitted.result.ordinaryProgress.progress.points,10);
    if(explicit){
@@ -136,6 +141,30 @@ async function run(browser,tree,tls){
   }
   const [A,B,C]=pages;
   await A.reload({waitUntil:'domcontentloaded'});await B.reload({waitUntil:'domcontentloaded'});
+  if(publicChatEnabled){
+   const chat=page=>page.locator('#ordinaryNetworkPublicChat');
+   const textA='Привет, <город>!',textB='И тебе привет!';
+   const say=async(page,text)=>{
+    const field=chat(page).getByRole('textbox',{name:'Сообщение в общий сетевой чат'});
+    await field.waitFor({state:'visible',timeout:15000});await field.fill(text);
+    await chat(page).getByRole('button',{name:'Заслать',exact:true}).click();
+   };
+   await say(A,textA);await chat(A).getByText(textA,{exact:true}).waitFor({state:'visible',timeout:15000});
+   await chat(B).getByText(textA,{exact:true}).waitFor({state:'visible',timeout:15000});
+   await say(B,textB);await chat(A).getByText(textB,{exact:true}).waitFor({state:'visible',timeout:15000});
+   const ids=await chat(A).locator('article[data-message-id]').evaluateAll(rows=>rows.map(r=>r.dataset.messageId));
+   assert.equal(ids.length,2);assert.equal(new Set(ids).size,2);
+   assert.equal(await chat(A).locator('город').count(),0);
+   for(const page of [A,B]){
+    await page.reload({waitUntil:'domcontentloaded'});
+    await chat(page).getByText(textB,{exact:true}).waitFor({state:'visible',timeout:15000});
+    assert.deepEqual(await chat(page).locator('article[data-message-id]').evaluateAll(rows=>rows.map(r=>r.dataset.messageId)),ids);
+    assert.ok((await chat(page).innerText()).includes('Fictional Alpha'));
+    assert.ok((await chat(page).innerText()).includes('Fictional Bravo'));
+   }
+   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_public_messages').get().n,2);
+   console.log(tree+' ORDINARY_PUBLIC_CHAT_BROWSER_PASS');
+  }
   await A.locator('#socialBattlesRoot .sb-opponent').waitFor({state:'visible',timeout:15000});
   await A.locator('.sb-opponent').selectOption(b);
   await A.getByRole('button',{name:'Вызвать',exact:true}).click();

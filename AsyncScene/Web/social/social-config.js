@@ -111,7 +111,7 @@
     const api = parseOrigin(raw?.apiOrigin);
     if (raw?.enabled === true && pageIsLoopback() && isLoopback(api) &&
         api.protocol === "https:" && api.origin === root.location.origin)
-      return {enabled:true, apiOrigin:api.origin};
+      return {enabled:true, apiOrigin:api.origin, ...(raw.ordinaryPublicChat===true?{publicChat:true}:{})};
     return {enabled:false, reason:"ORDINARY_DRAFT_UNBOUND"};
   }
 

@@ -121,6 +121,13 @@
         return result.eligible;
       },
       castVote,
+      listOrdinaryPublicMessages: after => {
+        if(!Number.isSafeInteger(after)||after<0)throw new SocialApiError("INVALID_CURSOR",0);
+        return request("GET","/v1/ordinary/public-messages?after="+String(after));
+      },
+      sendOrdinaryPublicMessage: (clientOperationId,text) =>
+        withRetry(() => request("POST","/v1/ordinary/public-messages",
+          {type:"message.create",clientOperationId,content:{text}})),
       createBattle: (opponentActorId, clientOperationId) =>
         withRetry(() => request("POST", "/v1/battles", { opponentActorId, clientOperationId })),
       commit: (battleId, commandId, selection, textIntent) =>
