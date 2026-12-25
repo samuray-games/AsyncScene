@@ -1,0 +1,136 @@
+// Chat 04.6 — existing approved sticker picker, ordinary local delivery only.
+// The network and historical first experience retain their original controls.
+(function(root){
+"use strict";
+const Game=root.Game=root.Game||{},TAG="ordinary_sticker",DM_LIMIT=120,MAX_WORLD_TEXT=2000000;
+const own=(object,key)=>!!object&&Object.prototype.hasOwnProperty.call(object,key);
+const validId=id=>typeof id==="string"&&/^046-00(?:0[1-9]|1[0-2])$/.test(id);
+const str=(value,max)=>typeof value==="string"&&value.length<=max;
+function validChatRow(row,name){
+ return !!row&&validId(row.stickerId)&&row.sourceTag===TAG&&row.speakerId==="me"&&
+  row.name===name&&row.text===""&&row.system===false&&row.isSystem===false&&row.preserveText===true&&
+  row.action==null&&row.battleId==null&&row.eventId==null&&!own(row,"trophyCard")&&!own(row,"trophyId");
+}
+function ordinaryPeer(players,id){
+ const peer=typeof id==="string"?players?.[id]:null;
+ return peer?.id===id&&peer.npc===true&&peer.role==="crowd"?peer:null;
+}
+function validDmRow(row,name,peer){
+ if(!row||typeof row!=="object"||Array.isArray(row)||!str(row.t,32)||!str(row.text,MAX_WORLD_TEXT))return false;
+ if(own(row,"stickerId"))return Object.keys(row).length===4&&row.from===name&&row.text===""&&validId(row.stickerId);
+ if(own(row,"from"))return Object.keys(row).length===3&&[name,peer.name].includes(row.from);
+ // Native incoming ordinary DM messages also carry the existing mention metadata.
+ const nativeKeys=["id","t","timeMs","name","text","isSystem","playerId","mentions","isMentionedMe"];
+ return Object.keys(row).length===nativeKeys.length&&nativeKeys.every(key=>own(row,key))&&
+  str(row.id,128)&&row.id.length>0&&Number.isSafeInteger(row.timeMs)&&row.timeMs>=0&&
+  [name,peer.name].includes(row.name)&&row.isSystem===false&&
+  (row.playerId===null||row.playerId==="me"||row.playerId===peer.id)&&
+  Array.isArray(row.mentions)&&row.mentions.length<=120&&row.mentions.every(id=>str(id,128))&&typeof row.isMentionedMe==="boolean";
+}
+// Optional extension of the existing settled world snapshot. No separate
+// storage, account import, UI flags, system conversations, or special NPCs.
+function captureDmHistory(state){
+ const output={},name=state?.me?.name;
+ for(const [id,log] of Object.entries(state?.dm?.logs||{})){
+  const peer=ordinaryPeer(state.players,id);if(!peer||!Array.isArray(log))continue;
+  const visible=log.slice(-DM_LIMIT);
+  if(!visible.some(row=>own(row,"stickerId")))continue;
+  if(visible.some(row=>own(row,"stickerId")&&!validDmRow(row,name,peer)))throw Error("ordinary sticker row");
+  const rows=visible.filter(row=>row?.isSystem!==true&&[name,peer.name].includes(row?.from??row?.name));
+  if(!rows.every(row=>validDmRow(row,name,peer)))throw Error("ordinary sticker thread");
+  output[id]=rows.map(row=>({...row,...(Array.isArray(row.mentions)?{mentions:row.mentions.slice()}: {})}));
+ }
+ return output;
+}
+function validDmHistory(history,players,name){
+ if(!history||typeof history!=="object"||Array.isArray(history)||!Object.keys(history).length)return false;
+ return Object.entries(history).every(([id,rows])=>{
+  const peer=ordinaryPeer(players,id);
+  return !!peer&&Array.isArray(rows)&&rows.length>0&&rows.length<=DM_LIMIT&&
+   rows.some(row=>own(row,"stickerId"))&&rows.every(row=>validDmRow(row,name,peer));
+ });
+}
+function eligible(state=Game.__S){
+ try{return !!Game.OrdinaryHistory?.forState?.(state)&&Game.OrdinaryProgressMode!=="server-owned";}catch(_){return false;}
+}
+function canSendDm(id,state=Game.__S){
+ return eligible(state)&&!!ordinaryPeer(state?.players,id)&&state?.dm?.open===true&&state.dm.trophyOpen!==true&&
+  state.dm.activeId===id&&state.dm.withId===id;
+}
+let catalogue=null,loading=null,dialog=null,picker=null,selection=null,opener=null;
+function loadCatalogue(){
+ if(!loading)loading=import("./ordinary-sticker-picker.mjs").then(module=>{
+  if(module.STICKERS.length!==12||!module.STICKERS.every(sticker=>validId(sticker.id)))throw Error("ordinary sticker catalogue");
+  catalogue=module;refresh();Game.UI?.requestRenderAll?.();
+ }).catch(()=>{catalogue=null;refresh();});
+ return loading;
+}
+function refresh(){
+ const document=root.document;if(!document)return;
+ const state=Game.__S,allowed=eligible(state),chat=document.getElementById("ordinaryChatStickerBtn"),dm=document.getElementById("ordinaryDmStickerBtn");
+ if(allowed&&!catalogue&&!loading)loadCatalogue();
+ if(chat){chat.hidden=!allowed||!catalogue;chat.onclick=()=>openPicker("chat",chat);}
+ if(dm){dm.hidden=!catalogue||!canSendDm(state?.dm?.activeId,state);dm.onclick=()=>openPicker("dm",dm);}
+}
+function image(document,stickerId){
+ const sticker=validId(stickerId)&&catalogue?.stickerById(stickerId);
+ if(!sticker)return null;
+ const img=document.createElement("img");img.className="ordinaryStickerImage";img.dataset.stickerId=sticker.id;
+ img.alt=sticker.alt;img.width=512;img.height=512;img.decoding="async";
+ img.src=new URL("stickers/"+encodeURIComponent(sticker.filename),document.baseURI).href;
+ return img;
+}
+function renderChatSticker(document,row){
+ if(!eligible()||!validChatRow(row,Game.__S?.me?.name))return null;
+ return image(document,row.stickerId);
+}
+function renderDmSticker(document,row,id){
+ const state=Game.__S,peer=ordinaryPeer(state?.players,id);
+ if(!eligible(state)||!peer||!own(row,"stickerId")||!validDmRow(row,state.me.name,peer))return null;
+ return image(document,row.stickerId);
+}
+function send(channel,id,stickerId){
+ const S=Game.__S,UI=Game.UI;
+ if(!eligible(S)||!validId(stickerId))return false;
+ if(channel==="chat"){
+  if(!UI?.pushChat||!Array.isArray(S.chat))return false;
+  const messageId=Game.Util?.safeId?.()||("sticker_"+Date.now()+"_"+Math.floor(Math.random()*999999));
+  if(S.chat.some(row=>row.id===messageId))return false;
+  UI.pushChat({name:S.me.name,speakerId:"me",sourceTag:TAG,text:"",preserveText:true,stickerId,id:messageId});
+  if(S.chat.filter(row=>row.id===messageId&&validChatRow(row,S.me.name)).length!==1)return false;
+ }else if(channel==="dm"){
+  if(!UI?.dmPushLine||!canSendDm(id,S))return false;
+  const oldCount=S.dm.logs?.[id]?.length||0;
+  UI.dmPushLine(id,S.me.name,"",{stickerId});
+  const rows=S.dm.logs?.[id],last=rows?.at(-1);
+  if(rows?.length!==Math.min(oldCount+1,DM_LIMIT)||last?.stickerId!==stickerId||!validDmRow(last,S.me.name,S.players[id]))return false;
+ }else return false;
+ // Existing settled world contract; pending rounds keep their previous recovery point.
+ try{Game.OrdinaryWorld?.captureConfirmed?.();}catch(_){}
+ UI.requestRenderAll?.();
+ return true;
+}
+function openPicker(channel,button){
+ const S=Game.__S,id=channel==="dm"?S?.dm?.activeId:null;
+ if(!catalogue||!eligible(S)||(channel==="dm"&&!canSendDm(id,S)))return;
+ const document=root.document;
+ if(!dialog){
+  dialog=document.createElement("dialog");dialog.id="ordinaryStickerDialog";dialog.setAttribute("aria-label","Стикеры");
+  const close=document.createElement("button");close.type="button";close.className="btn";close.textContent="Закрыть";close.addEventListener("click",()=>dialog.close());
+  const mount=document.createElement("div");dialog.append(close,mount);document.body.appendChild(dialog);
+  picker=catalogue.createStickerPicker({mount,assetBase:new URL("stickers/",document.baseURI).href,canSend:true,onSend:({stickerId})=>{
+   const selected=selection;if(!selected||!dialog.open||!send(selected.channel,selected.id,stickerId))throw Error("ordinary sticker unavailable");
+   selection=null;dialog.close();
+  }});
+  dialog.addEventListener("close",()=>{if(dialog.open)return;selection=null;opener?.focus();opener=null;});
+ }
+ if(dialog.open)return;
+ selection={channel,id};opener=button;
+ try{dialog.showModal();}catch(_){selection=null;opener=null;}
+}
+Game.OrdinaryStickers=Object.freeze({validId,validChatRow,validDmHistory,captureDmHistory,eligible,canSendDm,refresh,renderChatSticker,renderDmSticker,send});
+if(root.document){
+ root.document.addEventListener("DOMContentLoaded",refresh,{once:true});
+ root.addEventListener?.("stage7:player-entered-game",refresh);
+}
+})(window);
