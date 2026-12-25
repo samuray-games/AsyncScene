@@ -44,7 +44,7 @@ function openOrdinary(f){const {S}=f,peer=Object.values(S.players).find(p=>p.npc
  S.dm.open=true;S.dm.activeId=peer.id;S.dm.withId=peer.id;return peer;
 }
 
-for(const tree of ['docs','AsyncScene/Web'])test(tree+' first edit in previously plain-only ordinary DM retains adjacent rows and native reopen',()=>{
+for(const tree of ['docs','AsyncScene/Web'])test(tree+' edit in automatically saved ordinary DM retains adjacent rows and native reopen',()=>{
  const f=fresh(tree),peer=openOrdinary(f),{Game,S,fixture}=f;
  // Existing permitted native outgoing/incoming rows predate composer provenance.
  Game.UI.dmPushLine(peer.id,name,'старая обычная реплика');
@@ -53,8 +53,8 @@ for(const tree of ['docs','AsyncScene/Web'])test(tree+' first edit in previously
  const rows=S.dm.logs[peer.id],row=rows.find(m=>m.ownOrdinaryText===true);assert.ok(row);
  assert.equal(row.from,name);assert.equal(row.text,'Первая новая реплика!');assert.ok(row.id);
  assert.equal(fixture.findEditableOwnDmText(S,peer.id,row.id),row);
- assert.equal(Game.OrdinaryWorld.captureConfirmed().kind,'saved');
- assert.equal(Object.hasOwn(JSON.parse(f.store.get(key)).checkpoint.state,'ordinaryDmHistory'),false);
+ assert.equal(Game.OrdinaryWorld.captureStatus().kind,'saved');
+ assert.deepEqual(JSON.parse(f.store.get(key)).checkpoint.state.ordinaryDmHistory[peer.id],copy(rows));
  const before=stats(f),previous=copy(rows),at=S.lastPlayerMessageAt,oldRewards=S.points.lastChatRewardAt;
  const i=rows.indexOf(row);
  assert.equal(fixture.editOrdinaryOwnDmText(S,peer.id,row.id,row.text,'  Исправленная реплика.  '),'saved');
@@ -98,14 +98,14 @@ for(const tree of ['docs','AsyncScene/Web'])test(tree+' ordinary DM native check
 });
 
 
-for(const tree of ['docs','AsyncScene/Web'])test(tree+' first plain-only DM delete saves same row and all neighbors, actual reopen not editable',()=>{
+for(const tree of ['docs','AsyncScene/Web'])test(tree+' automatically saved plain DM delete saves same row and all neighbors, actual reopen not editable',()=>{
  const f=fresh(tree),peer=openOrdinary(f),{Game,S,fixture}=f;
  Game.UI.dmPushLine(peer.id,name,'Старая обычная реплика');
  Game.__A.pushDm(peer.id,peer.name,'Старый обычный ответ',{playerId:peer.id});
  f.input.value='Новая личная реплика';f.send();
  const rows=S.dm.logs[peer.id],row=rows.find(m=>m.ownOrdinaryText===true),i=rows.indexOf(row);assert.ok(row);
- assert.equal(Game.OrdinaryWorld.captureConfirmed().kind,'saved');
- assert.equal(Object.hasOwn(JSON.parse(f.store.get(key)).checkpoint.state,'ordinaryDmHistory'),false);
+ assert.equal(Game.OrdinaryWorld.captureStatus().kind,'saved');
+ assert.deepEqual(JSON.parse(f.store.get(key)).checkpoint.state.ordinaryDmHistory[peer.id],copy(rows));
  const previous=copy(rows),before=stats(f),oldAt=S.lastPlayerMessageAt,reward=S.points.lastChatRewardAt;
  assert.equal(fixture.deleteOrdinaryOwnDmText(S,peer.id,row.id,row.text),'saved');
  const expected={...previous[i],text:'Сообщение удалено',deleted:true};
@@ -154,4 +154,58 @@ for(const tree of ['docs','AsyncScene/Web'])test(tree+' DM delete refuses a thre
  const thread=S.dm.logs[peer.id],row=thread.find(m=>m.ownOrdinaryText===true),before=copy(thread),raw=f.store.get(key);assert.ok(row);
  assert.equal(fixture.deleteOrdinaryOwnDmText(S,peer.id,row.id,row.text),'unsupported-thread');
  assert.equal(S.dm.logs[peer.id],thread);assert.deepEqual(copy(thread),before);assert.equal(f.store.get(key),raw);
+});
+
+
+for(const tree of ['docs','AsyncScene/Web'])test(tree+' actual ordinary DM composer saves own row and native reply together once, no old-only thread retro-save',()=>{
+ const f=fresh(tree),peer=openOrdinary(f),{Game,S}=f;
+ const other=Object.values(S.players).find(p=>p.npc===true&&p.role==='crowd'&&p.id!==peer.id);assert.ok(other);
+ Game.UI.dmPushLine(other.id,name,'Старая личная реплика');
+ Game.__A.pushDm(other.id,other.name,'Старый ответ',{playerId:other.id});
+ assert.equal(Game.OrdinaryWorld.captureConfirmed().kind,'saved');
+ assert.equal(Object.hasOwn(JSON.parse(f.store.get(key)).checkpoint.state,'ordinaryDmHistory'),false);
+ const prior=stats(f),owner=Game.OrdinaryWorld;let captures=0,observed=null;
+ Game.OrdinaryWorld={...owner,captureConfirmed(){captures++;observed=copy(S.dm.logs[peer.id]);return owner.captureConfirmed();}};
+ f.input.value='Новая личная реплика';f.send();
+ assert.equal(captures,1);assert.equal(Game.OrdinaryWorld.captureStatus().kind,'saved');
+ const rows=copy(S.dm.logs[peer.id]);assert.equal(rows.length,2);
+ assert.equal(rows[0].ownOrdinaryText,true);assert.equal(rows[0].from,name);assert.equal(rows[0].text,'Новая личная реплика');
+ assert.equal(rows[1].from,peer.name);assert.equal(typeof rows[1].text,'string');assert.ok(rows[1].text);assert.equal(Object.hasOwn(rows[1],'ownOrdinaryText'),false);
+ assert.deepEqual(observed,rows);
+ assert.deepEqual(JSON.parse(f.store.get(key)).checkpoint.state.ordinaryDmHistory,{[peer.id]:rows});
+ assert.deepEqual(stats(f),prior);
+ assert.equal(f.hide().kind,'saved');const restored=fresh(tree,f.store);assert.equal(restored.resume.kind,'ready');
+ assert.deepEqual(copy(restored.S.dm.logs[peer.id]),rows);assert.equal(Object.hasOwn(restored.S.dm.logs,other.id),false);
+ assert.deepEqual(stats(restored),prior);
+ const local=fresh(tree,undefined,null),localPeer=openOrdinary(local),localOwner=local.Game.OrdinaryWorld;let localCaptures=0;
+ local.Game.OrdinaryWorld={...localOwner,captureConfirmed(){localCaptures++;return localOwner.captureConfirmed();}};
+ const oldStore=[...local.store];local.input.value='Ручное имя';local.send();
+ assert.equal(localCaptures,0);assert.equal(local.S.dm.logs[localPeer.id].some(m=>m.ownOrdinaryText===true),false);assert.deepEqual([...local.store],oldStore);
+});
+
+for(const tree of ['docs','AsyncScene/Web'])test(tree+' plain DM autosave retains exact visible last120 after native send and restore',()=>{
+ const f=fresh(tree),peer=openOrdinary(f),{Game,S}=f;
+ for(let i=0;i<125;i++)Game.UI.dmPushLine(peer.id,name,'Предыдущая реплика '+i);
+ f.input.value='Новый обычный текст';f.send();assert.equal(Game.OrdinaryWorld.captureStatus().kind,'saved');
+ const thread=S.dm.logs[peer.id],tail=copy(thread.slice(-120));assert.ok(thread.length>120);assert.equal(tail.length,120);assert.ok(tail.some(row=>row.ownOrdinaryText===true));
+ assert.deepEqual(JSON.parse(f.store.get(key)).checkpoint.state.ordinaryDmHistory[peer.id],tail);
+ assert.equal(f.hide().kind,'saved');const restored=fresh(tree,f.store);
+ assert.equal(restored.resume.kind,'ready');assert.deepEqual(copy(restored.S.dm.logs[peer.id]),tail);
+});
+
+for(const tree of ['docs','AsyncScene/Web'])test(tree+' failed or ordinary jailed pending autosave keeps actual local line and previous bytes, one attempt no retry',()=>{
+ for(const jailed of [false,true]){
+  const f=fresh(tree),peer=openOrdinary(f),{Game,S}=f;
+  assert.equal(Game.OrdinaryWorld.captureConfirmed().kind,'saved');
+  const raw=f.store.get(key),owner=Game.OrdinaryWorld;let captures=0;
+  Game.OrdinaryWorld={...owner,captureConfirmed(){captures++;return owner.captureConfirmed();}};
+  if(jailed){Game.__A.markNpcJailed(peer.id,60_000,'crowd');assert.equal(Game.__A.isNpcJailed(peer.id),true);}
+  else f.store.set(key,raw+' ');
+  const expectedRaw=f.store.get(key),before=stats(f);
+  f.input.value='Обычная личная реплика';f.send();
+  assert.equal(captures,1);assert.equal(owner.captureStatus().kind,jailed?'pending':'conflict');
+  const rows=S.dm.logs[peer.id];assert.equal(rows[0].ownOrdinaryText,true);assert.equal(rows[0].text,'Обычная личная реплика');
+  assert.equal(rows.length,jailed?1:2);
+  assert.equal(f.store.get(key),expectedRaw);assert.deepEqual(stats(f),before);
+ }
 });

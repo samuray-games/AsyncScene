@@ -37,8 +37,15 @@ async function runTree(browser,tree){
   }
   const prior=await page.evaluate(peer=>Game.__S.dm.logs[peer],peer),before=await stats(page);
   const original=prior.find(row=>row.ownOrdinaryText===true&&row.text==='Первая вымышленная реплика.');assert.ok(original);
-  assert.equal(await page.evaluate(()=>Game.OrdinaryWorld.captureConfirmed().kind),'saved');
-  assert.equal(await page.evaluate(()=>Object.hasOwn(JSON.parse(localStorage.getItem('AsyncScene_ordinary_world_v1:'+encodeURIComponent(Game.__S.me.name))).checkpoint.state,'ordinaryDmHistory')),false);
+  // Actual normal send, with its ordinary NPC reply, saves the plain thread
+  // before any edit/delete/sticker; no manual capture in this browser path.
+  assert.equal(await page.evaluate(()=>Game.OrdinaryWorld.captureStatus().kind),'saved');
+  assert.deepEqual(await page.evaluate(peer=>JSON.parse(localStorage.getItem('AsyncScene_ordinary_world_v1:'+encodeURIComponent(Game.__S.me.name))).checkpoint.state.ordinaryDmHistory[peer],peer),prior);
+  await page.reload({waitUntil:'domcontentloaded'});await normal(page);
+  await page.evaluate(peer=>Game.UI.openDM(peer),peer);await page.locator('#dmInput').waitFor({state:'visible'});
+  assert.deepEqual(await page.evaluate(peer=>Game.__S.dm.logs[peer],peer),prior);
+  assert.deepEqual(await stats(page),before);
+  console.log(tree+' ORDINARY_OWN_DM_AUTOSAVE_RELOAD_PASS');
   const row=page.locator('#dmLog [data-own-dm-msg-id='+JSON.stringify(original.id)+']');
   const button=row.getByRole('button',{name:'Изменить',exact:true});
   await button.waitFor({state:'visible'});await button.tap();
