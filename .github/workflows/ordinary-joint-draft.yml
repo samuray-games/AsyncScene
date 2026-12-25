@@ -227,7 +227,8 @@ jobs:
           set -euo pipefail
           test "$(git hash-object docs/conflict/tactical-resolver.js)" = be66af4ca1075653261d37d7384108a48fe9de1a
           test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
-          test "$(git hash-object docs/social/social-battles-ui.js)" = c87c9e4a4325c4b60d5232bb968932214cff17fa
+          test "$(git hash-object docs/social/social-battles-ui.js)" = b48a0923d1e0c65fcf01f801e520a9219d95cac0
+          test "$(git hash-object AsyncScene/Web/social/social-battles-ui.js)" = b48a0923d1e0c65fcf01f801e520a9219d95cac0
           test "$(git hash-object docs/social/social-battles.css)" = d9e20099f7bd57cdba739f49e034cd699e658279
           npm ci --ignore-scripts --no-audit --no-fund
           export CHROMIUM="$(command -v chromium || command -v google-chrome)"
