@@ -1,6 +1,6 @@
 // Draft only: portable product data statements for a disposable D1-like test.
 // No registered Worker route, credentials, database discovery, or migration.
-import { planOrdinaryFinishedProgress,planOrdinaryClosedVoteProgress } from './ordinary-progress-plan.mjs';
+import { planOrdinaryFinishedProgress,planOrdinaryClosedVoteProgress,isOrdinaryRepEmitter } from './ordinary-progress-plan.mjs';
 
 // The caller supplies a single already-read ordinary product snapshot and its
 // fixture revision. The result is a prepared statement list for ONE D1 batch.
@@ -19,7 +19,8 @@ export function planOrdinaryD1Batch(state,recorded,previous,revision,config){
  add("INSERT INTO ordinary_draft_result(battle_id,recognized_outcome,winner_id,citizen_winner_id,battle_version,sequence) VALUES (?,?,?,?,?,(SELECT COALESCE(MAX(sequence),0)+1 FROM ordinary_draft_result))",r.battleId,outcome,winner,r.localRecognizedWins[r.battleId]??null,state.version);
  for(const [i,e] of r.nativeLog.entries()){
   const sql=e.currency==='rep'?"UPDATE ordinary_draft_progress SET rep=rep+? WHERE actor_id=?":"UPDATE ordinary_draft_progress SET points=points+? WHERE actor_id=?";
-  add(sql,-e.amount,e.sourceId);add(sql,e.amount,e.targetId);
+  if(!isOrdinaryRepEmitter(e.sourceId,e.currency))add(sql,-e.amount,e.sourceId);
+  add(sql,e.amount,e.targetId);
   add("INSERT INTO ordinary_draft_ledger(entry_id,battle_id,sequence,source_id,target_id,amount,reason,currency) VALUES (?,?,(SELECT COALESCE(MAX(sequence),0)+1 FROM ordinary_draft_ledger),?,?,?,?,?)",
     `${r.battleId}:${e.reason}:${e.sourceId}:${e.targetId}:${i}`,r.battleId,e.sourceId,e.targetId,e.amount,e.reason,e.currency);
  }

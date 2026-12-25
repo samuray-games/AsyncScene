@@ -1,0 +1,16 @@
+{
+  "players": [
+    {"actorId":"fictional_new_citizen","role":"citizen","points":10,"rep":0,"wins":0,"influence":0},
+    {"actorId":"npc_weak","role":"crowd","points":10,"rep":0,"wins":0,"influence":1},
+    {"actorId":"npc_sad","role":"crowd","points":10,"rep":0,"wins":0,"influence":2},
+    {"actorId":"worldBank","role":"pool","points":0,"rep":0,"wins":0,"influence":0},
+    {"actorId":"crowd_pool","role":"pool","points":0,"rep":1000,"wins":0,"influence":0},
+    {"actorId":"daily_pool","role":"pool","points":0,"rep":1000,"wins":0,"influence":0}
+  ],
+  "ledger": [],
+  "settled": [],
+  "localWeekly": {"fictional_new_citizen":0,"npc_weak":0,"npc_sad":0},
+  "localWeekStart": {"fictional_new_citizen":0,"npc_weak":0,"npc_sad":0},
+  "localWinAwards": {"fictional_new_citizen":[]},
+  "localRecognizedWins": {}
+}

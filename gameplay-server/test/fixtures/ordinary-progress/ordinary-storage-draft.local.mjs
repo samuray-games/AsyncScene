@@ -2,7 +2,7 @@
 // The pure planner remains independent of SQLite. No Worker/routes/migrations.
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { planOrdinaryFinishedProgress, planOrdinaryClosedVoteProgress } from '../../../src/ordinary-progress/ordinary-progress-plan.mjs';
+import { planOrdinaryFinishedProgress, planOrdinaryClosedVoteProgress, isOrdinaryRepEmitter } from '../../../src/ordinary-progress/ordinary-progress-plan.mjs';
 const schema=readFileSync(new URL('./ordinary-storage-draft.sql',import.meta.url),'utf8');
 function open(path){const db=new DatabaseSync(path);db.exec('PRAGMA foreign_keys=ON');return db;}
 const progress=(db)=>db.prepare('SELECT actor_id AS actorId, role, points, rep, wins, influence, weekly, awards_known AS awardsKnown, week_start AS weekStart FROM ordinary_draft_progress ORDER BY rowid').all();
@@ -57,7 +57,8 @@ export function settleOrdinaryStorageDraft(path,state,recorded,config){
   const deltaRep=db.prepare('UPDATE ordinary_draft_progress SET rep=rep+? WHERE actor_id=?');
   for(const [i,e] of r.nativeLog.entries()){
    const field=e.currency==='rep'?'rep':'points',update=field==='rep'?deltaRep:deltaPoints;
-   update.run(-e.amount,e.sourceId);update.run(e.amount,e.targetId);
+   if(!isOrdinaryRepEmitter(e.sourceId,e.currency))update.run(-e.amount,e.sourceId);
+   update.run(e.amount,e.targetId);
    insertLedger(db,{entryId:`${r.battleId}:${e.reason}:${e.sourceId}:${e.targetId}:${i}`,relatedEvent:r.battleId,source:e.sourceId,receiver:e.targetId,amount:e.amount,reason:e.reason,field});
   }
   // Existing calculation provides complete participant state, including the

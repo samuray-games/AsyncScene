@@ -67,10 +67,28 @@ async function openJoint(t,c){
 const battleRow=(db,c)=>db.prepare('SELECT phase,state_json FROM gameplay_battles WHERE battle_id=?').bind(c.state.battleId).first();
 const finalWrite=(db,c)=>db.prepare('UPDATE gameplay_battles SET phase=?,state_json=? WHERE battle_id=?').bind('final',JSON.stringify(c.state),c.state.battleId);
 for(const c of cases.filter(x=>x.kind==='direct'))test(`local workerd joint draft: ${c.state.recognizedOutcome}`,async t=>{
- const db=await openJoint(t,c);
+ const checkPools=c.state.recognizedOutcome==='A_WIN';
+ // Only the existing A_WIN case has both an outgoing virtual REP award and
+ // an incoming ordinary REP penalty. Represent the two existing pools there.
+ const pools=[{actorId:'crowd_pool',role:'pool',points:0,rep:1000,wins:0,influence:0},
+              {actorId:'daily_pool',role:'pool',points:0,rep:1000,wins:0,influence:0}];
+ const scoped=checkPools?{...c,previous:{...c.previous,players:[...c.previous.players,...pools]}}:c;
+ const db=await openJoint(t,scoped);
  await runJointFixtureTransition(db,finalWrite(db,c),c.state);
  assert.equal((await battleRow(db,c)).phase,'final');
- const result=await read(db);exact(result.snapshot,c.after);
+ const result=await read(db);
+ if(checkPools){
+  // The ordinary battle facts and exact ledger still match the old fixture.
+  // The native source-only crowd REP emitter is not debited. Incoming
+  // penalties increase that same pool; finite daily pool is untouched.
+  const extra=result.snapshot.ledger.filter(e=>e.relatedEvent===c.state.battleId&&e.field==='rep');
+  const emitted=extra.filter(e=>e.source==='crowd_pool');
+  const penalties=extra.filter(e=>e.receiver==='crowd_pool');
+  assert.equal(emitted.length,1);assert.equal(emitted[0].amount,1);
+  assert.equal(penalties.length,1);assert.equal(penalties[0].amount,1);
+  const expected={...c.after,players:[...c.after.players,{...pools[0],rep:pools[0].rep+penalties.reduce((n,e)=>n+e.amount,0)},pools[1]]};
+  exact(result.snapshot,expected);
+ }else exact(result.snapshot,c.after);
  await runJointFixtureTransition(db,finalWrite(db,c),c.state);
  assert.deepEqual(await read(db),result);
 });

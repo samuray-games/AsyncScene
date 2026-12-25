@@ -2,6 +2,13 @@
 // migration or live transaction. It consumes an already completed game fact.
 import { calculateLocalNpcResult } from './ordinary-npc-calc.local.mjs';
 
+// Same source-only REP emission rule as the existing state.js transferRep.
+// Daily pool and all points accounts remain finite. Incoming transfers to
+// crowd_pool remain ordinary credits; the ledger retains the emission row.
+export function isOrdinaryRepEmitter(sourceId,currency){
+ return currency==='rep'&&(sourceId==='rep_emitter'||sourceId==='crowd_pool');
+}
+
 // Extracted from the reviewed offline settlement adapter. The fixture's
 // persistence belongs to its caller, not to this portable calculator.
 export function planOrdinaryFinishedProgress(state,previous,config){
