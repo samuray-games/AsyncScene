@@ -91,8 +91,10 @@ async function runTree(browser,tree){
    await b.tap();await visibleBody(page,key);
   }
   assert.deepEqual(await page.evaluate(()=>({dm:Game.UI.getPanelSize('dm'),battles:Game.UI.getPanelSize('battles'),events:Game.UI.getPanelSize('events'),collapsed:Game.UI.getEventsCollapsed()})),desktopPrefs);
-  await page.setViewportSize({width:1024,height:844});await page.waitForFunction(()=>!Game.UI.isMobilePanelMode());
-  assert.equal(await page.locator('#eventsBody').isVisible(),false);
+  await page.setViewportSize({width:1024,height:844});
+  // Wait for the actual viewport-change listener, not merely the media query.
+  await page.waitForFunction(()=>!Game.UI.isMobilePanelMode()&&document.getElementById('chatFocusToggle').disabled===true&&document.getElementById('blocks').getAttribute('data-active-tab')===null);
+  await page.locator('#eventsBody').waitFor({state:'hidden',timeout:1000});
   assert.deepEqual(await page.evaluate(()=>({dm:Game.UI.getPanelSize('dm'),battles:Game.UI.getPanelSize('battles'),events:Game.UI.getPanelSize('events'),collapsed:Game.UI.getEventsCollapsed()})),desktopPrefs);
   // Legacy desktop event click should genuinely reopen the content after the
   // max DM is set to normal (desktop overlay intentionally blocks other panels).
