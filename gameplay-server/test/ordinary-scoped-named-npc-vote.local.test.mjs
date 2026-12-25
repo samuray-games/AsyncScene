@@ -16,6 +16,7 @@ import { readOrdinaryProgressSnapshot } from '../src/ordinary-progress/ordinary-
 import { createOrdinaryScopedBattlePersistence } from '../src/ordinary-progress/ordinary-scoped-battle-persistence.mjs';
 const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
 const {config}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8'));
+import {createOrdinarySignedStartupDraft} from '../src/ordinary-progress/ordinary-signed-startup-draft.mjs';
 import {ordinarySignedBattleLoader} from '../src/ordinary-progress/ordinary-signed-move-draft.mjs';
 import {createOrdinaryChallengeDraft} from '../src/ordinary-progress/ordinary-challenge-draft.mjs';
 import {createOrdinaryProfileAdmissionDraft} from '../src/ordinary-progress/ordinary-profile-admission-draft.mjs';
@@ -29,6 +30,7 @@ const authoredDecisive=process.env.ORDINARY_AUTHORED_DECISIVE==='1';
 const signedAdmission=process.env.ORDINARY_SIGNED_ADMISSION==='1';
 const signedChallenge=process.env.ORDINARY_SIGNED_CHALLENGE==='1';
 const signedMove=process.env.ORDINARY_SIGNED_MOVE==='1';
+const signedStartup=process.env.ORDINARY_SIGNED_STARTUP==='1';
 const useD1=process.env.ORDINARY_NAMED_WORKERD==='1';
 const insufficient=process.env.ORDINARY_NAMED_INSUFFICIENT==='1';
 const paidPersonal=process.env.ORDINARY_PAID_PERSONAL==='1';
@@ -81,7 +83,7 @@ print(json.dumps(out))
  }
  const personA='a2000000-0000-4000-8000-000000000001',personB='a2000000-0000-4000-8000-000000000002';
  const a=createOrdinaryNetworkEntry(db,{personId:personA}),b=createOrdinaryNetworkEntry(db,{personId:personB});
- let signedOwner=null,sessions=null,sign=null,challengeArgs=null,signedEligible=null;
+ let signedOwner=null,sessions=null,sign=null,challengeArgs=null,signedEligible=null,startupSign=null;
  let A,B;
  if(signedAdmission){
   assert.equal(process.env.ORDINARY_NATIVE_PERSON_STATE,'1');
@@ -90,6 +92,13 @@ print(json.dumps(out))
   const eligible=new Map([personA,personB].map((personId,i)=>[personId,{personId,role:'citizen',displayName:'Fictional '+i}]));
   signedEligible=eligible;
   challengeArgs={db,expectedDestinationOrigin:origin,approvedSettings:{maxClockSkewMs:60000,maxBodyBytes:1024},now:()=>clock,resolveOrdinaryAdmission:id=>eligible.get(id)};
+  if(signedStartup){
+   assert.ok(signedChallenge&&signedMove);
+   const box={Game:{}};box.window=box;vm.runInNewContext(readFileSync(new URL('../../docs/ordinary-territory.js',import.meta.url),'utf8'),box);
+   const startup=createOrdinarySignedStartupDraft({...challengeArgs,isOrdinaryPairAvailable:(a,b)=>a===personA&&b===personB,checkPair:box.Game.OrdinaryTerritory.checkPair});
+   challengeArgs.readOrdinaryStartup=startup.read;
+   startupSign=(i,n,path)=>signedProfileFixtureRequest(sessions[i],{n,method:'GET',path,now:clock,origin});
+  }
   signedOwner=createOrdinaryProfileAdmissionDraft(challengeArgs);
   sign=(i,n,method)=>signedProfileFixtureRequest(sessions[i],{n,method,now:clock,origin});
   for(const i of [0,1]){
@@ -99,6 +108,11 @@ print(json.dumps(out))
    assert.equal((await response.json()).ordinaryProgress.progress.points,10);
   }
   A=(await a.readOwnOrdinaryProfile()).actorId;B=(await b.readOwnOrdinaryProfile()).actorId;
+  if(signedStartup){
+   const available=await signedOwner.readOwn(await startupSign(0,40,'/v1/players?scope=challengeable'));
+   assert.equal(available.status,200);assert.deepEqual(await available.json(),{players:[{actorId:personB,displayName:'Fictional 1'}]});
+   const empty=await signedOwner.readOwn(await startupSign(0,41,'/v1/battles?scope=mine'));assert.equal(empty.status,200);assert.deepEqual(await empty.json(),{battles:[],awaitingMyAction:0});
+  }
  }else{
   A=(await a.enterNewOrdinaryProfile()).profile.actorId;B=(await b.enterNewOrdinaryProfile()).profile.actorId;
  }
@@ -168,6 +182,7 @@ print(json.dumps(out))
   assert.ok(signedChallenge&&signedAdmission&&authoredFixture);
   Object.assign(env,{SIGNED_VOTE_API_ORIGIN:challengeArgs.expectedDestinationOrigin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'4096'});
   const load=ordinarySignedBattleLoader(challengeArgs.resolveOrdinaryAdmission);
+  if(signedStartup)adapters.signedChatStart=signedOwner.readOwn;
   adapters.signedChatCommit=prepareSignedChatCommitForWorker(env,()=>clock,()=>({quorum:7,durationMs:60000}),null,load);
   adapters.readSignedChatBattle=prepareSignedChatBattleReadForWorker(env,()=>clock,load);
   signedBattleRequest=(side,n,method,body)=>signedProfileFixtureRequest(sessions[side==='A'?0:1],
@@ -176,6 +191,14 @@ print(json.dumps(out))
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_capabilities WHERE battle_id=?').bind(battleId).first()).n,0);
  }
  const worker=createGameplayWorker(adapters);
+ const mine=async(i,n)=>{const res=await worker.fetch(await startupSign(i,n,'/v1/battles?scope=mine'),env);assert.equal(res.status,200);return res.json()};
+ if(signedStartup){
+  for(const i of [0,1]){
+   const data=await mine(i,42);assert.equal(data.battles.length,1);assert.equal(data.battles[0].battleId,battleId);
+   assert.equal(data.battles[0].opponentName,'Fictional '+(1-i));assert.equal(data.awaitingMyAction,1);
+  }
+  const busy=await worker.fetch(await startupSign(0,43,'/v1/players?scope=challengeable'),env);assert.equal(busy.status,200);assert.deepEqual(await busy.json(),{players:[]});
+ }
  if(authoredFixture){
   const post=(path,token,body)=>worker.fetch(new Request('https://fictional.example'+path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
   const catalog=buildOrdinaryBattleCatalog(playerLine);
@@ -193,6 +216,13 @@ print(json.dumps(out))
    assert.equal(out.status,401);
    const outMove=await worker.fetch(await signedProfileFixtureRequest(outsider,{n:38,method:'POST',body:JSON.stringify({commandId:'fixture-observer',selection:{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'C',role:'citizen'},textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_C'}}}),now:clock,origin:env.SIGNED_VOTE_API_ORIGIN,path:'/v1/battles/'+battleId+'/commit'}),env);
    assert.equal(outMove.status,404);
+   if(signedStartup){
+    for(const path of ['/v1/battles?scope=mine','/v1/players?scope=challengeable']){
+     const res=await worker.fetch(await signedProfileFixtureRequest(outsider,{n:path.includes('mine')?39:46,method:'GET',path,now:clock,origin:env.SIGNED_VOTE_API_ORIGIN}),env);
+     assert.equal(res.status,200);
+     assert.deepEqual(await res.json(),path.includes('mine')?{battles:[],awaitingMyAction:0}:{players:[]});
+    }
+   }
    const bad=await commit('A',32,{commandId:'fixture-invalid-color',selection:{attackColor:'o',defenseColor:'o',attackType:'N',defenseType:'C',role:'citizen'},textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_C'}}});
    assert.equal(bad.status,409);
    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_text_commits WHERE battle_id=?').bind(battleId).first()).n,0);
@@ -211,6 +241,8 @@ print(json.dumps(out))
     const otherBefore=await read('B',36);
     assert.equal(otherBefore.status,200);
     assert.ok(!(await otherBefore.text()).includes(authored));
+    if(signedStartup){assert.equal((await mine(0,44)).awaitingMyAction,0);assert.equal((await mine(1,44)).awaitingMyAction,1);}
+
 
    }
   }
@@ -301,9 +333,21 @@ print(json.dumps(out))
     assert.equal(read.status,200);const view=await read.json();
     assert.equal(view.recognizedOutcome,'B_WIN');
     assert.equal(view.committedTexts.A.attack.text,rows[0].attack_text);
+    if(signedStartup){
+     assert.equal(view.participantNames.self,side==='A'?'Fictional 0':'Fictional 1');
+     assert.equal(view.participantNames.opponent,side==='A'?'Fictional 1':'Fictional 0');
+     const ui=readFileSync(new URL('../../docs/social/social-battles-ui.js',import.meta.url),'utf8');
+     const from=ui.indexOf('  const ATTACK_TYPES ='),to=ui.indexOf('  const uuid =',from);
+     assert.ok(from>=0&&to>from);
+     assert.ok(vm.runInNewContext(ui.slice(from,to)+'\nisCompleteReveal;')(view,battleId));
+    }
     views.push(view.committedTexts);
    }
    assert.deepEqual(views[0],views[1]);
+   if(signedStartup){
+    for(const i of [0,1]){const data=await mine(i,45);assert.equal(data.awaitingMyAction,0);assert.equal(data.battles.length,1);assert.equal(data.battles[0].phase,'final');}
+    console.log(useD1?'ORDINARY_SIGNED_STARTUP_D1_PASS':'ORDINARY_SIGNED_STARTUP_SQLITE_PASS');
+   }
    if(signedMove)console.log(useD1?'ORDINARY_SIGNED_MOVE_D1_PASS':'ORDINARY_SIGNED_MOVE_SQLITE_PASS');
    if(signedChallenge)console.log(useD1?'ORDINARY_SIGNED_CHALLENGE_D1_PASS':'ORDINARY_SIGNED_CHALLENGE_SQLITE_PASS');
    console.log(authoredDecisive?(useD1?'ORDINARY_AUTHORED_DECISIVE_D1_PASS':'ORDINARY_AUTHORED_DECISIVE_SQLITE_PASS'):(useD1?'ORDINARY_AUTHORED_NATIVE_D1_PASS':'ORDINARY_AUTHORED_NATIVE_SQLITE_PASS'));

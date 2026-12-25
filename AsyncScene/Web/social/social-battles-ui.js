@@ -44,6 +44,14 @@
     b.addEventListener("click", onClick);
     return b;
   };
+  function localPlayButton() {
+    const config = root.Game?.SocialConfig;
+    if (config?.canOpenLocalPlay?.() !== true) return null;
+    return button("Обычная игра", (event) => {
+      event.stopPropagation();
+      config.openLocalPlay();
+    }, "btn sb-local-play");
+  }
   function recognizedOutcomeLabel(view, names) {
     if (view.phase !== "final" || view.socialOutcome === "PENDING") return null;
     const outcome = view.recognizedOutcome;
@@ -720,6 +728,10 @@
         const error = el("p", "sb-error", state.error);
         error.setAttribute("role", "alert");
         mount.body.append(error);
+        if (accessRevoked) {
+          const local = localPlayButton();
+          if (local) mount.body.append(local);
+        }
       }
       if (state.me) {
         if (state.players.length || !state.battles.length) mount.body.append(renderChallenge());
@@ -1124,6 +1136,8 @@
     if (!session) {
       purgeForeignDrafts(null);
       mount.body.replaceChildren(el("p", "sb-empty", "Бои с людьми доступны после входа по приглашению."));
+      const local = localPlayButton();
+      if (local) mount.body.append(local);
       return null;
     }
     const api = root.Game.SocialApi.create({ apiOrigin: config.apiOrigin, sessionId: session.sessionId });

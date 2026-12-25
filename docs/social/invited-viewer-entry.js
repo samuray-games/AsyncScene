@@ -140,12 +140,44 @@
     });
   }
 
+  async function bootForgetLocalEntry(game, doc, origin) {
+    const mount=doc.getElementById("chatHeader"),session=game?.SocialSession,config=game?.SocialConfig;
+    if(!mount||typeof session?.forgetLocalInvitedEntry!=="function"||doc.getElementById("forgetLocalInvitedEntry"))return;
+    const panel=doc.createElement("div");panel.id="forgetLocalInvitedEntry";
+    panel.addEventListener("click",event=>event.stopPropagation());
+    const message=doc.createElement("p");message.setAttribute("role","status");
+    const action=doc.createElement("button");action.type="button";action.className="btn";
+    action.textContent="Забыть старый вход";
+    let snapshot;
+    try{snapshot=await session.returningInvitedSessionSnapshot(origin);}catch(_){message.textContent="Не удалось прочитать старый вход.";panel.append(message);mount.append(panel);return;}
+    if(config?.legacyApiForLocalForget?.()!==origin)return;
+    if(!snapshot){message.textContent="Старая сессия с ключом не найдена. Ничего не удалено.";panel.append(message);mount.append(panel);return;}
+    panel.append(action,message);mount.append(panel);
+    const isCurrent=()=>panel.isConnected&&config.legacyApiForLocalForget()===origin;
+    action.addEventListener("click",async()=>{
+      if(!isCurrent()||action.disabled)return;
+      if(!root.confirm("Забыть старый тестовый вход и ключ сайта на этом устройстве? Обычный игровой мир останется."))return;
+      action.disabled=true;
+      try{
+        if(!await session.forgetLocalInvitedEntry({apiOrigin:origin,snapshot,isCurrent})){
+          message.textContent="Вход изменился. Ничего не удалено.";return;
+        }
+        action.remove();message.textContent="Старый вход и ключ сайта удалены с этого устройства.";
+        // Remove only the one-time action query; ordinary mode stays selected.
+        const url=new URL(root.location.href);url.searchParams.delete("forgetPilot");root.history.replaceState(root.history.state,"",url.href);
+      }catch(_){message.textContent="Не удалось забыть вход. Сохранение игры не тронуто.";}
+      finally{action.disabled=false;}
+    });
+  }
+
   function boot() {
     const game = root.Game;
     const doc = root.document;
     const hash = root.location.hash;
     const token = inviteToken(hash);
     const origin = currentApi();
+    const forgetOrigin=game?.SocialConfig?.legacyApiForLocalForget?.();
+    if(forgetOrigin){void bootForgetLocalEntry(game,doc,forgetOrigin).catch(()=>{});return;}
     const mount = doc.getElementById("battlesBlock");
     const session = game?.SocialSession;
     const keys = root.navigator?.credentials;

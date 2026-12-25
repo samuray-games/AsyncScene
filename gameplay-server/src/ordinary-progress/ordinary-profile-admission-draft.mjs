@@ -9,7 +9,7 @@ import {createOrdinaryNetworkProfileView,ordinaryNetworkActorId} from './ordinar
 
 export function createOrdinaryProfileAdmissionDraft({
  db,expectedDestinationOrigin,approvedSettings,now=Date.now,
- resolveOrdinaryAdmission
+ resolveOrdinaryAdmission,readOrdinaryStartup=null
 }){
  if(typeof resolveOrdinaryAdmission!=='function')throw TypeError('Existing ordinary admission owner required');
  const allowed=personId=>{const row=resolveOrdinaryAdmission(personId);return row?.personId===personId&&row.role==='citizen'?row:null;};
@@ -27,7 +27,7 @@ export function createOrdinaryProfileAdmissionDraft({
   return {...profile,actorId:personId};
  };
  const readOwn=createSignedChatStart({...base,async readOwnChatStartup({scope,identity}){
-  return scope==='me'?readProfile(identity.actorId):null;
+  return scope==='me'?readProfile(identity.actorId):typeof readOrdinaryStartup==='function'?readOrdinaryStartup({scope,identity}):null;
  }});
  const effects=createSessionEffectStore({...base,expectedMethod:'POST',
   expectedPath:'/v1/ordinary-profile',createK1Verifier:createK1RequestVerifier});

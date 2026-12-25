@@ -1,0 +1,60 @@
+name: Forget old local login
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  forget-old-login:
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/forget-old-login-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Exact paired sources, direct link, and preservation of login
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          cmp docs/index.html AsyncScene/Web/index.html
+          cmp docs/social/social-config.js AsyncScene/Web/social/social-config.js
+          cmp docs/social/social-session.js AsyncScene/Web/social/social-session.js
+          cmp docs/social/invited-viewer-entry.js AsyncScene/Web/social/invited-viewer-entry.js
+          node --test tools/test_forget_old_login.mjs
+      - name: Chromium ordinary and returning Safari session scenario
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/test_forget_old_login_browser.cjs | tee "$log"
+          grep -Fxq 'docs FORGET_OLD_LOGIN_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web FORGET_OLD_LOGIN_PASS' "$log"
+      - name: Actual WebKit mobile ordinary entry and reload
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx playwright install --with-deps webkit
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          BROWSER_ENGINE=webkit node tools/test_forget_old_login_browser.cjs | tee "$log"
+          grep -Fxq 'docs FORGET_OLD_LOGIN_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web FORGET_OLD_LOGIN_PASS' "$log"
