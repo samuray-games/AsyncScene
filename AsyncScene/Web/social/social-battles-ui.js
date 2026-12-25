@@ -1071,7 +1071,13 @@
       if (typeof rawApi.dispose === "function") rawApi.dispose();
     }
 
-    return { start, render, refresh: refreshAll, state, showChatResult, dispose, get disposed() { return disposed; } };
+    function refreshAfterOrdinaryViewerVote(sourceSession){
+      if(disposed||accessRevoked||sourceSession!==sessionId||!ownsOrdinaryProgress||
+        !root.Game?.OrdinaryGameplayEntry?.acceptsSession?.(sourceSession))return;
+      ownProgressDirty=true;refreshOrdinaryOwnProgress();
+    }
+
+    return { start, render, refresh: refreshAll, state, showChatResult, refreshAfterOrdinaryViewerVote, dispose, get disposed() { return disposed; } };
   }
 
   let mounted = null;

@@ -163,7 +163,7 @@ jobs:
           set -euo pipefail
           test "$(git hash-object docs/conflict/tactical-resolver.js)" = be66af4ca1075653261d37d7384108a48fe9de1a
           test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 6138627f74c3167075d3f1628ede70fa53a81dca
-          test "$(git hash-object docs/social/social-battles-ui.js)" = cec97b17311b562a9379c65d7b2dc828f9fb9a9d
+          test "$(git hash-object docs/social/social-battles-ui.js)" = c87c9e4a4325c4b60d5232bb968932214cff17fa
           test "$(git hash-object docs/social/social-battles.css)" = d9e20099f7bd57cdba739f49e034cd699e658279
           npm ci --ignore-scripts --no-audit --no-fund
           export CHROMIUM="$(command -v chromium || command -v google-chrome)"
@@ -241,12 +241,12 @@ jobs:
           test "$(git hash-object docs/ui/ui-boot.js)" = d8dae05c541975114b611e471cf0ee1e299187e2
           test "$(git hash-object docs/ui/ui-menu.js)" = 8165f59201cbcef75525e3f7d40b912b26850b7e
           test "$(git hash-object docs/ui/ui-core.js)" = 64eb18fd47c9f3b06b5efaa5bc51976b7dab43ee
-          test "$(git hash-object docs/ui/ordinary-gameplay-entry.local.js)" = b97511b54d1c5cf67e478aeab29b65081af25a3c
+          test "$(git hash-object docs/ui/ordinary-gameplay-entry.local.js)" = 6861ef54046d24c84acc7f419187439f7be91c94
           test "$(git hash-object AsyncScene/Web/index.html)" = 6ea0ef3d38e96de92d2944560deeeac716c9413b
           test "$(git hash-object AsyncScene/Web/ui/ui-boot.js)" = e1f016533b37be86e2b565336280b2f0b5d0ac3b
           test "$(git hash-object AsyncScene/Web/ui/ui-menu.js)" = b1d7d0a86c21ccefd0007589ed182b7674fd02e7
           test "$(git hash-object AsyncScene/Web/ui/ui-core.js)" = 64eb18fd47c9f3b06b5efaa5bc51976b7dab43ee
-          test "$(git hash-object AsyncScene/Web/ui/ordinary-gameplay-entry.local.js)" = b97511b54d1c5cf67e478aeab29b65081af25a3c
+          test "$(git hash-object AsyncScene/Web/ui/ordinary-gameplay-entry.local.js)" = 6861ef54046d24c84acc7f419187439f7be91c94
           test "$(git hash-object tests/ordinary-startup-mode.browser.test.mjs)" = d237769c66a31afbf69e0a072892894354a497c5
           export CHROMIUM="$(command -v chromium || command -v google-chrome)"
           test -n "$CHROMIUM"
@@ -288,3 +288,19 @@ jobs:
           grep -Fxq 'docs ORDINARY_EXPLICIT_MODE_BROWSER_CYCLE_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_EXPLICIT_MODE_BROWSER_CYCLE_PASS' "$log"
 
+
+      - name: Actual paid fictional viewer votes and sees saved result in both game copies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_MIXED: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_MIXED_VIEWER_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_MIXED_VIEWER_BROWSER_PASS' "$log"

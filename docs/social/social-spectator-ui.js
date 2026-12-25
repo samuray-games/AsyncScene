@@ -10,6 +10,10 @@
 
   // Reuse the already approved gameplay origin. Production needs no second opt-in.
   function readConfig() {
+    const entry=root.Game?.OrdinaryGameplayEntry;
+    if(entry?.blocked?.())return entry.networkMount?.()
+      ? root.Game?.SocialConfig?.ordinaryDraftConfig?.() || {enabled:false}
+      : {enabled:false};
     const k1 = root.Game && root.Game.SocialConfig ? root.Game.SocialConfig.read() : { enabled: false };
     if (!k1.enabled) return { enabled: false };
     if (root.Game.SocialConfig.isPublishedGame?.()) return { enabled: true, apiOrigin: k1.apiOrigin };
@@ -256,6 +260,7 @@
         if (disposed) return;
         confirmedVotes.set(battleId, receipt);
         unknownVotes.delete(battleId);
+        root.Game.SocialBattles?.controller?.refreshAfterOrdinaryViewerVote?.(sessionId);
       } catch (error) {
         if (error?.status === 401 || error?.status === 403 || error?.code === "UNAUTHORIZED") {
           dispose();
@@ -349,6 +354,7 @@
 
       const key = JSON.stringify([[...items.values()], expandedId, result]);
       if (key !== lastList) {
+        if(result)root.Game.SocialBattles?.controller?.refreshAfterOrdinaryViewerVote?.(sessionId);
         lastList = key;
         shownCards.clear();
         slots.clear();
@@ -432,18 +438,23 @@
   let chatVoteHost = null;
 
   function reattachChatCard(chat) {
+    const entry=root.Game?.OrdinaryGameplayEntry;
+    if(entry?.blocked?.()&&chat!==entry.networkMount?.())return;
     if (chatVoteHost && chat && chatVoteHost.parentNode !== chat) chat.append(chatVoteHost);
   }
 
   function ensureMount() {
-    const chat = doc.getElementById("chatLog");
+    const entry=root.Game?.OrdinaryGameplayEntry;
+    const isolated=entry?.blocked?.()?entry.networkMount?.():null;
+    if(entry?.blocked?.()&&!isolated)return null;
+    const chat = isolated || doc.getElementById("chatLog");
     if (chat) {
       if (!chatVoteHost) {
         chatVoteHost = el("div", "sp-chat-vote");
         chatVoteHost.id = "socialSpectatorRoot";
       }
       reattachChatCard(chat);
-      const panel = doc.getElementById("eventsBlock");
+      const panel = isolated?null:doc.getElementById("eventsBlock");
       let events = doc.getElementById("socialVoteLinks");
       if (panel && !events) {
         events = el("nav", "sp-links");
@@ -492,6 +503,8 @@
     mount.body.replaceChildren(); // synchronous clear: prevents stale account data from persisting during session lookup
     const session = await root.Game.SocialSession.getSession(config.apiOrigin).catch(() => null);
     if (seq !== bootSeq) return;
+    const entry=root.Game?.OrdinaryGameplayEntry;
+    if(entry?.blocked?.()&&!entry.acceptsSession?.(session?.sessionId))return;
     if (!session) {
       if (!mount.inline) mount.body.replaceChildren(el("p", "sp-empty", "Споры доступны после входа по приглашению."));
       return;

@@ -72,10 +72,11 @@ function showUnavailable(UI){
   panel.classList.add("ordinary-network-connected");title.textContent="Сетевой режим";
   info.textContent="Отдельный сетевой профиль. Локальная игра не запущена.";
   panel.append(target);await G.SocialBattles?.boot?.();
+  await G.SocialSpectator?.boot?.();
  })().catch(()=>{});
  // ui-boot is deferred before the social session/API/renderer scripts.
  // At readyState "interactive" they may not have executed yet.
- if(G.SocialSession&&G.SocialApi&&G.SocialBattles)connect();
+ if(G.SocialSession&&G.SocialApi&&G.SocialBattles&&G.SocialSpectator)connect();
  else d.addEventListener("DOMContentLoaded",connect,{once:true});
  return true;
 }
