@@ -16,8 +16,6 @@
 // joint wrapper + real domain lifecycle on top.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'module';
-import { fileURLToPath } from 'node:url';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -31,11 +29,11 @@ import {
 
 
 // ── Load TacticalCombatLifecycleV1 (exact main 8c1af84e) ─────────────────────
-const r8Root = fileURLToPath(new URL('../../docs/conflict/', import.meta.url));
-const req = createRequire(import.meta.url);
-const resolver = req(r8Root + 'tactical-resolver.js');
-const { createLifecycle } = req(r8Root + 'tactical-lifecycle.js');
-const lc = createLifecycle(resolver);
+// These public product modules publish their browser API on globalThis;
+// repository package.json marks .js files as ESM, so require() returns no CJS API.
+await import(new URL('../../docs/conflict/tactical-resolver.js', import.meta.url));
+await import(new URL('../../docs/conflict/tactical-lifecycle.js', import.meta.url));
+const lc = globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
 
 // ── config (PR #625 fictional, same as R10–R13) ───────────────────────────────
 const BASE_CONFIG = JSON.parse(
