@@ -1,0 +1,73 @@
+// Isolated ordinary public chat. Existing reviewed PR462 text contract and
+// existing native signed session owner are reused. No production route.
+import {canonicalizePublicMessageOperation,createPublicMessage} from '../../../messaging-server/src/message-contract.mjs';
+import {createK1RequestVerifier} from '../../production/k1-request-auth.mjs';
+import {createSessionEffectStore} from '../../production/session-effect-store.mjs';
+const path='/v1/ordinary/public-messages';
+const conversationId='public-main';
+const send=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
+async function readBody(request,max){
+ const length=request.headers.get('content-length');
+ if(length!==null&&Number(length)>max)throw Error('message body too large');
+ const reader=request.clone().body?.getReader();
+ if(!reader)throw Error('body missing');
+ const decoder=new TextDecoder('utf-8',{fatal:true});let text='',size=0;
+ for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){void reader.cancel();throw Error('message body too large');}text+=decoder.decode(value,{stream:true});}
+ return JSON.parse(text+decoder.decode());
+}
+function wire(row){
+ const shaped=createPublicMessage({messageId:row.message_id,conversationId,authorActorId:row.author_actor_id,authorDisplayName:row.author_display_name,createdAtServer:row.created_at_server,content:{text:row.text}});
+ if(!shaped.ok)throw Error('ordinary saved message invalid');
+ return shaped.message;
+}
+export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission}){
+ if(typeof resolveOrdinaryAdmission!=='function')throw TypeError('existing ordinary owner required');
+ const seam={db,expectedDestinationOrigin,approvedSettings,now,createK1Verifier:createK1RequestVerifier};
+ const ownerAllows=id=>{const p=resolveOrdinaryAdmission(id);return p?.personId===id&&p.role==='citizen';};
+ const effects=createSessionEffectStore({...seam,expectedMethod:'POST',expectedPath:path});
+ async function write(request){
+  let value;
+  try{value=await readBody(request,approvedSettings.maxBodyBytes);}catch{return send({error:'INVALID_MESSAGE'},400);}
+  const parsed=canonicalizePublicMessageOperation(value);
+  if(!parsed.ok)return send({error:'INVALID_MESSAGE'},400);
+  const timestamp=new Date(now()).toISOString(),id=crypto.randomUUID();
+  let personId=null;
+  const result=await effects.applySignedRequest({request,composeTrustedEffect({personId:verified}){
+   if(!ownerAllows(verified))return null;
+   personId=verified;
+   return db.prepare(`INSERT INTO ordinary_draft_public_messages(message_id,author_actor_id,author_display_name,client_operation_id,canonical_operation,text,created_at_server)
+     SELECT ?,a.actor_id,a.display_name,?,?,?,? FROM ordinary_draft_profile_admission a WHERE a.person_id=?
+     ON CONFLICT(author_actor_id,client_operation_id) DO UPDATE SET client_operation_id=excluded.client_operation_id
+     WHERE canonical_operation=excluded.canonical_operation`).bind(id,value.clientOperationId,parsed.canonical,value.content.text,timestamp,verified);
+  }});
+  if(result?.ok!==true||!personId)return send({error:'MESSAGE_REJECTED'},403);
+  const saved=await db.prepare(`SELECT m.* FROM ordinary_draft_public_messages m JOIN ordinary_draft_profile_admission a ON a.actor_id=m.author_actor_id
+    WHERE a.person_id=? AND m.client_operation_id=? AND m.canonical_operation=?`).bind(personId,value.clientOperationId,parsed.canonical).first();
+  if(!saved)return send({error:'MESSAGE_UNAVAILABLE'},503);
+  return send({ok:true,clientOperationId:value.clientOperationId,message:wire(saved)});
+ }
+ async function list(request,url){
+  if(!/^\?after=(0|[1-9]\d{0,14})$/.test(url.search))return send({error:'INVALID_CURSOR'},400);
+  const after=Number(url.search.slice(7));
+  if(!Number.isSafeInteger(after)||after<0)return send({error:'INVALID_CURSOR'},400);
+  const readSeam={...seam,expectedMethod:'GET',expectedPath:url.pathname+url.search};
+  const session=createSessionEffectStore(readSeam);
+  const verify=createK1RequestVerifier({...readSeam,resolveTrustedSession:session.resolveTrustedSession});
+  const checked=await verify(request);
+  const personId=checked?.verifiedRequest?.actorId;
+  if(checked?.ok!==true||!ownerAllows(personId))return send({error:'UNAUTHORIZED'},401);
+  // Admission is checked in the same actual read query; no legacy messages.
+  const admitted=await db.prepare('SELECT 1 AS present FROM ordinary_draft_profile_admission WHERE person_id=?').bind(personId).first();
+  if(!admitted?.present)return send({error:'UNAUTHORIZED'},401);
+  const rows=(await db.prepare('SELECT m.* FROM ordinary_draft_public_messages m WHERE m.sequence>? AND EXISTS (SELECT 1 FROM ordinary_draft_profile_admission a WHERE a.person_id=?) ORDER BY m.sequence LIMIT 51').bind(after,personId).all()).results;
+  const items=rows.slice(0,50);
+  return send({messages:items.map(wire),nextAfter:items.at(-1)?.sequence??after,hasMore:rows.length>50});
+ }
+ return async function handle(request){
+  const url=new URL(request.url);
+  if(url.origin!==expectedDestinationOrigin||url.pathname!==path||request.headers.has('authorization')||request.headers.has('cookie'))return send({error:'UNAUTHORIZED'},401);
+  if(request.method==='POST'&&!url.search)return write(request);
+  if(request.method==='GET')return list(request,url);
+  return send({error:'NOT_FOUND'},404);
+ };
+}
