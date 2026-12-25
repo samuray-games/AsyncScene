@@ -56,7 +56,7 @@ function showUnavailable(UI){
  panel.append(title,info,b,status);d.body.appendChild(panel);b.focus();
  // Existing session and native own-profile read are mandatory. No signup,
  // key allocation, admission, local-wallet import, or production requests.
- void (async()=>{
+ const connect=()=>void (async()=>{
   const cfg=G.SocialConfig?.ordinaryDraftConfig?.();
   if(!cfg?.enabled)return;
   const session=await G.SocialSession?.getSession(cfg.apiOrigin);
@@ -72,7 +72,12 @@ function showUnavailable(UI){
   panel.classList.add("ordinary-network-connected");title.textContent="Сетевой режим";
   info.textContent="Отдельный сетевой профиль. Локальная игра не запущена.";
   panel.append(target);await G.SocialBattles?.boot?.();
- })().catch(()=>{});return true;
+ })().catch(()=>{});
+ // ui-boot is deferred before the social session/API/renderer scripts.
+ // At readyState "interactive" they may not have executed yet.
+ if(G.SocialSession&&G.SocialApi&&G.SocialBattles)connect();
+ else d.addEventListener("DOMContentLoaded",connect,{once:true});
+ return true;
 }
 function renderMenu(state){
  const d=root.document,body=d.getElementById("menuBody"),existing=d.getElementById("ordinaryNetworkChoice");
