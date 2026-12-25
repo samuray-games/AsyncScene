@@ -111,7 +111,7 @@
     const api = parseOrigin(raw?.apiOrigin);
     if (raw?.enabled === true && pageIsLoopback() && isLoopback(api) &&
         api.protocol === "https:" && api.origin === root.location.origin)
-      return {enabled:true, apiOrigin:api.origin, ...(raw.ordinaryPublicChat===true?{publicChat:true}:{}) ,...(raw.ordinaryPrivateChat===true?{privateChat:true}:{}) ,...(raw.ordinaryRevisionChat===true?{revisionChat:true}:{}),...(raw.ordinaryMoveChat===true?{moveChat:true}:{})};
+      return {enabled:true, apiOrigin:api.origin, ...(raw.ordinaryPublicChat===true?{publicChat:true}:{}) ,...(raw.ordinaryPrivateChat===true?{privateChat:true}:{}) ,...(raw.ordinaryRevisionChat===true?{revisionChat:true}:{}),...(raw.ordinaryMoveChat===true?{moveChat:true}:{}),...(raw.ordinaryStickerChat===true?{stickerChat:true}:{})};
     return {enabled:false, reason:"ORDINARY_DRAFT_UNBOUND"};
   }
 

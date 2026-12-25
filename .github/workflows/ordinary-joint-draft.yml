@@ -412,6 +412,7 @@ jobs:
           ORDINARY_BROWSER_PRIVATE_CHAT: '1'
           ORDINARY_BROWSER_REVISION: '1'
           ORDINARY_BROWSER_MOVE: '1'
+          ORDINARY_BROWSER_STICKER: '1'
         shell: bash
           # marker is required in both copies
         run: |
@@ -425,3 +426,5 @@ jobs:
           grep -Fxq 'AsyncScene/Web ORDINARY_MESSAGE_REVISION_BROWSER_PASS' "$log"
           grep -Fxq 'docs ORDINARY_MESSAGE_MOVE_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_MESSAGE_MOVE_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_NETWORK_STICKERS_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_NETWORK_STICKERS_BROWSER_PASS' "$log"

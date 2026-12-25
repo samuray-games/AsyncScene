@@ -37,6 +37,7 @@ const publicChatEnabled=process.env.ORDINARY_BROWSER_PUBLIC_CHAT==='1';
 const privateChatEnabled=process.env.ORDINARY_BROWSER_PRIVATE_CHAT==='1';
 const revisionEnabled=process.env.ORDINARY_BROWSER_REVISION==='1';
 const moveEnabled=process.env.ORDINARY_BROWSER_MOVE==='1';
+const stickerEnabled=process.env.ORDINARY_BROWSER_STICKER==='1';
 function open(){
  const sqlite=new DatabaseSync(':memory:');
  sqlite.exec('PRAGMA foreign_keys=ON');
@@ -115,6 +116,7 @@ async function run(browser,tree,tls){
   if(privateChatEnabled)assert.ok(publicChatEnabled);
   if(revisionEnabled)assert.ok(privateChatEnabled);
   if(moveEnabled)assert.ok(revisionEnabled);
+  if(stickerEnabled)assert.ok(moveEnabled);
   for(const [i,personId] of (mixed||privateChatEnabled?[a,b,c]:[a,b]).entries()){
    const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
    contexts.push(context);await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
@@ -127,15 +129,15 @@ async function run(browser,tree,tls){
    sqlite.prepare('INSERT INTO gameplay_identity_actor_security VALUES (?,1,1,NULL,?)').run(personId,clock);
    sqlite.prepare('INSERT INTO gameplay_identity_devices VALUES (?,?,1,?,NULL,?)').run(deviceId,personId,JSON.stringify(device.publicJwk),clock);
    sqlite.prepare('INSERT INTO gameplay_identity_sessions VALUES (?,?,?,?,1,1,1,?,?,NULL)').run(sessionId,personId,deviceId,origin,clock,clock+900000);
-   const admitted=await page.evaluate(async ({sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled,moveEnabled})=>{
+   const admitted=await page.evaluate(async ({sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled,moveEnabled,stickerEnabled})=>{
     await Game.SocialSession.setSession(sessionId,origin);
     const path='/v1/ordinary-profile',bodyText=JSON.stringify({action:'enter'});
     const headers=await Game.SocialSession.signRequest({method:'POST',path,bodyText,sessionId});
     const res=await fetch(path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:bodyText});
     const result=await res.json();
-    localStorage.setItem(Game.SocialConfig.STORAGE_KEY,JSON.stringify({enabled:true,apiOrigin:origin,...(publicChatEnabled?{ordinaryPublicChat:true}:{}) ,...(privateChatEnabled?{ordinaryPrivateChat:true}:{}) ,...(revisionEnabled?{ordinaryRevisionChat:true}:{}) ,...(moveEnabled?{ordinaryMoveChat:true}:{})}));
+    localStorage.setItem(Game.SocialConfig.STORAGE_KEY,JSON.stringify({enabled:true,apiOrigin:origin,...(publicChatEnabled?{ordinaryPublicChat:true}:{}) ,...(privateChatEnabled?{ordinaryPrivateChat:true}:{}) ,...(revisionEnabled?{ordinaryRevisionChat:true}:{}) ,...(moveEnabled?{ordinaryMoveChat:true}:{}) ,...(stickerEnabled?{ordinaryStickerChat:true}:{})}));
     return {status:res.status,result};
-   },{sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled,moveEnabled});
+   },{sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled,moveEnabled,stickerEnabled});
    assert.equal(admitted.status,200,JSON.stringify(admitted));assert.equal(admitted.result.actorId,personId);
    assert.equal(admitted.result.ordinaryProgress.progress.points,10);
    if(explicit){
@@ -292,6 +294,44 @@ async function run(browser,tree,tls){
       assert.equal(await C.getByText(movedText,{exact:true}).count(),0);
       assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_message_move').get().n,1);
       console.log(tree+' ORDINARY_MESSAGE_MOVE_BROWSER_PASS');
+      if(stickerEnabled){
+       async function sendSticker(page,area,title){
+        await area(page).getByRole('button',{name:'Стикеры',exact:true}).click();
+        const picker=area(page).locator('.ordinary-network-sticker-picker');
+        await picker.locator('article').filter({hasText:title}).getByRole('button',{name:'Отправить',exact:true}).click();
+       }
+       const publicAlt='Блик широко улыбается и показывает на собеседника, рядом выглядывает чёрный кот.';
+       const privateAlt='Эхо уютно укрылась в капюшоне рядом с чёрным котом.';
+       await sendSticker(A,chat,'О, свои!');
+       for(const page of [A,B,C])await chat(page).getByAltText(publicAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
+       const pubSticker=sqlite.prepare("SELECT message_id FROM ordinary_draft_public_messages WHERE sticker_id='046-0001'").get().message_id;
+       for(const page of [A,B,C])assert.equal(await row(page,chat,pubSticker).getByAltText(publicAlt,{exact:true}).count(),1);
+       const publicImage=row(B,chat,pubSticker).getByAltText(publicAlt,{exact:true});
+       await publicImage.scrollIntoViewIfNeeded();
+       await B.waitForFunction(id=>{const image=document.querySelector('#ordinaryNetworkPublicChat article[data-message-id="'+id+'"] img');return image?.complete&&image.naturalWidth>0;},pubSticker,{timeout:15000});
+       await sendSticker(A,dm,'Я в домике');
+       for(const page of [A,B])await preview(page).getByAltText(privateAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
+       const dmSticker=sqlite.prepare("SELECT message_id FROM ordinary_draft_private_messages WHERE sticker_id='046-0012'").get().message_id;
+       for(const page of [A,B])assert.equal(await row(page,preview,dmSticker).getByAltText(privateAlt,{exact:true}).count(),1);
+       const privateImage=row(B,preview,dmSticker).getByAltText(privateAlt,{exact:true});
+       await privateImage.scrollIntoViewIfNeeded();
+       await B.waitForFunction(id=>{const image=document.querySelector('#ordinaryNetworkPrivatePreview article[data-message-id="'+id+'"] img');return image?.complete&&image.naturalWidth>0&&image.naturalHeight>0;},dmSticker,{timeout:15000});
+       assert.equal(await C.locator('article[data-message-id="'+dmSticker+'"]').count(),0);
+       for(const [page,peer] of [[A,'Fictional Bravo'],[B,'Fictional Alpha']]){
+        await page.reload({waitUntil:'domcontentloaded'});
+        await row(page,chat,pubSticker).getByAltText(publicAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
+        await row(page,preview,dmSticker).getByAltText(privateAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
+        await dm(page).locator('#ordinaryNetworkPrivateContacts').getByRole('button',{name:peer,exact:true}).click();
+        await row(page,dm,dmSticker).getByAltText(privateAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
+       }
+       await C.reload({waitUntil:'domcontentloaded'});await row(C,chat,pubSticker).getByAltText(publicAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
+       await C.waitForFunction(()=>document.getElementById('ordinaryNetworkPrivateChat')?.dataset.historyReady==='true',null,{timeout:15000});
+       assert.equal(await C.locator('article[data-message-id="'+dmSticker+'"]').count(),0);
+       assert.equal(await C.getByAltText(privateAlt,{exact:true}).count(),0);
+       assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM ordinary_draft_public_messages WHERE sticker_id IS NOT NULL").get().n,1);
+       assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM ordinary_draft_private_messages WHERE sticker_id IS NOT NULL").get().n,1);
+       console.log(tree+' ORDINARY_NETWORK_STICKERS_BROWSER_PASS');
+      }
      }
     }
    }

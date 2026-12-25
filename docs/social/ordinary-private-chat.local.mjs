@@ -1,6 +1,7 @@
 // Isolated ordinary private text view. Server membership is authoritative;
 // the same allowed messageId appears here and in the actor's private preview
 // within the shared chat area. No private row enters the public feed/API.
+import {ordinaryStickerKnown,renderOrdinarySticker,mountNetworkStickerPicker} from "./ordinary-network-stickers.local.mjs";
 import {bindOrdinaryMessageActions} from "./ordinary-message-actions.local.mjs";
 export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publicUI){
  const G=window.Game,entry=G.OrdinaryGameplayEntry;
@@ -17,20 +18,21 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
  const messages=new Map(),people=new Map();let selected=null,after=0,revisionAfter=0,disposed=false,timer=null,polling=false,sending=false,pending=null;
  const current=()=>!disposed&&entry.acceptsSession(sessionId)&&entry.networkMount()===target;
  function other(m){return m.authorActorId===ownActorId?{id:m.recipientActorId,name:m.recipientDisplayName}:{id:m.authorActorId,name:m.authorDisplayName};}
- function bubble(m){const b=el("article","bubble");b.dataset.messageId=m.messageId;b.dataset.revision=String(m.revision);b.append(el("strong","",m.authorDisplayName+" → "+m.recipientDisplayName),el("div","",m.state==="deleted"?"Сообщение удалено":m.content.text));
-  if(config.revisionChat===true)bindOrdinaryMessageActions(b,m,{api,ownActorId,current,refresh:poll,status});return b;}
+ function bubble(m){const b=el("article","bubble");b.dataset.messageId=m.messageId;b.dataset.revision=String(m.revision);b.append(el("strong","",m.authorDisplayName+" → "+m.recipientDisplayName),m.kind==="sticker"?renderOrdinarySticker(d,m.content.stickerId):el("div","",m.state==="deleted"?"Сообщение удалено":m.content.text));
+  if(config.revisionChat===true&&m.kind==="text")bindOrdinaryMessageActions(b,m,{api,ownActorId,current,refresh:poll,status});return b;}
+ const stickers=config.stickerChat===true?mountNetworkStickerPicker(form,{api,channel:"private",current,recipient:()=>selected,refresh:poll,status}):null;
  function render(){
   contacts.replaceChildren();for(const [id,name] of people){const btn=el("button","btn",name);btn.type="button";btn.setAttribute("aria-pressed",String(id===selected));btn.addEventListener("click",()=>selectRecipient(id,name));contacts.append(btn);}
   log.replaceChildren();for(const m of messages.values())if(other(m).id===selected)log.append(bubble(m));log.scrollTop=log.scrollHeight;
-  input.disabled=!selected;button.disabled=!selected||sending;input.placeholder=selected?"Сообщение для "+people.get(selected):"Выбери имя в чате";
+  input.disabled=!selected;button.disabled=!selected||sending;input.placeholder=selected?"Сообщение для "+people.get(selected):"Выбери имя в чате";stickers?.update();
  }
  function selectRecipient(id,name){
   if(!current()||sending||typeof id!=="string"||!id.startsWith("ordinary-network-")||id===ownActorId||typeof name!=="string")return;
-  if(selected!==id){selected=id;input.value="";pending=null;}people.set(id,name);render();input.focus();
+  if(selected!==id){stickers?.close();selected=id;input.value="";pending=null;}people.set(id,name);render();input.focus();
  }
  function put(m,{change=false}={}){
-  if(!m||m.channel!=="private"||m.kind!=="text"||!["active","deleted"].includes(m.state)||typeof m.messageId!=="string"||
-    typeof m.authorDisplayName!=="string"||typeof m.recipientDisplayName!=="string"||m.state==="active"&&typeof m.content?.text!=="string"||
+  if(!m||m.channel!=="private"||!(m.kind==="text"||config.stickerChat===true&&m.kind==="sticker"&&m.state==="active"&&ordinaryStickerKnown(m.content?.stickerId))||!["active","deleted"].includes(m.state)||typeof m.messageId!=="string"||
+    typeof m.authorDisplayName!=="string"||typeof m.recipientDisplayName!=="string"||m.kind==="text"&&m.state==="active"&&typeof m.content?.text!=="string"||
     !Number.isSafeInteger(m.revision)||m.revision<1||![m.authorActorId,m.recipientActorId].includes(ownActorId))return false;
   const old=messages.get(m.messageId);if(old&&old.revision>=m.revision||change&&!old)return false;
   const peer=other(m);if(typeof peer.id!=="string"||peer.id===ownActorId)return false;
@@ -41,7 +43,7 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
   return true;
  }
  function dispose(){
-  if(disposed)return;disposed=true;if(timer)clearTimeout(timer);api.dispose();messages.clear();people.clear();pending=null;selected=null;delete panel.dataset.historyReady;contacts.replaceChildren();log.replaceChildren();input.value="";input.disabled=true;button.disabled=true;publicUI.privatePreview.replaceChildren();publicUI.privatePreview.hidden=true;status.textContent="Сессия изменилась. Обнови страницу.";window.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);
+  if(disposed)return;disposed=true;stickers?.dispose();if(timer)clearTimeout(timer);api.dispose();messages.clear();people.clear();pending=null;selected=null;delete panel.dataset.historyReady;contacts.replaceChildren();log.replaceChildren();input.value="";input.disabled=true;button.disabled=true;publicUI.privatePreview.replaceChildren();publicUI.privatePreview.hidden=true;status.textContent="Сессия изменилась. Обнови страницу.";window.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);
  }
  window.addEventListener(G.SocialSession.SESSION_EVENT,dispose);window.addEventListener("pagehide",dispose,{once:true});
  async function poll(){

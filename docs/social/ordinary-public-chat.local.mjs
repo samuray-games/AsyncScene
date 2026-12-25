@@ -1,5 +1,6 @@
 // Isolated ordinary network text UI; existing signed API, ordinary mode and
 // chat bubble/composer classes. Never binds or modifies the local world.
+import {ordinaryStickerKnown,renderOrdinarySticker,mountNetworkStickerPicker} from "./ordinary-network-stickers.local.mjs";
 import {bindOrdinaryMessageActions} from "./ordinary-message-actions.local.mjs";
 export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null,onRecipient=null}={}){
  const G=window.Game,entry=G.OrdinaryGameplayEntry;
@@ -19,8 +20,8 @@ export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null
  const seen=new Map(), recipients=new Map();
  const current=()=>!disposed&&entry.acceptsSession(sessionId)&&entry.networkMount()===target;
  function put(m,{change=false}={}){
-  if(!m||typeof m.messageId!=="string"||m.channel!=="public"||m.kind!=="text"||!["active","deleted"].includes(m.state)||
-    typeof m.authorDisplayName!=="string"||m.state==="active"&&typeof m.content?.text!=="string"||
+  if(!m||typeof m.messageId!=="string"||m.channel!=="public"||!(m.kind==="text"||config.stickerChat===true&&m.kind==="sticker"&&m.state==="active"&&ordinaryStickerKnown(m.content?.stickerId))||!["active","deleted"].includes(m.state)||
+    typeof m.authorDisplayName!=="string"||m.kind==="text"&&m.state==="active"&&typeof m.content?.text!=="string"||
     !Number.isSafeInteger(m.revision)||m.revision<1)return;
   if(m.state==="active"&&m.authorActorId!==ownActorId&&typeof m.authorActorId==="string")recipients.set(m.authorActorId,m.authorDisplayName);
   const old=seen.get(m.messageId);
@@ -38,16 +39,17 @@ export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null
   }
   // Existing .bubble * intentionally disables pointer events for old chat
   // bubbles; only these explicit ordinary network controls override it.
-  bubble.append(meta,el("div","txt",m.state==="deleted"?"Сообщение удалено":m.content.text));
-  if(config.revisionChat===true)bindOrdinaryMessageActions(bubble,m,{api,ownActorId,current,refresh:poll,status,moveRecipients:config.moveChat===true&&config.privateChat===true?()=>[...recipients.entries()]:null});
+  bubble.append(meta,m.kind==="sticker"?renderOrdinarySticker(d,m.content.stickerId):el("div","txt",m.state==="deleted"?"Сообщение удалено":m.content.text));
+  if(config.revisionChat===true&&m.kind==="text")bindOrdinaryMessageActions(bubble,m,{api,ownActorId,current,refresh:poll,status,moveRecipients:config.moveChat===true&&config.privateChat===true?()=>[...recipients.entries()]:null});
   if(old)old.node.replaceWith(bubble);else log.append(bubble);
   seen.set(m.messageId,{revision:m.revision,node:bubble});
   // Same bounded recent history convention as the existing ordinary local chat.
   while(log.children.length>200){const first=log.firstElementChild;const item=seen.get(first.dataset.messageId);if(item)item.node=null;first.remove();}
   if(!old)log.scrollTop=log.scrollHeight;
  }
+ const stickers=config.stickerChat===true?mountNetworkStickerPicker(form,{api,channel:"public",current,refresh:poll,status}):null;
  function dispose(){
-  if(disposed)return;disposed=true;if(timer)clearTimeout(timer);api.dispose();log.replaceChildren();privatePreview.replaceChildren();privatePreview.hidden=true;seen.clear();recipients.clear();pending=null;input.value="";input.disabled=true;button.disabled=true;status.textContent="Сессия изменилась. Обнови страницу.";
+  if(disposed)return;disposed=true;stickers?.dispose();if(timer)clearTimeout(timer);api.dispose();log.replaceChildren();privatePreview.replaceChildren();privatePreview.hidden=true;seen.clear();recipients.clear();pending=null;input.value="";input.disabled=true;button.disabled=true;status.textContent="Сессия изменилась. Обнови страницу.";
   window.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);
  }
  window.addEventListener(G.SocialSession.SESSION_EVENT,dispose);
