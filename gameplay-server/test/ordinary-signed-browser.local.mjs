@@ -173,6 +173,9 @@ async function run(browser,tree,tls){
     const secret='Личный секрет Альфы и Браво';
     const dm=page=>page.locator('#ordinaryNetworkPrivateChat'),preview=page=>page.locator('#ordinaryNetworkPrivatePreview');
     await chat(C).getByText(textB,{exact:true}).waitFor({state:'visible',timeout:15000});
+    await chat(A).getByRole('button',{name:'Упомянуть: Fictional Bravo',exact:true}).click();
+    const publicField=chat(A).getByRole('textbox',{name:'Сообщение в общий сетевой чат'});
+    assert.equal(await publicField.inputValue(),'@Fictional Bravo ');await publicField.fill('');
     await chat(A).getByRole('button',{name:'Личное сообщение: Fictional Bravo',exact:true}).click();
     const field=dm(A).getByRole('textbox',{name:'Личное сетевое сообщение'});
     await field.fill(secret);await dm(A).getByRole('button',{name:'Заслать',exact:true}).click();

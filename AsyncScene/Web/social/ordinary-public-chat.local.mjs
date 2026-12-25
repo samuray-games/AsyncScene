@@ -21,9 +21,18 @@ export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null
   if(!m||typeof m.messageId!=="string"||seen.has(m.messageId)||m.channel!=="public"||m.kind!=="text"||m.state!=="active"||
     typeof m.authorDisplayName!=="string"||typeof m.content?.text!=="string")return;
   seen.add(m.messageId);const bubble=el("article","bubble");bubble.dataset.messageId=m.messageId;
-  const name=onRecipient&&typeof m.authorActorId==="string"&&m.authorActorId!==ownActorId?el("button","btn",m.authorDisplayName):el("strong","",m.authorDisplayName);
-  if(name.tagName==="BUTTON"){name.type="button";name.setAttribute("aria-label","Личное сообщение: "+m.authorDisplayName);name.addEventListener("click",()=>onRecipient(m.authorActorId,m.authorDisplayName));}
-  bubble.append(name,el("div","",m.content.text));log.append(bubble);
+  const meta=el("div","meta");meta.append(el("strong","name",m.authorDisplayName));
+  if(onRecipient&&typeof m.authorActorId==="string"&&m.authorActorId!==ownActorId){
+   const actions=el("span");
+   const dm=el("button","btn","✉ ЛС");dm.type="button";dm.style.pointerEvents="auto";
+   dm.setAttribute("aria-label","Личное сообщение: "+m.authorDisplayName);dm.addEventListener("click",()=>onRecipient(m.authorActorId,m.authorDisplayName));
+   const mention=el("button","btn","@");mention.type="button";mention.style.pointerEvents="auto";
+   mention.setAttribute("aria-label","Упомянуть: "+m.authorDisplayName);mention.addEventListener("click",()=>{input.value+=(input.value&&!input.value.endsWith(" ")?" ":"")+"@"+m.authorDisplayName+" ";input.focus();});
+   actions.append(dm,mention);meta.append(actions);
+  }
+  // Existing .bubble * intentionally disables pointer events for old chat
+  // bubbles; only these explicit ordinary network controls override it.
+  bubble.append(meta,el("div","txt",m.content.text));log.append(bubble);
   // Same bounded recent history convention as the existing ordinary local chat.
   while(log.children.length>200)log.firstElementChild.remove();
   log.scrollTop=log.scrollHeight;

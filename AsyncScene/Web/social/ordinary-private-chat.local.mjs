@@ -32,7 +32,7 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
     ![m.authorActorId,m.recipientActorId].includes(ownActorId))return;
   const peer=other(m);if(typeof peer.id!=="string"||peer.id===ownActorId)return;
   messages.set(m.messageId,m);people.set(peer.id,peer.name);
-  const preview=bubble(m);preview.prepend(el("span","","ЛС "));publicUI.privatePreview.append(preview);publicUI.privatePreview.hidden=false;
+  const preview=bubble(m);preview.style.borderColor="rgba(120,180,255,.85)";preview.prepend(el("span","","✉ ЛС "));publicUI.privatePreview.append(preview);publicUI.privatePreview.hidden=false;
   while(publicUI.privatePreview.children.length>200)publicUI.privatePreview.firstElementChild.remove();
  }
  function dispose(){
