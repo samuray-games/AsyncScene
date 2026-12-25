@@ -829,6 +829,8 @@ window.Game = window.Game || {};
     return t;
   }
 
+  UI.normalizePublicChatText = normalizePublic;
+
   function pushChat({ name, text, system=false, id=null, action=null, battleId=null, speakerId=null, sourceTag=null, preserveText=false, eventId=null, trophyId=null, trophyCard=null, stickerId=null }) {
     const sticker = stickerId!==null;
     if (sticker && (!Game.OrdinaryStickers?.eligible?.(S)||!Game.OrdinaryStickers.validId(stickerId)||

@@ -1,0 +1,89 @@
+name: Ordinary local own text editing
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  ordinary-own-text-edit:
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-own-text-edit-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Exact reviewed files and native ordinary ownership
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git hash-object docs/index.html)" = 33a5fa079ae7bdc9549b80de4f8129c18689d931
+          test "$(git hash-object docs/ui/ui-chat.js)" = f9d8522384dca9860e4f7f23dc6f72195cadb235
+          test "$(git hash-object docs/ui/ui-core.js)" = a90fc264791867b936bb993f04d08b95ee26a92a
+          test "$(git hash-object tools/test_ordinary_own_text_edit.mjs)" = 20fb81070ad96934908f80844ef9240d377b7036
+          test "$(git hash-object tools/test_ordinary_own_text_edit_browser.cjs)" = bd2d38bae35aeb8cd9723dad09e1d5c23fb87c1a
+          test "$(git hash-object docs/ui/ui-dm.js)" = 5fe4c550889e582156cafe4d0051cd74dd0a41cf
+          test "$(git hash-object docs/ui/ordinary-stickers.js)" = e52ea9c7f8e31f30949af8a0e2bc741fb29c6d3a
+          test "$(git hash-object tools/test_ordinary_own_dm_text_edit.mjs)" = 9ede4313661a57dce6b834dde117f307c97d35d4
+          test "$(git hash-object tools/test_ordinary_own_dm_text_edit_browser.cjs)" = b582a619331c8f3b69c2756104947aab15e07fc4
+          cmp docs/index.html AsyncScene/Web/index.html
+          cmp docs/ui/ui-chat.js AsyncScene/Web/ui/ui-chat.js
+          cmp docs/ui/ui-core.js AsyncScene/Web/ui/ui-core.js
+          cmp docs/ui/ui-dm.js AsyncScene/Web/ui/ui-dm.js
+          cmp docs/ui/ordinary-stickers.js AsyncScene/Web/ui/ordinary-stickers.js
+          node --test tools/test_ordinary_own_text_edit.mjs tools/test_ordinary_own_dm_text_edit.mjs tools/test_ordinary_local_stickers.mjs
+      - name: Real Chromium mobile interactions
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/test_ordinary_own_text_edit_browser.cjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_OWN_TEXT_EDIT_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_TEXT_EDIT_RELOAD_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_OWN_TEXT_TOMBSTONE_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_TEXT_TOMBSTONE_RELOAD_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_OWN_PUBLIC_TO_DM_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_PUBLIC_TO_DM_RELOAD_PASS' "$log"
+          node tools/test_ordinary_own_dm_text_edit_browser.cjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_OWN_DM_TEXT_EDIT_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_DM_TEXT_EDIT_RELOAD_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_OWN_DM_TOMBSTONE_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_DM_TOMBSTONE_RELOAD_PASS' "$log"
+      - name: Real WebKit mobile interactions
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx playwright install --with-deps webkit
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          BROWSER_ENGINE=webkit node tools/test_ordinary_own_text_edit_browser.cjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_OWN_TEXT_EDIT_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_TEXT_EDIT_RELOAD_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_OWN_TEXT_TOMBSTONE_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_TEXT_TOMBSTONE_RELOAD_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_OWN_PUBLIC_TO_DM_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_PUBLIC_TO_DM_RELOAD_PASS' "$log"
+          BROWSER_ENGINE=webkit node tools/test_ordinary_own_dm_text_edit_browser.cjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_OWN_DM_TEXT_EDIT_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_DM_TEXT_EDIT_RELOAD_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_OWN_DM_TOMBSTONE_RELOAD_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_DM_TOMBSTONE_RELOAD_PASS' "$log"

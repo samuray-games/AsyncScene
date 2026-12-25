@@ -15,8 +15,25 @@ function ordinaryPeer(players,id){
  const peer=typeof id==="string"?players?.[id]:null;
  return peer?.id===id&&peer.npc===true&&peer.role==="crowd"?peer:null;
 }
+// Explicit provenance is carried only by the actual ordinary DM composer.
+function validOwnDmText(row,name){
+ if(!row||typeof row!=="object"||Array.isArray(row)||row.ownOrdinaryText!==true||
+   row.from!==name||!str(row.t,32)||!str(row.text,MAX_WORLD_TEXT)||!row.text.trim()||
+   typeof row.id!=="string"||!row.id.startsWith("ordinary-dm-own:")||row.id.length>128||row.id.length<=16)return false;
+ const keys=["id","t","from","text","ownOrdinaryText"];
+ if(own(row,"edited")){if(row.edited!==true)return false;keys.push("edited");}
+ if(own(row,"originallyPublished")){if(row.originallyPublished!==true)return false;keys.push("originallyPublished");}
+ if(own(row,"deleted")){
+  if(row.deleted!==true||row.text!=="Сообщение удалено"||own(row,"edited"))return false;
+  keys.push("deleted");
+ }
+ return Object.keys(row).length===keys.length&&keys.every(key=>own(row,key));
+}
+const dmHistoryMaterial=row=>own(row,"stickerId")||row?.ownOrdinaryText===true;
+const ownDmIdsUnique=rows=>rows.filter(row=>own(row,"ownOrdinaryText")).every(row=>rows.filter(other=>other?.id===row.id).length===1);
 function validDmRow(row,name,peer){
  if(!row||typeof row!=="object"||Array.isArray(row)||!str(row.t,32)||!str(row.text,MAX_WORLD_TEXT))return false;
+ if(own(row,"ownOrdinaryText"))return validOwnDmText(row,name);
  if(own(row,"stickerId"))return Object.keys(row).length===4&&row.from===name&&row.text===""&&validId(row.stickerId);
  if(own(row,"from"))return Object.keys(row).length===3&&[name,peer.name].includes(row.from);
  // Native incoming ordinary DM messages also carry the existing mention metadata.
@@ -34,10 +51,10 @@ function captureDmHistory(state){
  for(const [id,log] of Object.entries(state?.dm?.logs||{})){
   const peer=ordinaryPeer(state.players,id);if(!peer||!Array.isArray(log))continue;
   const visible=log.slice(-DM_LIMIT);
-  if(!visible.some(row=>own(row,"stickerId")))continue;
-  if(visible.some(row=>own(row,"stickerId")&&!validDmRow(row,name,peer)))throw Error("ordinary sticker row");
+  if(!visible.some(dmHistoryMaterial))continue;
+  if(visible.some(row=>(own(row,"stickerId")||own(row,"ownOrdinaryText"))&&!validDmRow(row,name,peer)))throw Error("ordinary typed DM row");
   const rows=visible.filter(row=>row?.isSystem!==true&&[name,peer.name].includes(row?.from??row?.name));
-  if(!rows.every(row=>validDmRow(row,name,peer)))throw Error("ordinary sticker thread");
+  if(!ownDmIdsUnique(rows)||!rows.every(row=>validDmRow(row,name,peer)))throw Error("ordinary saved DM thread");
   output[id]=rows.map(row=>({...row,...(Array.isArray(row.mentions)?{mentions:row.mentions.slice()}: {})}));
  }
  return output;
@@ -47,7 +64,7 @@ function validDmHistory(history,players,name){
  return Object.entries(history).every(([id,rows])=>{
   const peer=ordinaryPeer(players,id);
   return !!peer&&Array.isArray(rows)&&rows.length>0&&rows.length<=DM_LIMIT&&
-   rows.some(row=>own(row,"stickerId"))&&rows.every(row=>validDmRow(row,name,peer));
+   rows.some(dmHistoryMaterial)&&ownDmIdsUnique(rows)&&rows.every(row=>validDmRow(row,name,peer));
  });
 }
 function ordinaryMode(state=Game.__S){
@@ -58,7 +75,21 @@ function ordinaryMode(state=Game.__S){
  }catch(_){return false;}
 }
 function eligible(state=Game.__S){
- try{return ordinaryMode(state)&&!!Game.OrdinaryHistory?.forState?.(state);}catch(_){return false;}
+ return ordinaryMode(state)&&typeof state?.me?.name==="string"&&state.me.name.trim().length>0;
+}
+// A manually entered nickname is valid local play, not a generated-name
+// checkpoint identity. The existing world owner is the only persistence
+// authority. Never attempt a write for a different or missing saved name.
+function canPersist(state=Game.__S){
+ try{
+  return eligible(state)&&typeof Game.OrdinaryWorld?.captureConfirmed==="function"&&
+   root.localStorage.getItem("AsyncScene_direct_default_nickname_v1")===state.me.name;
+ }catch(_){return false;}
+}
+let lastStickerSave=null;
+function saveHint(state=Game.__S){
+ return !canPersist(state)||lastStickerSave===false?
+  "Стикеры появятся в текущей игре. Сохранение после перезагрузки не подтверждено.":"";
 }
 function ordinaryDmContext(id,state=Game.__S){
  return ordinaryMode(state)&&!!ordinaryPeer(state?.players,id)&&state?.dm?.open===true&&state.dm.trophyOpen!==true&&
@@ -88,15 +119,14 @@ function loadCatalogue(userRequested=false){
 }
 function refresh(){
  const document=root.document;if(!document)return;
- const state=Game.__S,local=ordinaryMode(state),allowed=eligible(state),chat=document.getElementById("ordinaryChatStickerBtn"),dm=document.getElementById("ordinaryDmStickerBtn");
- // A proven ordinary-local runtime can explain an unavailable profile instead
- // of silently hiding the control. Delivery still requires the old exact owner.
- if(allowed&&!attempted)loadCatalogue();
- const title=!allowed?"Стикеры недоступны для текущего сохранения":catalogue?"Стикеры":loading?"Загрузка стикеров…":"Стикеры пока недоступны";
+ const state=Game.__S,local=eligible(state),chat=document.getElementById("ordinaryChatStickerBtn"),dm=document.getElementById("ordinaryDmStickerBtn");
+ // Ordinary local delivery is independent of optional archival ownership.
+ if(local&&!attempted)loadCatalogue();
+ const title=catalogue?(saveHint(state)?"Стикеры · сохранение не подтверждено":"Стикеры"):loading?"Загрузка стикеров…":"Стикеры пока недоступны";
  if(chat){chat.hidden=!local;chat.title=title;chat.onclick=()=>openPicker("chat",chat);}
  if(dm){dm.hidden=!ordinaryDmContext(state?.dm?.activeId,state);dm.title=title;dm.onclick=()=>openPicker("dm",dm);}
  if(dialog?.open&&selection&&!local)dialog.close();
- else if(dialog?.open&&selection&&!allowed)showPickerStatus("Стикеры недоступны: не удалось подтвердить локальное сохранение.");
+ else if(dialog?.open&&selection&&catalogue&&picker)showPickerStatus(saveHint(state),false);
 }
 function image(document,stickerId){
  const sticker=validId(stickerId)&&catalogue?.stickerById(stickerId);
@@ -132,17 +162,20 @@ function send(channel,id,stickerId){
   if(rows?.length!==Math.min(oldCount+1,DM_LIMIT)||last?.stickerId!==stickerId||!validDmRow(last,S.me.name,S.players[id]))return false;
  }else return false;
  // Existing settled world contract; pending rounds keep their previous recovery point.
- try{Game.OrdinaryWorld?.captureConfirmed?.();}catch(_){}
+ lastStickerSave=false;
+ if(canPersist(S)){
+  try{lastStickerSave=Game.OrdinaryWorld.captureConfirmed().kind==="saved";}catch(_){}
+ }
  UI.requestRenderAll?.();
  return true;
 }
-function showPickerStatus(text){
+function showPickerStatus(text,hidePicker=!!text){
  if(status){status.textContent=text;status.hidden=!text;}
- if(mount){mount.hidden=!!text;mount.style.display=text?"none":"";}
+ if(mount){mount.hidden=hidePicker;mount.style.display=hidePicker?"none":"";}
 }
 async function openPicker(channel,button){
  const S=Game.__S,id=channel==="dm"?S?.dm?.activeId:null;
- if(!ordinaryMode(S)||(channel==="dm"&&!ordinaryDmContext(id,S)))return;
+ if(!eligible(S)||(channel==="dm"&&!ordinaryDmContext(id,S)))return;
  const document=root.document;
  if(!dialog){
   dialog=document.createElement("dialog");dialog.id="ordinaryStickerDialog";dialog.setAttribute("aria-label","Стикеры");
@@ -154,9 +187,6 @@ async function openPicker(channel,button){
  if(dialog.open)return;
  const selected={channel,id};selection=selected;opener=button;
  try{dialog.showModal();}catch(_){selection=null;opener=null;return;}
- if(!eligible(S)){
-  showPickerStatus("Стикеры недоступны: не удалось подтвердить локальное сохранение.");return;
- }
  showPickerStatus(catalogue?"":"Загрузка стикеров…");
  let ready=await loadCatalogue(true);
  // If the initial automatic request failed while this explicit tap was
@@ -164,7 +194,7 @@ async function openPicker(channel,button){
  if(!ready&&selection===selected&&dialog.open&&!retryUsed)ready=await loadCatalogue(true);
  if(selection!==selected||!dialog.open)return;
  if(!eligible()||(channel==="dm"&&!canSendDm(id))){
-  showPickerStatus("Стикеры недоступны: не удалось подтвердить локальное сохранение.");return;
+  dialog.close();return;
  }
  if(!ready){showPickerStatus("Стикеры пока недоступны.");return;}
  if(!picker){
@@ -173,10 +203,10 @@ async function openPicker(channel,button){
    selection=null;dialog.close();
   }});
  }
- showPickerStatus("");
+ showPickerStatus(saveHint(),false);
 }
 
-Game.OrdinaryStickers=Object.freeze({validId,validChatRow,validDmHistory,captureDmHistory,eligible,canSendDm,refresh,renderChatSticker,renderDmSticker,send});
+Game.OrdinaryStickers=Object.freeze({validId,validChatRow,validOwnDmText,validDmHistory,captureDmHistory,eligible,canSendDm,refresh,renderChatSticker,renderDmSticker,send});
 if(root.document){
  root.document.addEventListener("DOMContentLoaded",refresh,{once:true});
  root.addEventListener?.("stage7:player-entered-game",refresh);
