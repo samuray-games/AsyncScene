@@ -171,6 +171,7 @@ jobs:
           grep -Fxq 'ORDINARY_NPC_DIRECT_ROUND_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_NPC_MEMORY_TARGET_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_NPC_EVENT_VOTE_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_EVENT_MEMORY_D1_PASS' "$log"
       - name: Existing public text contract and ordinary shared signed chat
         env:
           WRANGLER_SEND_METRICS: 'false'

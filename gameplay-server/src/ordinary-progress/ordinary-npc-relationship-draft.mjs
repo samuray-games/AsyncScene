@@ -1,6 +1,7 @@
 // Internal ordinary NPC own-encounter memory, not a public history or an
 // authorization/participant-creation interface. Reads the existing result,
 // native battle and final event. No additional memory store/effect.
+import {readOrdinaryNpcEventFact} from './ordinary-npc-event-fact-draft.mjs';
 const npcId=id=>typeof id==='string'&&/^npc_[A-Za-z0-9_-]{1,64}$/.test(id);
 
 // Existing ordinary local character phrases (docs/Web npcs.js).
@@ -29,12 +30,15 @@ export function createOrdinaryNpcPairMemoryDraft(db){
      AND ((pa.actor_id=? AND pb.actor_id=?) OR (pa.actor_id=? AND pb.actor_id=?))
    ORDER BY b.created_at_ms DESC, (r.sequence IS NULL) DESC, r.sequence DESC,b.battle_id DESC LIMIT 1
   `).bind(npc,opponent,opponent,npc).first();
-  // Like local memory, a more recent pending encounter suppresses stale
-  // relationship dialogue. Vote-derived NPC-event effects remain outside this
-  // first direct-final slice until the existing NPC event owner is connected.
-  if(!row||row.phase!=='final'||!row.finalId||!['A_WIN','B_WIN','DRAW'].includes(row.outcome)||
-    row.nativeOutcome!==row.outcome||row.eventOutcome!==row.outcome||
-    !Number.isSafeInteger(row.createdAt)||row.createdAt<0)return null;
+  // Like local memory, a newer pending encounter suppresses stale dialogue.
+  // A native direct final and a seven-paid-ballot event have distinct sources.
+  if(!row||!['A_WIN','B_WIN','DRAW'].includes(row.outcome)||!Number.isSafeInteger(row.createdAt)||row.createdAt<0)return null;
+  if(row.phase==='final'){
+   if(!row.finalId||row.nativeOutcome!==row.outcome||row.eventOutcome!==row.outcome)return null;
+  }else if(row.phase==='revealed'){
+   const fact=await readOrdinaryNpcEventFact(db,row.battleId);
+   if(!fact||fact.recognizedOutcome!==row.outcome)return null;
+  }else return null;
   const block=row.outcome==='DRAW'?'neutral':
    ((row.outcome==='A_WIN')===(row.a===npc)?'victory':'defeat');
   return Object.freeze({eventId:'ordinary-result:'+row.battleId,createdAt:row.createdAt,opponentId:opponent,block,

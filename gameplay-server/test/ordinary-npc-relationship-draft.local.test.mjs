@@ -58,7 +58,7 @@ async function battle(a,b,{pending=false,scope=true}={}){
 }
 try{
  const files=[...readdirSync(new URL('../migrations/',import.meta.url)).sort().map(f=>new URL('../migrations/'+f,import.meta.url)),
-  ...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-battle-scope-proposed.sql'].map(f=>new URL('./fixtures/ordinary-progress/'+f,import.meta.url))];
+  ...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-named-judge-fixture.sql','ordinary-profile-admission-draft.sql'].map(f=>new URL('./fixtures/ordinary-progress/'+f,import.meta.url))];
  for(const file of files){
   const sql=readFileSync(file,'utf8');
   if(!useD1){sqlite.exec(sql);continue;}
@@ -195,6 +195,8 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  assert.equal(draw.deadlineAt,now+60000);
  assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeDraw);
  assert.equal((await app.closeOrdinaryNpcEvent(drawId)).kind,'vote_not_due');
+ assert.equal(await app.readOwnNpcPairMemory('npc_rin','npc_sad'),null);
+ assert.equal(await app.readOwnNpcWitnessFact('npc_meme'),null);
  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_persons WHERE battle_id=?').bind(drawId).first()).n,0);
  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_social_votes WHERE battle_id=?').bind(drawId).first()).n,0);
  if(useD1){await platform.dispose();platform=await openD1();}else{sqlite.close();sqlite=new DatabaseSync(path);}
@@ -202,17 +204,31 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  const pendingVote=await app.runOrdinaryNpcDirectRound({battleId:drawId,a:'npc_rin',b:'npc_sad',pick:()=>{throw Error('no reroll')}});
  assert.equal(pendingVote.kind,'vote_pending');assert.deepEqual(pendingVote.lines,draw.lines);
  now=draw.deadlineAt;
- const closed=await app.closeOrdinaryNpcEvent(drawId,{random:()=>0.1});
+ let voteIndex=0;
+ const closed=await app.closeOrdinaryNpcEvent(drawId,{random:()=>voteIndex++<4?0.1:0.9});
  assert.equal(closed.kind,'saved');assert.equal(closed.votes.length,7);
  assert.equal(new Set(closed.votes.map(v=>v.npcId)).size,7);
  assert.ok(closed.votes.every(v=>![draw.state.participants.A.id,draw.state.participants.B.id].includes(v.npcId)&&v.gross===v.tax+v.net));
  assert.equal(closed.recognizedOutcome,'A_WIN');
+ const winningMemory=await app.readOwnNpcPairMemory('npc_rin','npc_sad'),losingMemory=await app.readOwnNpcPairMemory('npc_sad','npc_rin');
+ assert.equal(winningMemory.block,'victory');assert.equal(losingMemory.block,'defeat');
+ assert.equal(losingMemory.eventId,'ordinary-result:'+drawId);
+ const witnesses=new Map();
+ for(const v of closed.votes){
+  const fact=await app.readOwnNpcWitnessFact(v.npcId);
+  assert.equal(fact.eventId,'ordinary-result:'+drawId);
+  assert.equal(fact.statement,'мой голос был за @'+(v.choice==='A'?'Рин':'Грустный')+', итог — победа @Рин');
+  assert.equal(fact.speakerId,v.npcId);witnesses.set(v.npcId,fact);
+ }
+ assert.equal(await app.readOwnNpcWitnessFact('npc_rin'),null);
+ assert.equal(await app.readOwnNpcWitnessFact('npc_sad'),null);
  const afterDraw=await readOrdinaryProgressSnapshot(db);
  assert.equal(afterDraw.revision,beforeDraw.revision+1);
  assert.equal(afterDraw.snapshot.settled.filter(id=>id===drawId).length,1);
  const ledger=afterDraw.snapshot.ledger.filter(e=>e.relatedEvent===drawId);
  assert.equal(ledger.filter(e=>e.reason==='rep_crowd_vote_participation').length,7);
- assert.equal(ledger.filter(e=>e.reason==='rep_crowd_vote_majority').length,7);
+ assert.equal(ledger.filter(e=>e.reason==='rep_crowd_vote_majority').length,4);
+ assert.equal(ledger.filter(e=>e.reason==='rep_crowd_vote_minority').length,3);
  assert.equal(ledger.filter(e=>e.reason==='battle_win_take').length,1);
  assert.equal(afterDraw.snapshot.players.find(p=>p.actorId==='crowd:'+drawId).points,0);
  if(useD1){await platform.dispose();platform=await openD1();}else{sqlite.close();sqlite=new DatabaseSync(path);}
@@ -221,6 +237,8 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  assert.equal(closedAgain.kind,'already_saved');assert.deepEqual(closedAgain.votes,closed.votes);
  assert.equal((await app.runOrdinaryNpcDirectRound({battleId:drawId,a:'npc_rin',b:'npc_sad'})).recognizedOutcome,closed.recognizedOutcome);
  assert.deepEqual(await readOrdinaryProgressSnapshot(db),afterDraw);
+ assert.deepEqual(await app.readOwnNpcPairMemory('npc_sad','npc_rin'),losingMemory);
+ for(const [id,fact] of witnesses)assert.deepEqual(await app.readOwnNpcWitnessFact(id),fact);
  const incompleteId='b1000000-0000-4000-8000-000000000005';
  await db.prepare("UPDATE ordinary_draft_progress SET points=0 WHERE actor_id='npc_meme'").run();
  now+=1000;
@@ -232,6 +250,9 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_npc_event_ballot WHERE battle_id=?').bind(incompleteId).first()).n,0);
  assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeIncomplete);
  assert.equal((await app.fetch(new Request(origin+'/v1/ordinary/npc-event-close',{method:'POST'}))).status,404);
+ assert.equal(await app.readOwnNpcPairMemory('npc_sad','npc_rin'),null);
+ assert.deepEqual(await app.readOwnNpcWitnessFact('npc_meme'),witnesses.get('npc_meme'));
+ console.log(useD1?'ORDINARY_NPC_EVENT_MEMORY_D1_PASS':'ORDINARY_NPC_EVENT_MEMORY_SQLITE_PASS');
  console.log(useD1?'ORDINARY_NPC_EVENT_VOTE_D1_PASS':'ORDINARY_NPC_EVENT_VOTE_SQLITE_PASS');
  assert.equal((await app.fetch(new Request(origin+'/v1/ordinary/npc-direct-round',{method:'POST'}))).status,404);
  console.log(useD1?'ORDINARY_NPC_DIRECT_ROUND_D1_PASS':'ORDINARY_NPC_DIRECT_ROUND_SQLITE_PASS');

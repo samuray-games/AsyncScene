@@ -1,5 +1,6 @@
 // Read projections of already settled ordinary battles only. No second event
 // store, mutation, new grant or default HTTP route.
+import {readOrdinaryNpcEventFact} from './ordinary-npc-event-fact-draft.mjs';
 const selectTerminal=`
    SELECT r.battle_id AS battleId,r.battle_version AS battleVersion,
      r.sequence AS sequence,s.territory_id AS territoryId,
@@ -54,7 +55,20 @@ export function createOrdinaryNpcWitnessHistoryDraft(db){
    JOIN gameplay_social_npc_ballots ballot ON ballot.vote_id=rec.vote_id AND ballot.ordinary_npc_id=?
     AND ballot.ordinary_judge_version='ordinary_style_v1'
    JOIN ordinary_draft_progress npc ON npc.actor_id=ballot.ordinary_npc_id AND npc.role='crowd'`+terminalOnly+order).bind(npcId).all();
-  return (rows.results||[]).filter(r=>validRow(r)&&['A','B'].includes(r.witnessedChoice))
-   .map(r=>({...project(r),witnessedChoice:r.witnessedChoice}));
+  const facts=(rows.results||[]).filter(r=>validRow(r)&&['A','B'].includes(r.witnessedChoice))
+   .map(r=>({sequence:r.sequence,fact:{...project(r),witnessedChoice:r.witnessedChoice}}));
+  // The distinct NPC-only event owner records its actual paid voters in the
+  // same ordinary result journal. Neither a fighter nor a nonvoter gains memory.
+  const eventRows=await db.prepare(`SELECT ballot.battle_id AS battleId FROM ordinary_draft_npc_event_ballot ballot
+   JOIN ordinary_draft_result r ON r.battle_id=ballot.battle_id
+   WHERE ballot.npc_id=? ORDER BY r.sequence DESC LIMIT 50`).bind(npcId).all();
+  for(const row of eventRows.results||[]){
+   const event=await readOrdinaryNpcEventFact(db,row.battleId);
+   const own=event?.votes.find(v=>v.npcId===npcId);
+   if(!own)continue;
+   const {sequence,votes,actorA,actorB,...fact}=event;
+   facts.push({sequence,fact:{...fact,witnessedChoice:own.choice}});
+  }
+  return facts.sort((a,b)=>b.sequence-a.sequence).slice(0,50).map(x=>x.fact);
  };
 }
