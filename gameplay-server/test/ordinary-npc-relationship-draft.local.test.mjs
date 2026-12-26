@@ -135,10 +135,21 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  assert.equal(selected,'npc_veteran');
  assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeChoice);
  now+=1000;
- let choiceIndex=0;
- const selectionRound=await app.runOrdinaryNpcDirectRound({battleId:'b1000000-0000-4000-8000-000000000000',a:'npc_hot',b:selected,pick:()=>[0,2,2,0][(choiceIndex++)]});
+ let choiceIndex=0,pairIndex=0;
+ const cycleId='b1000000-0000-4000-8000-000000000000';
+ const selectionRound=await app.runOrdinaryNpcCycleOnce({battleId:cycleId,pickPair:available=>{
+  const preferred=['npc_hot','npc_rin'][pairIndex++];assert.ok(available.includes(preferred));
+  assert.ok(!available.includes('npc_toxic'));return preferred;
+ },pickMove:()=>[0,2,2,0][choiceIndex++]});
  assert.equal(selectionRound.kind,'saved');
+ assert.equal(selectionRound.state.participants.A.id,'npc_hot');
+ assert.equal(selectionRound.state.participants.B.id,selected);
  assert.equal(selectionRound.state.participants.B.id,'npc_veteran');
+ const afterCycle=await readOrdinaryProgressSnapshot(db);
+ assert.equal(afterCycle.revision,beforeChoice.revision+1);
+ assert.equal((await app.runOrdinaryNpcCycleOnce({battleId:cycleId,pickPair:()=>{throw Error('no new pair')},pickMove:()=>{throw Error('no reroll')}})).kind,'already_saved');
+ assert.deepEqual(await readOrdinaryProgressSnapshot(db),afterCycle);
+ console.log(useD1?'ORDINARY_NPC_CYCLE_ONCE_D1_PASS':'ORDINARY_NPC_CYCLE_ONCE_SQLITE_PASS');
  assert.equal(await app.selectOrdinaryNpcOpponent('npc_hot','npc_rin'),'npc_rin');
  const beforePending=await readOrdinaryProgressSnapshot(db);
  await battle('npc_veteran','npc_hot',{pending:true});
@@ -190,7 +201,11 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  // human person binding, and waits for the original 60-second deadline.
  now+=1000;
  const beforeDraw=await readOrdinaryProgressSnapshot(db);
- const draw=await app.runOrdinaryNpcDirectRound({battleId:drawId,a:'npc_rin',b:'npc_sad',pick:pick([0,0,0,0])});
+ let drawPair=0;
+ const draw=await app.runOrdinaryNpcCycleOnce({battleId:drawId,pickPair:available=>{
+  assert.ok(!available.includes('npc_hot')&&!available.includes('npc_veteran'));
+  return ['npc_rin','npc_sad'][drawPair++];
+ },pickMove:pick([0,0,0,0])});
  assert.equal(draw.kind,'vote_pending');assert.equal(draw.state.mechanicalOutcome,'DRAW');
  assert.equal(draw.deadlineAt,now+60000);
  assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeDraw);
@@ -201,7 +216,7 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_social_votes WHERE battle_id=?').bind(drawId).first()).n,0);
  if(useD1){await platform.dispose();platform=await openD1();}else{sqlite.close();sqlite=new DatabaseSync(path);}
  app=makeApp();
- const pendingVote=await app.runOrdinaryNpcDirectRound({battleId:drawId,a:'npc_rin',b:'npc_sad',pick:()=>{throw Error('no reroll')}});
+ const pendingVote=await app.runOrdinaryNpcCycleOnce({battleId:drawId,pickPair:()=>{throw Error('no new pair')},pickMove:()=>{throw Error('no reroll')}});
  assert.equal(pendingVote.kind,'vote_pending');assert.deepEqual(pendingVote.lines,draw.lines);
  now=draw.deadlineAt;
  let voteIndex=0;

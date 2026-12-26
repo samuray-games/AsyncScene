@@ -182,3 +182,32 @@ export function createOrdinaryNpcEventCloseDraft({db,roster,config,now}){
   return {kind:'saved',recognizedOutcome,votes};
  };
 }
+
+// One explicit ordinary NPC cycle on the closed fictional stand. The
+// existing caller supplies the tick's unique battle ID; no timer is created
+// and no repeated call can select a new pair for an already persisted ID.
+export function createOrdinaryNpcCycleOnceDraft({db,roster,config,now}){
+ const ordinary=rosterIds(roster),select=createOrdinaryNpcOpponentDraft({db,roster});
+ const round=createOrdinaryNpcDirectRoundDraft({db,roster,config,now});
+ const randomPick=values=>values[Math.floor(Math.random()*values.length)];
+ return async function tick({battleId,pickPair=randomPick,pickMove=randomPick}={}){
+  if(!validId(battleId)||typeof pickPair!=='function'||typeof pickMove!=='function')return {kind:'round_id_unavailable'};
+  const existing=await db.prepare(`SELECT b.state_json AS state FROM gameplay_battles b
+    JOIN ordinary_draft_battle_scope s ON s.battle_id=b.battle_id WHERE b.battle_id=?`).bind(battleId).first();
+  if(existing){
+   const state=JSON.parse(existing.state),a=state.participants.A,b=state.participants.B;
+   if(a.role!=='crowd'||b.role!=='crowd'||!ordinary.has(a.id)||!ordinary.has(b.id))return {kind:'battle_id_unavailable'};
+   return round({battleId,a:a.id,b:b.id,pick:pickMove});
+  }
+  const present=new Set((await db.prepare("SELECT actor_id AS id FROM ordinary_draft_progress WHERE role='crowd'").all()).results.map(r=>r.id));
+  const safe=[];
+  for(const id of ordinary)if(present.has(id)&&!await isBusy(db,id))safe.push(id);
+  if(safe.length<2)return {kind:'no_event_npcs'};
+  const a=pickPair([...safe]);if(!safe.includes(a))return {kind:'ordinary_pair_required'};
+  const alternatives=safe.filter(id=>id!==a),b=pickPair([...alternatives]);
+  if(!alternatives.includes(b))return {kind:'ordinary_pair_required'};
+  const selected=await select(a,b);
+  if(!selected)return {kind:'npc_busy'};
+  return round({battleId,a,b:selected,pick:pickMove});
+ };
+}
