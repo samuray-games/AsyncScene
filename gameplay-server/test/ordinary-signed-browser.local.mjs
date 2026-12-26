@@ -469,6 +469,27 @@ async function run(browser,tree,tls){
     const eventRow=p.locator('#ordinaryNetworkEvents [data-event-id="ordinary-result:'+id+'"]');
     await eventRow.waitFor({state:'visible',timeout:15000});assert.equal(await eventRow.count(),1);
    }
+   // The existing system trophy mailbox is derived from each signed own final view, never shared automatically.
+   const beforeTrophy={public:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_public_messages').get().n,private:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_messages').get().n,result:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result').get().n};
+   for(const [p,result] of [[A,'Поражение'],[B,'Победа']]){
+    await tab(p,'dm').click();await state(p,'dm');
+    await dm(p).getByRole('button',{name:'🏆 Трофеи',exact:true}).click();
+    const trophy=dm(p).locator('.ordinaryTrophy[data-trophy-id="'+id+'"]');
+    await trophy.waitFor({state:'visible',timeout:15000});assert.equal(await trophy.count(),1);
+    assert.equal(await trophy.locator('.ordinaryTrophyResult').textContent(),result);
+    assert.equal(await trophy.locator('.ordinaryTrophyLine').count(),4);
+    assert.equal(await trophy.locator('.ordinaryTrophyNotice').textContent(),'Подтверждённая сетевая история');
+    assert.ok(await trophy.getByRole('button',{name:'Поделиться',exact:true}).isVisible());
+    assert.equal(await trophy.getByRole('button',{name:'В чат',exact:true}).count(),0);
+   }
+   await tab(C,'dm').click();await state(C,'dm');
+   await dm(C).getByRole('button',{name:'🏆 Трофеи',exact:true}).click();
+   await dm(C).getByText('Здесь появятся карточки твоих завершённых споров.',{exact:true}).waitFor({state:'visible',timeout:15000});
+   assert.equal(await dm(C).locator('.ordinaryTrophy[data-trophy-id="'+id+'"]').count(),0);
+   await dm(A).getByRole('button',{name:'Fictional Bravo',exact:true}).click();
+   await dm(A).getByText('Личка после правки',{exact:true}).waitFor({state:'visible',timeout:15000});
+   assert.deepEqual({public:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_public_messages').get().n,private:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_messages').get().n,result:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result').get().n},beforeTrophy);
+   console.log(tree+' ORDINARY_NETWORK_TROPHY_INBOX_BROWSER_PASS');
    for(const [i,p] of pages.entries()){
     const local=localSaves[i];assert.equal(await p.evaluate(()=>document.getElementById('app').inert),true);
     const checkpoint=await p.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,local.key);

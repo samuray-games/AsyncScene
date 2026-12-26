@@ -42,7 +42,10 @@
   }
   async function shareImage(id,document=root.document){
     const t=get(id);if(!t)return {ok:false};
-    const blob=png(t,document),file=typeof root.File==="function"?new root.File([blob],"polemia-trophy.png",{type:"image/png"}):null;
+    return shareTrophyImage(t,document);
+  }
+  async function shareTrophyImage(t,document,notice="Локальная игровая история"){
+    const blob=png(t,document,notice),file=typeof root.File==="function"?new root.File([blob],"polemia-trophy.png",{type:"image/png"}):null;
     const nav=root.navigator;
     if(file&&nav?.share&&nav?.canShare?.({files:[file]})){
       try{await nav.share({files:[file],title:"полЕмия · Трофей спора"});return {ok:true,kind:"shared"};}
@@ -51,14 +54,14 @@
     const url=root.URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="polemia-trophy.png";document.body.appendChild(a);a.click();a.remove();root.setTimeout(()=>root.URL.revokeObjectURL(url),1000);
     return {ok:true,kind:"downloaded"};
   }
-  function renderCard(document,t,controls=true){
+  function renderCard(document,t,controls=true,notice="Локальная игровая история"){
     const card=document.createElement("article");card.className="ordinaryTrophy trophy-"+t.result;card.dataset.trophyId=t.id;
     function append(parent,tag,cls,body){const e=document.createElement(tag);if(cls)e.className=cls;if(body!=null)e.textContent=body;parent.appendChild(e);return e;}
     const top=append(card,"div","ordinaryTrophyTop",null);append(top,"span","ordinaryTrophyBrand","полЕмия");append(top,"span","ordinaryTrophyLabel","ТРОФЕЙ СПОРА");
     append(card,"div","ordinaryTrophyResult",resultLabels[t.result]);
     const duel=append(card,"div","ordinaryTrophyDuel",null);append(duel,"strong","ordinaryTrophyPlayer",t.me);append(duel,"span","ordinaryTrophyVersus","×");append(duel,"strong","ordinaryTrophyOpponent",t.opponent);
     const lines=append(card,"div","ordinaryTrophyLines",null);for(const l of t.lines){const quote=append(lines,"div","ordinaryTrophyLine",null);append(quote,"span","ordinaryTrophySpeaker",l.speaker+" · "+l.kind);append(quote,"p","ordinaryTrophyQuote",l.text);}
-    append(card,"small","ordinaryTrophyNotice","Локальная игровая история");
+    append(card,"small","ordinaryTrophyNotice",notice);
     if(controls){
       const actions=append(card,"div","ordinaryTrophyActions",null);
       const inChat=append(actions,"button","ordinaryTrophyAction","В чат");inChat.type="button";
@@ -68,7 +71,7 @@
     }
     return card;
   }
-  function png(t,document=root.document){
+  function png(t,document=root.document,notice="Локальная игровая история"){
     const canvas=document.createElement("canvas");canvas.width=1080;canvas.height=1350;
     const ctx=canvas.getContext("2d");if(!ctx)throw Error("trophy image unavailable");
     const accent={win:"#d7b764",lose:"#e18282",draw:"#9dc6e7"}[t.result];
@@ -94,9 +97,36 @@
     let y=515;
     for(const l of t.lines){text(l.kind.toUpperCase(),70,y,24,"#a7b6cc",true);y+=43;
       y=wrap(l.speaker+": "+l.text,70,y,940,32,2,"#f6f4ee")+50;}
-    text("Короткая версия · Локальная игровая история",70,1275,25,"#9eacbf");
+    text("Короткая версия · "+notice,70,1275,25,"#9eacbf");
     const data=canvas.toDataURL("image/png"),raw=root.atob(data.split(",")[1]);
     return new root.Blob([Uint8Array.from(raw,c=>c.charCodeAt(0))],{type:"image/png"});
+  }
+  // Derive a private trophy only from an already recognized own final view.
+  // No new source of truth, storage, public feed, or inferred winner.
+  function fromNetworkView(view,battleId,actorId){
+    if(!view||view.battleId!==battleId||!actorId||view.participants?.self!==actorId||
+       !view.participants.opponent||view.participants.opponent===actorId||
+       view.phase!=="final"||view.revealed!==true||view.selfCommitted!==true||view.opponentCommitted!==true||
+       !["A","B"].includes(view.selfSide)||!["A_WIN","B_WIN","DRAW"].includes(view.recognizedOutcome))return null;
+    const self=view.selfSide,rival=self==="A"?"B":"A",me=view.participantNames?.self,opponent=view.participantNames?.opponent;
+    const result=view.recognizedOutcome==="DRAW"?"draw":view.recognizedOutcome===self+"_WIN"?"win":"lose";
+    const lines=[[self,"attack",me],[rival,"defense",opponent],[rival,"attack",opponent],[self,"defense",me]].map(([side,channel,speaker])=>({
+      speaker,kind:channel==="attack"?"Атака":"Защита",text:view.committedTexts?.[side]?.[channel]?.text
+    }));
+    const t={id:battleId,me,opponent,result,lines};
+    return validTrophy(t)?Object.freeze({...t,lines:Object.freeze(lines.map(Object.freeze))}):null;
+  }
+  function renderNetworkCard(document,t,current){
+    if(!validTrophy(t))return null;
+    const notice="Подтверждённая сетевая история",card=renderCard(document,t,false,notice);
+    const actions=document.createElement("div");actions.className="ordinaryTrophyActions";
+    const share=document.createElement("button");share.type="button";share.className="ordinaryTrophyAction";share.textContent="Поделиться";
+    share.addEventListener("click",async e=>{
+      e.stopPropagation();if(!current())return;share.disabled=true;
+      try{const r=await shareTrophyImage(t,document,notice);if(current())share.textContent=r.kind==="downloaded"?"Скачать PNG":r.ok?"Готово":"Поделиться";}
+      catch(_){if(current())share.textContent="Не удалось";}finally{if(current())share.disabled=false;}
+    });
+    actions.appendChild(share);card.appendChild(actions);return card;
   }
   function eligible(state=Game.__S){return !!Game.OrdinaryHistory?.forState?.(state);}
   function restoreDmChrome(document=root.document){
@@ -132,6 +162,6 @@
     Game.UI?.renderDM?.();Game.UI?.requestRenderAll?.();return true;
   }
   function bind(document=root.document){refresh(document);}
-  Game.OrdinaryTrophies=Object.freeze({list:trophies,get,sharedCard,renderCard,shareText,png,publish,shareImage,refresh,eligible,renderInbox,restoreDmChrome,openInbox});
+  Game.OrdinaryTrophies=Object.freeze({list:trophies,get,sharedCard,renderCard,shareText,png,publish,shareImage,refresh,eligible,renderInbox,restoreDmChrome,openInbox,fromNetworkView,renderNetworkCard});
   if(root.document?.readyState==="loading")root.addEventListener?.("DOMContentLoaded",()=>bind());else bind();
 })(window);
