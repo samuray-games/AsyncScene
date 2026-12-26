@@ -518,3 +518,61 @@ test('fictional entrypoint explicitly closes typed fixture containing an unrelat
   console.log(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1'?'ORDINARY_FICTIONAL_PERSONAL_NPC_FOREIGN_GUARD_D1_PASS':'ORDINARY_FICTIONAL_PERSONAL_NPC_FOREIGN_GUARD_SQLITE_PASS');
  }finally{await dispose();}
 });
+
+test('fictional entrypoint explicitly releases a typed personal NPC after the existing deadline',async()=>{
+ const {db,dispose}=await openNpcEntryFixture(true,true);
+ const realNow=Date.now;
+ try{
+  const {createOrdinaryFictionalEntrypoint}=await import('../staging/ordinary-fictional-entrypoint-draft.mjs');
+  const {npcNames}=await import('../src/ordinary-progress/ordinary-npc-event-fact-draft.mjs');
+  let clock=realNow();const app=createOrdinaryFictionalEntrypoint({now:()=>clock});
+  const env={DB:db,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging',ORDINARY_STAGING_DATASET:'disposable-fictional-personal-npc-v3',ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'4096',COMMIT_WINDOW_MS:'600000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
+  for(const id of Object.keys(npcNames))await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'crowd',10,0,0,1)").bind(id).run();
+  for(const id of ['worldBank','sink','crowd_pool'])await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'fixture-pool',0,0,0,0)").bind(id).run();
+  const a=await insertFictionalProfileSession(db,{personId:'a2000000-0000-4000-8000-000000000001',tag:'expiry_personal_a',now:clock,origin});
+  const b=await insertFictionalProfileSession(db,{personId:'a2000000-0000-4000-8000-000000000002',tag:'expiry_personal_b',now:clock,origin});
+  const request=async(person,n,method,path,body)=>app.fetch(await signedProfileFixtureRequest(person,{n,now:clock,origin,method,path,body}),env);
+  const list=async(person,n)=>(await (await request(person,n,'GET','/v1/players?scope=challengeable')).json()).players;
+  const challenge=(person,n,operation)=>request(person,n,'POST','/v1/battles',JSON.stringify({opponentActorId:'npc_weak',clientOperationId:operation}));
+  for(const [person,n] of [[a,1],[b,2]])assert.equal((await request(person,n,'POST','/v1/ordinary-profile','{"action":"enter"}')).status,200);
+  const before=await readOrdinaryProgressSnapshot(db);
+  assert.ok((await list(b,3)).some(p=>p.actorId==='npc_weak'));
+  const created=await challenge(a,4,'personal-expiry-one');assert.equal(created.status,201);const {battleId}=await created.json(),path='/v1/battles/'+battleId;
+  const state=async()=>JSON.parse((await db.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first()).state_json);
+  const waiting=await state();assert.equal(waiting.phase,'waiting');assert.ok(waiting.commits.B);assert.equal(waiting.commits.A,undefined);
+  assert.ok(!(await list(b,5)).some(p=>p.actorId==='npc_weak'));
+  const busy=await challenge(b,6,'personal-expiry-busy');assert.equal(busy.status,409,await busy.clone().text());
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
+  // The fake clock applies to this local process only. Test the actual existing
+  // scheduler just before and exactly after its unchanged native deadline.
+  clock=waiting.deadlineAt-1;Date.now=()=>clock;await app.scheduled({},env);
+  assert.equal((await state()).phase,'waiting');assert.ok(!(await list(b,7)).some(p=>p.actorId==='npc_weak'));
+  clock=waiting.deadlineAt+1;await app.scheduled({},env);
+  const expired=await state();assert.equal(expired.phase,'expired');assert.equal(expired.version,waiting.version+1);
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
+  const own=await (await request(a,8,'GET','/v1/battles?scope=mine')).json();
+  const old=own.battles.find(x=>x.battleId===battleId);assert.equal(old?.phase,'expired');assert.equal(old.awaitingMyAction,false);
+  assert.equal((await (await request(a,9,'GET','/v1/battles?scope=public')).json()).ordinaryHistory.length,0);
+  const late=await request(a,10,'POST',path+'/commit',JSON.stringify({commandId:'personal-expiry-late',selection:{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'S',role:'citizen'},textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_S'}}}));
+  assert.ok(late.status>=400);await app.scheduled({},env);assert.deepEqual(await state(),expired);assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
+  assert.ok((await list(a,11)).some(p=>p.actorId==='npc_weak'));assert.ok((await list(b,12)).some(p=>p.actorId==='npc_weak'));
+  const next=await challenge(b,13,'personal-expiry-two');assert.equal(next.status,201,await next.clone().text());assert.notEqual((await next.json()).battleId,battleId);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM gameplay_battles').first()).n,2);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_result').first()).n,0);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM gameplay_social_votes').first()).n,0);
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
+  const second=(await db.prepare("SELECT battle_id FROM gameplay_battles WHERE battle_id<>?").bind(battleId).first()).battle_id, secondPath='/v1/battles/'+second;
+  const ownText='Я готов обсудить факты и ответить за свои слова.';
+  const committed=await request(b,14,'POST',secondPath+'/commit',JSON.stringify({commandId:'personal-second-commit',selection:{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'S',role:'citizen'},textIntent:{attack:{offerId:'attack_N',finalText:ownText},defense:{offerId:'defense_S'}}}));
+  assert.equal(committed.status,200,await committed.clone().text());
+  const pending=await db.prepare('SELECT d.vote_id,d.deadline_at_ms FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').bind(second).first();assert.ok(pending);
+  assert.ok(!(await list(a,15)).some(p=>p.actorId==='npc_weak'));
+  clock=pending.deadline_at_ms+1;await app.scheduled({},env);
+  const final=await (await request(b,16,'GET',secondPath)).json();assert.equal(final.phase,'final');
+  const saved=await readOrdinaryProgressSnapshot(db);assert.deepEqual(saved.snapshot.settled,[second]);await app.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+  assert.deepEqual(await state(),expired);
+  assert.ok((await list(a,17)).some(p=>p.actorId==='npc_weak'));assert.ok((await list(b,18)).some(p=>p.actorId==='npc_weak'));
+  console.log(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1'?'ORDINARY_FICTIONAL_PERSONAL_NPC_EXPIRY_RELEASE_D1_PASS':'ORDINARY_FICTIONAL_PERSONAL_NPC_EXPIRY_RELEASE_SQLITE_PASS');
+  console.log(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1'?'ORDINARY_FICTIONAL_PERSONAL_NPC_TERMINAL_RELEASE_D1_PASS':'ORDINARY_FICTIONAL_PERSONAL_NPC_TERMINAL_RELEASE_SQLITE_PASS');
+ }finally{Date.now=realNow;await dispose();}
+});
