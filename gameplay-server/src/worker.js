@@ -263,7 +263,7 @@ function validateTextOffers(body) {
   return { catalogVersion: body.catalogVersion, normalizationVersion: TEXT_NORMALIZATION_VERSION, offers: normalized };
 }
 
-async function pinTextOffers(db, battleId, body) {
+async function pinTextOffers(db, battleId, body, allowTypedOrdinaryNpc = false) {
   const catalog = validateTextOffers(body);
   if (!catalog) return { error: "INVALID_TEXT_CATALOG", status: 400 };
   const battle = await db.prepare("SELECT state_json FROM gameplay_battles WHERE battle_id=?").bind(battleId).first();
@@ -274,7 +274,26 @@ async function pinTextOffers(db, battleId, body) {
   }
   const bindings = await db.prepare("SELECT COUNT(*) AS count FROM gameplay_battle_persons WHERE battle_id=?")
     .bind(battleId).first();
-  if (bindings?.count !== 2) return { error: "TEXT_PARTICIPANTS_UNBOUND", status: 409 };
+  if (bindings?.count !== 2) {
+    // Only the explicitly composed ordinary mixed draft uses this typed
+    // receipt. A server NPC is not a second person or capability. The
+    // generic/admin and legacy catalog paths retain the original gate.
+    if (!allowTypedOrdinaryNpc || bindings?.count !== 1 || catalog.catalogVersion !== "ordinary-chat-existing-lines-v1")
+      return { error: "TEXT_PARTICIPANTS_UNBOUND", status: 409 };
+    const typed = await db.prepare(`SELECT 1 AS present FROM ordinary_draft_chat_battle_creates c
+      JOIN ordinary_draft_battle_scope s ON s.battle_id=c.battle_id
+      JOIN gameplay_battle_persons p ON p.battle_id=c.battle_id AND p.side='A' AND p.person_id=c.actor_id
+      JOIN ordinary_draft_profile_admission a ON a.person_id=p.person_id
+      JOIN ordinary_draft_progress npc ON npc.actor_id=c.npc_opponent_id AND npc.role='crowd'
+      JOIN gameplay_battles b ON b.battle_id=c.battle_id
+      WHERE c.battle_id=? AND c.opponent_id IS NULL
+        AND c.npc_opponent_id IN ('npc_weak','npc_sad','npc_meme','npc_rin','npc_troll','npc_hot','npc_yuna','npc_queen','npc_veteran')
+        AND json_extract(b.state_json,'$.participants.A.id')=p.person_id
+        AND json_extract(b.state_json,'$.participants.A.role')='citizen'
+        AND json_extract(b.state_json,'$.participants.B.id')=c.npc_opponent_id
+        AND json_extract(b.state_json,'$.participants.B.role')='crowd'`).bind(battleId).first();
+    if (!typed?.present) return { error: "TEXT_PARTICIPANTS_UNBOUND", status: 409 };
+  }
   const manifestOffers = catalog.offers.slice().sort((a, b) =>
     (a.side + ":" + a.channel + ":" + a.offerId).localeCompare(b.side + ":" + b.channel + ":" + b.offerId));
   const manifestHash = await sha256hex(canonical({
@@ -1599,7 +1618,7 @@ export function createConfiguredGameplayWorker(now = () => Date.now(), invitedEn
 
 // The existing native catalog writer, shared by the isolated ordinary draft
 // and legacy signed creation. The actual default Worker remains unchanged.
-export function prepareNativeChatCatalogForWorker(env, playerLine = null) {
+export function prepareNativeChatCatalogForWorker(env, playerLine = null, {allowTypedOrdinaryNpc=false}={}) {
   const catalog = playerLine === null ? null : buildOrdinaryBattleCatalog(playerLine);
   return async function ensureCatalog(battleId) {
     if (!catalog) return true;
@@ -1608,7 +1627,7 @@ export function prepareNativeChatCatalogForWorker(env, playerLine = null) {
     ).bind(battleId).first();
     const existing = await sealed();
     if (existing) return existing.catalog_version === catalog.catalogVersion;
-    await pinTextOffers(env.DB, battleId, catalog);
+    await pinTextOffers(env.DB, battleId, catalog, allowTypedOrdinaryNpc===true);
     return (await sealed())?.catalog_version === catalog.catalogVersion;
   };
 }

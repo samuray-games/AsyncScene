@@ -183,3 +183,93 @@ test('ordinary equal-rank pairs use existing territories and preserve their orig
  }
  console.log('ORDINARY_EQUAL_TERRITORY_CREATES_6_PASS');
 });
+
+async function openNpcEntryFixture(){
+ if(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1!=='1'){
+  const {db,sql}=open();return {db,dispose:()=>sql.close()};
+ }
+ const {getPlatformProxy}=await import('wrangler');
+ const {mkdtempSync,writeFileSync,rmSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');const {join}=await import('node:path');
+ const {execFileSync}=await import('node:child_process');
+ const dir=mkdtempSync(join(tmpdir(),'ordinary-player-npc-entry-')),cfg=join(dir,'wrangler.json');
+ writeFileSync(join(dir,'fixture.mjs'),'export default {fetch(){return new Response("fixture")}};');
+ writeFileSync(cfg,JSON.stringify({name:'ordinary-player-npc-entry-local',main:'fixture.mjs',compatibility_date:'2026-12-24',workers_dev:false,d1_databases:[{binding:'DB',database_name:'fictional-npc-entry',database_id:'00000000-0000-4000-8000-000000000001',remote:false}]}));
+ let proxy;
+ try{
+  proxy=await getPlatformProxy({configPath:cfg,persist:false,remoteBindings:false});const db=proxy.env.DB;
+  const files=[...readdirSync(new URL('../migrations/',import.meta.url)).sort().map(f=>new URL('../migrations/'+f,import.meta.url)),
+   new URL('../production/identity-session-schema.sql',import.meta.url),
+   ...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-challenge-draft.sql'].map(f=>new URL('./fixtures/ordinary-progress/'+f,import.meta.url))];
+  for(const file of files){
+   const script=readFileSync(file,'utf8');
+   const statements=JSON.parse(execFileSync('python3',['-c',`import sys,sqlite3,json
+buffer='';out=[]
+for char in sys.stdin.read():
+ buffer+=char
+ if char==';' and sqlite3.complete_statement(buffer):
+  out.append(buffer);buffer=''
+if buffer.strip() and not all(x.strip().startswith('--') or not x.strip() for x in buffer.splitlines()):raise ValueError("incomplete SQL")
+print(json.dumps(out))`],{input:script,encoding:'utf8'}));
+   for(const st of statements){const effective=st.replace(/^\s*(?:--[^\n]*\n\s*)*/,'').trim();if(/^PRAGMA foreign_keys\s*=\s*ON\s*;$/i.test(effective))continue;await db.prepare(st).run();}
+  }
+  return {db,async dispose(){await proxy.dispose();rmSync(dir,{recursive:true,force:true});}};
+ }catch(error){if(proxy)await proxy.dispose();rmSync(dir,{recursive:true,force:true});throw error;}
+}
+
+test('isolated signed ordinary player can create and read one typed equal-rank NPC encounter without an NPC person',async()=>{
+ const {db,dispose}=await openNpcEntryFixture();
+ try{
+  const {createOrdinarySignedStartupDraft}=await import('../src/ordinary-progress/ordinary-signed-startup-draft.mjs');
+  const {ordinarySignedBattleLoader}=await import('../src/ordinary-progress/ordinary-signed-move-draft.mjs');
+  const {prepareSignedChatBattleReadForWorker,prepareNativeChatCatalogForWorker}=await import('../src/worker.js');
+  const {playerLine}=await import('../production/first-battle-existing-lines.mjs');
+  await import('../../docs/conflict/tactical-resolver.js');await import('../../docs/conflict/tactical-lifecycle.js');
+  const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
+  const box={Game:{}};box.window=box;vm.runInNewContext(readFileSync(new URL('../../docs/ordinary-territory.js',import.meta.url),'utf8'),box);
+  const a=await insertFictionalProfileSession(db,{personId:'fictional_player_npc_a',tag:'player_npc_a',now,origin});
+  const b=await insertFictionalProfileSession(db,{personId:'fictional_player_npc_b',tag:'player_npc_b',now,origin});
+  const map=new Map([[a.personId,{personId:a.personId,role:'citizen',displayName:'Fictional A'}],[b.personId,{personId:b.personId,role:'citizen',displayName:'Fictional B'}]]);
+  const args={db,expectedDestinationOrigin:origin,approvedSettings:settings,now:()=>now,resolveOrdinaryAdmission:id=>map.get(id),
+   isOrdinaryPairAvailable:()=>false,checkPair:box.Game.OrdinaryTerritory.checkPair};
+  const roster=[{id:'npc_weak',role:'crowd',npc:true},{id:'npc_hot',role:'crowd',npc:true},{id:'npc_villain',role:'crowd',npc:true}];
+  for(const [id,influence] of [['npc_weak',1],['npc_hot',7],['npc_villain',1]])await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'crowd',10,0,0,?)").bind(id,influence).run();
+  const startup=createOrdinarySignedStartupDraft({...args,ordinaryNpcRoster:roster});
+  const owner=createOrdinaryProfileAdmissionDraft({...args,readOrdinaryStartup:startup.read});
+  const makeChallenge=ordinaryNpcRoster=>createOrdinaryChallengeDraft({...args,ordinaryNpcRoster,
+   ensureCatalog:prepareNativeChatCatalogForWorker({DB:db},playerLine,{allowTypedOrdinaryNpc:!!ordinaryNpcRoster}),
+   buildGenesis({participants,createdAt}){const r=lc.createBattle({battleId:crypto.randomUUID(),participants,createdAt,deadlineAt:createdAt+60000});return r.ok?r.state:null;}});
+  const challenge=makeChallenge(roster),disabled=makeChallenge(null);
+  const req=(person,n,method,path,body)=>signedProfileFixtureRequest(person,{n,now,origin,method,path,body});
+  for(const [person,n] of [[a,51],[b,52]])assert.equal((await owner.enter(await req(person,n,'POST','/v1/ordinary-profile','{"action":"enter"}'))).status,200);
+  const readStartup=async(person,n,path)=>(await owner.readOwn(await req(person,n,'GET',path))).json();
+  const available=await readStartup(a,53,'/v1/players?scope=challengeable');
+  assert.deepEqual(available.players,[{actorId:'npc_weak',displayName:'Слабак'}]);assertValid('playersResponse',available);
+  const send=async(handler,person,n,opponentActorId,clientOperationId)=>handler(await req(person,n,'POST','/v1/battles',JSON.stringify({opponentActorId,clientOperationId})));
+  const count=async()=> (await db.prepare('SELECT COUNT(*) n FROM gameplay_battles').first()).n;
+  assert.equal((await send(disabled,a,54,'npc_weak','disabled-npc')).status,404);
+  assert.equal((await send(challenge,a,55,'npc_hot','rank-protected')).status,404);
+  assert.equal((await send(challenge,a,56,'npc_villain','special-disabled')).status,404);
+  assert.equal(await count(),0);
+  const initial=await readOrdinaryProgressSnapshot(db);
+  const made=await send(challenge,a,57,'npc_weak','typed-npc-1');assert.equal(made.status,201,await made.clone().text());
+  const receipt=await made.json();assertValid('createBattleResponse',receipt);
+  const native=JSON.parse((await db.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').bind(receipt.battleId).first()).state_json);
+  assert.deepEqual(native.participants,{A:{id:a.personId,role:'citizen',ordinaryColor:'y'},B:{id:'npc_weak',role:'crowd'}});
+  assert.deepEqual((await db.prepare('SELECT side,person_id FROM gameplay_battle_persons WHERE battle_id=?').bind(receipt.battleId).all()).results.map(x=>({...x})),[{side:'A',person_id:a.personId}]);
+  assert.equal((await db.prepare("SELECT COUNT(*) n FROM gameplay_persons WHERE person_id='npc_weak'").first()).n,0);
+  const seen=await readStartup(a,58,'/v1/battles?scope=mine');assert.equal(seen.battles[0].opponentName,'Слабак');assert.equal(seen.awaitingMyAction,1);
+  const other=await readStartup(b,59,'/v1/battles?scope=mine');assert.deepEqual(other.battles,[]);
+  const read=prepareSignedChatBattleReadForWorker({DB:db,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'1024'},()=>now,ordinarySignedBattleLoader(args.resolveOrdinaryAdmission,roster));
+  const path='/v1/battles/'+receipt.battleId;
+  const view=await read(await req(a,60,'GET',path),receipt.battleId);
+  assert.equal(view.participantNames.opponent,'Слабак');assert.equal(view.selfSide,'A');assert.ok(view.readyTextOffers.offers.length);
+  assert.equal(await read(await req(b,61,'GET',path),receipt.battleId),null);
+  const defaultRead=prepareSignedChatBattleReadForWorker({DB:db,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'1024'},()=>now,ordinarySignedBattleLoader(args.resolveOrdinaryAdmission));
+  assert.equal(await defaultRead(await req(a,64,'GET',path),receipt.battleId),null);
+  const replay=await send(challenge,a,62,'npc_weak','typed-npc-1');assert.equal(replay.status,200);assert.deepEqual(await replay.json(),{battleId:receipt.battleId,replayed:true});
+  assert.equal((await send(challenge,b,63,'npc_weak','npc-busy')).status,409);
+  assert.equal(await count(),1);assert.deepEqual(await readOrdinaryProgressSnapshot(db),initial);
+  console.log(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1'?'ORDINARY_SIGNED_PLAYER_NPC_CREATE_READ_D1_PASS':'ORDINARY_SIGNED_PLAYER_NPC_CREATE_READ_PASS');
+ }finally{await dispose();}
+});

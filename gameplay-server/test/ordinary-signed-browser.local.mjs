@@ -53,6 +53,8 @@ const revisionEnabled=process.env.ORDINARY_BROWSER_REVISION==='1';
 const moveEnabled=process.env.ORDINARY_BROWSER_MOVE==='1';
 const stickerEnabled=process.env.ORDINARY_BROWSER_STICKER==='1';
 const panelLayout=process.env.ORDINARY_BROWSER_NETWORK_PANELS==='1';
+const playerNpcEntry=process.env.ORDINARY_BROWSER_PLAYER_NPC_ENTRY==='1';
+if(playerNpcEntry)assert.ok(process.env.ORDINARY_EXPLICIT_MODE==='1'&&!mixed&&!panelLayout&&!noVote);
 if(panelLayout)assert.ok(publicChatEnabled&&privateChatEnabled&&revisionEnabled&&moveEnabled&&stickerEnabled&&mixed&&process.env.ORDINARY_EXPLICIT_MODE==='1');
 function open(){
  const sqlite=new DatabaseSync(':memory:');
@@ -130,7 +132,7 @@ async function run(browser,tree,tls){
    env.ORDINARY_STAGING_ONLY='fictional-ordinary-staging';
    staging=createOrdinaryStagingCompositionDraft({env,fixturePeople:[...eligible.values()],now:()=>clock,
     checkPair:args.checkPair,isOrdinaryPairAvailable:args.isOrdinaryPairAvailable,namedJudgeRoster:roster,config,mixed,repeatVoter,
-    publicChat:publicChatEnabled,privateChat:privateChatEnabled,revisionChat:revisionEnabled,moveChat:moveEnabled,npcPublicHistory,
+    publicChat:publicChatEnabled,privateChat:privateChatEnabled,revisionChat:revisionEnabled,moveChat:moveEnabled,npcPublicHistory,playerNpcDraft:playerNpcEntry,
     buildGenesis({createdAt,participants}){const r=lc.createBattle({battleId:crypto.randomUUID(),createdAt,deadlineAt:createdAt+600000,participants});return r.ok?r.state:null}});
    worker=staging;
   }else{
@@ -212,6 +214,35 @@ async function run(browser,tree,tls){
   const [A,B,C]=pages;
   if(repeatVoter)sqlite.prepare('UPDATE ordinary_draft_progress SET rep=15 WHERE actor_id=?').run('ordinary-network-'+c);
   await A.reload({waitUntil:'domcontentloaded'});await B.reload({waitUntil:'domcontentloaded'});
+  if(playerNpcEntry){
+   // Test-only opt-in: existing signed citizen owns A; the ordinary NPC is
+   // native crowd B and has no signer/person/capability. Do not expose this
+   // deliberately incomplete creation/read path on any hosted entry.
+   const target='npc_weak';
+   await A.locator('.sb-opponent option[value="'+target+'"]').waitFor({state:'attached',timeout:15000});
+   await A.locator('.sb-opponent').selectOption(target);
+   await A.getByRole('button',{name:'Вызвать',exact:true}).click();
+   const card=A.locator('.sb-card').first();await card.locator('.sb-commit').waitFor({state:'visible',timeout:15000});
+   assert.match(await card.innerText(),/Слабак/);
+   const id=await card.getAttribute('data-battle-id');assert.ok(id);
+   const native=JSON.parse(sqlite.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(id).state_json);
+   assert.deepEqual(native.participants,{A:{id:a,role:'citizen',ordinaryColor:'y'},B:{id:target,role:'crowd'}});
+   assert.deepEqual(sqlite.prepare('SELECT side,person_id FROM gameplay_battle_persons WHERE battle_id=?').all(id).map(r=>({...r})),[{side:'A',person_id:a}]);
+   assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM gameplay_persons WHERE person_id=?').get(target).n,0);
+   await B.reload({waitUntil:'domcontentloaded'});await B.locator('.sb-opponent').waitFor({state:'visible',timeout:15000});
+   assert.equal(await B.locator('.sb-opponent option[value="'+target+'"]').count(),0);
+   assert.equal(await B.locator('.sb-card[data-battle-id="'+id+'"]').count(),0);
+   await A.reload({waitUntil:'domcontentloaded'});await A.locator('.sb-card[data-battle-id="'+id+'"] .sb-commit').waitFor({state:'visible',timeout:15000});
+   assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result').get().n,0);
+   for(const [i,p] of pages.entries()){
+    const local=localSaves[i],checkpoint=await p.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,local.key);
+    assert.deepEqual(checkpoint.state,local.checkpoint.state);assert.deepEqual(checkpoint.economy,local.checkpoint.economy);
+    await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded',timeout:15000}),p.getByRole('button',{name:'Вернуться в локальную игру'}).click()]);
+    await p.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});await p.evaluate(()=>Game.UI.stopLoops());
+    assert.equal(await p.evaluate(()=>Game.__S.me.name),local.name);
+   }
+   assert.deepEqual(errors,[]);console.log(tree+' ORDINARY_PLAYER_NPC_ENTRY_BROWSER_PASS');return;
+  }
   if(panelLayout){
    const tab=(p,id)=>p.locator('button[data-network-tab="'+id+'"]');
    const chat=p=>p.locator('#ordinaryNetworkPublicChat'),dm=p=>p.locator('#ordinaryNetworkPrivateChat');
