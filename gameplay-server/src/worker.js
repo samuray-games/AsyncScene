@@ -807,6 +807,25 @@ const ordinarySignedOriginSQL = `
     AND json_extract(b.state_json,'$.participants.B.id')=c.opponent_id
 `;
 
+// Explicit mixed typed ordinary fixture origin: one signed citizen A and
+// one authenticated-by-server NPC ready receipt B. No membership or bearer
+// is synthesized for B and the legacy origin remains unchanged.
+const ordinaryTypedNpcOriginSQL = `
+ FROM gameplay_battles b
+ JOIN ordinary_draft_battle_scope s ON s.battle_id=b.battle_id
+ JOIN ordinary_draft_chat_battle_creates c ON c.battle_id=b.battle_id AND c.opponent_id IS NULL
+ JOIN gameplay_battle_text_catalogs cat ON cat.battle_id=b.battle_id AND cat.sealed=1
+ JOIN gameplay_battle_persons pa ON pa.battle_id=b.battle_id AND pa.side='A' AND pa.person_id=c.actor_id
+ JOIN gameplay_battle_text_commits npc ON npc.battle_id=b.battle_id AND npc.side='B' AND npc.ordinary_npc_id=c.npc_opponent_id
+ WHERE npc.signed_session_id IS NULL AND npc.signed_nonce IS NULL
+ AND NOT EXISTS (SELECT 1 FROM gameplay_battle_persons pb WHERE pb.battle_id=b.battle_id AND pb.side='B')
+ AND json_extract(c.genesis_json,'$.participants.A.id')=c.actor_id
+ AND json_extract(c.genesis_json,'$.participants.B.id')=c.npc_opponent_id
+ AND json_extract(b.state_json,'$.participants.A.id')=c.actor_id
+ AND json_extract(b.state_json,'$.participants.B.id')=c.npc_opponent_id
+ AND json_extract(b.state_json,'$.participants.B.role')='crowd'
+`;
+
 // One native finalization algorithm for an already-established game origin.
 async function finalizeNoVoteFromOrigin(db, id, now, originSQL) {
   if (!Number.isSafeInteger(now) || now < 0) return false;
@@ -1685,7 +1704,7 @@ export function prepareSignedChatBattleReadForWorker(env, now = () => Date.now()
   });
 }
 
-export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePolicy=null, pilotScope=null, loadBattle=undefined) {
+export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePolicy=null, pilotScope=null, loadBattle=undefined, {allowTypedOrdinaryNpc=false}={}) {
   return createSignedChatBattleCommit({
     db:env.DB,now,expectedDestinationOrigin:env.SIGNED_VOTE_API_ORIGIN,loadBattle,
     approvedSettings:{maxClockSkewMs:Number(env.SIGNED_VOTE_MAX_CLOCK_SKEW_MS),
@@ -1733,7 +1752,8 @@ export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePo
       try {
         await applySystem(env.DB,battleId,"reveal",votePolicy);
         if (pilotScope === SIGNED_PILOT_FINALIZE) await finalizeSignedNoVote(env.DB,battleId,now());
-        else await finalizeOrdinaryNoVote(env.DB,battleId,now());
+        else {const finalized=await finalizeOrdinaryNoVote(env.DB,battleId,now());
+         if(!finalized&&allowTypedOrdinaryNpc===true&&hasScopedOrdinaryFixture(env.DB))await finalizeNoVoteFromOrigin(env.DB,battleId,now(),ordinaryTypedNpcOriginSQL);}
       } catch (_) { /* existing current-pilot recovery owns reveal and finalization */ }
     },
   });

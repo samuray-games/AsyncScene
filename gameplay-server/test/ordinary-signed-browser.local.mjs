@@ -54,6 +54,8 @@ const moveEnabled=process.env.ORDINARY_BROWSER_MOVE==='1';
 const stickerEnabled=process.env.ORDINARY_BROWSER_STICKER==='1';
 const panelLayout=process.env.ORDINARY_BROWSER_NETWORK_PANELS==='1';
 const playerNpcEntry=process.env.ORDINARY_BROWSER_PLAYER_NPC_ENTRY==='1';
+const playerNpcDirect=process.env.ORDINARY_BROWSER_PLAYER_NPC_DIRECT==='1';
+if(playerNpcDirect)assert.ok(playerNpcEntry);
 if(playerNpcEntry)assert.ok(process.env.ORDINARY_EXPLICIT_MODE==='1'&&!mixed&&!panelLayout&&!noVote);
 if(panelLayout)assert.ok(publicChatEnabled&&privateChatEnabled&&revisionEnabled&&moveEnabled&&stickerEnabled&&mixed&&process.env.ORDINARY_EXPLICIT_MODE==='1');
 function open(){
@@ -62,6 +64,7 @@ function open(){
  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).sort())sqlite.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  for(const f of ['identity-session-schema.sql','owner-battle-pair-schema.sql','chat-battle-create-effect.sql','chat-battle-commit-effect.sql'])sqlite.exec(readFileSync(new URL('../production/'+f,import.meta.url),'utf8'));
  for(const f of ['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-named-judge-fixture.sql','ordinary-profile-admission-draft.sql','ordinary-challenge-draft.sql','ordinary-signed-move-draft.sql','ordinary-authored-draw-recognition-draft.sql'])sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/'+f,import.meta.url),'utf8'));
+ if(playerNpcDirect)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-player-npc-ready-draft.sql',import.meta.url),'utf8'));
  if(mixed)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-viewer-vote-charge-draft.sql',import.meta.url),'utf8'));
  if(publicChatEnabled){
   sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-message-operation-draft.sql',import.meta.url),'utf8'));
@@ -132,7 +135,7 @@ async function run(browser,tree,tls){
    env.ORDINARY_STAGING_ONLY='fictional-ordinary-staging';
    staging=createOrdinaryStagingCompositionDraft({env,fixturePeople:[...eligible.values()],now:()=>clock,
     checkPair:args.checkPair,isOrdinaryPairAvailable:args.isOrdinaryPairAvailable,namedJudgeRoster:roster,config,mixed,repeatVoter,
-    publicChat:publicChatEnabled,privateChat:privateChatEnabled,revisionChat:revisionEnabled,moveChat:moveEnabled,npcPublicHistory,playerNpcDraft:playerNpcEntry,
+    publicChat:publicChatEnabled,privateChat:privateChatEnabled,revisionChat:revisionEnabled,moveChat:moveEnabled,npcPublicHistory,playerNpcDraft:playerNpcEntry,playerNpcReadyDraft:playerNpcDirect,pickNpcReady:values=>values.includes('N')?'N':'C',
     buildGenesis({createdAt,participants}){const r=lc.createBattle({battleId:crypto.randomUUID(),createdAt,deadlineAt:createdAt+600000,participants});return r.ok?r.state:null}});
    worker=staging;
   }else{
@@ -234,6 +237,29 @@ async function run(browser,tree,tls){
    assert.equal(await B.locator('.sb-card[data-battle-id="'+id+'"]').count(),0);
    await A.reload({waitUntil:'domcontentloaded'});await A.locator('.sb-card[data-battle-id="'+id+'"] .sb-commit').waitFor({state:'visible',timeout:15000});
    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result').get().n,0);
+   if(playerNpcDirect){
+    const ready=sqlite.prepare('SELECT side,ordinary_npc_id,signed_session_id,signed_nonce FROM gameplay_battle_text_commits WHERE battle_id=?').get(id);
+    assert.deepEqual({...ready},{side:'B',ordinary_npc_id:target,signed_session_id:null,signed_nonce:null});
+    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM gameplay_battle_capabilities WHERE battle_id=?').get(id).n,0);
+    const active=A.locator('.sb-card[data-battle-id="'+id+'"]');
+    await active.getByLabel('Тип атаки',{exact:true}).selectOption('N');
+    await active.getByLabel('Тип защиты',{exact:true}).selectOption('S');
+    clock=Math.max(clock+1000,Date.now()+1000);
+    await active.getByRole('button',{name:'Готово',exact:true}).click();
+    await A.waitForFunction(id=>Game.SocialBattles.controller.state.views.get(id)?.revealed===true,id,{timeout:15000});
+    const closed=JSON.parse(sqlite.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(id).state_json);
+    assert.equal(closed.phase,'final');assert.equal(closed.recognizedOutcome,'A_WIN');
+    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result WHERE battle_id=?').get(id).n,1);
+    await A.reload({waitUntil:'domcontentloaded'});
+    const finished=A.locator('.sb-card[data-battle-id="'+id+'"]');await finished.waitFor({state:'visible',timeout:15000});
+    if(!await finished.locator('.sb-body').count())await finished.locator('.sb-card-head').click();
+    await finished.locator('.sb-recognized-outcome').waitFor({state:'visible',timeout:15000});
+    assert.match(await finished.locator('.sb-recognized-outcome').innerText(),/Fictional Alpha/);
+    assert.equal(await finished.locator('.sb-dialogue .sb-plate').count(),4);
+    await A.waitForFunction(()=>document.getElementById('mePoints')?.textContent==='12'&&document.getElementById('meRep')?.textContent==='1',null,{timeout:15000});
+    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result WHERE battle_id=?').get(id).n,1);
+    console.log(tree+' ORDINARY_PLAYER_NPC_DIRECT_BROWSER_PASS');
+   }
    for(const [i,p] of pages.entries()){
     const local=localSaves[i],checkpoint=await p.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,local.key);
     assert.deepEqual(checkpoint.state,local.checkpoint.state);assert.deepEqual(checkpoint.economy,local.checkpoint.economy);
