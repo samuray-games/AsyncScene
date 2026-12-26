@@ -20,7 +20,8 @@ export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null
  const seen=new Map(), recipients=new Map();
  const current=()=>!disposed&&entry.acceptsSession(sessionId)&&entry.networkMount()===target;
  function put(m,{change=false}={}){
-  if(!m||typeof m.messageId!=="string"||m.channel!=="public"||!(m.kind==="text"||config.stickerChat===true&&m.kind==="sticker"&&m.state==="active"&&ordinaryStickerKnown(m.content?.stickerId))||!["active","deleted"].includes(m.state)||
+  const trophy=config.trophyChat===true?G.OrdinaryTrophies?.publicMessageSummary?.(m):null;
+  if(!m||typeof m.messageId!=="string"||m.channel!=="public"||!(m.kind==="text"||config.stickerChat===true&&m.kind==="sticker"&&m.state==="active"&&ordinaryStickerKnown(m.content?.stickerId)||!!trophy)||!["active","deleted"].includes(m.state)||
     typeof m.authorDisplayName!=="string"||m.kind==="text"&&m.state==="active"&&typeof m.content?.text!=="string"||
     !Number.isSafeInteger(m.revision)||m.revision<1)return;
   if(m.state==="active"&&m.authorActorId!==ownActorId&&typeof m.authorActorId==="string")recipients.set(m.authorActorId,m.authorDisplayName);
@@ -39,7 +40,7 @@ export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null
   }
   // Existing .bubble * intentionally disables pointer events for old chat
   // bubbles; only these explicit ordinary network controls override it.
-  bubble.append(meta,m.kind==="sticker"?renderOrdinarySticker(d,m.content.stickerId):el("div","txt",m.state==="deleted"?"Сообщение удалено":m.content.text));
+  bubble.append(meta,trophy?G.OrdinaryTrophies.renderPublishedSummary(d,trophy):m.kind==="sticker"?renderOrdinarySticker(d,m.content.stickerId):el("div","txt",m.state==="deleted"?"Сообщение удалено":m.content.text));
   if(config.revisionChat===true&&m.kind==="text")bindOrdinaryMessageActions(bubble,m,{api,ownActorId,current,refresh:poll,status,moveRecipients:config.moveChat===true&&config.privateChat===true?()=>[...recipients.entries()]:null});
   if(old)old.node.replaceWith(bubble);else log.append(bubble);
   seen.set(m.messageId,{revision:m.revision,node:bubble});

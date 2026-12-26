@@ -53,6 +53,8 @@ const revisionEnabled=process.env.ORDINARY_BROWSER_REVISION==='1';
 const moveEnabled=process.env.ORDINARY_BROWSER_MOVE==='1';
 const stickerEnabled=process.env.ORDINARY_BROWSER_STICKER==='1';
 const panelLayout=process.env.ORDINARY_BROWSER_NETWORK_PANELS==='1';
+const trophyShareEnabled=process.env.ORDINARY_BROWSER_PUBLIC_TROPHY==='1';
+if(trophyShareEnabled)assert.ok(panelLayout);
 const desktop=process.env.ORDINARY_BROWSER_DESKTOP==='1';
 if(desktop)assert.ok(process.env.ORDINARY_EXPLICIT_MODE==='1','desktop ordinary cycle uses the standard entry');
 const playerNpcEntry=process.env.ORDINARY_BROWSER_PLAYER_NPC_ENTRY==='1';
@@ -158,12 +160,12 @@ async function run(browser,tree,tls){
    env.ORDINARY_STAGING_ONLY='fictional-ordinary-staging';
    staging=createOrdinaryStagingCompositionDraft({env,fixturePeople:[...eligible.values()],now:()=>clock,
     checkPair:args.checkPair,isOrdinaryPairAvailable:args.isOrdinaryPairAvailable,namedJudgeRoster:roster,config,mixed,repeatVoter,
-    publicChat:publicChatEnabled,privateChat:privateChatEnabled,revisionChat:revisionEnabled,moveChat:moveEnabled,npcPublicHistory,playerNpcDraft:playerNpcEntry,playerNpcReadyDraft:playerNpcDirect,playerNpcVoteDraft:playerNpcDraw,playerNpcIncomingDraft:playerNpcIncoming,pickNpcReady:values=>values.includes('N')?'N':'C',
+    publicChat:publicChatEnabled,privateChat:privateChatEnabled,revisionChat:revisionEnabled,moveChat:moveEnabled,typedTrophies:trophyShareEnabled,npcPublicHistory,playerNpcDraft:playerNpcEntry,playerNpcReadyDraft:playerNpcDirect,playerNpcVoteDraft:playerNpcDraw,playerNpcIncomingDraft:playerNpcIncoming,pickNpcReady:values=>values.includes('N')?'N':'C',
     buildGenesis({createdAt,participants}){const r=lc.createBattle({battleId:crypto.randomUUID(),createdAt,deadlineAt:createdAt+600000,participants});return r.ok?r.state:null}});
    worker=staging;
   }else{
   const startup=createOrdinarySignedStartupDraft(args);
-  if(publicChatEnabled)publicChat=createOrdinaryPublicChatDraft({...args,revisionReads:revisionEnabled});
+  if(publicChatEnabled)publicChat=createOrdinaryPublicChatDraft({...args,revisionReads:revisionEnabled,typedTrophies:trophyShareEnabled});
   if(privateChatEnabled)privateChat=createOrdinaryPrivateChatDraft({...args,revisionReads:revisionEnabled});
   if(revisionEnabled)revisionOwner=createOrdinaryMessageRevisionDraft(args);
   if(moveEnabled)moveOwner=createOrdinaryMessageMoveDraft(args);
@@ -233,15 +235,15 @@ async function run(browser,tree,tls){
    sqlite.prepare('INSERT INTO gameplay_identity_actor_security VALUES (?,1,1,NULL,?)').run(personId,clock);
    sqlite.prepare('INSERT INTO gameplay_identity_devices VALUES (?,?,1,?,NULL,?)').run(deviceId,personId,JSON.stringify(device.publicJwk),clock);
    sqlite.prepare('INSERT INTO gameplay_identity_sessions VALUES (?,?,?,?,1,1,1,?,?,NULL)').run(sessionId,personId,deviceId,origin,clock,clock+900000);
-   const admitted=await page.evaluate(async ({sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled,moveEnabled,stickerEnabled,panelLayout,incomingForThisPage})=>{
+   const admitted=await page.evaluate(async ({sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled,moveEnabled,stickerEnabled,panelLayout,trophyShareEnabled,incomingForThisPage})=>{
     await Game.SocialSession.setSession(sessionId,origin);
     const path='/v1/ordinary-profile',bodyText=JSON.stringify({action:'enter'});
     const headers=await Game.SocialSession.signRequest({method:'POST',path,bodyText,sessionId});
     const res=await fetch(path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:bodyText});
     const result=await res.json();
-    localStorage.setItem(Game.SocialConfig.STORAGE_KEY,JSON.stringify({enabled:true,apiOrigin:origin,...(publicChatEnabled?{ordinaryPublicChat:true}:{}) ,...(privateChatEnabled?{ordinaryPrivateChat:true}:{}) ,...(revisionEnabled?{ordinaryRevisionChat:true}:{}) ,...(moveEnabled?{ordinaryMoveChat:true}:{}) ,...(stickerEnabled?{ordinaryStickerChat:true}:{}),...(panelLayout?{ordinaryNetworkPanels:true}:{}),...(incomingForThisPage?{ordinaryNpcInitiative:true}:{})}));
+    localStorage.setItem(Game.SocialConfig.STORAGE_KEY,JSON.stringify({enabled:true,apiOrigin:origin,...(publicChatEnabled?{ordinaryPublicChat:true}:{}) ,...(privateChatEnabled?{ordinaryPrivateChat:true}:{}) ,...(revisionEnabled?{ordinaryRevisionChat:true}:{}) ,...(moveEnabled?{ordinaryMoveChat:true}:{}) ,...(stickerEnabled?{ordinaryStickerChat:true}:{}),...(panelLayout?{ordinaryNetworkPanels:true}:{}),...(incomingForThisPage?{ordinaryNpcInitiative:true}:{}),...(trophyShareEnabled?{ordinaryTrophyChat:true}:{})}));
     return {status:res.status,result};
-   },{sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled,moveEnabled,stickerEnabled,panelLayout,incomingForThisPage:playerNpcIncoming&&i===0});
+   },{sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled,moveEnabled,stickerEnabled,panelLayout,trophyShareEnabled,incomingForThisPage:playerNpcIncoming&&i===0});
    assert.equal(admitted.status,200,JSON.stringify(admitted));assert.equal(admitted.result.actorId,personId);
    assert.equal(admitted.result.ordinaryProgress.progress.points,10);
    if(equalRank!=='y')sqlite.prepare('UPDATE ordinary_draft_progress SET influence=? WHERE actor_id=?').run(rankInfluence,'ordinary-network-'+personId);
@@ -497,7 +499,7 @@ async function run(browser,tree,tls){
     assert.equal(await trophy.locator('.ordinaryTrophyLine').count(),4);
     assert.equal(await trophy.locator('.ordinaryTrophyNotice').textContent(),'Подтверждённая сетевая история');
     assert.ok(await trophy.getByRole('button',{name:'Поделиться',exact:true}).isVisible());
-    assert.equal(await trophy.getByRole('button',{name:'В чат',exact:true}).count(),0);
+    assert.equal(await trophy.getByRole('button',{name:'В чат',exact:true}).count(),trophyShareEnabled?1:0);
    }
    await tab(C,'dm').click();await state(C,'dm');
    await dm(C).getByRole('button',{name:'🏆 Трофеи',exact:true}).click();
@@ -507,6 +509,27 @@ async function run(browser,tree,tls){
    await dm(A).getByText('Личка после правки',{exact:true}).waitFor({state:'visible',timeout:15000});
    assert.deepEqual({public:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_public_messages').get().n,private:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_messages').get().n,result:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result').get().n},beforeTrophy);
    console.log(tree+' ORDINARY_NETWORK_TROPHY_INBOX_BROWSER_PASS');
+   if(trophyShareEnabled){
+    const trophy=dm(B).locator('#ordinaryNetworkPrivateChatLog > .ordinaryTrophy[data-trophy-id="'+id+'"]');
+    const publishedCount=()=>sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_public_messages WHERE trophy_battle_id=?').get(id).n;
+    await trophy.getByRole('button',{name:'В чат',exact:true}).click();
+    let preview=trophy.locator('.ordinaryTrophySharePreview');await preview.waitFor({state:'visible',timeout:15000});
+    assert.equal(await preview.locator('.ordinaryTrophyLine').count(),0);assert.equal(publishedCount(),0);
+    await preview.getByRole('button',{name:'Отмена',exact:true}).click();assert.equal(await preview.count(),0);assert.equal(publishedCount(),0);
+    await trophy.getByRole('button',{name:'В чат',exact:true}).click();preview=trophy.locator('.ordinaryTrophySharePreview');
+    await preview.getByRole('button',{name:'Подтвердить публикацию',exact:true}).click();
+    await trophy.getByRole('button',{name:'В чате',exact:true}).waitFor({state:'visible',timeout:15000});assert.equal(publishedCount(),1);
+    const publishedId=sqlite.prepare('SELECT message_id FROM ordinary_draft_public_messages WHERE trophy_battle_id=?').get(id).message_id;
+    for(const p of [A,B,C]){
+     await tab(p,'square').click();await state(p,'square');
+     const message=chat(p).locator('article[data-message-id="'+publishedId+'"]');await message.waitFor({state:'visible',timeout:15000});
+     assert.equal(await message.count(),1);assert.equal(await message.locator('.ordinaryTrophyResult').textContent(),'Победа');
+     assert.equal(await message.locator('.ordinaryTrophyLine').count(),0);assert.equal(await message.locator('.ordinaryTrophyNotice').textContent(),'Подтверждённая сетевая история · кратко');
+    }
+    await reloadPhase(C,'public-trophy-reload');await chat(C).locator('article[data-message-id="'+publishedId+'"]').waitFor({state:'visible',timeout:15000});
+    assert.equal(await chat(C).locator('article[data-message-id="'+publishedId+'"]').count(),1);assert.equal(publishedCount(),1);
+    console.log(tree+' ORDINARY_NETWORK_PUBLIC_TROPHY_BROWSER_PASS');
+   }
    for(const [i,p] of pages.entries()){
     const local=localSaves[i];assert.equal(await p.evaluate(()=>document.getElementById('app').inert),true);
     const checkpoint=await p.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,local.key);

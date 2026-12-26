@@ -117,7 +117,28 @@
     const t={id:battleId,me,opponent,result,lines};
     return validTrophy(t)?Object.freeze({...t,lines:Object.freeze(lines.map(Object.freeze))}):null;
   }
-  function renderNetworkCard(document,t,current){
+  // Explicit public-share PREVIEW only. Never sends or treats local fields as
+  // server proof; the future ordinary message owner must derive the same shape
+  // from an actual saved result before publishing. No debate text is included.
+  function publicSummaryPreview(t){
+    if(!validTrophy(t))return null;
+    return Object.freeze({id:t.id,me:t.me,opponent:t.opponent,result:t.result,lines:Object.freeze([])});
+  }
+  function validPublicSummary(t){
+    const str=(v,n)=>typeof v==="string"&&v.length>0&&v.length<=n;
+    return !!(t&&Object.keys(t).sort().join(",")==="id,lines,me,opponent,result"&&str(t.id,128)&&str(t.me,128)&&str(t.opponent,128)&&Object.hasOwn(resultLabels,t.result)&&Array.isArray(t.lines)&&t.lines.length===0);
+  }
+  function renderPublicSummaryPreview(document,t){
+    return validPublicSummary(t)?renderCard(document,t,false,"Предпросмотр · без реплик спора"):null;
+  }
+  function publicMessageSummary(message){
+    const c=message?.content;
+    if(message?.kind!=="trophy"||message.channel!=="public"||message.state!=="active"||message.revision!==1||!c||
+      Object.keys(c).sort().join(",")!=="id,me,opponent,result"||message.authorDisplayName!==c.me)return null;
+    const t={...c,lines:[]};return validPublicSummary(t)?Object.freeze({...t,lines:Object.freeze([])}):null;
+  }
+  function renderPublishedSummary(document,t){return validPublicSummary(t)?renderCard(document,t,false,"Подтверждённая сетевая история · кратко"):null;}
+  function renderNetworkCard(document,t,current,sendPublic=null){
     if(!validTrophy(t))return null;
     const notice="Подтверждённая сетевая история",card=renderCard(document,t,false,notice);
     const actions=document.createElement("div");actions.className="ordinaryTrophyActions";
@@ -127,7 +148,29 @@
       try{const r=await shareTrophyImage(t,document,notice);if(current())share.textContent=r.kind==="downloaded"?"Скачать PNG":r.ok?"Готово":"Поделиться";}
       catch(_){if(current())share.textContent="Не удалось";}finally{if(current())share.disabled=false;}
     });
-    actions.appendChild(share);card.appendChild(actions);return card;
+    actions.appendChild(share);
+    if(typeof sendPublic==="function"){
+      const publish=document.createElement("button");publish.type="button";publish.className="ordinaryTrophyAction";publish.textContent="В чат";
+      let preview=null,submitting=false,published=false;
+      publish.addEventListener("click",e=>{
+        e.stopPropagation();if(!current()||preview||published)return;
+        const summary=publicSummaryPreview(t);if(!summary)return;
+        preview=document.createElement("section");preview.className="ordinaryTrophySharePreview";
+        const image=renderPublicSummaryPreview(document,summary);if(!image){preview=null;return;}preview.appendChild(image);
+        const confirm=document.createElement("button");confirm.type="button";confirm.className="ordinaryTrophyAction";confirm.textContent="Подтвердить публикацию";
+        const cancel=document.createElement("button");cancel.type="button";cancel.className="ordinaryTrophyAction";cancel.textContent="Отмена";
+        const status=document.createElement("small");status.setAttribute("role","status");
+        cancel.addEventListener("click",e=>{e.stopPropagation();if(submitting)return;preview.remove();preview=null;publish.disabled=false;});
+        confirm.addEventListener("click",async e=>{
+          e.stopPropagation();if(!current()||submitting||published)return;submitting=true;confirm.disabled=true;cancel.disabled=true;
+          try{if(!await sendPublic(summary))throw Error("TROPHY_ACK");if(current()){published=true;preview.remove();preview=null;publish.textContent="В чате";publish.disabled=true;}}
+          catch(_){if(current()){status.textContent="Не удалось подтвердить отправку. Повтори.";confirm.disabled=false;cancel.disabled=false;}}
+          finally{submitting=false;}
+        });
+        preview.appendChild(confirm);preview.appendChild(cancel);preview.appendChild(status);publish.disabled=true;card.appendChild(preview);
+      });actions.appendChild(publish);
+    }
+    card.appendChild(actions);return card;
   }
   function eligible(state=Game.__S){return !!Game.OrdinaryHistory?.forState?.(state);}
   function restoreDmChrome(document=root.document){
@@ -163,6 +206,6 @@
     Game.UI?.renderDM?.();Game.UI?.requestRenderAll?.();return true;
   }
   function bind(document=root.document){refresh(document);}
-  Game.OrdinaryTrophies=Object.freeze({list:trophies,get,sharedCard,renderCard,shareText,png,publish,shareImage,refresh,eligible,renderInbox,restoreDmChrome,openInbox,fromNetworkView,renderNetworkCard});
+  Game.OrdinaryTrophies=Object.freeze({list:trophies,get,sharedCard,renderCard,shareText,png,publish,shareImage,refresh,eligible,renderInbox,restoreDmChrome,openInbox,fromNetworkView,renderNetworkCard,publicSummaryPreview,renderPublicSummaryPreview,publicMessageSummary,renderPublishedSummary});
   if(root.document?.readyState==="loading")root.addEventListener?.("DOMContentLoaded",()=>bind());else bind();
 })(window);

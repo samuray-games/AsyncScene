@@ -31,7 +31,7 @@ export function createOrdinaryMessageMoveDraft({db,expectedDestinationOrigin,app
      typeof v.recipientActorId!=='string'||!v.recipientActorId.startsWith(prefix)||!/^[A-Za-z0-9_-]{1,47}$/.test(v.recipientActorId.slice(prefix.length)))return send({error:'INVALID_MESSAGE'},400);
   const recipient=v.recipientActorId.slice(prefix.length);
   if(recipient===personId||!ownerAllows(recipient))return send({error:'MOVE_REJECTED'},403);
-  const original=await db.prepare("SELECT m.* FROM ordinary_draft_message_current m JOIN ordinary_draft_profile_admission a ON a.person_id=? AND a.actor_id=m.author_actor_id WHERE m.message_id=? AND m.channel='public' AND m.sticker_id IS NULL").bind(personId,messageId).first();
+  const original=await db.prepare("SELECT m.* FROM ordinary_draft_message_current m JOIN ordinary_draft_profile_admission a ON a.person_id=? AND a.actor_id=m.author_actor_id WHERE m.message_id=? AND m.channel='public' AND m.sticker_id IS NULL AND m.trophy_battle_id IS NULL").bind(personId,messageId).first();
   if(!original)return send({error:'NOT_FOUND'},404);
   const canonical=JSON.stringify({type:'message.move-to-dm',messageId,expectedRevision:v.expectedRevision,recipientActorId:v.recipientActorId});
   const prior=await db.prepare('SELECT canonical_operation FROM ordinary_draft_message_move WHERE author_actor_id=? AND client_operation_id=?').bind(original.author_actor_id,v.clientOperationId).first();
@@ -43,7 +43,7 @@ export function createOrdinaryMessageMoveDraft({db,expectedDestinationOrigin,app
      SELECT m.message_id,a.actor_id,b.actor_id,?,?,?,?,?,?,?,?
      FROM ordinary_draft_message_current m JOIN ordinary_draft_profile_admission a ON a.person_id=? AND a.actor_id=m.author_actor_id
      JOIN ordinary_draft_profile_admission b ON b.person_id=?
-     WHERE m.message_id=? AND m.channel='public' AND m.sticker_id IS NULL AND ((m.state='active' AND m.revision=? AND NOT EXISTS(
+     WHERE m.message_id=? AND m.channel='public' AND m.sticker_id IS NULL AND m.trophy_battle_id IS NULL AND ((m.state='active' AND m.revision=? AND NOT EXISTS(
        SELECT 1 FROM ordinary_draft_dm_blocks z WHERE z.blocker_actor_id=b.actor_id AND z.blocked_actor_id=a.actor_id))
        OR EXISTS(SELECT 1 FROM ordinary_draft_message_move prior WHERE prior.author_actor_id=a.actor_id AND prior.client_operation_id=? AND prior.canonical_operation=?))
      ON CONFLICT(author_actor_id,client_operation_id) DO UPDATE SET client_operation_id=excluded.client_operation_id

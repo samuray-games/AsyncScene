@@ -43,7 +43,12 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
    const cards=[];
    for(const id of ids){
     const view=await api.getBattle(id);if(!still())return;
-    const trophy=T.fromNetworkView(view,id,own);if(trophy){const card=T.renderNetworkCard(d,trophy,still);if(card)cards.push(card);}
+    const trophy=T.fromNetworkView(view,id,own);if(trophy){const publish=config.trophyChat===true?async summary=>{
+      if(!still()||typeof api.sendOrdinaryPublicTrophy!=="function")return false;
+      const key="trophy-"+summary.id,ack=await api.sendOrdinaryPublicTrophy(key,summary.id);
+      const received=T.publicMessageSummary?.(ack?.message);
+      return still()&&ack?.ok===true&&ack.clientOperationId===key&&!!received&&received.id===summary.id&&received.me===summary.me&&received.opponent===summary.opponent&&received.result===summary.result;
+    }:null;const card=T.renderNetworkCard(d,trophy,still,publish);if(card)cards.push(card);}
    }
    if(!still())return;log.replaceChildren(...cards);
    if(!cards.length)log.append(el("p","","Здесь появятся карточки твоих завершённых споров."));

@@ -35,17 +35,17 @@ BEFORE DELETE ON ordinary_draft_message_revision
 BEGIN SELECT RAISE(ABORT,'ORDINARY_MESSAGE_REVISION_IMMUTABLE'); END;
 CREATE VIEW ordinary_draft_message_source AS
  SELECT sequence,message_id,'public' AS channel,'public-main' AS conversation_id,author_actor_id,author_display_name,
-   NULL AS recipient_actor_id,NULL AS recipient_display_name,text,created_at_server,sticker_id
+   NULL AS recipient_actor_id,NULL AS recipient_display_name,text,created_at_server,sticker_id,trophy_battle_id,trophy_summary_json
  FROM ordinary_draft_public_messages
  UNION ALL
  SELECT sequence,message_id,'private' AS channel,conversation_id,author_actor_id,author_display_name,
-   recipient_actor_id,recipient_display_name,text,created_at_server,sticker_id
+   recipient_actor_id,recipient_display_name,text,created_at_server,sticker_id,NULL AS trophy_battle_id,NULL AS trophy_summary_json
  FROM ordinary_draft_private_messages;
 CREATE VIEW ordinary_draft_message_current AS
  SELECT m.sequence,m.message_id,m.channel,m.conversation_id,m.author_actor_id,m.author_display_name,
    m.recipient_actor_id,m.recipient_display_name,
    CASE WHEN r.action='delete' THEN NULL WHEN r.action='edit' THEN r.text ELSE m.text END AS text,
-   m.created_at_server,m.sticker_id,COALESCE(r.revision,1) AS revision,
+   m.created_at_server,m.sticker_id,m.trophy_battle_id,m.trophy_summary_json,COALESCE(r.revision,1) AS revision,
    CASE WHEN r.action='delete' THEN 'deleted' ELSE 'active' END AS state
  FROM ordinary_draft_message_source m
  LEFT JOIN ordinary_draft_message_revision r ON r.message_id=m.message_id
@@ -53,5 +53,5 @@ CREATE VIEW ordinary_draft_message_current AS
 -- Text mutation contracts must never reinterpret an official sticker as text.
 CREATE TRIGGER ordinary_draft_revision_text_only
 BEFORE INSERT ON ordinary_draft_message_revision
-WHEN EXISTS(SELECT 1 FROM ordinary_draft_message_source m WHERE m.message_id=NEW.message_id AND m.sticker_id IS NOT NULL)
+WHEN EXISTS(SELECT 1 FROM ordinary_draft_message_source m WHERE m.message_id=NEW.message_id AND (m.sticker_id IS NOT NULL OR m.trophy_battle_id IS NOT NULL))
 BEGIN SELECT RAISE(ABORT,'ORDINARY_MESSAGE_NOT_TEXT'); END;

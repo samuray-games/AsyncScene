@@ -4,6 +4,7 @@ import {canonicalizePublicMessageOperation,createPublicMessage} from '../../../m
 import {createK1RequestVerifier} from '../../production/k1-request-auth.mjs';
 import {createSessionEffectStore} from '../../production/session-effect-store.mjs';
 import {isOrdinaryStickerId,parseStickerOperation} from './ordinary-sticker-message-draft.mjs';
+import {createOwnOrdinaryTrophySummaryReader,parseTrophyOperation,validateTrophySummary} from './ordinary-trophy-summary.local.mjs';
 const path='/v1/ordinary/public-messages';
 const conversationId='public-main';
 const send=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
@@ -17,32 +18,48 @@ async function readBody(request,max){
  return JSON.parse(text+decoder.decode());
 }
 function wire(row){
+ if(row.trophy_battle_id!=null){const summary=JSON.parse(row.trophy_summary_json);if(!validateTrophySummary(summary,row.trophy_battle_id))throw Error('ordinary saved trophy invalid');return {messageId:row.message_id,schemaVersion:1,conversationId,channel:'public',authorActorId:row.author_actor_id,authorDisplayName:row.author_display_name,kind:'trophy',content:summary,createdAtServer:row.created_at_server,revision:1,state:'active'};}
  if(isOrdinaryStickerId(row.sticker_id))return {messageId:row.message_id,schemaVersion:1,conversationId,channel:'public',authorActorId:row.author_actor_id,authorDisplayName:row.author_display_name,kind:'sticker',content:{stickerId:row.sticker_id},createdAtServer:row.created_at_server,revision:1,state:'active'};
  if(row.state==='deleted')return {messageId:row.message_id,schemaVersion:1,conversationId,channel:'public',authorActorId:row.author_actor_id,authorDisplayName:row.author_display_name,kind:'text',content:null,createdAtServer:row.created_at_server,revision:row.revision,state:'deleted'};
  const shaped=createPublicMessage({messageId:row.message_id,conversationId,authorActorId:row.author_actor_id,authorDisplayName:row.author_display_name,createdAtServer:row.created_at_server,revision:row.revision??1,content:{text:row.text}});
  if(!shaped.ok)throw Error('ordinary saved message invalid');
  return shaped.message;
 }
-export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission,revisionReads=false}){
+export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission,revisionReads=false,typedTrophies=false}){
  if(typeof resolveOrdinaryAdmission!=='function')throw TypeError('existing ordinary owner required');
  const seam={db,expectedDestinationOrigin,approvedSettings,now,createK1Verifier:createK1RequestVerifier};
  const ownerAllows=id=>{const p=resolveOrdinaryAdmission(id);return p?.personId===id&&p.role==='citizen';};
  const effects=createSessionEffectStore({...seam,expectedMethod:'POST',expectedPath:path});
+ const readOwnTrophy=typedTrophies?createOwnOrdinaryTrophySummaryReader(db):null;
  async function write(request){
   let value;
   try{value=await readBody(request,approvedSettings.maxBodyBytes);}catch{return send({error:'INVALID_MESSAGE'},400);}
   const parsed=canonicalizePublicMessageOperation(value),stickerCanonical=parseStickerOperation(value);
-  const canonical=parsed.ok?parsed.canonical:stickerCanonical;
+  const trophyCanonical=typedTrophies?parseTrophyOperation(value):null;
+  const canonical=parsed.ok?parsed.canonical:stickerCanonical||trophyCanonical;
   if(!canonical)return send({error:'INVALID_MESSAGE'},400);
+  let trophyPerson=null,trophySummary=null;
+  if(trophyCanonical){
+   // Existing signed request owner validates identity before using the own
+   // history reader; the same verified person is required in the native write.
+   const writeSeam={...seam,expectedMethod:'POST',expectedPath:path};
+   const verify=createK1RequestVerifier({...writeSeam,resolveTrustedSession:effects.resolveTrustedSession});
+   const checked=await verify(request);trophyPerson=checked?.verifiedRequest?.actorId;
+   if(checked?.ok!==true||!ownerAllows(trophyPerson))return send({error:'MESSAGE_REJECTED'},403);
+   const prior=await db.prepare(`SELECT m.trophy_summary_json FROM ordinary_draft_public_messages m JOIN ordinary_draft_profile_admission a ON a.actor_id=m.author_actor_id
+     WHERE a.person_id=? AND m.client_operation_id=? AND m.canonical_operation=?`).bind(trophyPerson,value.clientOperationId,trophyCanonical).first();
+   trophySummary=prior?JSON.parse(prior.trophy_summary_json):await readOwnTrophy(trophyPerson,value.content.trophyBattleId);
+   if(!validateTrophySummary(trophySummary,value.content.trophyBattleId))return send({error:'MESSAGE_REJECTED'},403);
+  }
   const timestamp=new Date(now()).toISOString(),id=crypto.randomUUID();
   let personId=null;
   const result=await effects.applySignedRequest({request,composeTrustedEffect({personId:verified}){
-   if(!ownerAllows(verified))return null;
+   if(!ownerAllows(verified)||trophyCanonical&&trophyPerson!==verified)return null;
    personId=verified;
-   return db.prepare(`INSERT INTO ordinary_draft_public_messages(message_id,author_actor_id,author_display_name,client_operation_id,canonical_operation,text,sticker_id,created_at_server)
-     SELECT ?,a.actor_id,a.display_name,?,?,?,?,? FROM ordinary_draft_profile_admission a WHERE a.person_id=?
+   return db.prepare(`INSERT INTO ordinary_draft_public_messages(message_id,author_actor_id,author_display_name,client_operation_id,canonical_operation,text,sticker_id,trophy_battle_id,trophy_summary_json,created_at_server)
+     SELECT ?,a.actor_id,a.display_name,?,?,?,?,?,?,? FROM ordinary_draft_profile_admission a WHERE a.person_id=?
      ON CONFLICT(author_actor_id,client_operation_id) DO UPDATE SET client_operation_id=excluded.client_operation_id
-     WHERE canonical_operation=excluded.canonical_operation`).bind(id,value.clientOperationId,canonical,stickerCanonical?null:value.content.text,stickerCanonical?value.content.stickerId:null,timestamp,verified);
+     WHERE canonical_operation=excluded.canonical_operation`).bind(id,value.clientOperationId,canonical,stickerCanonical||trophyCanonical?null:value.content.text,stickerCanonical?value.content.stickerId:null,trophyCanonical?value.content.trophyBattleId:null,trophyCanonical?JSON.stringify(trophySummary):null,timestamp,verified);
   }});
   if(result?.ok!==true||!personId)return send({error:'MESSAGE_REJECTED'},403);
   const saved=await db.prepare(`SELECT m.* FROM ordinary_draft_public_messages m JOIN ordinary_draft_profile_admission a ON a.actor_id=m.author_actor_id

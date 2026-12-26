@@ -135,6 +135,8 @@
       sendOrdinaryPublicMessage: (clientOperationId,text) =>
         withRetry(() => request("POST","/v1/ordinary/public-messages",
           {type:"message.create",clientOperationId,content:{text}})),
+      sendOrdinaryPublicTrophy: (clientOperationId,trophyBattleId) =>
+        withRetry(()=>request("POST","/v1/ordinary/public-messages",{type:"message.create",clientOperationId,content:{trophyBattleId}})),
       sendOrdinaryPublicSticker: (clientOperationId,stickerId) =>
         withRetry(()=>request("POST","/v1/ordinary/public-messages",{type:"message.create",clientOperationId,content:{stickerId}})),
       sendOrdinaryPrivateSticker: (clientOperationId,recipientActorId,stickerId) =>
