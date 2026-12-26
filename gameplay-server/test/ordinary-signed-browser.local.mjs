@@ -172,6 +172,8 @@ async function run(browser,tree,tls){
    signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,...(process.env.ORDINARY_EXPLICIT_MODE==='1'?{ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db,{includeVoteId:true}),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db),readOrdinaryViewerDialogue:createOrdinarySpectatorDialogueDraft(db),readOrdinaryEventHistory:createOrdinaryEventHistoryDraft(db),...(repeatVoter?{prepareOrdinaryViewerEffect:createOrdinaryRepeatViewerEffect(db,config)}:{})}:{})})});
   }
   const pages=[];const errors=[];const localSaves=[];const browserPhase=new Map();
+  async function reloadPhase(page,label){browserPhase.set(page,label+':reload');await page.reload({waitUntil:'domcontentloaded'});browserPhase.set(page,label+':restoring');}
+  async function navigatePhase(page,label,click){browserPhase.set(page,label+':navigate');await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:15000}),click()]);browserPhase.set(page,label+':restoring');}
 
   if(mixed)assert.ok(explicit);
   if(publicChatEnabled)assert.ok(explicit&&(!mixed||panelLayout));
@@ -187,11 +189,12 @@ async function run(browser,tree,tls){
    await context.route(url=>url.origin!==origin,r=>r.abort());
    const page=await context.newPage();browserPhase.set(page,'initial');
    page.on('pageerror',e=>{errors.push(tree+' '+i+': '+e.message);console.log(tree+' PAGE_ERROR_PHASE '+i+' '+browserPhase.get(page)+' '+e.message);});
-   if(process.env.BROWSER_ENGINE==='webkit'&&privateChatEnabled)page.on('requestfailed',r=>{
-    const url=new URL(r.url());
-    if(url.origin===origin&&/^\/v1\/ordinary\/(public|private)-messages$/.test(url.pathname))
-     console.log(tree+' CHAT_REQUEST_FAILED '+i+' '+browserPhase.get(page)+' '+url.pathname+' '+(r.failure()?.errorText||'unknown'));
-   });
+   if(process.env.BROWSER_ENGINE==='webkit'&&(privateChatEnabled||playerNpcEntry)){
+    const issued=new WeakMap();
+    const tracked=r=>{const url=new URL(r.url());return r.method()==='GET'&&url.origin===origin&&(/^\/v1\/(me|battles|players)$/.test(url.pathname)||/^\/v1\/ordinary\/(public|private)-messages$/.test(url.pathname));};
+    page.on('request',r=>{if(tracked(r))issued.set(r,{phase:browserPhase.get(page),time:Date.now()});});
+    page.on('requestfailed',r=>{if(!tracked(r))return;const url=new URL(r.url()),start=issued.get(r);console.log(tree+' GAME_READ_REQUEST_FAILED '+i+' '+(start?.phase||'unknown')+' -> '+browserPhase.get(page)+' '+url.pathname+' '+(r.failure()?.errorText||'unknown')+' elapsedMs='+(start?Date.now()-start.time:'unknown'));});
+   }
    pages.push(page);
    await page.goto(origin+'/AsyncScene/'+(explicit?'?play=local':''),{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>typeof window.Game?.SocialSession?.ensureDeviceKey==='function',{},{timeout:15000});
@@ -226,7 +229,7 @@ async function run(browser,tree,tls){
     await page.locator('#btnMenu').click();
     const choice=page.getByRole('button',{name:'Сетевой режим',exact:true});
     await choice.waitFor({state:'visible',timeout:10000});
-    await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:15000}),choice.click()]);
+    await navigatePhase(page,'enter-network',()=>choice.click());
     try{await page.locator('#ordinaryNetworkBattleMount #socialBattlesRoot').waitFor({state:(mixed||privateChatEnabled)&&i===2?'attached':'visible',timeout:15000});}
     catch(error){console.error('Explicit mode boundary',await page.evaluate(()=>({config:Game?.SocialConfig?.ordinaryDraftConfig?.()?.enabled===true,modules:!!(Game?.SocialSession&&Game?.SocialApi&&Game?.SocialBattles),blocked:Game?.OrdinaryGameplayEntry?.blocked?.(),target:!!Game?.OrdinaryGameplayEntry?.networkMount?.(),controller:!!Game?.SocialBattles?.controller,boot:window.__uiBootDiagLines||[],title:document.getElementById('ordinaryNetworkTitle')?.textContent})));throw error;}
     const boundary=await page.evaluate(key=>({started:Game.__S?.flags?.started===true||Game.__S?.isStarted===true,capture:Game.OrdinaryWorld.captureStatus(),inert:document.getElementById('app').inert,checkpoint:JSON.parse(localStorage.getItem(key)).checkpoint}),local.key);
@@ -235,7 +238,7 @@ async function run(browser,tree,tls){
   }
   const [A,B,C]=pages;
   if(repeatVoter)sqlite.prepare('UPDATE ordinary_draft_progress SET rep=15 WHERE actor_id=?').run('ordinary-network-'+c);
-  await A.reload({waitUntil:'domcontentloaded'});await B.reload({waitUntil:'domcontentloaded'});
+  await reloadPhase(A,'initial-network-A');await reloadPhase(B,'initial-network-B');
   if(playerNpcEntry){
    // Test-only opt-in: existing signed citizen owns A; the ordinary NPC is
    // native crowd B and has no signer/person/capability. Do not expose this
@@ -251,10 +254,10 @@ async function run(browser,tree,tls){
    assert.deepEqual(native.participants,{A:{id:a,role:'citizen',ordinaryColor:'y'},B:{id:target,role:'crowd'}});
    assert.deepEqual(sqlite.prepare('SELECT side,person_id FROM gameplay_battle_persons WHERE battle_id=?').all(id).map(r=>({...r})),[{side:'A',person_id:a}]);
    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM gameplay_persons WHERE person_id=?').get(target).n,0);
-   await B.reload({waitUntil:'domcontentloaded'});await B.locator('.sb-opponent').waitFor({state:'visible',timeout:15000});
+   await reloadPhase(B,'npc-personal-other-occupancy');await B.locator('.sb-opponent').waitFor({state:'visible',timeout:15000});
    assert.equal(await B.locator('.sb-opponent option[value="'+target+'"]').count(),0);
    assert.equal(await B.locator('.sb-card[data-battle-id="'+id+'"]').count(),0);
-   await A.reload({waitUntil:'domcontentloaded'});await A.locator('.sb-card[data-battle-id="'+id+'"] .sb-commit').waitFor({state:'visible',timeout:15000});
+   await reloadPhase(A,'npc-personal-resume');await A.locator('.sb-card[data-battle-id="'+id+'"] .sb-commit').waitFor({state:'visible',timeout:15000});
    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result').get().n,0);
    if(playerNpcDirect){
     const ready=sqlite.prepare('SELECT side,ordinary_npc_id,signed_session_id,signed_nonce FROM gameplay_battle_text_commits WHERE battle_id=?').get(id);
@@ -311,7 +314,7 @@ async function run(browser,tree,tls){
     const historyRow=A.locator('#ordinaryNetworkEvents [data-event-id="ordinary-result:'+id+'"]');
     await historyRow.waitFor({state:'visible',timeout:15000});assert.equal(await historyRow.count(),1);
     assert.match(await historyRow.innerText(),/Fictional Alpha и Слабак/);
-    await B.reload({waitUntil:'domcontentloaded'});
+    await reloadPhase(B,'npc-personal-other-history');
     const otherHistory=await B.evaluate(async ()=>{
      const cfg=Game.SocialConfig.ordinaryDraftConfig(),session=await Game.SocialSession.getSession(cfg.apiOrigin);
      const api=Game.SocialApi.create({apiOrigin:cfg.apiOrigin,sessionId:session.sessionId});
@@ -324,7 +327,7 @@ async function run(browser,tree,tls){
    for(const [i,p] of pages.entries()){
     const local=localSaves[i],checkpoint=await p.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,local.key);
     assert.deepEqual(checkpoint.state,local.checkpoint.state);assert.deepEqual(checkpoint.economy,local.checkpoint.economy);
-    await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded',timeout:15000}),p.getByRole('button',{name:'Вернуться в локальную игру'}).click()]);
+    await navigatePhase(p,'return-local',()=>p.getByRole('button',{name:'Вернуться в локальную игру'}).click());
     await p.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});await p.evaluate(()=>Game.UI.stopLoops());
     assert.equal(await p.evaluate(()=>Game.__S.me.name),local.name);
    }
@@ -408,7 +411,7 @@ async function run(browser,tree,tls){
    await cardA.getByLabel('Тип атаки',{exact:true}).selectOption('N');await cardA.getByLabel('Тип защиты',{exact:true}).selectOption('C');
    await cardA.getByRole('button',{name:'Готово',exact:true}).click();
    await A.waitForFunction(id=>Game.SocialBattles.controller.state.views.get(id)?.selfCommitted===true,id,{timeout:15000});
-   await B.reload({waitUntil:'domcontentloaded'});await tab(B,'battles').waitFor({state:'visible',timeout:15000});
+   await reloadPhase(B,'panels-resume-own-battle');await tab(B,'battles').waitFor({state:'visible',timeout:15000});
    await tab(B,'battles').click();await state(B,'battles');
    const own=B.locator('#ordinaryNetworkOwnBattles [data-battle-id="'+id+'"]');
    await own.getByRole('button',{name:'Показать в чате',exact:true}).click({timeout:15000});await state(B,'square');
@@ -433,7 +436,7 @@ async function run(browser,tree,tls){
    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM gameplay_social_npc_ballots WHERE vote_id=?').get(voteId).n,6);
    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM gameplay_social_ballots WHERE vote_id=?').get(voteId).n,1);
    for(const p of [A,B,C]){
-    await p.reload({waitUntil:'domcontentloaded'});await tab(p,'events').waitFor({state:'visible',timeout:15000});
+    await reloadPhase(p,'panels-final-history');await tab(p,'events').waitFor({state:'visible',timeout:15000});
     await tab(p,'events').click();await state(p,'events');
     const eventRow=p.locator('#ordinaryNetworkEvents [data-event-id="ordinary-result:'+id+'"]');
     await eventRow.waitFor({state:'visible',timeout:15000});assert.equal(await eventRow.count(),1);
@@ -442,7 +445,7 @@ async function run(browser,tree,tls){
     const local=localSaves[i];assert.equal(await p.evaluate(()=>document.getElementById('app').inert),true);
     const checkpoint=await p.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,local.key);
     assert.deepEqual(checkpoint.state,local.checkpoint.state);assert.deepEqual(checkpoint.economy,local.checkpoint.economy);
-    await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded',timeout:15000}),p.getByRole('button',{name:'Вернуться в локальную игру'}).click()]);
+    await navigatePhase(p,'return-local',()=>p.getByRole('button',{name:'Вернуться в локальную игру'}).click());
     await p.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});await p.evaluate(()=>Game.UI.stopLoops());
     assert.equal(await p.locator('[data-network-tab]').count(),0);assert.equal(await p.evaluate(()=>Game.__S.me.name),local.name);
    }
