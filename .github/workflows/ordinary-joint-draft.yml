@@ -360,6 +360,10 @@ jobs:
           grep -Fq 'ORDINARY_COMBINED_EQUAL_VOTES_SQLITE_PASS' "$log"
           ORDINARY_COMBINED_EQUAL_VOTES_D1=1 node --test gameplay-server/test/ordinary-combined-equal-votes.local.test.mjs | tee "$log"
           grep -Fq 'ORDINARY_COMBINED_EQUAL_VOTES_D1_PASS' "$log"
+          ORDINARY_COMBINED_ENTRYPOINT=1 node --test gameplay-server/test/ordinary-combined-equal-votes.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_COMBINED_ENTRYPOINT_SQLITE_PASS' "$log"
+          ORDINARY_COMBINED_ENTRYPOINT=1 ORDINARY_COMBINED_EQUAL_VOTES_D1=1 node --test gameplay-server/test/ordinary-combined-equal-votes.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_COMBINED_ENTRYPOINT_D1_PASS' "$log"
 
       - name: Confirmed public trophy summary in ordinary chat (SQLite and disposable D1)
         shell: bash

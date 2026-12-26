@@ -64,20 +64,31 @@ test('same equal-rank fictional world: mixed human vote then seven NPC personal 
   const box={Game:{}};box.window=box;vm.runInNewContext(readFileSync(new URL('../../docs/ordinary-territory.js',import.meta.url),'utf8'),box);
   const {npcNames}=await import('../src/ordinary-progress/ordinary-npc-event-fact-draft.mjs');
   let clock=realNow(),n=1;Date.now=()=>clock;Math.random=()=>0.1;
+  const entrypoint=process.env.ORDINARY_COMBINED_ENTRYPOINT==='1';
   const people=[];
-  for(const tag of ['alpha','bravo','viewer'])people.push(await insertFictionalProfileSession(db,{personId:'fictional_cycle_'+tag,tag:'cycle_'+tag,now:clock,origin}));
+  for(const [i,tag] of ['alpha','bravo','viewer'].entries())people.push(await insertFictionalProfileSession(db,{personId:entrypoint?'a2000000-0000-4000-8000-00000000000'+(i+1):'fictional_cycle_'+tag,tag:'cycle_'+tag,now:clock,origin}));
   const [a,b,viewer]=people;
   for(const id of Object.keys(npcNames))await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'crowd',10,0,0,1)").bind(id).run();
   for(const id of ['worldBank','sink','crowd_pool'])await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'fixture-pool',0,0,0,0)").bind(id).run();
   const env={DB:db,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging',ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'4096',COMMIT_WINDOW_MS:'600000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
   const {config}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8'));
   const opts={env,fixturePeople:people.map(p=>({personId:p.personId,role:'citizen',displayName:'Fictional '+p.personId})),now:()=>clock,checkPair:box.Game.OrdinaryTerritory.checkPair,isOrdinaryPairAvailable:()=>true,buildGenesis({participants,createdAt}){const r=lc.createBattle({battleId:crypto.randomUUID(),participants,createdAt,deadlineAt:createdAt+600000});return r.ok?r.state:null;},namedJudgeRoster:Object.keys(npcNames).map(id=>({id,role:'crowd',npc:true})),config,humanPairCooldown:true,mixed:true,combinedPaidVotes:true,playerNpcDraft:true,playerNpcReadyDraft:true,playerNpcVoteDraft:true,playerNpcIncomingDraft:true,pickNpcReady:values=>values.includes('N')?'N':'C'};
-  let app=createOrdinaryStagingCompositionDraft(opts);
-  const call=async(p,method,path,body)=>app.fetch(await signedProfileFixtureRequest(p,{n:n++,now:clock,origin,method,path,body}));
+  const {createOrdinaryFictionalEntrypoint}=await import('../staging/ordinary-fictional-entrypoint-draft.mjs');
+  const stageEnv={...env,ORDINARY_STAGING_DATASET:'disposable-fictional-equal-cycle-v4'};
+  const createApp=()=>entrypoint?createOrdinaryFictionalEntrypoint({now:()=>clock}):createOrdinaryStagingCompositionDraft(opts);
+  let app=createApp();
+  const call=async(p,method,path,body)=>app.fetch(await signedProfileFixtureRequest(p,{n:n++,now:clock,origin,method,path,body}),stageEnv);
   const enter=async p=>{const r=await call(p,'POST','/v1/ordinary-profile','{"action":"enter"}');assert.equal(r.status,200,await r.clone().text());return r.json();};
   const read=async(p,path)=>{const r=await call(p,'GET',path);assert.equal(r.status,200,await r.clone().text());return r.json();};
   const row=(q,...v)=>db.prepare(q).bind(...v).first();
   const commit=(p,id,op,attackType,defenseType,finalText)=>call(p,'POST','/v1/battles/'+id+'/commit',JSON.stringify({commandId:op,selection:{attackColor:'y',defenseColor:'y',attackType,defenseType,role:'citizen'},textIntent:{attack:{offerId:'attack_'+attackType,...(finalText?{finalText}:{})},defense:{offerId:'defense_'+defenseType}}}));
+  if(entrypoint){
+   // This is a correctly seeded personal-v3-shaped fixture, but without the
+   // planned repeat viewer overlay it must reject v4 before admitting anyone.
+   const rejected=await call(a,'POST','/v1/ordinary-profile','{"action":"enter"}');assert.equal(rejected.status,503);
+   assert.equal((await row('SELECT COUNT(*) n FROM ordinary_draft_profile_admission')).n,0);
+   const {installOrdinaryRepeatViewerEffect}=await import('../src/ordinary-progress/ordinary-repeat-viewer-effect-draft.mjs');await installOrdinaryRepeatViewerEffect(db);
+  }
   const p0=await enter(a),q0=await enter(b),v0=await enter(viewer);assert.equal(p0.ordinaryProgress.progress.points,10);assert.equal(q0.ordinaryProgress.progress.points,10);assert.equal(v0.ordinaryProgress.progress.points,10);
   const firstResponse=await call(a,'POST','/v1/battles',JSON.stringify({opponentActorId:b.personId,clientOperationId:'cycle-human-first'}));assert.equal(firstResponse.status,201,await firstResponse.clone().text());const first=(await firstResponse.json()).battleId;
   assert.equal((await read(a,'/v1/me')).ordinaryProgress.progress.points,9);
@@ -87,7 +98,7 @@ test('same equal-rank fictional world: mixed human vote then seven NPC personal 
   const eligibility=await read(viewer,'/v1/battles/'+first+'/votes');assert.equal(eligibility.eligible,true);
   const cast=await call(viewer,'POST','/v1/battles/'+first+'/votes',JSON.stringify({choice:'B'}));assert.equal(cast.status,200,await cast.clone().text());
   const v1=await read(viewer,'/v1/me');assert.deepEqual([v1.ordinaryProgress.progress.points,v1.ordinaryProgress.progress.rep],[9,1]);
-  clock=firstVote.deadline_at_ms+1;await app.scheduled({});
+  clock=firstVote.deadline_at_ms+1;await app.scheduled({},stageEnv);
   const firstA=await read(a,'/v1/battles/'+first),firstB=await read(b,'/v1/battles/'+first);assert.equal(firstA.phase,'final');assert.equal(firstB.recognizedOutcome,firstA.recognizedOutcome);
   const firstTally=await row('SELECT status,final_choice,count_a,count_b,npc_count,human_count FROM gameplay_social_vote_deadlines WHERE vote_id=?',firstVote.vote_id);
   assert.equal(firstTally.status,'closed');assert.equal(firstTally.count_a+firstTally.count_b,7);assert.equal(firstTally.npc_count,6);assert.equal(firstTally.human_count,1);assert.equal(firstA.recognizedOutcome,(firstTally.count_a>=4?'A':'B')+'_WIN');
@@ -116,7 +127,7 @@ test('same equal-rank fictional world: mixed human vote then seven NPC personal 
    const p=planOrdinaryPersonalPaidVote(accounting,{phase:'final',battleId:second,version:raw.version,recognizedOutcome:winner+'_WIN'},preVote.snapshot,{...config,nowMs:clock},ballots);
    assert.equal(p.kind,'planned');assert.deepEqual(p.result.nativeLog.filter(x=>x.reason.startsWith('crowd_vote_remainder_')).map(({targetId,amount,reason})=>({targetId,amount,reason})),expectedRemainder(winner,3));
   }
-  clock=vote.deadline_at_ms+1;await app.scheduled({});
+  clock=vote.deadline_at_ms+1;await app.scheduled({},stageEnv);
   const secondA=await read(a,'/v1/battles/'+second);assert.equal(secondA.phase,'final');const tally=await row('SELECT status,final_choice,count_a,count_b,npc_count,human_count FROM gameplay_social_vote_deadlines WHERE vote_id=?',vote.vote_id);
   assert.equal(tally.status,'closed');assert.equal(tally.npc_count,7);assert.equal(tally.human_count,0);assert.equal(tally.count_a+tally.count_b,7);assert.equal(secondA.recognizedOutcome,(tally.count_a>=4?'A':'B')+'_WIN');
   assert.equal((await row('SELECT COUNT(*) n FROM gameplay_social_npc_ballots WHERE vote_id=?',vote.vote_id)).n,7);
@@ -132,23 +143,24 @@ test('same equal-rank fictional world: mixed human vote then seven NPC personal 
   assert.equal(finalA.ordinaryProgress.progress.rep,savedA.ordinaryProgress.progress.rep+delta('rep'));
   assert.equal(finalA.ordinaryProgress.progress.wins,savedA.ordinaryProgress.progress.wins+(secondA.recognizedOutcome==='A_WIN'?1:0));
   assert.deepEqual(finalA.ordinaryProgress.progress,{points:canonical.points,rep:canonical.rep,wins:canonical.wins,influence:canonical.influence,weekly:{gained:current.snapshot.localWeekly[actorId]??0,startAt:current.snapshot.localWeekStart[actorId]??0}});
-  app=createOrdinaryStagingCompositionDraft(opts); // new reader, same already established world and profiles
+  app=createApp(); // new reader, same already established world and profiles
   const returned=await enter(a);assert.deepEqual(returned.ordinaryProgress.progress,finalA.ordinaryProgress.progress);
   const mine=await read(a,'/v1/battles?scope=mine');assert.deepEqual(new Set(mine.battles.map(x=>x.battleId)),new Set([first,second]));assert.ok(mine.battles.every(x=>x.phase==='final'));
   assert.equal((await read(a,'/v1/battles/'+first)).recognizedOutcome,firstA.recognizedOutcome);assert.equal((await read(a,'/v1/battles/'+second)).recognizedOutcome,secondA.recognizedOutcome);
   const priorEvents=await read(a,'/v1/battles?scope=public');assert.deepEqual(new Set(priorEvents.ordinaryHistory.map(x=>x.battleId)),new Set([first,second]));
-  await app.scheduled({});assert.deepEqual(await readOrdinaryProgressSnapshot(db),current);
+  await app.scheduled({},stageEnv);assert.deepEqual(await readOrdinaryProgressSnapshot(db),current);
   // Same ordinary world when no human chooses to watch: the existing
   // seven-NPC path fills the whole quorum, no new voter rule.
   clock+=180000;
   const thirdResponse=await call(a,'POST','/v1/battles',JSON.stringify({opponentActorId:b.personId,clientOperationId:'cycle-human-no-viewer'}));assert.equal(thirdResponse.status,201,await thirdResponse.clone().text());const third=(await thirdResponse.json()).battleId;
   for(const [p,t,d] of [[a,'N','C'],[b,'T','S']]){const r=await commit(p,third,'cycle-third-'+t,t,d);assert.equal(r.status,200,await r.clone().text());}
   const thirdVote=await row('SELECT v.vote_id,d.deadline_at_ms FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?',third);assert.ok(thirdVote);
-  clock=thirdVote.deadline_at_ms+1;await app.scheduled({});const thirdTally=await row('SELECT status,count_a,count_b,npc_count,human_count FROM gameplay_social_vote_deadlines WHERE vote_id=?',thirdVote.vote_id);
+  clock=thirdVote.deadline_at_ms+1;await app.scheduled({},stageEnv);const thirdTally=await row('SELECT status,count_a,count_b,npc_count,human_count FROM gameplay_social_vote_deadlines WHERE vote_id=?',thirdVote.vote_id);
   assert.deepEqual([thirdTally.status,thirdTally.npc_count,thirdTally.human_count,thirdTally.count_a+thirdTally.count_b],['closed',7,0,7]);
   assert.equal((await row('SELECT COUNT(*) n FROM ordinary_draft_viewer_vote_charge WHERE vote_id=?',thirdVote.vote_id)).n,0);
   assert.deepEqual((await read(viewer,'/v1/me')).ordinaryProgress.progress,savedV.ordinaryProgress.progress);
-  const thirdSaved=await readOrdinaryProgressSnapshot(db);assert.deepEqual(new Set(thirdSaved.snapshot.settled),new Set([first,second,third]));await app.scheduled({});assert.deepEqual(await readOrdinaryProgressSnapshot(db),thirdSaved);
-  console.log(process.env.ORDINARY_COMBINED_EQUAL_VOTES_D1==='1'?'ORDINARY_COMBINED_EQUAL_VOTES_D1_PASS':'ORDINARY_COMBINED_EQUAL_VOTES_SQLITE_PASS');
+  const thirdSaved=await readOrdinaryProgressSnapshot(db);assert.deepEqual(new Set(thirdSaved.snapshot.settled),new Set([first,second,third]));await app.scheduled({},stageEnv);assert.deepEqual(await readOrdinaryProgressSnapshot(db),thirdSaved);
+  if(entrypoint)console.log(process.env.ORDINARY_COMBINED_EQUAL_VOTES_D1==='1'?'ORDINARY_COMBINED_ENTRYPOINT_D1_PASS':'ORDINARY_COMBINED_ENTRYPOINT_SQLITE_PASS');
+  else console.log(process.env.ORDINARY_COMBINED_EQUAL_VOTES_D1==='1'?'ORDINARY_COMBINED_EQUAL_VOTES_D1_PASS':'ORDINARY_COMBINED_EQUAL_VOTES_SQLITE_PASS');
  }finally{Date.now=realNow;Math.random=realRandom;await dispose();}
 });

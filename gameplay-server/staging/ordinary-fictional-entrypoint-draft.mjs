@@ -14,6 +14,8 @@ const reject=()=>new Response(null,{status:503,headers:{'Cache-Control':'no-stor
 // The existing ordinary challenge adapter itself requires both citizens in
 // pond, both yellow. This fixture can never expand that admitted scenario.
 const checkBeginnerPair=(zone,a,b,initiator)=>({ok:zone==='pond'&&a==='y'&&b==='y'&&initiator==='player'});
+// Equal ordinary NPC initiative is already accepted for this fictional cycle.
+const checkEqualCyclePair=(zone,a,b,initiator)=>({ok:zone==='pond'&&a==='y'&&b==='y'&&['player','npc'].includes(initiator)});
 const allowedPair=(a,b)=>a===IDs[0]&&b===IDs[1];
 // Version 1 stays exactly the personal fictional fixture. Version 2 requires
 // its fresh ballot schema and only the fixed fictional profiles/ordinary roster.
@@ -44,18 +46,38 @@ async function validatePersonalV3(db,report=()=>{}){
  if(!ready||!commits.some(c=>c.name==='ordinary_npc_id')||!gate?.sql?.includes('bt.ordinary_npc_id=c.npc_opponent_id')){report('guard_schema');return false;}
  return true;
 }
+// The combined fixture must have the existing economy, cooldown and repeat
+// viewer overlays before any ordinary profile or battle can be created.
+async function validateEqualV4(db,report=()=>{}){
+ if(!await validatePersonalV3(db,report))return false;
+ const required={table:['ordinary_draft_npc_initiative_receipt','ordinary_draft_viewer_vote_charge'],trigger:[
+  'ordinary_draft_npc_initiative_receipt_create','ordinary_draft_npc_initiative_receipt_skip','ordinary_draft_npc_initiative_clock_monotonic',
+  'ordinary_draft_human_pair_cooldown','ordinary_draft_price_personal_create','ordinary_draft_entry_price_processed_once','ordinary_draft_apply_planned_viewer_charge']};
+ for(const [type,names] of Object.entries(required)){
+  const present=(await db.prepare('SELECT name FROM sqlite_master WHERE type=?').bind(type).all()).results;
+  if(!names.every(name=>present.some(x=>x.name===name))){report('guard_schema');return false;}
+ }
+ for(const [table,columns] of [['ordinary_draft_profile_admission',['last_npc_initiative_check_at_ms']],['ordinary_draft_chat_battle_creates',['npc_incoming','entry_price_processed']],['ordinary_draft_viewer_vote_charge',['plan_version','before_weekly','after_weekly']]]){
+  const present=(await db.prepare(`PRAGMA table_info('${table}')`).all()).results;
+  if(!columns.every(name=>present.some(x=>x.name===name))){report('guard_schema');return false;}
+ }
+ return true;
+}
 async function compose(env,now,report=()=>{}){
- if(env?.ORDINARY_STAGING_ONLY!=='fictional-ordinary-staging'||!['disposable-fictional-v1','disposable-fictional-npc-v2','disposable-fictional-personal-npc-v3'].includes(env.ORDINARY_STAGING_DATASET))return null;
+ if(env?.ORDINARY_STAGING_ONLY!=='fictional-ordinary-staging'||!['disposable-fictional-v1','disposable-fictional-npc-v2','disposable-fictional-personal-npc-v3','disposable-fictional-equal-cycle-v4'].includes(env.ORDINARY_STAGING_DATASET))return null;
  const npcV2=env.ORDINARY_STAGING_DATASET==='disposable-fictional-npc-v2';
  const personalV3=env.ORDINARY_STAGING_DATASET==='disposable-fictional-personal-npc-v3';
+ const equalV4=env.ORDINARY_STAGING_DATASET==='disposable-fictional-equal-cycle-v4';
  try{
   if(npcV2&&!await validateV2(env.DB,report))return null;
   if(personalV3&&!await validatePersonalV3(env.DB,report))return null;
-  return createOrdinaryStagingCompositionDraft({env,fixturePeople:people,now,checkPair:checkBeginnerPair,
+  if(equalV4&&!await validateEqualV4(env.DB,report))return null;
+  return createOrdinaryStagingCompositionDraft({env,fixturePeople:people,now,checkPair:equalV4?checkEqualCyclePair:checkBeginnerPair,
    buildGenesis({createdAt,participants}){const r=lifecycle.createBattle({battleId:crypto.randomUUID(),createdAt,deadlineAt:createdAt+600000,participants});return r.ok?r.state:null;},
-   isOrdinaryPairAvailable:personalV3?()=>false:allowedPair,namedJudgeRoster:npcV2||personalV3?fullOrdinaryRoster:namedJudgeRoster,config:fixture.config,mixed:!personalV3,repeatVoter:!personalV3,
+   isOrdinaryPairAvailable:personalV3?()=>false:allowedPair,namedJudgeRoster:npcV2||personalV3||equalV4?fullOrdinaryRoster:namedJudgeRoster,config:fixture.config,mixed:!personalV3,repeatVoter:!personalV3,
    publicChat:!personalV3,privateChat:!personalV3,revisionChat:!personalV3,moveChat:!personalV3,npcPublicHistory:npcV2,
-   playerNpcDraft:personalV3,playerNpcReadyDraft:personalV3,playerNpcVoteDraft:personalV3});
+   playerNpcDraft:personalV3||equalV4,playerNpcReadyDraft:personalV3||equalV4,playerNpcVoteDraft:personalV3||equalV4,
+   combinedPaidVotes:equalV4,playerNpcIncomingDraft:equalV4,humanPairCooldown:equalV4});
  }catch{report('composition_error');return null;}
 }
 // Clock injection is for the disposable local test. Live default remains Date.now.
