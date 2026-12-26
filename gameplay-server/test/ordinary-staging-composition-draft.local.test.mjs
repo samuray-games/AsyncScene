@@ -9,6 +9,9 @@ assert.throws(()=>createOrdinaryStagingCompositionDraft(opts),/Explicit fictiona
 const env={...opts.env,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging'};
 assert.throws(()=>createOrdinaryStagingCompositionDraft({...opts,env,fixturePeople:[{personId:'real',role:'citizen',displayName:'Not fictional'}]}));
 const app=createOrdinaryStagingCompositionDraft({...opts,env});
+assert.equal(typeof app.readOwnNpcPairMemory,'function');
+assert.equal(typeof app.readOwnNpcRelationship,'function');
+assert.equal((await app.fetch(new Request(origin+'/v1/ordinary/npc-relationship'))).status,404);
 assert.equal((await app.fetch(new Request('https://different.example/v1/me'))).status,404);
 assert.equal((await app.fetch(new Request(origin+'/admin/anything'))).status,404);
 assert.equal((await app.fetch(new Request(origin+'/v1/me',{headers:{Authorization:'Bearer legacy'}}))).status,401);
