@@ -91,7 +91,7 @@ async function run(browser,tree,tls){
  const {db,sqlite}=open(),contexts=[];
  if(repeatVoter){assert.ok(mixed);await installOrdinaryRepeatViewerEffect(db);}
  let clock=Date.now(),origin,profileOwner,publicChat,privateChat,revisionOwner,moveOwner,worker,env,staging;
- let holdNextOwnRead=null;
+ let holdNextOwnRead=null,heldControl=null;
  function holdOneOwnRead(){
   let arrived,release;
   const started=new Promise(r=>{arrived=r;}),hold=new Promise(r=>{release=r;});
@@ -109,6 +109,9 @@ async function run(browser,tree,tls){
  const server=https.createServer({key:tls.key,cert:tls.cert},async(req,res)=>{
   try{
    const url=new URL(req.url,origin);
+   // Browser-engine control only: no game scripts, signed identities or storage.
+   if(url.pathname==='/__fixture/navigation-control')return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}).end('<!doctype html><title>Navigation control</title>');
+   if(url.pathname==='/__fixture/navigation-control-read'&&heldControl){const pending=heldControl;pending.arrived();await pending.hold;if(!res.destroyed)return res.writeHead(200,{'Content-Type':'text/plain','Cache-Control':'no-store'}).end('ok');return;}
    if(url.pathname.startsWith('/v1/')){
     const chunks=[];for await(const chunk of req)chunks.push(chunk);
     const body=Buffer.concat(chunks);
@@ -172,6 +175,24 @@ async function run(browser,tree,tls){
    signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,...(process.env.ORDINARY_EXPLICIT_MODE==='1'?{ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db,{includeVoteId:true}),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db),readOrdinaryViewerDialogue:createOrdinarySpectatorDialogueDraft(db),readOrdinaryEventHistory:createOrdinaryEventHistoryDraft(db),...(repeatVoter?{prepareOrdinaryViewerEffect:createOrdinaryRepeatViewerEffect(db,config)}:{})}:{})})});
   }
   const pages=[];const errors=[];const localSaves=[];const browserPhase=new Map();
+  const observeJsErrors=page=>page.addInitScript(()=>{
+   window.addEventListener('error',event=>console.debug('FIXTURE_JS_EVENT '+(event instanceof ErrorEvent?'window-error':'resource-error')));
+   window.addEventListener('unhandledrejection',()=>console.debug('FIXTURE_JS_EVENT unhandled-rejection'));
+  });
+  if(process.env.BROWSER_ENGINE==='webkit'&&playerNpcDirect&&!playerNpcDraw){
+   const control=await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block'});
+   const page=await control.newPage();await observeJsErrors(page);
+   page.on('console',msg=>{if(msg.text().startsWith('FIXTURE_JS_EVENT '))console.log(tree+' NAV_CONTROL '+msg.text());});
+   page.on('pageerror',error=>console.log(tree+' NAV_CONTROL_PAGE_ERROR '+error.message));
+   page.on('requestfailed',r=>{if(new URL(r.url()).pathname==='/__fixture/navigation-control-read')console.log(tree+' NAV_CONTROL_READ_FAILED '+(r.failure()?.errorText||'unknown'));});
+   let arrived,release,timer;const started=new Promise(r=>{arrived=r;}),hold=new Promise(r=>{release=r;});heldControl={arrived,hold};
+   try{
+    await page.goto(origin+'/__fixture/navigation-control',{waitUntil:'domcontentloaded'});
+    await page.evaluate(()=>{void fetch('/__fixture/navigation-control-read',{method:'GET',cache:'no-store',credentials:'omit',mode:'cors'}).then(response=>response.text()).catch(()=>{});});
+    await Promise.race([started,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('native navigation control read not dispatched')),10000);})]);
+    await page.reload({waitUntil:'domcontentloaded'});assert.equal(await page.title(),'Navigation control');console.log(tree+' NAV_CONTROL_RELOAD_COMPLETED');
+   }finally{clearTimeout(timer);heldControl=null;release();await control.close();}
+  }
   async function reloadPhase(page,label){browserPhase.set(page,label+':reload');await page.reload({waitUntil:'domcontentloaded'});browserPhase.set(page,label+':restoring');}
   async function navigatePhase(page,label,click){browserPhase.set(page,label+':navigate');await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:15000}),click()]);browserPhase.set(page,label+':restoring');}
 
@@ -188,6 +209,9 @@ async function run(browser,tree,tls){
    // same-origin transport: WebKit navigation manages that request lifetime.
    await context.route(url=>url.origin!==origin,r=>r.abort());
    const page=await context.newPage();browserPhase.set(page,'initial');
+   if(process.env.BROWSER_ENGINE==='webkit'&&(privateChatEnabled||playerNpcEntry)){
+    await observeJsErrors(page);page.on('console',msg=>{if(msg.text().startsWith('FIXTURE_JS_EVENT '))console.log(tree+' '+i+' '+browserPhase.get(page)+' '+msg.text());});
+   }
    page.on('pageerror',e=>{errors.push(tree+' '+i+': '+e.message);console.log(tree+' PAGE_ERROR_PHASE '+i+' '+browserPhase.get(page)+' '+e.message);});
    if(process.env.BROWSER_ENGINE==='webkit'&&(privateChatEnabled||playerNpcEntry)){
     const issued=new WeakMap();
