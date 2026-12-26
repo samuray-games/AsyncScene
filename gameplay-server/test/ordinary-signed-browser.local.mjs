@@ -179,7 +179,7 @@ async function run(browser,tree,tls){
    window.addEventListener('error',event=>console.debug('FIXTURE_JS_EVENT '+(event instanceof ErrorEvent?'window-error':'resource-error')));
    window.addEventListener('unhandledrejection',()=>console.debug('FIXTURE_JS_EVENT unhandled-rejection'));
   });
-  if(process.env.BROWSER_ENGINE==='webkit'&&playerNpcDirect&&!playerNpcDraw){
+  if(process.env.BROWSER_ENGINE==='webkit'&&panelLayout){
    const control=await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block'});
    const page=await control.newPage();await observeJsErrors(page);
    page.on('console',msg=>{if(msg.text().startsWith('FIXTURE_JS_EVENT '))console.log(tree+' NAV_CONTROL '+msg.text());});
