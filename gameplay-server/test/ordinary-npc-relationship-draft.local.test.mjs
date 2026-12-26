@@ -108,11 +108,6 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  assert.deepEqual(await rel('npc_veteran','npc_hot'),vetFact);
  assert.deepEqual(await rel('npc_weak','npc_veteran'),weakFact);
  assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
- await battle('npc_veteran','npc_hot',{pending:true});
- assert.equal(await own('npc_hot','npc_veteran'),null);
- assert.equal(await rel('npc_veteran','npc_hot'),null);
- assert.deepEqual(await rel('npc_weak','npc_veteran'),weakFact);
- assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
  // The actual same ordinary exchange, now initiated by the fictional
  // composition instead of a test constructing its native states by hand.
  const fresh=['npc_rin','npc_yuna','npc_queen','npc_sad'];
@@ -122,6 +117,38 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
   fixturePeople:[{personId:'fixture-a',role:'citizen',displayName:'Fictional A'},{personId:'fixture-b',role:'citizen',displayName:'Fictional B'}],now:()=>now,checkPair:()=>({ok:false}),buildGenesis:()=>null,isOrdinaryPairAvailable:()=>false,
   namedJudgeRoster:[...ids,...fresh,'npc_toxic'].map(id=>({id,npc:true,role:id==='npc_toxic'?'toxic':'crowd'})),config});
  let app=makeApp();
+ // First an old loss; the latest encounter must not force an immediate rematch.
+ await battle('npc_veteran','npc_hot');
+ assert.equal(await app.selectOrdinaryNpcOpponent('npc_hot','npc_rin'),'npc_rin');
+ assert.equal(await app.selectOrdinaryNpcOpponent('npc_weak','npc_veteran'),'npc_hot');
+ await battle('npc_hot','npc_weak');
+ // The intervening encounter activates Hot's older loss; Weak now avoids both
+ // previously lost opponents if another ordinary NPC is actually available.
+ assert.equal(await app.selectOrdinaryNpcOpponent('npc_hot','npc_rin'),'npc_veteran');
+ assert.equal(await app.selectOrdinaryNpcOpponent('npc_weak','npc_veteran'),'npc_rin');
+ assert.equal(await app.selectOrdinaryNpcOpponent('npc_rin','npc_yuna'),'npc_yuna');
+ assert.equal(await app.selectOrdinaryNpcOpponent('npc_hot','npc_toxic'),null);
+ if(useD1){await platform.dispose();platform=await openD1();}else{sqlite.close();sqlite=new DatabaseSync(path);}
+ app=makeApp();
+ const beforeChoice=await readOrdinaryProgressSnapshot(db);
+ const selected=await app.selectOrdinaryNpcOpponent('npc_hot','npc_rin');
+ assert.equal(selected,'npc_veteran');
+ assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeChoice);
+ now+=1000;
+ let choiceIndex=0;
+ const selectionRound=await app.runOrdinaryNpcDirectRound({battleId:'b1000000-0000-4000-8000-000000000000',a:'npc_hot',b:selected,pick:()=>[0,2,2,0][(choiceIndex++)]});
+ assert.equal(selectionRound.kind,'saved');
+ assert.equal(selectionRound.state.participants.B.id,'npc_veteran');
+ assert.equal(await app.selectOrdinaryNpcOpponent('npc_hot','npc_rin'),'npc_rin');
+ const beforePending=await readOrdinaryProgressSnapshot(db);
+ await battle('npc_veteran','npc_hot',{pending:true});
+ assert.equal(await own('npc_hot','npc_veteran'),null);
+ assert.equal(await rel('npc_veteran','npc_hot'),null);
+ assert.deepEqual(await rel('npc_weak','npc_veteran'),weakFact);
+ assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforePending);
+ assert.equal(await app.selectOrdinaryNpcOpponent('npc_hot','npc_rin'),null);
+ console.log(useD1?'ORDINARY_NPC_MEMORY_TARGET_D1_PASS':'ORDINARY_NPC_MEMORY_TARGET_SQLITE_PASS');
+
  const directId='b1000000-0000-4000-8000-000000000001',drawId='b1000000-0000-4000-8000-000000000002',nextId='b1000000-0000-4000-8000-000000000003',equalId='b1000000-0000-4000-8000-000000000004';
  const pick=arr=>()=>arr.shift();
  const initial=await readOrdinaryProgressSnapshot(db);
