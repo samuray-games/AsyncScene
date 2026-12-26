@@ -55,6 +55,9 @@ const paidViewerCast=process.env.ORDINARY_PAID_VIEWER_CAST==='1';
 if(paidViewerCast)assert.ok(mixed);
 const paidViewerClose=process.env.ORDINARY_PAID_VIEWER_CLOSE==='1';
 const repeatProgress=process.env.ORDINARY_REPEAT_VIEWER_D1==='1';if(repeatProgress)assert.ok(paidViewerClose);
+const witnessFixture=process.env.ORDINARY_WITNESS_DRAFT_FIXTURE==='1';
+if(witnessFixture)assert.ok(mixed&&repeatProgress);
+const witnessRestartD1=useD1&&witnessFixture;
 if(paidViewerClose)assert.ok(paidViewerCast);
 const paidMode=paidPersonal||paidViewerClose;
 const viewerMinority=process.env.ORDINARY_VIEWER_MINORITY==='1';
@@ -64,7 +67,9 @@ if(mixed)assert.ok(signedAdmission&&!paidPersonal&&!authoredFixture&&!signedMove
 if(restartD1||expiryD1||noVoteD1)assert.ok(useD1&&signedAdmission&&signedChallenge&&signedMove&&signedStartup&&authoredFixture&&paidPersonal&&!mixed&&!insufficient&&!paidFault&&!authoredBaseline&&!authoredDecisive);
 if(expiryD1)assert.equal(restartD1,false);
 if(noVoteD1)assert.ok(!expiryD1&&!restartD1);
-const sqlite=useD1?null:new DatabaseSync(':memory:');
+const witnessSqliteDir=witnessFixture&&!useD1?mkdtempSync(join(tmpdir(),'ordinary-npc-memory-')):null;
+const witnessSqlitePath=witnessSqliteDir?join(witnessSqliteDir,'world.sqlite'):null;
+let sqlite=useD1?null:new DatabaseSync(witnessSqlitePath??':memory:');
 let platform=null,tmp=null,reopenPlatform=null;
 let clock=Date.now();const initialNow=clock;
 const migrations=new URL('../migrations/',import.meta.url);
@@ -84,7 +89,7 @@ try{
   const configPath=join(tmp,'wrangler.json');
   writeFileSync(join(tmp,'fixture.mjs'),'export default {fetch(){return new Response("disposable ordinary named fixture")}};');
   writeFileSync(configPath,JSON.stringify({name:'ordinary-named-judge-fixture',main:'fixture.mjs',compatibility_date:'2026-12-24',workers_dev:false,d1_databases:[{binding:'DB',database_name:'fictional-named-judges',database_id:'00000000-0000-4000-8000-000000000001',remote:false}]}));
-  reopenPlatform=()=>getPlatformProxy({configPath,persist:restartD1?{path:join(tmp,'persisted-d1')}:false});
+  reopenPlatform=()=>getPlatformProxy({configPath,persist:restartD1||witnessRestartD1?{path:join(tmp,'persisted-d1')}:false});
   platform=await reopenPlatform();
   db=platform.env.DB;
   // Use sqlite's parser only to split complete statements (including trigger bodies).
@@ -206,11 +211,15 @@ print(json.dumps(out))
   // The signed ordinary create operation itself grants none.
   if(capWrites.length)await db.batch(capWrites);
  }else{
-  await persistence.runOrdinaryCreation([
+  const creation=[
    db.prepare('INSERT INTO gameplay_create_battle (battle_id,initial_state_json,creation_event_json,trusted_now_ms) VALUES (?,?,?,?)').bind(battleId,JSON.stringify(state),JSON.stringify(state.events[0]),clock),
    db.prepare('INSERT INTO gameplay_battle_persons (battle_id,side,person_id) VALUES (?,?,?)').bind(battleId,'A',personA),
    db.prepare('INSERT INTO gameplay_battle_persons (battle_id,side,person_id) VALUES (?,?,?)').bind(battleId,'B',personB), ...capWrites
-  ],state);
+  ];
+  // Opt-in disposable fixture creates the same immutable territorial scope
+  // at birth as the ordinary challenge; not a legacy NULL-scope migration.
+  if(witnessFixture)await db.batch([...creation,db.prepare('INSERT INTO ordinary_draft_battle_scope(battle_id,territory_id) VALUES (?,?)').bind(battleId,'pond')]);
+  else await persistence.runOrdinaryCreation(creation,state);
  }
  const genesis=await db.prepare('SELECT version,phase FROM gameplay_battles WHERE battle_id=?').bind(battleId).first();assert.deepEqual(genesis,{version:0,phase:'created'});
  const scope=await db.prepare('SELECT battle_id FROM ordinary_draft_battle_scope WHERE battle_id=?').bind(battleId).first();assert.equal(scope.battle_id,battleId);
@@ -528,6 +537,11 @@ print(json.dumps(out))
   assert.deepEqual(await readOrdinaryProgressSnapshot(db),preClose);
   console.log('ORDINARY_D1_OPEN_VOTE_RESTART_PASS');
  }
+ if(witnessFixture){
+  const {createOrdinaryNpcWitnessFactDraft}=await import('../src/ordinary-progress/ordinary-npc-memory-draft.mjs');
+  const readFact=createOrdinaryNpcWitnessFactDraft(db);
+  for(const id of ordinaryCharacterJudgeIds)assert.equal(await readFact(id),null);
+ }
  clock=vote.deadline_at_ms+1;
  await worker.scheduled({},env);
  const close=await db.prepare('SELECT status,human_count,npc_count,count_a,count_b,final_choice FROM gameplay_social_vote_deadlines WHERE vote_id=?').bind(vote.vote_id).first();
@@ -650,13 +664,31 @@ print(json.dumps(out))
   console.log(useD1?'ORDINARY_VIEWER_SEPARATE_SCOPE_D1_PASS':'ORDINARY_VIEWER_SEPARATE_SCOPE_SQLITE_PASS');
   console.log(useD1?'ORDINARY_MIXED_QUORUM_D1_PASS':'ORDINARY_MIXED_QUORUM_SQLITE_PASS');
   if(repeatProgress){
+   const {createOrdinaryNpcWitnessFactDraft}=await import('../src/ordinary-progress/ordinary-npc-memory-draft.mjs');
+   const factReader=createOrdinaryNpcWitnessFactDraft(db),firstFacts=new Map();
+   if(witnessFixture){
+    for(const id of ordinaryCharacterJudgeIds){
+     const ballot=named.results.find(r=>r.ordinary_npc_id===id),fact=await factReader(id);
+     if(!ballot){assert.equal(fact,null);continue;}
+     assert.equal(fact.eventId,'ordinary-result:'+battleId);
+     assert.equal(fact.messageId,fact.eventId+':witness-reaction:'+id);
+     assert.equal(fact.speakerId,id);
+     assert.equal(fact.statement,'мой голос был за @Fictional '+(ballot.choice==='A'?0:1)+', итог — победа @Fictional '+(close.final_choice==='A'?0:1));
+     assert.deepEqual(await factReader(id),fact);firstFacts.set(id,fact);
+    }
+    assert.equal(await factReader('npc_unrecognized_fixture'),null);
+    assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+    console.log(useD1?'ORDINARY_NPC_WITNESS_FACT_D1_PASS':'ORDINARY_NPC_WITNESS_FACT_SQLITE_PASS');
+   }
    const repeatId='a1000000-0000-4000-8000-000000000005';
    let second=lc.createBattle({battleId:repeatId,createdAt:clock,deadlineAt:clock+600000,participants:{A:{id:nativeA,role:'citizen'},B:{id:nativeB,role:'citizen'}}}).state;
-   await persistence.runOrdinaryCreation([
+   const creation=[
     db.prepare('INSERT INTO gameplay_create_battle(battle_id,initial_state_json,creation_event_json,trusted_now_ms) VALUES (?,?,?,?)').bind(repeatId,JSON.stringify(second),JSON.stringify(second.events[0]),clock),
     db.prepare('INSERT INTO gameplay_battle_persons(battle_id,side,person_id) VALUES (?,?,?)').bind(repeatId,'A',personA),
     db.prepare('INSERT INTO gameplay_battle_persons(battle_id,side,person_id) VALUES (?,?,?)').bind(repeatId,'B',personB)
-   ],second);
+   ];
+   if(witnessFixture)await db.batch([...creation,db.prepare('INSERT INTO ordinary_draft_battle_scope(battle_id,territory_id) VALUES (?,?)').bind(repeatId,'pond')]);
+   else await persistence.runOrdinaryCreation(creation,second);
    for(const actor of [nativeA,nativeB]){
     const step=lc.execute(second,{type:'commit',commandId:actor+'-repeat',actorId:actor,participantId:actor,selection:{attackColor:'y',defenseColor:'y',attackType:actor===nativeA?'N':'T',defenseType:actor===nativeA?'C':'S',role:'citizen'},expectedVersion:second.version},clock+1);
     assert.ok(step.ok);second=step.state;
@@ -680,6 +712,26 @@ print(json.dumps(out))
    assert.equal(finalSnapshot.snapshot.settled.length,2);
    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM ordinary_draft_viewer_vote_charge WHERE person_id=? AND plan_version='rep-v1'").bind(viewer.personId).first()).n,2);
    await worker.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),finalSnapshot);
+   if(witnessFixture){
+    const secondJudges=(await db.prepare('SELECT ordinary_npc_id,choice FROM gameplay_social_npc_ballots WHERE vote_id=?').bind(next.vote_id).all()).results;
+    const latest=new Map();
+    for(const id of ordinaryCharacterJudgeIds){
+     const ballot=secondJudges.find(r=>r.ordinary_npc_id===id),fact=await factReader(id);
+     if(ballot){
+      assert.equal(fact.eventId,'ordinary-result:'+repeatId);
+      assert.equal(fact.statement,'мой голос был за @Fictional '+(ballot.choice==='A'?0:1)+', итог — победа @Fictional '+(finished.final_choice==='A'?0:1));
+     }else assert.deepEqual(fact,firstFacts.get(id)??null);
+     latest.set(id,fact);
+    }
+    if(witnessRestartD1||witnessSqlitePath){
+     if(witnessRestartD1){await platform.dispose();platform=await reopenPlatform();db=platform.env.DB;}
+     else {sqlite.close();sqlite=new DatabaseSync(witnessSqlitePath);}
+     const restored=createOrdinaryNpcWitnessFactDraft(db);
+     for(const [id,fact] of latest)assert.deepEqual(await restored(id),fact);
+     assert.deepEqual(await readOrdinaryProgressSnapshot(db),finalSnapshot);
+     console.log(useD1?'ORDINARY_NPC_WITNESS_FACT_D1_RESTART_PASS':'ORDINARY_NPC_WITNESS_FACT_SQLITE_RESTART_PASS');
+    }
+   }
    console.log(useD1?'ORDINARY_REPEAT_VIEWER_D1_PASS':'ORDINARY_REPEAT_VIEWER_SQLITE_PASS');
   }
  }
@@ -692,5 +744,5 @@ print(json.dumps(out))
  }
  }
 }finally{
- try{if(platform)await platform.dispose();}finally{if(tmp)rmSync(tmp,{recursive:true,force:true});if(sqlite)sqlite.close();}
+ try{if(platform)await platform.dispose();}finally{if(tmp)rmSync(tmp,{recursive:true,force:true});if(sqlite)sqlite.close();if(witnessSqliteDir)rmSync(witnessSqliteDir,{recursive:true,force:true});}
 }

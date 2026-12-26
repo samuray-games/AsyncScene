@@ -513,10 +513,25 @@ async function run(browser,tree,tls){
   if(mixed)console.log(tree+' ORDINARY_TERMINAL_EVENT_HISTORY_PASS');
   if(mixed){
    const memory=createOrdinaryNpcWitnessHistoryDraft(db);
+   const readFact=staging?.readOwnNpcWitnessFact;
    const actualJudges=sqlite.prepare('SELECT ordinary_npc_id,choice FROM gameplay_social_npc_ballots WHERE vote_id=?').all(event.voteId);
    for(const row of actualJudges)assert.deepEqual(await memory(row.ordinary_npc_id),[{...event,witnessedChoice:row.choice}]);
    const absent=roster.find(p=>p.role==='crowd'&&!actualJudges.some(j=>j.ordinary_npc_id===p.id));assert.ok(absent);
    assert.deepEqual(await memory(absent.id),[]);assert.deepEqual(await memory('npc_unrecognized_fixture'),[]);
+   if(readFact){
+    for(const row of actualJudges){
+     const fact=await readFact(row.ordinary_npc_id);
+     assert.deepEqual(fact,{eventId:event.eventId,messageId:event.eventId+':witness-reaction:'+row.ordinary_npc_id,
+      speakerId:row.ordinary_npc_id,completedAt:event.completedAt,
+      statement:'мой голос был за @'+event.participants[row.choice]+', итог — победа @Fictional Bravo'});
+     assert.deepEqual(await readFact(row.ordinary_npc_id),fact);
+    }
+    assert.equal(await readFact(absent.id),null);
+    assert.equal(await readFact('npc_unrecognized_fixture'),null);
+    assert.equal((await staging.fetch(new Request(origin+'/v1/ordinary/npc-memory'))).status,404);
+    assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+    console.log(tree+' ORDINARY_NPC_WITNESS_FACT_PASS');
+   }
    await worker.scheduled({},env);
    for(const row of actualJudges)assert.deepEqual(await memory(row.ordinary_npc_id),[{...event,witnessedChoice:row.choice}]);
    console.log(tree+' ORDINARY_DIRECT_NPC_WITNESS_HISTORY_PASS');
