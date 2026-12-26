@@ -1,5 +1,5 @@
 -- Disposable ordinary challenge writer. No numbered migration. Supports
--- only same-rank ordinary pairs in the existing territory matrix.
+-- same-rank ordinary pairs, and explicit local weaker-player outgoing NPC consent only.
 -- The old rankless pair, signed session rules and capability writer remain
 -- separate and unchanged.
 CREATE TABLE ordinary_draft_chat_battle_creates (
@@ -11,10 +11,11 @@ CREATE TABLE ordinary_draft_chat_battle_creates (
   genesis_json TEXT NOT NULL CHECK(json_valid(genesis_json)),
   npc_opponent_id TEXT REFERENCES ordinary_draft_progress(actor_id),
   npc_color TEXT CHECK(npc_color IN ('y','o','r')),
+  npc_adjacent_outgoing INTEGER NOT NULL DEFAULT 0 CHECK(npc_adjacent_outgoing IN (0,1)),
   PRIMARY KEY(actor_id,operation_id),
   CHECK(actor_id<>opponent_id),
   CHECK(actor_id<>npc_opponent_id),
-  CHECK((opponent_id IS NOT NULL AND npc_opponent_id IS NULL AND npc_color IS NULL) OR
+  CHECK((opponent_id IS NOT NULL AND npc_opponent_id IS NULL AND npc_color IS NULL AND npc_adjacent_outgoing=0) OR
         (opponent_id IS NULL AND npc_opponent_id IS NOT NULL AND npc_color IS NOT NULL))
 );
 CREATE TRIGGER ordinary_draft_chat_battle_create
@@ -66,11 +67,13 @@ BEGIN
     JOIN ordinary_draft_progress pb ON pb.actor_id=NEW.npc_opponent_id
     WHERE a.person_id=NEW.actor_id AND pa.role='citizen' AND pb.role='crowd'
       AND pb.actor_id IN ('npc_weak','npc_sad','npc_meme','npc_rin','npc_troll','npc_hot','npc_yuna','npc_queen','npc_veteran')
-      AND ((pa.influence BETWEEN 0 AND 5 AND pb.influence BETWEEN 0 AND 5 AND a.territory_id IN ('pond','yard'))
+      AND ((NEW.npc_adjacent_outgoing=0 AND ((pa.influence BETWEEN 0 AND 5 AND pb.influence BETWEEN 0 AND 5 AND a.territory_id IN ('pond','yard'))
         OR (pa.influence BETWEEN 6 AND 14 AND pb.influence BETWEEN 6 AND 14 AND a.territory_id IN ('yard','district'))
-        OR (pa.influence>=15 AND pb.influence>=15 AND a.territory_id IN ('district','center')))
+        OR (pa.influence>=15 AND pb.influence>=15 AND a.territory_id IN ('district','center'))))
+       OR (NEW.npc_adjacent_outgoing=1 AND ((pa.influence BETWEEN 0 AND 5 AND pb.influence BETWEEN 6 AND 14 AND a.territory_id='yard')
+        OR (pa.influence BETWEEN 6 AND 14 AND pb.influence>=15 AND a.territory_id='district'))))
       AND NEW.npc_color=CASE WHEN pb.influence<6 THEN 'y' WHEN pb.influence<15 THEN 'o' ELSE 'r' END
-      AND json_extract(NEW.genesis_json,'$.participants.A.ordinaryColor')=NEW.npc_color
+      AND json_extract(NEW.genesis_json,'$.participants.A.ordinaryColor')=CASE WHEN pa.influence<6 THEN 'y' WHEN pa.influence<15 THEN 'o' ELSE 'r' END
       AND json_extract(NEW.genesis_json,'$.participants.A.id')=NEW.actor_id
       AND json_extract(NEW.genesis_json,'$.participants.B.id')=NEW.npc_opponent_id
       AND json_extract(NEW.genesis_json,'$.participants.A.role')='citizen'
@@ -86,7 +89,7 @@ BEGIN
 END;
 CREATE TRIGGER ordinary_draft_chat_battle_create_immutable
 BEFORE UPDATE ON ordinary_draft_chat_battle_creates
-WHEN NEW.actor_id<>OLD.actor_id OR NEW.operation_id<>OLD.operation_id OR NEW.opponent_id IS NOT OLD.opponent_id OR NEW.npc_opponent_id IS NOT OLD.npc_opponent_id OR NEW.npc_color IS NOT OLD.npc_color
+WHEN NEW.actor_id<>OLD.actor_id OR NEW.operation_id<>OLD.operation_id OR NEW.opponent_id IS NOT OLD.opponent_id OR NEW.npc_opponent_id IS NOT OLD.npc_opponent_id OR NEW.npc_color IS NOT OLD.npc_color OR NEW.npc_adjacent_outgoing<>OLD.npc_adjacent_outgoing
   OR NEW.battle_id<>OLD.battle_id OR NEW.created_at_ms<>OLD.created_at_ms OR NEW.genesis_json<>OLD.genesis_json
 BEGIN SELECT RAISE(ABORT,'ORDINARY_CREATE_IMMUTABLE'); END;
 

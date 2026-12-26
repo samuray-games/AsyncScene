@@ -4,7 +4,7 @@
 // supply names and progress, not the local browser wallet.
 import {ordinaryEqualTerritoryPair,ordinaryEqualTerritoryNpc} from './ordinary-equal-territory-draft.mjs';
 import {npcNames} from './ordinary-npc-event-fact-draft.mjs';
-export function createOrdinarySignedStartupDraft({db,now=Date.now,resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair,ordinaryNpcRoster=null}){
+export function createOrdinarySignedStartupDraft({db,now=Date.now,resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair,ordinaryNpcRoster=null,allowAdjacentNpcOutgoing=false}){
  if([resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair].some(f=>typeof f!=='function'))throw TypeError('Existing ordinary owner required');
  const allowed=id=>{const a=resolveOrdinaryAdmission(id);return a?.personId===id&&a.role==='citizen';};
  const npcIds=new Set((ordinaryNpcRoster||[]).filter(x=>x?.npc===true&&x.role==='crowd'&&Object.hasOwn(npcNames,x.id)).map(x=>x.id));
@@ -34,7 +34,7 @@ export function createOrdinarySignedStartupDraft({db,now=Date.now,resolveOrdinar
    if(npcIds.size){
     const npcs=(await db.prepare("SELECT actor_id,role,influence FROM ordinary_draft_progress WHERE role='crowd' ORDER BY actor_id").all()).results;
     for(const row of npcs){
-     if(!npcIds.has(row.actor_id)||!ordinaryEqualTerritoryNpc(own,row,checkPair))continue;
+     if(!npcIds.has(row.actor_id)||!ordinaryEqualTerritoryNpc(own,row,checkPair,allowAdjacentNpcOutgoing))continue;
      const occupied=await db.prepare(`SELECT 1 busy FROM ordinary_draft_battle_scope sc JOIN gameplay_battles b ON b.battle_id=sc.battle_id
       WHERE b.phase NOT IN ('final','expired') AND (json_extract(b.state_json,'$.participants.A.id')=? OR json_extract(b.state_json,'$.participants.B.id')=?)
        AND NOT EXISTS (SELECT 1 FROM ordinary_draft_result r WHERE r.battle_id=b.battle_id AND r.battle_version=b.version)

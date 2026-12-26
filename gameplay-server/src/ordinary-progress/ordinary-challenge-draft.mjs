@@ -9,7 +9,7 @@ import {npcNames} from './ordinary-npc-event-fact-draft.mjs';
 
 export function createOrdinaryChallengeDraft({
  db,expectedDestinationOrigin,approvedSettings,now=Date.now,
- resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair,buildGenesis,ensureCatalog=()=>true,ordinaryNpcRoster=null,prepareNpcTurn=null
+ resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair,buildGenesis,ensureCatalog=()=>true,ordinaryNpcRoster=null,prepareNpcTurn=null,allowAdjacentNpcOutgoing=false
 }){
  if([resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair,buildGenesis].some(x=>typeof x!=='function'))
    throw TypeError('Existing ordinary owner and game rules required');
@@ -46,7 +46,7 @@ export function createOrdinaryChallengeDraft({
       WHERE g.phase NOT IN ('final','expired') AND (json_extract(g.state_json,'$.participants.A.id')=? OR json_extract(g.state_json,'$.participants.B.id')=?)
       AND NOT EXISTS(SELECT 1 FROM ordinary_draft_result r WHERE r.battle_id=g.battle_id AND r.battle_version=g.version) LIMIT 1`).bind(b,b).first())return {error:'PARTICIPANT_BUSY'};
    const [fa,fb]=await Promise.all([facts(a),npc?db.prepare("SELECT role,influence FROM ordinary_draft_progress WHERE actor_id=?").bind(b).first():facts(b)]);
-   pair=npc?ordinaryEqualTerritoryNpc(fa,fb,checkPair):ordinaryEqualTerritoryPair(fa,fb,checkPair);
+   pair=npc?ordinaryEqualTerritoryNpc(fa,fb,checkPair,allowAdjacentNpcOutgoing):ordinaryEqualTerritoryPair(fa,fb,checkPair);
    if(!pair)return {error:'NOT_FOUND'};
    genesis=buildGenesis({createdAt:now(),participants:{A:{id:a,role:'citizen',ordinaryColor:pair.color},B:npc?{id:b,role:'crowd'}:{id:b,role:'citizen',ordinaryColor:pair.color}}});
    if(!genesis)return {error:'COMMIT_REJECTED'};
@@ -54,6 +54,9 @@ export function createOrdinaryChallengeDraft({
   const applied=await effects.applySignedRequest({request,composeTrustedEffect({verifiedRequest:p}){
    if(!Object.keys(proof).every(k=>p[k]===proof[k])||!pairAllowed())return null;
    if(prior)return db.prepare('UPDATE ordinary_draft_chat_battle_creates SET opponent_id=opponent_id WHERE actor_id=? AND operation_id=? AND COALESCE(opponent_id,npc_opponent_id)=?').bind(a,command.clientOperationId,b);
+   if(npc&&pair.npcColor)return db.prepare(`INSERT INTO ordinary_draft_chat_battle_creates(actor_id,operation_id,npc_opponent_id,npc_color,battle_id,created_at_ms,genesis_json,npc_adjacent_outgoing)
+     VALUES(?,?,?,?,?,?,?,1) ON CONFLICT(actor_id,operation_id) DO UPDATE SET npc_opponent_id=excluded.npc_opponent_id
+     WHERE ordinary_draft_chat_battle_creates.npc_opponent_id=excluded.npc_opponent_id`).bind(a,command.clientOperationId,b,pair.npcColor,genesis.battleId,genesis.createdAt,JSON.stringify(genesis));
    if(npc)return db.prepare(`INSERT INTO ordinary_draft_chat_battle_creates(actor_id,operation_id,npc_opponent_id,npc_color,battle_id,created_at_ms,genesis_json)
      VALUES(?,?,?,?,?,?,?) ON CONFLICT(actor_id,operation_id) DO UPDATE SET npc_opponent_id=excluded.npc_opponent_id
      WHERE ordinary_draft_chat_battle_creates.npc_opponent_id=excluded.npc_opponent_id`).bind(a,command.clientOperationId,b,pair.color,genesis.battleId,genesis.createdAt,JSON.stringify(genesis));
