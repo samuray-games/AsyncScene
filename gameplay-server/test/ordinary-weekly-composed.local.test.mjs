@@ -1,3 +1,4 @@
+import {completeSqlStatements} from './fixtures/ordinary-progress/complete-sql-statements.local.mjs';
 // R14 — weekly ordinary composed
 // (DOT-CLAUDE01-R14-WEEKLY-ORDINARY-COMPOSED-20261225-0915)
 //
@@ -86,7 +87,7 @@ function runLifecycleToFinal(battleId, nowMs) {
 // ── Workerd D1 helpers (fictional, persist:false) ─────────────────────────────
 const schemaDir = new URL('./fixtures/ordinary-progress/', import.meta.url);
 const sqlStatements = file =>
-  readFileSync(new URL(file, schemaDir), 'utf8').split(';').map(s => s.trim()).filter(Boolean);
+  completeSqlStatements(readFileSync(new URL(file, schemaDir), 'utf8'));
 
 async function openD1(t) {
   const dir = mkdtempSync(join(tmpdir(), 'r14-weekly-d1-'));

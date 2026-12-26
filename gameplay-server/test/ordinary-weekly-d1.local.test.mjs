@@ -1,3 +1,4 @@
+import {completeSqlStatements} from './fixtures/ordinary-progress/complete-sql-statements.local.mjs';
 // R15 fictional-only: week start persists with the weekly counter through the existing D1 batch planner.
 // Same scenario on (1) a SQLite-backed D1 batch shim and (2) actual local workerd D1 via wrangler getPlatformProxy
 // (persist:false, no remote binding). Explicit test nowMs; no production clock.
@@ -6,7 +7,7 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'; impo
 import { planOrdinaryD1Batch, applyOrdinaryD1Batch } from '../src/ordinary-progress/ordinary-d1-batch-plan.mjs';
 const DAY = 86400000, WEEK = 7 * DAY, T0 = 1798000000000;
 const dir = new URL('./fixtures/ordinary-progress/', import.meta.url);
-const statements = f => readFileSync(new URL(f, dir), 'utf8').split(';').map(s => s.trim()).filter(Boolean);
+const statements = f => completeSqlStatements(readFileSync(new URL(f, dir), 'utf8'));
 const config = { pointRules: { BATTLE_WIN_TAKE: 2, RICH_THRESHOLD: 20, RICH_LOSS_EXTRA: 1 },
   repConfig: { INF_BASE: 16, INF_PER: 2, WEEKLY_SOFTCAP: 2, SOFTCAP_MULT: 2 }, progV2: true, taxRules: { rate: 0.25, fallback: 20 } };
 const battle = id => ({ battleId: id, version: 1, phase: 'final', recognizedOutcome: 'A_WIN', socialOutcome: 'NONE',

@@ -1,3 +1,4 @@
+import {completeSqlStatements} from './fixtures/ordinary-progress/complete-sql-statements.local.mjs';
 // Explicit temporary local workerd D1 fixture; no production database name,
 // account ID, credentials, remote bindings, route or deployment.
 import test from 'node:test';
@@ -11,7 +12,7 @@ import {createOrdinaryBattlePersistence} from '../src/ordinary-progress/ordinary
 import {createOrdinaryProgressStore} from '../src/ordinary-progress/ordinary-progress-store.mjs';
 import {createOrdinaryNetworkEntry} from '../src/ordinary-progress/ordinary-network-entry.mjs';
 const schemaDir=new URL('./fixtures/ordinary-progress/',import.meta.url);
-const statements=file=>readFileSync(new URL(file,schemaDir),'utf8').split(';').map(s=>s.trim()).filter(Boolean);
+const statements=file=>completeSqlStatements(readFileSync(new URL(file,schemaDir),'utf8'));
 const {config,cases}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8'));
 async function open(t,previous){
  const dir=mkdtempSync(join(tmpdir(),'ordinary-workerd-d1-'));
