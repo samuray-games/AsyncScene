@@ -181,7 +181,10 @@ async function run(browser,tree,tls){
   if(stickerEnabled)assert.ok(moveEnabled);
   for(const [i,personId] of (mixed||privateChatEnabled?[a,b,c]:[a,b]).entries()){
    const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
-   contexts.push(context);await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+   contexts.push(context);
+   // Block every off-origin request without intercepting the legitimate
+   // same-origin transport: WebKit navigation manages that request lifetime.
+   await context.route(url=>url.origin!==origin,r=>r.abort());
    const page=await context.newPage();browserPhase.set(page,'initial');
    page.on('pageerror',e=>{errors.push(tree+' '+i+': '+e.message);console.log(tree+' PAGE_ERROR_PHASE '+i+' '+browserPhase.get(page)+' '+e.message);});
    if(process.env.BROWSER_ENGINE==='webkit'&&privateChatEnabled)page.on('requestfailed',r=>{
@@ -265,6 +268,7 @@ async function run(browser,tree,tls){
      const plate=active.getByRole('textbox',{name:'Реплика, нажми чтобы изменить'}).first();
      await plate.click();await plate.fill(authoredLine);await plate.press('Enter');
     }
+    browserPhase.set(A,'npc-personal-commit');
     const heldOwn=!playerNpcDraw?holdOneOwnRead():null;
     clock=Math.max(clock+1000,Date.now()+1000);
     await active.getByRole('button',{name:'Готово',exact:true}).click();
@@ -288,9 +292,11 @@ async function run(browser,tree,tls){
      let timeout;
      try{
       await Promise.race([heldOwn.started,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('ordinary personal result refresh was not observed')),10000);})]);
+      browserPhase.set(A,'npc-personal-reload-with-read');
       await A.reload({waitUntil:'domcontentloaded'});
      }finally{clearTimeout(timeout);heldOwn.release();}
-    }else await A.reload({waitUntil:'domcontentloaded'});
+    }else {browserPhase.set(A,'npc-personal-result-reload');await A.reload({waitUntil:'domcontentloaded'});}
+    browserPhase.set(A,'npc-personal-restored');
     const finished=A.locator('.sb-card[data-battle-id="'+id+'"]');await finished.waitFor({state:'visible',timeout:15000});
     if(!await finished.locator('.sb-body').count())await finished.locator('.sb-card-head').click();
     await finished.locator('.sb-recognized-outcome').waitFor({state:'visible',timeout:15000});
@@ -301,7 +307,7 @@ async function run(browser,tree,tls){
     if(!playerNpcDraw)assert.deepEqual({...progress},{points:12,rep:1});
     await A.waitForFunction(want=>document.getElementById('mePoints')?.textContent===String(want.points)&&document.getElementById('meRep')?.textContent===String(want.rep),progress,{timeout:15000});
     assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result WHERE battle_id=?').get(id).n,1);
-    await A.locator('button[data-network-tab="events"]').click();
+    if(panelLayout)await A.locator('button[data-network-tab="events"]').click();
     const historyRow=A.locator('#ordinaryNetworkEvents [data-event-id="ordinary-result:'+id+'"]');
     await historyRow.waitFor({state:'visible',timeout:15000});assert.equal(await historyRow.count(),1);
     assert.match(await historyRow.innerText(),/Fictional Alpha и Слабак/);
