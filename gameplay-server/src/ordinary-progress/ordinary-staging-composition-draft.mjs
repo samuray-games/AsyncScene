@@ -24,12 +24,13 @@ import {createOrdinaryPlayerNpcReadyDraft} from './ordinary-player-npc-ready-dra
 import {createOrdinaryRepeatViewerEffect} from './ordinary-repeat-viewer-effect-draft.mjs';
 
 export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,checkPair,buildGenesis,isOrdinaryPairAvailable,
- namedJudgeRoster,config,mixed=false,repeatVoter=false,publicChat=false,privateChat=false,revisionChat=false,moveChat=false,npcPublicHistory=false,playerNpcDraft=false,playerNpcReadyDraft=false,pickNpcReady=null}={}){
+ namedJudgeRoster,config,mixed=false,repeatVoter=false,publicChat=false,privateChat=false,revisionChat=false,moveChat=false,npcPublicHistory=false,playerNpcDraft=false,playerNpcReadyDraft=false,playerNpcVoteDraft=false,pickNpcReady=null}={}){
  if(env?.ORDINARY_STAGING_ONLY!=='fictional-ordinary-staging'||!env.DB||!Array.isArray(fixturePeople)||fixturePeople.length<2||
   !fixturePeople.every(x=>x?.role==='citizen'&&typeof x.personId==='string'&&typeof x.displayName==='string'&&x.displayName.startsWith('Fictional '))||
   new Set(fixturePeople.map(x=>x.personId)).size!==fixturePeople.length||
   [now,checkPair,buildGenesis,isOrdinaryPairAvailable].some(x=>typeof x!=='function')||!Array.isArray(namedJudgeRoster)||repeatVoter&&!mixed||privateChat&&!publicChat||revisionChat&&!privateChat||moveChat&&!revisionChat)
   throw TypeError('Explicit fictional staging composition required');
+ if(playerNpcVoteDraft===true&&(playerNpcReadyDraft!==true||mixed))throw TypeError("Isolated seven-NPC paid vote fixture required");
  if(playerNpcReadyDraft===true&&playerNpcDraft!==true)throw TypeError("Typed NPC fixture required");
  const db=env.DB,origin=env.ALLOWED_ORIGIN,approvedSettings={maxClockSkewMs:Number(env.SIGNED_VOTE_MAX_CLOCK_SKEW_MS),maxBodyBytes:Number(env.SIGNED_VOTE_MAX_BODY_BYTES)};
  if(typeof origin!=='string'||new URL(origin).origin!==origin||env.SIGNED_VOTE_API_ORIGIN!==origin)throw TypeError('Exact staging origin required');
@@ -44,7 +45,7 @@ export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,che
  const dm=privateChat?createOrdinaryPrivateChatDraft({...args,revisionReads:revisionChat}):null;
  const revisions=revisionChat?createOrdinaryMessageRevisionDraft(args):null;
  const move=moveChat?createOrdinaryMessageMoveDraft(args):null;
- const privateHistory=createOrdinaryEventHistoryDraft(db),npcHistory=createOrdinaryNpcCardHistoryDraft(db);
+ const privateHistory=createOrdinaryEventHistoryDraft(db,{includeTypedPlayerNpc:playerNpcReadyDraft===true}),npcHistory=createOrdinaryNpcCardHistoryDraft(db);
  const readHistory=npcPublicHistory?async personId=>{
   const own=await privateHistory(personId);
   if(!people.has(personId)||!await db.prepare('SELECT person_id FROM ordinary_draft_profile_admission WHERE person_id=?').bind(personId).first())return own;
@@ -52,10 +53,10 @@ export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,che
   return [...own,...common].sort((a,b)=>b.completedAt-a.completedAt||a.eventId.localeCompare(b.eventId)).slice(0,50);
  }:privateHistory;
  registerScopedOrdinaryFixture(db,createOrdinaryScopedBattlePersistence(db,config),now,{namedJudgeRoster,paidPersonal:true,paidViewerMixed:mixed});
- const worker=createGameplayWorker({voteClosure:{db,now},signedChatStart:profile.readOwn,signedChatBattle:challenge,
-  signedChatCommit:prepareSignedChatCommitForWorker(env,now,()=>({quorum:7,durationMs:60000}),null,loader,{allowTypedOrdinaryNpc:playerNpcReadyDraft===true}),
+ const worker=createGameplayWorker({voteClosure:{db,now,allowTypedOrdinaryNpc:playerNpcReadyDraft===true,allowTypedOrdinaryNpcVote:playerNpcVoteDraft===true},signedChatStart:profile.readOwn,signedChatBattle:challenge,
+  signedChatCommit:prepareSignedChatCommitForWorker(env,now,()=>({quorum:7,durationMs:60000}),null,loader,{allowTypedOrdinaryNpc:playerNpcReadyDraft===true,allowTypedOrdinaryNpcVote:playerNpcVoteDraft===true}),
   readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,now,loader),
-  signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,ordinaryOnly:true,
+  signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,ordinaryOnly:true,npcOnlyTypedVotes:playerNpcVoteDraft===true,
    readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db,{includeVoteId:true}),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db),
    readOrdinaryViewerDialogue:createOrdinarySpectatorDialogueDraft(db),readOrdinaryEventHistory:readHistory,
    ...(repeatVoter?{prepareOrdinaryViewerEffect:createOrdinaryRepeatViewerEffect(db,config)}:{})})});
@@ -67,7 +68,7 @@ export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,che
   runOrdinaryNpcCycleOnce:createOrdinaryNpcCycleOnceDraft({db,roster:namedJudgeRoster,config,now}),
   // Internal projections only; no HTTP route, posting or relationship effect.
   readOrdinaryNpcCardHistory:npcHistory,
-  readOwnNpcWitnessFact:createOrdinaryNpcWitnessFactDraft(db),
+  readOwnNpcWitnessFact:createOrdinaryNpcWitnessFactDraft(db,{includeTypedPlayerNpc:playerNpcVoteDraft===true}),
   readOwnNpcPairMemory:createOrdinaryNpcPairMemoryDraft(db),
   readOwnNpcRelationship:createOrdinaryNpcRelationshipDraft(db),
   async fetch(request){

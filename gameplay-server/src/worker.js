@@ -863,16 +863,35 @@ function finalizeOrdinaryNoVote(db,id,now){
   if(!hasScopedOrdinaryFixture(db))return false;
   return finalizeNoVoteFromOrigin(db,id,now,ordinarySignedOriginSQL);
 }
-async function recoverOrdinaryNoVotes(db,now){
+async function recoverOrdinaryNoVotes(db,now,allowTypedOrdinaryNpc=false){
   if(!hasScopedOrdinaryFixture(db))return;
-  const rows=await db.prepare(`SELECT b.battle_id ${ordinarySignedOriginSQL}
-    AND b.phase='revealed' AND json_extract(b.state_json,'$.socialVoteTrigger')='NONE'
-    AND json_extract(b.state_json,'$.socialOutcome')='NONE'
-    AND json_extract(b.state_json,'$.recognizedOutcome')='PENDING'
-    ORDER BY b.updated_at_ms,b.battle_id LIMIT 100`).all();
+  const origins=allowTypedOrdinaryNpc===true?[ordinarySignedOriginSQL,ordinaryTypedNpcOriginSQL]:[ordinarySignedOriginSQL];
+  for(const origin of origins){
+    const rows=await db.prepare(`SELECT b.battle_id ${origin}
+      AND b.phase='revealed' AND json_extract(b.state_json,'$.socialVoteTrigger')='NONE'
+      AND json_extract(b.state_json,'$.socialOutcome')='NONE'
+      AND json_extract(b.state_json,'$.recognizedOutcome')='PENDING'
+      ORDER BY b.updated_at_ms,b.battle_id LIMIT 100`).all();
+    for(const row of rows.results||[]){
+      try{await finalizeNoVoteFromOrigin(db,row.battle_id,now,origin);}
+      catch(_){ /* next existing scheduled recovery retries */ }
+    }
+  }
+}
+
+// The explicit isolated ordinary owner has no generic administrator token.
+// Recover its own already typed native NPC encounter only; legacy scheduling
+// and configured admin policy remain unchanged.
+async function recoverOrdinaryTypedNpcRounds(db,now,policy,allowVote){
+  if(!hasScopedOrdinaryFixture(db))return;
+  const rows=await db.prepare(`SELECT b.battle_id,b.phase ${ordinaryTypedNpcOriginSQL}
+    AND (b.phase='committed' OR (b.phase IN ('created','waiting') AND json_extract(b.state_json,'$.deadlineAt')<=?))
+    ORDER BY b.updated_at_ms,b.battle_id LIMIT 100`).bind(now).all();
   for(const row of rows.results||[]){
-    try{await finalizeOrdinaryNoVote(db,row.battle_id,now);}
-    catch(_){ /* next existing scheduled recovery retries */ }
+    try{
+      if(row.phase==='committed')await applySystem(db,row.battle_id,'reveal',()=>policy,allowVote===true);
+      else await applySystem(db,row.battle_id,'expire');
+    }catch(_){ /* next existing scoped recovery retries */ }
   }
 }
 
@@ -1128,7 +1147,7 @@ async function mutateCapability(db, battleId, side, operation, expectedGeneratio
     : { generation: expectedGeneration + 1, status: 200 };
 }
 
-async function applySystem(db, id, type, readVotePolicy = null) {
+async function applySystem(db, id, type, readVotePolicy = null, allowTypedOrdinaryNpcVote = false) {
   const commandId = "system:" + type + ":" + id;
   const fingerprint = canonical({ actor: "system", type });
   for (let attempt = 0; attempt < MAX_COMMAND_RETRIES; attempt++) {
@@ -1171,7 +1190,9 @@ async function applySystem(db, id, type, readVotePolicy = null) {
       const bindingCount = type === "reveal" && socialVoteTrigger !== "NONE"
         ? await db.prepare("SELECT COUNT(*) AS count FROM gameplay_battle_persons WHERE battle_id=?").bind(id).first()
         : null;
-      if (type === "reveal" && socialVoteTrigger !== "NONE" && bindingCount?.count === 2) {
+      const typedNpcVote = allowTypedOrdinaryNpcVote === true && bindingCount?.count === 1 && hasScopedOrdinaryFixture(db)
+        && !!(await db.prepare(`SELECT 1 present ${ordinaryTypedNpcOriginSQL} AND b.battle_id=?`).bind(id).first());
+      if (type === "reveal" && socialVoteTrigger !== "NONE" && (bindingCount?.count === 2 || typedNpcVote)) {
         const voteId = await deriveSocialVoteId(id);
         const writes = [
           transitionStatement(db, state, result, commandId, fingerprint, now),
@@ -1580,7 +1601,8 @@ export function createGameplayWorker({ invitedEntry = null, signedVote = null, r
         for (const row of rows.results || []) {
           try {
             if (row.phase === "committed") await applySystem(env.DB, row.battle_id, "reveal",
-              voteClosure?.db === env.DB ? () => socialVotePolicy(env) : null);
+              voteClosure?.db === env.DB ? () => socialVotePolicy(env) : null,
+              voteClosure?.db === env.DB && voteClosure.allowTypedOrdinaryNpcVote === true);
             else if (JSON.parse(row.state_json).deadlineAt <= Date.now()) {
               await applySystem(env.DB, row.battle_id, "expire");
             }
@@ -1591,8 +1613,10 @@ export function createGameplayWorker({ invitedEntry = null, signedVote = null, r
         try {
           const now = voteClosure.now();
           if (!Number.isSafeInteger(now) || now < 0) return;
-          await recoverExpiredSocialVotes(env.DB, now, socialVotePolicy(env));
-          await recoverOrdinaryNoVotes(env.DB,now);
+          const policy=socialVotePolicy(env);
+          if(voteClosure.allowTypedOrdinaryNpc===true)await recoverOrdinaryTypedNpcRounds(env.DB,now,policy,voteClosure.allowTypedOrdinaryNpcVote===true);
+          await recoverExpiredSocialVotes(env.DB, now, policy);
+          await recoverOrdinaryNoVotes(env.DB,now,voteClosure.allowTypedOrdinaryNpc===true);
         } catch (_) { /* no fallback policy; next approved run may retry */ }
       }
     },
@@ -1704,7 +1728,7 @@ export function prepareSignedChatBattleReadForWorker(env, now = () => Date.now()
   });
 }
 
-export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePolicy=null, pilotScope=null, loadBattle=undefined, {allowTypedOrdinaryNpc=false}={}) {
+export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePolicy=null, pilotScope=null, loadBattle=undefined, {allowTypedOrdinaryNpc=false,allowTypedOrdinaryNpcVote=false}={}) {
   return createSignedChatBattleCommit({
     db:env.DB,now,expectedDestinationOrigin:env.SIGNED_VOTE_API_ORIGIN,loadBattle,
     approvedSettings:{maxClockSkewMs:Number(env.SIGNED_VOTE_MAX_CLOCK_SKEW_MS),
@@ -1750,7 +1774,7 @@ export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePo
     },
     async reveal(battleId) {
       try {
-        await applySystem(env.DB,battleId,"reveal",votePolicy);
+        await applySystem(env.DB,battleId,"reveal",votePolicy,allowTypedOrdinaryNpcVote===true);
         if (pilotScope === SIGNED_PILOT_FINALIZE) await finalizeSignedNoVote(env.DB,battleId,now());
         else {const finalized=await finalizeOrdinaryNoVote(env.DB,battleId,now());
          if(!finalized&&allowTypedOrdinaryNpc===true&&hasScopedOrdinaryFixture(env.DB))await finalizeNoVoteFromOrigin(env.DB,battleId,now(),ordinaryTypedNpcOriginSQL);}

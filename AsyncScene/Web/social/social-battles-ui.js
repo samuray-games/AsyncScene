@@ -384,7 +384,7 @@
       save(view, draft);
     };
 
-    const clearProtectedState = () => {
+    const clearProtectedState = ({ purgeSavedDrafts = true } = {}) => {
       accessRevoked = true;
       requests.clear();
       drafts.clear();
@@ -406,7 +406,7 @@
       root.clearInterval(listTimer);
       pollTimer = null;
       listTimer = null;
-      purgeForeignDrafts(null);
+      if (purgeSavedDrafts) purgeForeignDrafts(null);
     };
 
     const setError = (error) => {
@@ -1091,11 +1091,14 @@
       return true;
     }
 
-    function dispose() {
+    function dispose({ pagehide = false } = {}) {
+      if (disposed) return;
       disposed = true;
-      clearProtectedState();
+      // The departing document owns cancellation of dispatched reads. Stop
+      // refresh handlers without deleting a same-session saved draft.
+      clearProtectedState({ purgeSavedDrafts: !pagehide });
       if (ownsOrdinaryProgress && root.Game.OrdinaryProgressTopbar === ownSource) redrawOwnProgress();
-      if (typeof rawApi.dispose === "function") rawApi.dispose();
+      if (typeof rawApi.dispose === "function") rawApi.dispose({ abortReads: !pagehide });
     }
 
     function refreshAfterOrdinaryViewerVote(sourceSession){
@@ -1153,9 +1156,10 @@
   let active = null;
   let bootSeq = 0;
   let listening = false;
+  let pageDeparted = false;
 
-  function teardown(mount) {
-    if (active) { active.dispose(); active = null; }
+  function teardown(mount, options) {
+    if (active) { active.dispose(options); active = null; }
     root.Game.SocialBattles.controller = null;
     if (mount) {
       mount.body.replaceChildren();
@@ -1166,6 +1170,7 @@
   }
 
   async function boot() {
+    if (pageDeparted) return null;
     const entry = root.Game?.OrdinaryGameplayEntry;
     const modeBound = entry?.blocked?.();
     const config = modeBound ? root.Game?.SocialConfig?.ordinaryDraftConfig?.() || {enabled:false} : root.Game && root.Game.SocialConfig ? root.Game.SocialConfig.read() : { enabled: false };
@@ -1207,6 +1212,14 @@
 
   root.Game = root.Game || {};
   root.Game.SocialBattles = { boot, controller: null, purgeForeignDrafts, recognizedOutcomeLabel, reattachChatCard };
+  root.addEventListener("pagehide", () => {
+    pageDeparted = true;
+    ++bootSeq;
+    teardown(mounted, { pagehide: true });
+  });
+  root.addEventListener("pageshow", event => {
+    if (event.persisted && pageDeparted) { pageDeparted = false; boot(); }
+  });
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", () => { boot(); });
   else boot();
 })(window);

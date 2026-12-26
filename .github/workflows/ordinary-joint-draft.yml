@@ -181,9 +181,14 @@ jobs:
           ORDINARY_NPC_REHEARSAL_D1=1 node gameplay-server/test/ordinary-fictional-npc-rehearsal.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_FICTIONAL_NPC_REHEARSAL_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_NPC_OCCUPANCY_ATOMIC_D1_PASS' "$log"
-          ORDINARY_PLAYER_NPC_ENTRY_D1=1 node --test --test-name-pattern='typed equal-rank|typed ordinary NPC ready' gameplay-server/test/ordinary-profile-admission-draft.test.mjs | tee "$log"
+          ORDINARY_PLAYER_NPC_ENTRY_D1=1 node --test --test-name-pattern='typed equal-rank|typed ordinary NPC ready|typed ordinary NPC draw|typed ordinary NPC authored' gameplay-server/test/ordinary-profile-admission-draft.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_SIGNED_PLAYER_NPC_CREATE_READ_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_SIGNED_PLAYER_NPC_DIRECT_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_SIGNED_PLAYER_NPC_RECOVERY_LOSS_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_SIGNED_PLAYER_NPC_DRAW_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_PLAYER_NPC_HISTORY_WITNESS_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_SIGNED_PLAYER_NPC_AUTHORED_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_SIGNED_PLAYER_NPC_AUTHORED_CONFIGURED_RECOVERY_D1_PASS' "$log"
       - name: Existing public text contract and ordinary shared signed chat
         env:
           WRANGLER_SEND_METRICS: 'false'
@@ -581,6 +586,16 @@ jobs:
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_ENTRY_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_DIRECT_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_RELOAD_DURING_READ_BROWSER_PASS" "$log"
+          done
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_DRAW_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_HISTORY_BROWSER_PASS" "$log"
+          done
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW=1 ORDINARY_BROWSER_PLAYER_NPC_AUTHORED=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_AUTHORED_BROWSER_PASS" "$log"
           done
 
   ordinary-joint-webkit:
@@ -718,4 +733,14 @@ jobs:
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_ENTRY_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_DIRECT_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_RELOAD_DURING_READ_BROWSER_PASS" "$log"
+          done
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_DRAW_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_HISTORY_BROWSER_PASS" "$log"
+          done
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW=1 ORDINARY_BROWSER_PLAYER_NPC_AUTHORED=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_AUTHORED_BROWSER_PASS" "$log"
           done

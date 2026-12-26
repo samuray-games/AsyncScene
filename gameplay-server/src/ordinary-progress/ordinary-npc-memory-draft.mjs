@@ -3,8 +3,8 @@
 // The caller is an internal fictional NPC runtime, never an HTTP identity.
 import {createOrdinaryNpcWitnessHistoryDraft} from './ordinary-event-history-draft.mjs';
 
-export function createOrdinaryNpcWitnessFactDraft(db){
- const history=createOrdinaryNpcWitnessHistoryDraft(db);
+export function createOrdinaryNpcWitnessFactDraft(db,options){
+ const history=createOrdinaryNpcWitnessHistoryDraft(db,options);
  return async function readOwnWitnessFact(npcId){
   const [fact]=await history(npcId);
   if(!fact||!fact.voteId||fact.mechanicalOutcome!=='DRAW'||

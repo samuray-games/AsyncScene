@@ -1,6 +1,7 @@
 // Read projections of already settled ordinary battles only. No second event
 // store, mutation, new grant or default HTTP route.
 import {readOrdinaryNpcEventFact} from './ordinary-npc-event-fact-draft.mjs';
+import {createOrdinaryPlayerNpcHistoryDraft,createOrdinaryPlayerNpcWitnessDraft} from './ordinary-player-npc-history-draft.mjs';
 const selectTerminal=`
    SELECT r.battle_id AS battleId,r.battle_version AS battleVersion,
      r.sequence AS sequence,s.territory_id AS territoryId,
@@ -32,7 +33,8 @@ const project=r=>({eventId:'ordinary-result:'+r.battleId,battleId:r.battleId,vot
  territoryId:r.territoryId,completedAt:r.completedAt,provenance:r.voteId?'native-vote-recognition':'native-final-event',
  nativeFinalEventId:r.nativeFinalEventId??null});
 
-export function createOrdinaryEventHistoryDraft(db){
+export function createOrdinaryEventHistoryDraft(db,{includeTypedPlayerNpc=false}={}){
+ const personal=includeTypedPlayerNpc?createOrdinaryPlayerNpcHistoryDraft(db):null;
  return async function readVerifiedOrdinaryHistory(personId){
   if(typeof personId!=='string'||!personId||personId.length>64)return [];
   const rows=await db.prepare(selectTerminal+fromTerminal+
@@ -41,14 +43,17 @@ export function createOrdinaryEventHistoryDraft(db){
       SELECT 1 FROM gameplay_battle_spectator_capabilities capability
       JOIN gameplay_social_ballots ballot ON ballot.vote_id=rec.vote_id AND ballot.person_id=capability.person_id
       WHERE capability.battle_id=r.battle_id AND capability.person_id=viewer.person_id AND capability.status='active'))`+order).bind(personId).all();
-  return (rows.results||[]).filter(validRow).map(project);
+  const own=(rows.results||[]).filter(validRow).map(project);
+  if(!personal)return own;
+  return [...own,...await personal(personId)].sort((a,b)=>b.completedAt-a.completedAt||a.eventId.localeCompare(b.eventId)).slice(0,50);
  };
 }
 
 // Internal ordinary judge memory source. The actual named native ballot is
 // the only receipt of witnessing. Never infer knowledge from public access,
 // a nearby profile, dialogue or unverified relays. No public viewer endpoint.
-export function createOrdinaryNpcWitnessHistoryDraft(db){
+export function createOrdinaryNpcWitnessHistoryDraft(db,{includeTypedPlayerNpc=false}={}){
+ const personal=includeTypedPlayerNpc?createOrdinaryPlayerNpcWitnessDraft(db):null;
  return async function readOrdinaryNpcWitnessHistory(npcId){
   if(typeof npcId!=='string'||!/^npc_[A-Za-z0-9_-]{1,64}$/.test(npcId))return [];
   const rows=await db.prepare(selectTerminal+',ballot.choice AS witnessedChoice'+fromTerminal+`
@@ -68,6 +73,9 @@ export function createOrdinaryNpcWitnessHistoryDraft(db){
    if(!own)continue;
    const {sequence,votes,actorA,actorB,...fact}=event;
    facts.push({sequence,fact:{...fact,witnessedChoice:own.choice}});
+  }
+  if(personal)for(const row of await personal(npcId)){
+   const {sequence,...fact}=row;facts.push({sequence,fact});
   }
   return facts.sort((a,b)=>b.sequence-a.sequence).slice(0,50).map(x=>x.fact);
  };

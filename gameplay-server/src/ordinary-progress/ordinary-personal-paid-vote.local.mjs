@@ -8,11 +8,11 @@ import {npcSoftCapP90,npcTaxAmount} from './ordinary-tax-core.local.mjs';
 export function planOrdinaryPersonalPaidVote(state,recorded,previous,config,votes){
  const unavailable=()=>({kind:'unavailable'});
  const mixed=!Array.isArray(votes),named=mixed?votes?.namedRows:votes,viewers=mixed?votes?.viewerRows:[];
- if(!Array.isArray(named)||!Array.isArray(viewers)||named.length+viewers.length!==7||mixed&&viewers.length!==1||!['A_WIN','B_WIN'].includes(recorded?.recognizedOutcome)||state.participants.A.role!=='citizen'||state.participants.B.role!=='citizen')return unavailable();
+ if(!Array.isArray(named)||!Array.isArray(viewers)||named.length+viewers.length!==7||mixed&&viewers.length!==1||!['A_WIN','B_WIN'].includes(recorded?.recognizedOutcome)||state.participants.A.role!=='citizen'||!(state.participants.B.role==='citizen'||!mixed&&state.participants.B.role==='crowd'))return unavailable();
  const a=state.participants.A.id,b=state.participants.B.id,w=recorded.recognizedOutcome==='A_WIN'?'A':'B',seen=new Set();
  if([...named,...viewers].filter(v=>v.choice===w).length<4)return unavailable();
  const pool=`crowd:${state.battleId}`,rows=new Map(previous.players.map(p=>[p.actorId,{...p}]));
- if(rows.has(pool)||rows.get('sink')?.role!=='fixture-pool'||rows.get('worldBank')?.role!=='fixture-pool'||rows.size!==previous.players.length)return unavailable();
+ if(rows.get(a)?.role!==state.participants.A.role||rows.get(b)?.role!==state.participants.B.role||rows.has(pool)||rows.get('sink')?.role!=='fixture-pool'||rows.get('worldBank')?.role!=='fixture-pool'||rows.size!==previous.players.length)return unavailable();
  const log=[];
  const transfer=(from,to,amount,reason)=>{
   const f=rows.get(from),t=rows.get(to);if(!f||!t||!Number.isSafeInteger(amount)||amount<0||!Number.isSafeInteger(f.points)||!Number.isSafeInteger(t.points)||f.points<amount)return false;
