@@ -167,6 +167,7 @@ jobs:
           grep -Fxq 'ORDINARY_NPC_WITNESS_FACT_D1_RESTART_PASS' "$log"
           ORDINARY_NPC_PAIR_D1=1 node gameplay-server/test/ordinary-npc-relationship-draft.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_NPC_OWN_RELATIONSHIP_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_DIRECT_ROUND_D1_PASS' "$log"
       - name: Existing public text contract and ordinary shared signed chat
         env:
           WRANGLER_SEND_METRICS: 'false'

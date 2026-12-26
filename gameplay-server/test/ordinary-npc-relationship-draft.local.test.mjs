@@ -9,6 +9,7 @@ import vm from 'node:vm';
 import {execFileSync} from 'node:child_process';
 import {createOrdinaryScopedBattlePersistence} from '../src/ordinary-progress/ordinary-scoped-battle-persistence.mjs';
 import {createOrdinaryNpcPairMemoryDraft,createOrdinaryNpcRelationshipDraft} from '../src/ordinary-progress/ordinary-npc-relationship-draft.mjs';
+import {createOrdinaryStagingCompositionDraft} from '../src/ordinary-progress/ordinary-staging-composition-draft.mjs';
 import {readOrdinaryProgressSnapshot} from '../src/ordinary-progress/ordinary-progress-store.mjs';
 await import('../../docs/conflict/tactical-resolver.js');
 await import('../../docs/conflict/tactical-lifecycle.js');
@@ -112,5 +113,53 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  assert.equal(await rel('npc_veteran','npc_hot'),null);
  assert.deepEqual(await rel('npc_weak','npc_veteran'),weakFact);
  assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
+ // The actual same ordinary exchange, now initiated by the fictional
+ // composition instead of a test constructing its native states by hand.
+ const fresh=['npc_rin','npc_yuna','npc_queen','npc_sad'];
+ for(const [i,id] of fresh.entries())await db.prepare('INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,?,?,?,?,?)').bind(id,'crowd',30,3,0,[0,7,15,0][i]).run();
+ const origin='https://fictional-staging.example';
+ const makeApp=()=>createOrdinaryStagingCompositionDraft({env:{DB:db,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging',ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'4096'},
+  fixturePeople:[{personId:'fixture-a',role:'citizen',displayName:'Fictional A'},{personId:'fixture-b',role:'citizen',displayName:'Fictional B'}],now:()=>now,checkPair:()=>({ok:false}),buildGenesis:()=>null,isOrdinaryPairAvailable:()=>false,
+  namedJudgeRoster:[...ids,...fresh,'npc_toxic'].map(id=>({id,npc:true,role:id==='npc_toxic'?'toxic':'crowd'})),config});
+ let app=makeApp();
+ const directId='b1000000-0000-4000-8000-000000000001',drawId='b1000000-0000-4000-8000-000000000002',nextId='b1000000-0000-4000-8000-000000000003',equalId='b1000000-0000-4000-8000-000000000004';
+ const pick=arr=>()=>arr.shift();
+ const initial=await readOrdinaryProgressSnapshot(db);
+ assert.equal((await app.runOrdinaryNpcDirectRound({battleId:directId,a:'npc_toxic',b:'npc_rin'})).kind,'ordinary_pair_required');
+ assert.equal((await app.runOrdinaryNpcDirectRound({battleId:directId,a:'npc_rin',b:'npc_rin'})).kind,'ordinary_pair_required');
+ assert.equal((await app.runOrdinaryNpcDirectRound({battleId:directId,a:'npc_hot',b:'npc_rin'})).kind,'npc_busy');
+ assert.equal((await app.runOrdinaryNpcDirectRound({battleId:drawId,a:'npc_rin',b:'npc_sad',pick:pick([0,0,0,0])})).kind,'npc_vote_required');
+ assert.equal(await db.prepare('SELECT battle_id FROM gameplay_battles WHERE battle_id=?').bind(drawId).first(),null);
+ assert.deepEqual(await readOrdinaryProgressSnapshot(db),initial);
+ now+=1000;
+ const firstDirect=await app.runOrdinaryNpcDirectRound({battleId:directId,a:'npc_queen',b:'npc_rin',pick:pick([0,0,0,0])});
+ assert.equal(firstDirect.kind,'saved');assert.equal(firstDirect.state.recognizedOutcome,'A_WIN');
+ assert.equal(firstDirect.state.commits.A.selection.attackColor,'r');assert.equal(firstDirect.state.commits.B.selection.attackColor,'y');
+ assert.deepEqual(firstDirect.lines.map(l=>l.actorId),['npc_queen','npc_rin','npc_rin','npc_queen']);
+ assert.ok(firstDirect.lines.every(l=>l.text));
+ assert.equal((await app.readOwnNpcPairMemory('npc_rin','npc_queen')).block,'defeat');
+ const afterDirect=await readOrdinaryProgressSnapshot(db);
+ assert.equal(afterDirect.revision,initial.revision+1);assert.equal(afterDirect.snapshot.settled.filter(id=>id===directId).length,1);
+ assert.ok(afterDirect.snapshot.ledger.some(e=>e.relatedEvent===directId));
+ // The same battle cannot pay again, even with a different draw of choices.
+ assert.equal((await app.runOrdinaryNpcDirectRound({battleId:directId,a:'npc_queen',b:'npc_rin',pick:()=>{throw Error('must not reroll')}})).kind,'already_saved');
+ assert.equal((await app.runOrdinaryNpcDirectRound({battleId:directId,a:'npc_rin',b:'npc_queen'})).kind,'battle_id_unavailable');
+ assert.deepEqual(await readOrdinaryProgressSnapshot(db),afterDirect);
+ if(useD1){await platform.dispose();platform=await openD1();}else{sqlite.close();sqlite=new DatabaseSync(path);}
+ app=makeApp();
+ const replay=await app.runOrdinaryNpcDirectRound({battleId:directId,a:'npc_queen',b:'npc_rin'});
+ assert.equal(replay.kind,'already_saved');assert.deepEqual(replay.lines,firstDirect.lines);
+ assert.deepEqual(await readOrdinaryProgressSnapshot(db),afterDirect);
+ now+=1000;
+ const next=await app.runOrdinaryNpcDirectRound({battleId:nextId,a:'npc_yuna',b:'npc_sad',pick:pick([0,0,1,1])});
+ assert.equal(next.kind,'saved');assert.equal(next.state.commits.A.selection.attackColor,'o');
+ assert.equal(next.state.commits.B.selection.attackColor,'y');assert.equal(next.state.recognizedOutcome,'A_WIN');
+ // Both same-color and different-color native rounds use the ready catalogue.
+ now+=1000;
+ const equal=await app.runOrdinaryNpcDirectRound({battleId:equalId,a:'npc_rin',b:'npc_sad',pick:pick([0,2,2,0])});
+ assert.equal(equal.kind,'saved');assert.equal(equal.state.recognizedOutcome,'B_WIN');
+ assert.equal(equal.state.commits.A.selection.attackColor,'y');assert.equal(equal.state.commits.B.selection.attackColor,'y');
+ assert.equal((await app.fetch(new Request(origin+'/v1/ordinary/npc-direct-round',{method:'POST'}))).status,404);
+ console.log(useD1?'ORDINARY_NPC_DIRECT_ROUND_D1_PASS':'ORDINARY_NPC_DIRECT_ROUND_SQLITE_PASS');
  console.log(useD1?'ORDINARY_NPC_OWN_RELATIONSHIP_D1_PASS':'ORDINARY_NPC_OWN_RELATIONSHIP_SQLITE_PASS');
 }finally{if(platform)await platform.dispose();if(sqlite)sqlite.close();rmSync(dir,{recursive:true,force:true});}
