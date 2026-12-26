@@ -25,13 +25,14 @@ import {createOrdinaryPlayerNpcReadyDraft} from './ordinary-player-npc-ready-dra
 import {createOrdinaryRepeatViewerEffect} from './ordinary-repeat-viewer-effect-draft.mjs';
 
 export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,checkPair,buildGenesis,isOrdinaryPairAvailable,
- namedJudgeRoster,config,mixed=false,repeatVoter=false,publicChat=false,privateChat=false,revisionChat=false,moveChat=false,typedTrophies=false,npcPublicHistory=false,playerNpcDraft=false,playerNpcReadyDraft=false,playerNpcVoteDraft=false,allowAdjacentNpcOutgoing=false,playerNpcIncomingDraft=false,pickNpcReady=null,humanPairCooldown=false}={}){
+ namedJudgeRoster,config,mixed=false,repeatVoter=false,publicChat=false,privateChat=false,revisionChat=false,moveChat=false,typedTrophies=false,npcPublicHistory=false,playerNpcDraft=false,playerNpcReadyDraft=false,playerNpcVoteDraft=false,allowAdjacentNpcOutgoing=false,playerNpcIncomingDraft=false,pickNpcReady=null,humanPairCooldown=false,combinedPaidVotes=false}={}){
  if(env?.ORDINARY_STAGING_ONLY!=='fictional-ordinary-staging'||!env.DB||!Array.isArray(fixturePeople)||fixturePeople.length<2||
   !fixturePeople.every(x=>x?.role==='citizen'&&typeof x.personId==='string'&&typeof x.displayName==='string'&&x.displayName.startsWith('Fictional '))||
   new Set(fixturePeople.map(x=>x.personId)).size!==fixturePeople.length||
   [now,checkPair,buildGenesis,isOrdinaryPairAvailable].some(x=>typeof x!=='function')||!Array.isArray(namedJudgeRoster)||repeatVoter&&!mixed||privateChat&&!publicChat||revisionChat&&!privateChat||moveChat&&!revisionChat||typedTrophies&&(!publicChat||!privateChat))
   throw TypeError('Explicit fictional staging composition required');
- if(playerNpcVoteDraft===true&&(playerNpcReadyDraft!==true||mixed))throw TypeError("Isolated seven-NPC paid vote fixture required");
+ if(playerNpcVoteDraft===true&&(playerNpcReadyDraft!==true||mixed&&!combinedPaidVotes))throw TypeError("Isolated seven-NPC paid vote fixture required");
+ if(combinedPaidVotes===true&&(!mixed||!playerNpcVoteDraft))throw TypeError("Combined fixture requires both existing game modes");
  if(playerNpcIncomingDraft===true&&playerNpcVoteDraft!==true)throw TypeError('Complete typed ordinary incoming fixture required');
  if(playerNpcReadyDraft===true&&playerNpcDraft!==true)throw TypeError("Typed NPC fixture required");
  if(allowAdjacentNpcOutgoing===true&&playerNpcVoteDraft!==true)throw TypeError("Complete typed NPC fixture required for adjacent outgoing");
@@ -56,7 +57,7 @@ export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,che
   const common=await npcHistory();
   return [...own,...common].sort((a,b)=>b.completedAt-a.completedAt||a.eventId.localeCompare(b.eventId)).slice(0,50);
  }:privateHistory;
- registerScopedOrdinaryFixture(db,createOrdinaryScopedBattlePersistence(db,config),now,{namedJudgeRoster,paidPersonal:true,paidViewerMixed:mixed});
+ registerScopedOrdinaryFixture(db,createOrdinaryScopedBattlePersistence(db,config),now,{namedJudgeRoster,paidPersonal:true,paidViewerMixed:mixed,combinedPaidVotes});
  const worker=createGameplayWorker({voteClosure:{db,now,allowTypedOrdinaryNpc:playerNpcReadyDraft===true,allowTypedOrdinaryNpcVote:playerNpcVoteDraft===true},signedChatStart:profile.readOwn,signedChatBattle:challenge,
   signedChatCommit:prepareSignedChatCommitForWorker(env,now,()=>({quorum:7,durationMs:60000}),null,loader,{allowTypedOrdinaryNpc:playerNpcReadyDraft===true,allowTypedOrdinaryNpcVote:playerNpcVoteDraft===true}),
   readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,now,loader),
