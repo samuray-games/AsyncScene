@@ -571,6 +571,29 @@ jobs:
           grep -Fxq 'docs ORDINARY_AUTHORIZED_HISTORY_UI_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_AUTHORIZED_HISTORY_UI_BROWSER_PASS' "$log"
 
+      - name: Actual continuous equal-rank human and incoming NPC game
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_MIXED: '1'
+          ORDINARY_BROWSER_CONTINUOUS: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_ENTRY: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DIRECT: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_AUTHORED: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_INCOMING: '1'
+          ORDINARY_BROWSER_ENTRY_PRICING: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_CONTINUOUS_EQUAL_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_CONTINUOUS_EQUAL_BROWSER_PASS' "$log"
+
       - name: Actual ordinary shared public chat in both game copies
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
