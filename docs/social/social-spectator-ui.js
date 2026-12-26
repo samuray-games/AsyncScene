@@ -189,6 +189,18 @@
       const zone=item.territoryId==="common"&&item.npcDialogue?"Общий спор":root.Game?.OrdinaryTerritory?.zones?.[item.territoryId]?.name||"Территория";
       return zone+" · "+new Date(item.completedAt).toLocaleString("ru-RU");
     }
+    // One read-only rendering of precisely the same verified common NPC
+    // history row. No synthetic message, voter eligibility or second result.
+    function npcHistoryCard(item,opened,idAttribute){
+      const names=item.participants,summary=OUTCOME_LABEL(item.recognizedOutcome,names);
+      const title=names.A+" и "+names.B+" · "+summary+" · "+historyPlaceTime(item);
+      const row=el("details","sp-event-final");
+      row.open=opened;row.setAttribute(idAttribute,item.eventId);
+      row.append(el("summary","",title));
+      const dialogue=el("div","sp-npc-dialogue");
+      for(const line of item.npcDialogue)dialogue.append(el("div","sp-plate",line.speaker+": "+line.text));
+      row.append(dialogue);return row;
+    }
     function updateEvents() {
       const nav = mount.events;
       if (!nav) return;
@@ -221,14 +233,7 @@
           if(item.battleId===result?.battleId||ordinaryDirectory.has(item.battleId))continue;
           const names=item.participants,summary=OUTCOME_LABEL(item.recognizedOutcome,names);
           const title=names.A+" и "+names.B+" · "+summary+" · "+historyPlaceTime(item);
-          const row=item.npcDialogue?el("details","sp-event-final"):el("p","sp-event-final",title);
-          if(item.npcDialogue){
-            row.open=openedNpcHistory.has(item.eventId);
-            row.append(el("summary","",title));
-            const dialogue=el("div","sp-npc-dialogue");
-            for(const line of item.npcDialogue)dialogue.append(el("div","sp-plate",line.speaker+": "+line.text));
-            row.append(dialogue);
-          }
+          const row=item.npcDialogue?npcHistoryCard(item,openedNpcHistory.has(item.eventId),"data-event-id"):el("p","sp-event-final",title);
           row.dataset.eventId=item.eventId;if(item.voteId)row.dataset.voteId=item.voteId;nav.append(row);
         }
         return;
@@ -430,10 +435,12 @@
         shownCards.clear();
         slots.clear();
         resultSlot = null;
+        const npcHistory=mount.ordinary?[...ordinaryHistory.values()].filter(row=>row.npcDialogue&&!items.has(row.battleId)&&row.battleId!==result?.battleId):[];
+        const openedNpcSquare=new Set([...mount.body.querySelectorAll("details[open][data-npc-event-id]")].map(row=>row.dataset.npcEventId));
         mount.body.replaceChildren();
         const container = el("div", "sp-root");
         if (mount.inline) container.id = "socialSpectatorBlock";
-        if (items.size || result || !mount.inline) mount.body.append(container);
+        if (items.size || result || npcHistory.length || !mount.inline) mount.body.append(container);
         if (!items.size && !mount.inline) container.append(el("p", "sp-empty", "Публичных боёв пока нет."));
         for (const [id, { row, direct }] of items) {
           if (!direct) {
@@ -459,6 +466,11 @@
             container.append(slot);
             slots.set(id, slot);
           }
+        }
+        if(npcHistory.length){
+          const common=el("section","sp-ordinary-npc-history");common.setAttribute("aria-label","Завершённые общие споры NPC");
+          for(const item of npcHistory)common.append(npcHistoryCard(item,openedNpcSquare.has(item.eventId),"data-npc-event-id"));
+          container.append(common);
         }
         if (result) {
           resultSlot = el("div", "sp-saved");

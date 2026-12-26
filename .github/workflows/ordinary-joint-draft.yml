@@ -442,6 +442,7 @@ jobs:
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_NO_VOTE_FINAL_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_NPC_EVENT_CARD_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NPC_SQUARE_CARD_BROWSER_PASS" "$log"
           done
 
 
@@ -654,6 +655,7 @@ jobs:
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_NO_VOTE_FINAL_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_NPC_EVENT_CARD_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NPC_SQUARE_CARD_BROWSER_PASS" "$log"
           done
 
       - name: Actual WebKit ordinary network game panels and canonical navigation

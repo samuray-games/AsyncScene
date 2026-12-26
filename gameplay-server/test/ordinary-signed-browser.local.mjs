@@ -786,9 +786,16 @@ async function run(browser,tree,tls){
      await row.locator('summary').click();
      assert.deepEqual(await row.locator('.sp-npc-dialogue .sp-plate').allTextContents(),card.npcDialogue.map(l=>l.speaker+': '+l.text));
      assert.equal(await row.locator('button,input').count(),0);
+     const square=page.locator('#socialSpectatorRoot [data-npc-event-id="'+card.eventId+'"]');
+     await square.waitFor({state:'visible',timeout:15000});assert.equal(await square.count(),1);
+     assert.match(await square.locator('summary').innerText(),/Общий спор/);
+     await square.locator('summary').click();
+     assert.deepEqual(await square.locator('.sp-npc-dialogue .sp-plate').allTextContents(),card.npcDialogue.map(l=>l.speaker+': '+l.text));
+     assert.equal(await square.locator('button,input,textarea,[contenteditable=true]').count(),0);
     }
+    assert.equal(await page.locator('#socialSpectatorRoot [data-npc-event-id]').count(),2);
    }
-   console.log(tree+' ORDINARY_NPC_EVENT_CARD_BROWSER_PASS');
+   console.log(tree+' ORDINARY_NPC_EVENT_CARD_BROWSER_PASS');console.log(tree+' ORDINARY_NPC_SQUARE_CARD_BROWSER_PASS');
   }
   if(explicit){
    for(const [i,page] of pages.entries()){
