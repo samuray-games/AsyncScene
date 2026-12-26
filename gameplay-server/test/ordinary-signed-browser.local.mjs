@@ -52,6 +52,8 @@ const privateChatEnabled=process.env.ORDINARY_BROWSER_PRIVATE_CHAT==='1';
 const revisionEnabled=process.env.ORDINARY_BROWSER_REVISION==='1';
 const moveEnabled=process.env.ORDINARY_BROWSER_MOVE==='1';
 const stickerEnabled=process.env.ORDINARY_BROWSER_STICKER==='1';
+const panelLayout=process.env.ORDINARY_BROWSER_NETWORK_PANELS==='1';
+if(panelLayout)assert.ok(publicChatEnabled&&privateChatEnabled&&mixed&&process.env.ORDINARY_EXPLICIT_MODE==='1');
 function open(){
  const sqlite=new DatabaseSync(':memory:');
  sqlite.exec('PRAGMA foreign_keys=ON');
@@ -151,7 +153,7 @@ async function run(browser,tree,tls){
   const pages=[];const errors=[];const localSaves=[];const browserPhase=new Map();
 
   if(mixed)assert.ok(explicit);
-  if(publicChatEnabled)assert.ok(explicit&&!mixed);
+  if(publicChatEnabled)assert.ok(explicit&&(!mixed||panelLayout));
   if(privateChatEnabled)assert.ok(publicChatEnabled);
   if(revisionEnabled)assert.ok(privateChatEnabled);
   if(moveEnabled)assert.ok(revisionEnabled);
@@ -175,15 +177,15 @@ async function run(browser,tree,tls){
    sqlite.prepare('INSERT INTO gameplay_identity_actor_security VALUES (?,1,1,NULL,?)').run(personId,clock);
    sqlite.prepare('INSERT INTO gameplay_identity_devices VALUES (?,?,1,?,NULL,?)').run(deviceId,personId,JSON.stringify(device.publicJwk),clock);
    sqlite.prepare('INSERT INTO gameplay_identity_sessions VALUES (?,?,?,?,1,1,1,?,?,NULL)').run(sessionId,personId,deviceId,origin,clock,clock+900000);
-   const admitted=await page.evaluate(async ({sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled,moveEnabled,stickerEnabled})=>{
+   const admitted=await page.evaluate(async ({sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled,moveEnabled,stickerEnabled,panelLayout})=>{
     await Game.SocialSession.setSession(sessionId,origin);
     const path='/v1/ordinary-profile',bodyText=JSON.stringify({action:'enter'});
     const headers=await Game.SocialSession.signRequest({method:'POST',path,bodyText,sessionId});
     const res=await fetch(path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:bodyText});
     const result=await res.json();
-    localStorage.setItem(Game.SocialConfig.STORAGE_KEY,JSON.stringify({enabled:true,apiOrigin:origin,...(publicChatEnabled?{ordinaryPublicChat:true}:{}) ,...(privateChatEnabled?{ordinaryPrivateChat:true}:{}) ,...(revisionEnabled?{ordinaryRevisionChat:true}:{}) ,...(moveEnabled?{ordinaryMoveChat:true}:{}) ,...(stickerEnabled?{ordinaryStickerChat:true}:{})}));
+    localStorage.setItem(Game.SocialConfig.STORAGE_KEY,JSON.stringify({enabled:true,apiOrigin:origin,...(publicChatEnabled?{ordinaryPublicChat:true}:{}) ,...(privateChatEnabled?{ordinaryPrivateChat:true}:{}) ,...(revisionEnabled?{ordinaryRevisionChat:true}:{}) ,...(moveEnabled?{ordinaryMoveChat:true}:{}) ,...(stickerEnabled?{ordinaryStickerChat:true}:{}),...(panelLayout?{ordinaryNetworkPanels:true}:{})}));
     return {status:res.status,result};
-   },{sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled,moveEnabled,stickerEnabled});
+   },{sessionId,origin,publicChatEnabled,privateChatEnabled,revisionEnabled,moveEnabled,stickerEnabled,panelLayout});
    assert.equal(admitted.status,200,JSON.stringify(admitted));assert.equal(admitted.result.actorId,personId);
    assert.equal(admitted.result.ordinaryProgress.progress.points,10);
    if(equalRank!=='y')sqlite.prepare('UPDATE ordinary_draft_progress SET influence=? WHERE actor_id=?').run(rankInfluence,'ordinary-network-'+personId);
@@ -210,6 +212,70 @@ async function run(browser,tree,tls){
   const [A,B,C]=pages;
   if(repeatVoter)sqlite.prepare('UPDATE ordinary_draft_progress SET rep=15 WHERE actor_id=?').run('ordinary-network-'+c);
   await A.reload({waitUntil:'domcontentloaded'});await B.reload({waitUntil:'domcontentloaded'});
+  if(panelLayout){
+   const tab=(p,id)=>p.locator('button[data-network-tab="'+id+'"]');
+   const chat=p=>p.locator('#ordinaryNetworkPublicChat'),dm=p=>p.locator('#ordinaryNetworkPrivateChat');
+   const state=async(p,id)=>{
+    await p.waitForFunction(want=>document.querySelector('#ordinaryNetworkBattleMount')?.dataset.networkPanel===want,id,{timeout:15000});
+    assert.equal(await tab(p,id).getAttribute('aria-pressed'),'true');
+   };
+   for(const p of [A,B,C]){
+    await tab(p,'square').waitFor({state:'visible',timeout:15000});await state(p,'square');
+    await chat(p).waitFor({state:'visible',timeout:15000});assert.equal(await dm(p).isVisible(),false);
+    const rect=await tab(p,'events').boundingBox();assert.ok(rect&&rect.height>=44&&rect.y>=0&&rect.y+rect.height<=844,'bottom tabs fit actual viewport');
+    const frame=await p.locator('#ordinaryNetworkUnavailable').boundingBox(),top=await p.locator('#topBar').boundingBox();
+    assert.ok(frame&&top&&Math.abs(frame.y-(top.y+top.height))<=1.5&&Math.abs(frame.y+frame.height-844)<=1.5&&frame.width>=389,'network game occupies screen below balance');
+    assert.ok(await p.evaluate(()=>{const b=document.querySelector('[data-network-tab="events"]'),r=b.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b;}),'bottom tab hit target');
+    await tab(p,'dm').click();await state(p,'dm');assert.ok(await dm(p).isVisible());assert.equal(await chat(p).isVisible(),false);
+    await tab(p,'dm').click();await state(p,'square');
+    await tab(p,'battles').click();await state(p,'battles');assert.ok(await p.locator('.sb-ordinary-links').isVisible());assert.equal(await chat(p).isVisible(),false);
+    await tab(p,'events').click();await state(p,'events');assert.ok(await p.locator('.sp-ordinary-events').isVisible());
+    await tab(p,'events').click();await state(p,'square');
+   }
+   const pub='Настоящая площадь',secret='Настоящая личка';
+   await chat(B).getByRole('textbox',{name:'Сообщение в общий сетевой чат'}).fill(pub);
+   await chat(B).getByRole('button',{name:'Заслать',exact:true}).click();
+   await chat(A).getByText(pub,{exact:true}).waitFor({state:'visible',timeout:15000});
+   await chat(A).getByRole('button',{name:'Личное сообщение: Fictional Bravo',exact:true}).click();await state(A,'dm');
+   await dm(A).getByRole('textbox',{name:'Личное сетевое сообщение'}).fill(secret);
+   await dm(A).getByRole('button',{name:'Заслать',exact:true}).click();
+   await dm(A).getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});
+   await tab(B,'dm').click();await state(B,'dm');
+   await dm(B).getByRole('button',{name:'Fictional Alpha',exact:true}).click();
+   await dm(B).getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});
+   assert.equal(await chat(C).getByText(secret,{exact:true}).count(),0);
+   for(const p of [A,B]){await tab(p,'square').click();await state(p,'square');}
+   await A.locator('.sb-opponent').selectOption(b);
+   await A.getByRole('button',{name:'Вызвать',exact:true}).click();
+   const cardA=A.locator('.sb-card').first();await cardA.locator('.sb-commit').waitFor({state:'visible',timeout:15000});
+   const id=await cardA.getAttribute('data-battle-id');assert.ok(id);
+   await cardA.getByLabel('Тип атаки',{exact:true}).selectOption('N');await cardA.getByLabel('Тип защиты',{exact:true}).selectOption('C');
+   await cardA.getByRole('button',{name:'Готово',exact:true}).click();
+   await A.waitForFunction(id=>Game.SocialBattles.controller.state.views.get(id)?.selfCommitted===true,id,{timeout:15000});
+   await B.reload({waitUntil:'domcontentloaded'});await tab(B,'battles').waitFor({state:'visible',timeout:15000});
+   await tab(B,'battles').click();await state(B,'battles');
+   const own=B.locator('#ordinaryNetworkOwnBattles [data-battle-id="'+id+'"]');
+   await own.getByRole('button',{name:'Показать в чате',exact:true}).click({timeout:15000});await state(B,'square');
+   const cardB=B.locator('.sb-card[data-battle-id="'+id+'"]');await cardB.locator('.sb-commit').waitFor({state:'visible',timeout:15000});
+   await cardB.getByLabel('Тип атаки',{exact:true}).selectOption('T');await cardB.getByLabel('Тип защиты',{exact:true}).selectOption('S');
+   await cardB.getByRole('button',{name:'Готово',exact:true}).click();
+   await B.waitForFunction(id=>Game.SocialBattles.controller.state.views.get(id)?.revealed===true,id,{timeout:15000});
+   await tab(C,'events').click();await state(C,'events');
+   const voteId=sqlite.prepare('SELECT vote_id FROM gameplay_social_votes WHERE battle_id=?').get(id).vote_id;
+   const event=C.locator('#ordinaryNetworkEvents [data-vote-id="'+voteId+'"]');
+   await event.getByRole('button',{name:'Показать в чате',exact:true}).click({timeout:15000});await state(C,'square');
+   await C.locator('#socialSpectatorRoot .sp-card[data-battle-id="'+id+'"]').waitFor({state:'visible',timeout:15000});
+   assert.equal(await C.locator('#socialSpectatorRoot .sp-card[data-battle-id="'+id+'"]').count(),1);
+   for(const [i,p] of pages.entries()){
+    const local=localSaves[i];assert.equal(await p.evaluate(()=>document.getElementById('app').inert),true);
+    const checkpoint=await p.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,local.key);
+    assert.deepEqual(checkpoint.state,local.checkpoint.state);assert.deepEqual(checkpoint.economy,local.checkpoint.economy);
+    await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded',timeout:15000}),p.getByRole('button',{name:'Вернуться в локальную игру'}).click()]);
+    await p.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});await p.evaluate(()=>Game.UI.stopLoops());
+    assert.equal(await p.locator('[data-network-tab]').count(),0);assert.equal(await p.evaluate(()=>Game.__S.me.name),local.name);
+   }
+   assert.deepEqual(errors,[]);console.log(tree+' ORDINARY_NETWORK_PANELS_BROWSER_PASS');return;
+  }
   if(equalRank!=='y'){
    for(const [page,personId] of [[A,a],[B,b]]){
     const select=page.locator('#ordinaryNetworkTerritorySelect');

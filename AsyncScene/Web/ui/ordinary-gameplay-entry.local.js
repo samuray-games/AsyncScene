@@ -104,10 +104,16 @@ function showUnavailable(UI){
    const privateModule=cfg.privateChat===true?await import("../social/ordinary-private-chat.local.mjs"):null;
    const fresh=await G.SocialSession.getSession(cfg.apiOrigin);
    if(fresh?.sessionId===session.sessionId){
-    let privateUI=null;
+    let privateUI=null,panelUI=null;
+    if(cfg.networkPanels===true){
+     const layout=await import("../social/ordinary-network-panels.local.mjs");
+     const latest=await G.SocialSession.getSession(cfg.apiOrigin);
+     if(latest?.sessionId!==session.sessionId)return;
+     panelUI=layout.mountOrdinaryNetworkPanels(target,panel,{privateChat:!!privateModule});
+    }
     const ownActorId="ordinary-network-"+me.actorId;
     const publicUI=module.mountOrdinaryPublicChat(target,cfg,session.sessionId,{ownActorId,
-      onRecipient:privateModule?(id,name)=>privateUI?.selectRecipient(id,name):null});
+      onRecipient:privateModule?(id,name)=>{panelUI?.select("dm");privateUI?.selectRecipient(id,name);}:null});
     if(privateModule&&publicUI)privateUI=privateModule.mountOrdinaryPrivateChat(target,cfg,session.sessionId,ownActorId,publicUI);
    }
   }
