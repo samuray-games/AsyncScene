@@ -533,6 +533,8 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225'
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.58.2-noble@sha256:65cefd09a5e943921ecd3a6e5414c603db2eb161e9eb48f2e2ccc63486dc7dc0
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -542,15 +544,18 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - name: Install locked dependencies and WebKit
+      - name: Install locked dependencies and verify preinstalled WebKit
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           npm ci --ignore-scripts --no-audit --no-fund
-          npx --no-install playwright install --with-deps webkit
+          test "$(node -p "require('playwright/package.json').version")" = "1.58.2"
+          openssl version
+          node --input-type=module -e "import {webkit} from 'playwright'; import {accessSync,constants} from 'node:fs'; accessSync(webkit.executablePath(),constants.X_OK); console.log('LOCKED_WEBKIT_PREINSTALLED',webkit.executablePath());"
       - name: Actual WebKit ordinary entry, battle, repeated spectator votes and history
         env:
           BROWSER_ENGINE: webkit
