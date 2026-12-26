@@ -37,9 +37,11 @@ const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=u
 const a='a2000000-0000-4000-8000-000000000001', b='a2000000-0000-4000-8000-000000000002',c='a2000000-0000-4000-8000-000000000003';
 const mixed=process.env.ORDINARY_BROWSER_MIXED==='1';
 const continuousBrowser=process.env.ORDINARY_BROWSER_CONTINUOUS==='1';
+const pairCooldownBrowser=process.env.ORDINARY_BROWSER_PAIR_COOLDOWN==='1';
 const noVote=process.env.ORDINARY_BROWSER_NO_VOTE==='1';
 const npcPublicHistory=process.env.ORDINARY_BROWSER_NPC_HISTORY==='1';
 if(npcPublicHistory)assert.ok(noVote);
+if(pairCooldownBrowser)assert.ok(noVote&&!continuousBrowser&&!npcPublicHistory);
 if(noVote)assert.ok(!mixed&&process.env.ORDINARY_EXPLICIT_MODE==='1');
 const equalRank=process.env.ORDINARY_BROWSER_EQUAL_RANK||'y';
 assert.ok(['y','o','r'].includes(equalRank));
@@ -78,7 +80,7 @@ function open(){
  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).sort())sqlite.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  for(const f of ['identity-session-schema.sql','owner-battle-pair-schema.sql','chat-battle-create-effect.sql','chat-battle-commit-effect.sql'])sqlite.exec(readFileSync(new URL('../production/'+f,import.meta.url),'utf8'));
  for(const f of ['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-named-judge-fixture.sql','ordinary-profile-admission-draft.sql','ordinary-challenge-draft.sql','ordinary-signed-move-draft.sql','ordinary-authored-draw-recognition-draft.sql'])sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/'+f,import.meta.url),'utf8'));
- if(continuousBrowser)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-human-pair-cooldown-draft.sql',import.meta.url),'utf8'));
+ if(continuousBrowser||pairCooldownBrowser)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-human-pair-cooldown-draft.sql',import.meta.url),'utf8'));
  if(entryPricing)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-entry-pricing-draft.sql',import.meta.url),'utf8'));
  if(playerNpcDirect)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-player-npc-ready-draft.sql',import.meta.url),'utf8'));
  if(playerNpcDraw)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-player-npc-vote-draft.sql',import.meta.url),'utf8'));
@@ -166,7 +168,7 @@ async function run(browser,tree,tls){
    env.ORDINARY_STAGING_ONLY='fictional-ordinary-staging';
    staging=createOrdinaryStagingCompositionDraft({env,fixturePeople:[...eligible.values()],now:()=>clock,
     checkPair:args.checkPair,isOrdinaryPairAvailable:args.isOrdinaryPairAvailable,namedJudgeRoster:roster,config,mixed,repeatVoter,
-    publicChat:publicChatEnabled,privateChat:privateChatEnabled,revisionChat:revisionEnabled,moveChat:moveEnabled,typedTrophies:trophyShareEnabled,npcPublicHistory,playerNpcDraft:playerNpcEntry,playerNpcReadyDraft:playerNpcDirect,playerNpcVoteDraft:playerNpcDraw,playerNpcIncomingDraft:playerNpcIncoming,humanPairCooldown:continuousBrowser,combinedPaidVotes:continuousBrowser,pickNpcReady:values=>values.includes('N')?'N':'C',
+    publicChat:publicChatEnabled,privateChat:privateChatEnabled,revisionChat:revisionEnabled,moveChat:moveEnabled,typedTrophies:trophyShareEnabled,npcPublicHistory,playerNpcDraft:playerNpcEntry,playerNpcReadyDraft:playerNpcDirect,playerNpcVoteDraft:playerNpcDraw,playerNpcIncomingDraft:playerNpcIncoming,humanPairCooldown:continuousBrowser||pairCooldownBrowser,combinedPaidVotes:continuousBrowser,pickNpcReady:values=>values.includes('N')?'N':'C',
     buildGenesis({createdAt,participants}){const r=lc.createBattle({battleId:crypto.randomUUID(),createdAt,deadlineAt:createdAt+600000,participants});return r.ok?r.state:null}});
    worker=staging;
   }else{
@@ -824,6 +826,29 @@ async function run(browser,tree,tls){
    }
    await worker.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
    console.log(tree+' ORDINARY_NO_VOTE_FINAL_BROWSER_PASS');
+   if(pairCooldownBrowser){
+    const receipt=sqlite.prepare('SELECT created_at_ms FROM ordinary_draft_chat_battle_creates WHERE battle_id=?').get(id);assert.ok(receipt);
+    const boundary=receipt.created_at_ms+180000;assert.ok(clock<boundary);
+    // Actual server clock remains below the agreed three-minute boundary.
+    // Wait for the normal signed directory response, not a manual reload.
+    clock=boundary-1;await A.bringToFront();
+    const playersRead=A.waitForResponse(r=>new URL(r.url()).pathname==='/v1/players'&&r.status()===200,{timeout:20000});
+    const beforeDirectory=await (await playersRead).json();assert.ok(!beforeDirectory.players.some(p=>p.actorId===b));
+    await A.locator('.sb-cooldown-hint').waitFor({state:'visible',timeout:15000});
+    assert.match(await A.locator('.sb-cooldown-hint').innerText(),/3 минуты/);assert.equal(await A.locator('.sb-opponent option[value="'+b+'"]').count(),0);
+    assert.equal(await A.locator('.sb-challenge-btn').isEnabled(),false);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_chat_battle_creates').get().n,1);
+    clock=boundary;
+    await A.locator('.sb-opponent option[value="'+b+'"]').waitFor({state:'attached',timeout:20000});
+    assert.equal(await A.locator('.sb-cooldown-hint').count(),0);
+    await A.locator('.sb-opponent').selectOption(b);await A.getByRole('button',{name:'Вызвать',exact:true}).click();
+    const nextCard=A.locator('.sb-card:not([data-battle-id="'+id+'"])');await nextCard.waitFor({state:'visible',timeout:15000});
+    const nextId=await nextCard.getAttribute('data-battle-id');assert.notEqual(nextId,id);
+    const next=sqlite.prepare('SELECT actor_id,opponent_id,created_at_ms FROM ordinary_draft_chat_battle_creates WHERE battle_id=?').get(nextId);
+    assert.deepEqual({...next},{actor_id:a,opponent_id:b,created_at_ms:boundary});
+    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result').get().n,1);
+    console.log(tree+' ORDINARY_HUMAN_PAIR_COOLDOWN_UI_BROWSER_PASS');
+   }
   }else{
   const vote=sqlite.prepare('SELECT d.deadline_at_ms,v.trigger_reason FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').get(id);
   assert.equal(vote.trigger_reason,mixed?'DRAW':'AUTHORED_TEXT');

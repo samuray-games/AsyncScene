@@ -385,8 +385,8 @@ jobs:
           set -euo pipefail
           test "$(git hash-object docs/conflict/tactical-resolver.js)" = be66af4ca1075653261d37d7384108a48fe9de1a
           test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 760480a3c0ca57d8fa140ea5ca57e8cbf2799357
-          test "$(git hash-object docs/social/social-battles-ui.js)" = 7b9a6dd89401422b942463aac551ff28c8b7fa91
-          test "$(git hash-object AsyncScene/Web/social/social-battles-ui.js)" = 7b9a6dd89401422b942463aac551ff28c8b7fa91
+          test "$(git hash-object docs/social/social-battles-ui.js)" = 23478ee938e120807fe9ba7e8c99561117d3389f
+          test "$(git hash-object AsyncScene/Web/social/social-battles-ui.js)" = 23478ee938e120807fe9ba7e8c99561117d3389f
           test "$(git hash-object docs/social/social-battles.css)" = d9e20099f7bd57cdba739f49e034cd699e658279
           npm ci --ignore-scripts --no-audit --no-fund
           export CHROMIUM="$(command -v chromium || command -v google-chrome)"
@@ -574,6 +574,23 @@ jobs:
           grep -Fxq 'AsyncScene/Web ORDINARY_REPEAT_VIEWER_BROWSER_PASS' "$log"
           grep -Fxq 'docs ORDINARY_AUTHORIZED_HISTORY_UI_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_AUTHORIZED_HISTORY_UI_BROWSER_PASS' "$log"
+
+      - name: Actual ordinary same-pair availability and cooldown in both game copies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_NO_VOTE: '1'
+          ORDINARY_BROWSER_PAIR_COOLDOWN: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_HUMAN_PAIR_COOLDOWN_UI_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_HUMAN_PAIR_COOLDOWN_UI_BROWSER_PASS' "$log"
 
       - name: Actual continuous equal-rank human and incoming NPC game
         env:

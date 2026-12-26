@@ -787,7 +787,7 @@
         }
       }
       if (state.me) {
-        if (state.players.length || !state.battles.length) mount.body.append(renderChallenge());
+        if (state.players.length || !state.battles.length || (ordinaryOwned(state.me) && state.battles.every(summary => ["final", "expired"].includes(state.views.get(summary.battleId)?.phase || summary.phase)))) mount.body.append(renderChallenge());
         for (const summary of state.battles) {
           const card = renderCard(summary);
           if (state.expanded === summary.battleId) lastCard = card;
@@ -841,6 +841,9 @@
       const go = button(state.creating ? "Вызываем…" : "Вызвать", () => challenge(select.value), "sb-challenge-btn");
       select.disabled = go.disabled = state.creating || !state.players.length;
       row.append(select, go);
+      if (ordinaryOwned(state.me) && !state.players.length && state.battles.length) {
+        row.append(el("small", "sb-cooldown-hint", "Список обновляется сам. Повторный вызов того же игрока — не раньше чем через 3 минуты после прошлого вызова."));
+      }
       return row;
     }
 
