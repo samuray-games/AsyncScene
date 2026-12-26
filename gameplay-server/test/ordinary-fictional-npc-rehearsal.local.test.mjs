@@ -22,10 +22,11 @@ function bind(sql,args=[]){return {sql,args,bind(...v){return bind(sql,v)},run()
 const db={prepare(sql){return useD1?platform.env.DB.prepare(sql):bind(sql)},async batch(stmts){if(useD1)return platform.env.DB.batch(stmts);sqlite.exec('BEGIN IMMEDIATE');try{const out=stmts.map(s=>/^\s*SELECT\b/i.test(s.sql)?s.all():s.run());sqlite.exec('COMMIT');return out}catch(e){sqlite.exec('ROLLBACK');throw e}}};
 const start=1798000030000,closeAt=start+180000;
 let now=start-1000;
-const make=()=>createOrdinaryFictionalEntrypoint({now:()=>now});
+const diagnostics=[];
+const make=()=>createOrdinaryFictionalEntrypoint({now:()=>now,diagnostic:code=>diagnostics.push(code)});
 const origin='https://fictional.example';
 const env={DB:db,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging',ORDINARY_STAGING_DATASET:'disposable-fictional-npc-v2',
- ORDINARY_STAGING_NPC_REHEARSAL:'fictional-one-rehearsal-v2',ORDINARY_STAGING_NPC_START_MS:String(start),ORDINARY_STAGING_NPC_CLOSE_MS:String(closeAt),
+ ORDINARY_STAGING_NPC_REHEARSAL:'fictional-one-rehearsal-v2',ORDINARY_STAGING_NPC_DIAGNOSTICS:'fictional-npc-diagnostics-v1',ORDINARY_STAGING_NPC_START_MS:String(start),ORDINARY_STAGING_NPC_CLOSE_MS:String(closeAt),
  ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'300000',SIGNED_VOTE_MAX_BODY_BYTES:'4096',
  ADMIN_CONTROL_TOKEN:'fixture-only-unused-control-token'.padEnd(40,'_'),COMMIT_WINDOW_MS:'600000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
 const roster=[['npc_weak',1],['npc_sad',2],['npc_meme',3],['npc_rin',4],['npc_troll',5],['npc_hot',7],['npc_veteran',15],['npc_yuna',9],['npc_queen',12]];
@@ -54,27 +55,35 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  // Seven old personal judges cannot start the two-NPC/seven-judge v2 run.
  assert.equal((await app.fetch(new Request(origin+'/v1/me'),env)).status,503);
  await app.scheduled({scheduledTime:start},env);
+ assert.deepEqual(diagnostics.splice(0),['scheduled_received','guard_roster','composition_rejected']);
  assert.equal((await q()).n,0);
  for(const p of roster.slice(7))await seed(p);
  const baseline=await readOrdinaryProgressSnapshot(db);
  assert.equal((await app.scheduled({scheduledTime:start},env)).kind,'outside_fixture_window');
+ assert.deepEqual(diagnostics.splice(0),['scheduled_received','composition_ready','outside_fixture_window']);
  now=start;
  assert.equal((await app.scheduled({scheduledTime:start+1},env)).kind,'not_fixture_slot');
+ assert.deepEqual(diagnostics.splice(0),['scheduled_received','composition_ready','not_fixture_slot']);
  await app.scheduled({scheduledTime:start},{...env,ORDINARY_STAGING_DATASET:'disposable-fictional-v1'});
+ assert.deepEqual(diagnostics,[]);
+ await app.scheduled({scheduledTime:start+1},{...env,ORDINARY_STAGING_NPC_DIAGNOSTICS:undefined});assert.deepEqual(diagnostics,[]);
  assert.equal((await q()).n,0);
  assert.deepEqual(await readOrdinaryProgressSnapshot(db),baseline);
  const began=await app.scheduled({scheduledTime:start},env);
  assert.equal(began.kind,'start');assert.equal(began.direct.kind,'saved');assert.equal(began.direct.state.recognizedOutcome,'A_WIN');
  assert.equal(began.draw.kind,'vote_pending');assert.equal(began.draw.state.mechanicalOutcome,'DRAW');
+ assert.deepEqual(diagnostics.splice(0),['scheduled_received','composition_ready','start_direct_saved','start_draw_pending']);
  assert.equal((await q()).n,2);
  const onStart=await readOrdinaryProgressSnapshot(db);assert.equal(onStart.revision,baseline.revision+1);
  const again=await app.scheduled({scheduledTime:start},env);
  assert.equal(again.direct.kind,'already_saved');assert.equal(again.draw.kind,'vote_pending');
+ assert.deepEqual(diagnostics.splice(0),['scheduled_received','composition_ready','start_direct_saved','start_draw_pending']);
  assert.deepEqual(await readOrdinaryProgressSnapshot(db),onStart);
  if(useD1){await platform.dispose();platform=await openD1();}else{sqlite.close();sqlite=new DatabaseSync(path);}
  app=make();now=closeAt;
  const end=await app.scheduled({scheduledTime:closeAt},env);
  assert.equal(end.kind,'close');assert.equal(end.draw.kind,'saved');assert.equal(end.draw.votes.length,7);
+ assert.deepEqual(diagnostics.splice(0),['scheduled_received','composition_ready','close_saved']);
  assert.equal(new Set(end.draw.votes.map(v=>v.npcId)).size,7);
  const after=await readOrdinaryProgressSnapshot(db);
  assert.equal(after.revision,baseline.revision+2);
@@ -83,14 +92,17 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_social_votes').first()).n,0);
  const endAgain=await app.scheduled({scheduledTime:closeAt},env);
  assert.equal(endAgain.draw.kind,'already_saved');assert.deepEqual(endAgain.draw.votes,end.draw.votes);
+ assert.deepEqual(diagnostics.splice(0),['scheduled_received','composition_ready','close_saved']);
  now=closeAt+180000;
  assert.equal((await app.scheduled({scheduledTime:start},env)).kind,'outside_fixture_window');
+ assert.deepEqual(diagnostics.splice(0),['scheduled_received','composition_ready','outside_fixture_window']);
  assert.deepEqual(await readOrdinaryProgressSnapshot(db),after);
  assert.equal((await app.fetch(new Request(origin+'/v1/npc-rehearsal',{method:'POST'}),env)).status,404);
  // A fresh dataset containing a non-fixture person fails closed, with no additional writes.
  await db.prepare('INSERT INTO gameplay_persons(person_id,created_at_ms) VALUES (?,?)').bind('a9000000-0000-4000-8000-000000000001',now).run();
  assert.equal((await app.fetch(new Request(origin+'/v1/me'),env)).status,503);
  assert.equal(await app.scheduled({scheduledTime:closeAt},env),undefined);
+ assert.deepEqual(diagnostics.splice(0),['scheduled_received','guard_foreign_fixture','composition_rejected']);
  assert.equal((await q()).n,2);
  console.log(useD1?'ORDINARY_FICTIONAL_NPC_REHEARSAL_D1_PASS':'ORDINARY_FICTIONAL_NPC_REHEARSAL_SQLITE_PASS');
 }finally{if(platform)await platform.dispose();if(sqlite)sqlite.close();rmSync(dir,{recursive:true,force:true});}
