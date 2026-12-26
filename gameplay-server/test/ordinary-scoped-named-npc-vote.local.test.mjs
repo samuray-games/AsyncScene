@@ -2,7 +2,8 @@
 // SQLite fixture. No network requests, auth changes, real data or live deploy.
 // Participants' moves are prepared by the actual game lifecycle in the fixture.
 import { DatabaseSync } from 'node:sqlite';
-import {readdirSync,readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {readdirSync,readFileSync,writeFileSync,mkdtempSync,rmSync,cpSync,statSync,chmodSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -71,6 +72,16 @@ const witnessSqliteDir=witnessFixture&&!useD1?mkdtempSync(join(tmpdir(),'ordinar
 const witnessSqlitePath=witnessSqliteDir?join(witnessSqliteDir,'world.sqlite'):null;
 let sqlite=useD1?null:new DatabaseSync(witnessSqlitePath??':memory:');
 let platform=null,tmp=null,reopenPlatform=null;
+let backupEvidence=null;
+function directoryManifest(dir,prefix=''){
+ const rows=[];
+ for(const item of readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))){
+  const relative=prefix+item.name,entry=join(dir,item.name);
+  if(item.isDirectory())rows.push(...directoryManifest(entry,relative+'/'));
+  else{assert.ok(item.isFile(),'fixture backup must contain only regular files');const bytes=readFileSync(entry);rows.push({path:relative,size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});}
+ }
+ return rows;
+}
 let clock=Date.now();const initialNow=clock;
 const migrations=new URL('../migrations/',import.meta.url);
 try{
@@ -89,7 +100,7 @@ try{
   const configPath=join(tmp,'wrangler.json');
   writeFileSync(join(tmp,'fixture.mjs'),'export default {fetch(){return new Response("disposable ordinary named fixture")}};');
   writeFileSync(configPath,JSON.stringify({name:'ordinary-named-judge-fixture',main:'fixture.mjs',compatibility_date:'2026-12-24',workers_dev:false,d1_databases:[{binding:'DB',database_name:'fictional-named-judges',database_id:'00000000-0000-4000-8000-000000000001',remote:false}]}));
-  reopenPlatform=()=>getPlatformProxy({configPath,persist:restartD1||witnessRestartD1?{path:join(tmp,'persisted-d1')}:false});
+  reopenPlatform=(path=join(tmp,'persisted-d1'))=>getPlatformProxy({configPath,persist:restartD1||witnessRestartD1?{path}:false});
   platform=await reopenPlatform();
   db=platform.env.DB;
   // Use sqlite's parser only to split complete statements (including trigger bodies).
@@ -282,11 +293,21 @@ print(json.dumps(out))
   }
  }
  let worker=createGameplayWorker(adapters);
- async function restartOrdinaryFixture(){
-  // Reopen actual local workerd D1 with the same private fixture directory.
-  // No schema migration, seeding, cloud call, or retained old DB adapter.
+ async function restartOrdinaryFixture({restoreBackup=false}={}){
+  // Reopen actual local workerd D1 after closing the source writer. The optional
+  // copy/restore tests a separate closed fictional database, never production.
   await platform.dispose();platform=null;
-  platform=await reopenPlatform();db=platform.env.DB;env.DB=db;
+  let storage;
+  if(restoreBackup){
+   assert.ok(restartD1&&tmp&&(statSync(tmp).mode&0o077)===0,'private disposable fixture directory required');
+   const source=join(tmp,'persisted-d1'),backup=join(tmp,'backup-d1');storage=join(tmp,'restored-d1');
+   const sourceManifest=directoryManifest(source);assert.ok(sourceManifest.length>0&&sourceManifest.some(row=>row.size>0));
+   cpSync(source,backup,{recursive:true,errorOnExist:true,force:false});chmodSync(backup,0o700);
+   assert.deepEqual(directoryManifest(backup),sourceManifest);assert.equal(statSync(backup).mode&0o077,0);
+   cpSync(backup,storage,{recursive:true,errorOnExist:true,force:false});chmodSync(storage,0o700);
+   assert.deepEqual(directoryManifest(storage),sourceManifest);backupEvidence={source,backup,manifest:sourceManifest};
+  }
+  platform=await reopenPlatform(storage);db=platform.env.DB;env.DB=db;
   a=createOrdinaryNetworkEntry(db,{personId:personA});b=createOrdinaryNetworkEntry(db,{personId:personB});
   const box={Game:{}};box.window=box;
   vm.runInNewContext(readFileSync(new URL('../../docs/ordinary-territory.js',import.meta.url),'utf8'),box);
@@ -606,6 +627,15 @@ print(json.dumps(out))
   assert.deepEqual(await db.prepare('SELECT status,human_count,npc_count,count_a,count_b,final_choice FROM gameplay_social_vote_deadlines WHERE vote_id=?').bind(vote.vote_id).first(),close);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_result WHERE battle_id=?').bind(battleId).first()).n,1);
   console.log('ORDINARY_D1_FINAL_RESTART_PASS');
+  // After the old same-directory restart has passed, restore a separate copy
+  // and run the actual native scheduler again. Existing signed reads below
+  // also run on this restored instance, with no migrations or reseeding.
+  await restartOrdinaryFixture({restoreBackup:true});
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+  assert.deepEqual(JSON.parse((await db.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first()).state_json),nativeSaved);
+  await worker.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+  assert.deepEqual(await db.prepare('SELECT status,human_count,npc_count,count_a,count_b,final_choice FROM gameplay_social_vote_deadlines WHERE vote_id=?').bind(vote.vote_id).first(),close);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_result WHERE battle_id=?').bind(battleId).first()).n,1);
  }
  if(signedAdmission){
   for(const i of [0,1]){
@@ -734,6 +764,12 @@ print(json.dumps(out))
    }
    console.log(useD1?'ORDINARY_REPEAT_VIEWER_D1_PASS':'ORDINARY_REPEAT_VIEWER_SQLITE_PASS');
   }
+ }
+ if(backupEvidence){
+  assert.deepEqual(directoryManifest(backupEvidence.source),backupEvidence.manifest);
+  assert.deepEqual(directoryManifest(backupEvidence.backup),backupEvidence.manifest);
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+  console.log('ORDINARY_D1_PRIVATE_BACKUP_RESTORE_PASS');
  }
  console.log('ORDINARY_NAMED_FIXTURE_ROWS',JSON.stringify(named.results));
  if(authoredOverlay&&!authoredFixture)console.log(useD1?'ORDINARY_AUTHORED_LEGACY_DRAW_D1_PASS':'ORDINARY_AUTHORED_LEGACY_DRAW_SQLITE_PASS');
