@@ -790,3 +790,28 @@ jobs:
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_DESKTOP_SIGNED_BROWSER_PASS" "$log"
           done
+      - name: Actual integrated network panels at desktop viewport
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_DESKTOP: '1'
+          ORDINARY_BROWSER_PUBLIC_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+          ORDINARY_BROWSER_REVISION: '1'
+          ORDINARY_BROWSER_MOVE: '1'
+          ORDINARY_BROWSER_STICKER: '1'
+          ORDINARY_BROWSER_MIXED: '1'
+          ORDINARY_BROWSER_NETWORK_PANELS: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_DESKTOP_FULL_PANELS_BROWSER_PASS" "$log"
+          done

@@ -54,7 +54,7 @@ const moveEnabled=process.env.ORDINARY_BROWSER_MOVE==='1';
 const stickerEnabled=process.env.ORDINARY_BROWSER_STICKER==='1';
 const panelLayout=process.env.ORDINARY_BROWSER_NETWORK_PANELS==='1';
 const desktop=process.env.ORDINARY_BROWSER_DESKTOP==='1';
-if(desktop)assert.ok(process.env.ORDINARY_EXPLICIT_MODE==='1'&&!panelLayout,'desktop ordinary cycle uses the standard entry');
+if(desktop)assert.ok(process.env.ORDINARY_EXPLICIT_MODE==='1','desktop ordinary cycle uses the standard entry');
 const playerNpcEntry=process.env.ORDINARY_BROWSER_PLAYER_NPC_ENTRY==='1';
 const playerNpcDirect=process.env.ORDINARY_BROWSER_PLAYER_NPC_DIRECT==='1';
 const playerNpcDraw=process.env.ORDINARY_BROWSER_PLAYER_NPC_DRAW==='1';
@@ -370,9 +370,10 @@ async function run(browser,tree,tls){
    for(const p of [A,B,C]){
     await tab(p,'square').waitFor({state:'visible',timeout:15000});await state(p,'square');
     await chat(p).waitFor({state:'visible',timeout:15000});assert.equal(await dm(p).isVisible(),false);
-    const rect=await tab(p,'events').boundingBox();assert.ok(rect&&rect.height>=44&&rect.y>=0&&rect.y+rect.height<=844,'bottom tabs fit actual viewport');
+    const viewport=p.viewportSize();assert.deepEqual(viewport,desktop?{width:1440,height:900}:{width:390,height:844});
+    const rect=await tab(p,'events').boundingBox();assert.ok(rect&&rect.height>=44&&rect.y>=0&&rect.y+rect.height<=viewport.height,'bottom tabs fit actual viewport');
     const frame=await p.locator('#ordinaryNetworkUnavailable').boundingBox(),top=await p.locator('#topBar').boundingBox();
-    assert.ok(frame&&top&&Math.abs(frame.y-(top.y+top.height))<=1.5&&Math.abs(frame.y+frame.height-844)<=1.5&&frame.width>=389,'network game occupies screen below balance');
+    assert.ok(frame&&top&&Math.abs(frame.y-(top.y+top.height))<=1.5&&Math.abs(frame.y+frame.height-viewport.height)<=1.5&&frame.width>=viewport.width-1,'network game occupies screen below balance');
     assert.ok(await p.evaluate(()=>{const b=document.querySelector('[data-network-tab="events"]'),r=b.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b;}),'bottom tab hit target');
     await tab(p,'dm').click();await state(p,'dm');assert.ok(await dm(p).isVisible());assert.equal(await chat(p).isVisible(),false);
     await tab(p,'dm').click();await state(p,'square');
@@ -476,7 +477,7 @@ async function run(browser,tree,tls){
     await p.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});await p.evaluate(()=>Game.UI.stopLoops());
     assert.equal(await p.locator('[data-network-tab]').count(),0);assert.equal(await p.evaluate(()=>Game.__S.me.name),local.name);
    }
-   assert.deepEqual(errors,[]);console.log(tree+' ORDINARY_NETWORK_PANELS_BROWSER_PASS');console.log(tree+' ORDINARY_NETWORK_FULL_PANELS_CYCLE_BROWSER_PASS');return;
+   assert.deepEqual(errors,[]);console.log(tree+' ORDINARY_NETWORK_PANELS_BROWSER_PASS');console.log(tree+' ORDINARY_NETWORK_FULL_PANELS_CYCLE_BROWSER_PASS');if(desktop)console.log(tree+' ORDINARY_DESKTOP_FULL_PANELS_BROWSER_PASS');return;
   }
   if(equalRank!=='y'){
    for(const [page,personId] of [[A,a],[B,b]]){
