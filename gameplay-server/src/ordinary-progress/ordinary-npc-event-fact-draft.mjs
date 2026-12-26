@@ -1,6 +1,6 @@
 // Internal projection of the same ordinary event result and actual paid
 // ballots. No new memory store, effect, human identity or public route.
-const npcNames=Object.freeze({npc_weak:'Слабак',npc_sad:'Грустный',npc_meme:'Мемолог',npc_rin:'Рин',
+export const npcNames=Object.freeze({npc_weak:'Слабак',npc_sad:'Грустный',npc_meme:'Мемолог',npc_rin:'Рин',
  npc_troll:'Троль',npc_hot:'Горячий',npc_yuna:'Юна',npc_queen:'Королева',npc_veteran:'Ветеран'});
 export async function readOrdinaryNpcEventFact(db,battleId){
  const r=await db.prepare(`

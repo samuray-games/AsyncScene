@@ -37,6 +37,8 @@ const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=u
 const a='a2000000-0000-4000-8000-000000000001', b='a2000000-0000-4000-8000-000000000002',c='a2000000-0000-4000-8000-000000000003';
 const mixed=process.env.ORDINARY_BROWSER_MIXED==='1';
 const noVote=process.env.ORDINARY_BROWSER_NO_VOTE==='1';
+const npcPublicHistory=process.env.ORDINARY_BROWSER_NPC_HISTORY==='1';
+if(npcPublicHistory)assert.ok(noVote);
 if(noVote)assert.ok(!mixed&&process.env.ORDINARY_EXPLICIT_MODE==='1');
 const equalRank=process.env.ORDINARY_BROWSER_EQUAL_RANK||'y';
 assert.ok(['y','o','r'].includes(equalRank));
@@ -113,7 +115,7 @@ async function run(browser,tree,tls){
    env.ORDINARY_STAGING_ONLY='fictional-ordinary-staging';
    staging=createOrdinaryStagingCompositionDraft({env,fixturePeople:[...eligible.values()],now:()=>clock,
     checkPair:args.checkPair,isOrdinaryPairAvailable:args.isOrdinaryPairAvailable,namedJudgeRoster:roster,config,mixed,repeatVoter,
-    publicChat:publicChatEnabled,privateChat:privateChatEnabled,revisionChat:revisionEnabled,moveChat:moveEnabled,
+    publicChat:publicChatEnabled,privateChat:privateChatEnabled,revisionChat:revisionEnabled,moveChat:moveEnabled,npcPublicHistory,
     buildGenesis({createdAt,participants}){const r=lc.createBattle({battleId:crypto.randomUUID(),createdAt,deadlineAt:createdAt+600000,participants});return r.ok?r.state:null}});
    worker=staging;
   }else{
@@ -615,6 +617,38 @@ async function run(browser,tree,tls){
     console.log(tree+' ORDINARY_REPEAT_VIEWER_BROWSER_PASS');
    }
   }
+  }
+  if(npcPublicHistory){
+   // Same signed ordinary entry, two admitted fictional citizens, actual
+   // ordinary NPC rounds; no new route or permission to vote as a fighter.
+   const directNpcId=crypto.randomUUID(),drawNpcId=crypto.randomUUID();
+   const pair=ids=>()=>ids.shift();
+   clock=Math.max(clock+1000,Date.now()+1);
+   const directNpc=await staging.runOrdinaryNpcCycleOnce({battleId:directNpcId,pickPair:pair(['npc_veteran','npc_weak']),pickMove:()=>0});
+   assert.equal(directNpc.kind,'saved');assert.equal(directNpc.state.recognizedOutcome,'A_WIN');
+   clock+=1000;
+   const npcDraw=await staging.runOrdinaryNpcCycleOnce({battleId:drawNpcId,pickPair:pair(['npc_rin','npc_sad']),pickMove:()=>0});
+   assert.equal(npcDraw.kind,'vote_pending');
+   const nowCards=await staging.readOrdinaryNpcCardHistory();
+   assert.ok(!nowCards.some(x=>x.battleId===drawNpcId));
+   clock=npcDraw.deadlineAt;let i=0;
+   const npcFinal=await staging.closeOrdinaryNpcEvent(drawNpcId,{random:()=>i++<4?0.1:0.9});
+   assert.equal(npcFinal.kind,'saved');assert.equal(npcFinal.votes.length,7);
+   const cards=await staging.readOrdinaryNpcCardHistory();
+   assert.equal(cards.length,2);
+   for(const page of [A,B]){
+    await page.reload({waitUntil:'domcontentloaded'});
+    for(const card of cards){
+     const row=page.locator('#ordinaryNetworkEvents [data-event-id="'+card.eventId+'"]');
+     await row.waitFor({state:'visible',timeout:15000});
+     assert.equal(await row.count(),1);
+     assert.match(await row.locator('summary').innerText(),/Общий спор/);
+     await row.locator('summary').click();
+     assert.deepEqual(await row.locator('.sp-npc-dialogue .sp-plate').allTextContents(),card.npcDialogue.map(l=>l.speaker+': '+l.text));
+     assert.equal(await row.locator('button,input').count(),0);
+    }
+   }
+   console.log(tree+' ORDINARY_NPC_EVENT_CARD_BROWSER_PASS');
   }
   if(explicit){
    for(const [i,page] of pages.entries()){

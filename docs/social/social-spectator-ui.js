@@ -186,12 +186,13 @@
 
     // Navigation only. Never put a second ballot in the legacy NPC events store.
     function historyPlaceTime(item){
-      const zone=root.Game?.OrdinaryTerritory?.zones?.[item.territoryId]?.name||"Территория";
+      const zone=item.territoryId==="common"&&item.npcDialogue?"Общий спор":root.Game?.OrdinaryTerritory?.zones?.[item.territoryId]?.name||"Территория";
       return zone+" · "+new Date(item.completedAt).toLocaleString("ru-RU");
     }
     function updateEvents() {
       const nav = mount.events;
       if (!nav) return;
+      const openedNpcHistory=new Set([...nav.querySelectorAll("details[open][data-event-id]")].map(row=>row.dataset.eventId));
       nav.replaceChildren();
       if(mount.ordinary){
         if(result&&isVoteId(result.voteId)){
@@ -219,7 +220,15 @@
         for(const item of ordinaryHistory.values()){
           if(item.battleId===result?.battleId||ordinaryDirectory.has(item.battleId))continue;
           const names=item.participants,summary=OUTCOME_LABEL(item.recognizedOutcome,names);
-          const row=el("p","sp-event-final",names.A+" и "+names.B+" · "+summary+" · "+historyPlaceTime(item));
+          const title=names.A+" и "+names.B+" · "+summary+" · "+historyPlaceTime(item);
+          const row=item.npcDialogue?el("details","sp-event-final"):el("p","sp-event-final",title);
+          if(item.npcDialogue){
+            row.open=openedNpcHistory.has(item.eventId);
+            row.append(el("summary","",title));
+            const dialogue=el("div","sp-npc-dialogue");
+            for(const line of item.npcDialogue)dialogue.append(el("div","sp-plate",line.speaker+": "+line.text));
+            row.append(dialogue);
+          }
           row.dataset.eventId=item.eventId;if(item.voteId)row.dataset.voteId=item.voteId;nav.append(row);
         }
         return;
@@ -399,6 +408,13 @@
              row.voteId!==null&&!isVoteId(row.voteId)||typeof row.participants?.A!=="string"||typeof row.participants?.B!=="string"||
              !["A_WIN","B_WIN","DRAW"].includes(row.recognizedOutcome)||!Number.isSafeInteger(row.completedAt)||row.completedAt<0||
              typeof row.territoryId!=="string")continue;
+          // Completed ordinary NPC events are common, read-only dialogue. No
+          // signed vote ID or participant capabilities are inferred from them.
+          if(row.npcDialogue!==undefined&&(
+             !["ordinary-npc-direct-result","ordinary-npc-event-ballots"].includes(row.provenance)||row.territoryId!=="common"||row.voteId!==null||
+             !Array.isArray(row.npcDialogue)||row.npcDialogue.length!==4||row.npcDialogue.some((l,i)=>
+               l?.speaker!==row.participants[i===0||i===3?"A":"B"]||l.kind!==(i===0||i===2?"attack":"defense")||
+               typeof l.text!=="string"||!l.text.trim())))continue;
           ordinaryHistory.set(row.eventId,row);
         }
       }

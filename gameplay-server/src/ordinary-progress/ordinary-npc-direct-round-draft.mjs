@@ -15,7 +15,7 @@ const ordinaryIds=new Set(['npc_weak','npc_sad','npc_meme','npc_rin','npc_troll'
 const attack=['N','P','T'],defense=['S','C','G'];
 const lifecycle=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
 const validId=id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id);
-function lines(state){
+export function ordinaryNpcReadyLines(state){
  const turn=side=>{
   const s=state.commits[side].selection,id=state.participants[side].id;
   return {attack:{actorId:id,kind:'attack',text:playerLine('attack',attack.indexOf(s.attackType),side==='B')},
@@ -80,14 +80,14 @@ export function createOrdinaryNpcDirectRoundDraft({db,roster,config,now}){
   if(!row.ordinary||state.participants.A.id!==a||state.participants.B.id!==b||
     state.participants.A.role!=='crowd'||state.participants.B.role!=='crowd')return {kind:'battle_id_unavailable'};
   if(state.phase==='revealed'&&state.socialVoteTrigger==='DRAW'&&row.infA!==null&&row.infB!==null){
-   if(row.outcome===null)return {kind:'vote_pending',state,lines:lines(state),deadlineAt:state.createdAt+60000};
+   if(row.outcome===null)return {kind:'vote_pending',state,lines:ordinaryNpcReadyLines(state),deadlineAt:state.createdAt+60000};
    const vote=await readNpcEventVotes(db,id);
-   if(vote.length===7&&voteOutcome(vote)===row.outcome)return {kind:'already_saved',state,lines:lines(state),recognizedOutcome:row.outcome,votes:vote};
+   if(vote.length===7&&voteOutcome(vote)===row.outcome)return {kind:'already_saved',state,lines:ordinaryNpcReadyLines(state),recognizedOutcome:row.outcome,votes:vote};
    return {kind:'battle_id_unavailable'};
   }
   if(state.phase!=='final'||state.socialVoteTrigger!=='NONE'||!['A_WIN','B_WIN'].includes(row.outcome)||
     state.recognizedOutcome!==row.outcome)return {kind:'battle_id_unavailable'};
-  return {kind:'already_saved',state,lines:lines(state)};
+  return {kind:'already_saved',state,lines:ordinaryNpcReadyLines(state)};
  }
  return async function run({battleId,a,b,pick=values=>values[Math.floor(Math.random()*values.length)]}={}){
   if(!validId(battleId)||a===b||!ordinary.has(a)||!ordinary.has(b)||typeof pick!=='function')return {kind:'ordinary_pair_required'};
@@ -126,7 +126,7 @@ export function createOrdinaryNpcDirectRoundDraft({db,roster,config,now}){
    // person binding and no change to native personal ballot admission.
    statements[1]=db.prepare('INSERT INTO ordinary_draft_battle_scope(battle_id,npc_event_a_influence,npc_event_b_influence) VALUES (?,?,?)').bind(battleId,actors[0].influence,actors[1].influence);
    await db.batch(statements);
-   return {kind:'vote_pending',state,lines:lines(state),deadlineAt:at+60000};
+   return {kind:'vote_pending',state,lines:ordinaryNpcReadyLines(state),deadlineAt:at+60000};
   }
   if(state.socialVoteTrigger!=='NONE')return {kind:'native_rejected'};
   statements[1]=db.prepare('INSERT INTO ordinary_draft_battle_scope(battle_id) VALUES (?)').bind(battleId);
@@ -136,7 +136,7 @@ export function createOrdinaryNpcDirectRoundDraft({db,roster,config,now}){
   const plan=planOrdinaryD1Batch(state,null,snapshot,revision,{...config,nowMs:at});
   if(plan.kind!=='planned')return {kind:'accounting_unavailable'};
   await db.batch([...statements,...plan.steps.map(({sql,args})=>db.prepare(sql).bind(...args))]);
-  return {kind:'saved',state,lines:lines(state)};
+  return {kind:'saved',state,lines:ordinaryNpcReadyLines(state)};
  };
 }
 

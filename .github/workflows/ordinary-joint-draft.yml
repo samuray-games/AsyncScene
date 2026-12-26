@@ -173,6 +173,7 @@ jobs:
           grep -Fxq 'ORDINARY_NPC_EVENT_VOTE_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_NPC_EVENT_MEMORY_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_NPC_CYCLE_ONCE_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_EVENT_CARD_D1_PASS' "$log"
       - name: Existing public text contract and ordinary shared signed chat
         env:
           WRANGLER_SEND_METRICS: 'false'
@@ -428,9 +429,10 @@ jobs:
               grep -Fxq "$tree ORDINARY_TERRITORY_EQUAL_RANK_BROWSER_PASS $rank $zone" "$log"
             done
           done
-          ORDINARY_BROWSER_NO_VOTE=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          ORDINARY_BROWSER_NO_VOTE=1 ORDINARY_BROWSER_NPC_HISTORY=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_NO_VOTE_FINAL_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NPC_EVENT_CARD_BROWSER_PASS" "$log"
           done
 
 
@@ -608,7 +610,8 @@ jobs:
               grep -Fxq "$tree ORDINARY_TERRITORY_EQUAL_RANK_BROWSER_PASS $rank $zone" "$log"
             done
           done
-          ORDINARY_BROWSER_NO_VOTE=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          ORDINARY_BROWSER_NO_VOTE=1 ORDINARY_BROWSER_NPC_HISTORY=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_NO_VOTE_FINAL_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NPC_EVENT_CARD_BROWSER_PASS" "$log"
           done

@@ -15,6 +15,7 @@ import {createOrdinaryPublicChatDraft} from './ordinary-public-chat-draft.mjs';
 import {createOrdinaryPrivateChatDraft} from './ordinary-private-chat-draft.mjs';
 import {createOrdinaryMessageRevisionDraft} from './ordinary-message-revision-draft.mjs';
 import {createOrdinaryMessageMoveDraft} from './ordinary-message-move-draft.mjs';
+import {createOrdinaryNpcCardHistoryDraft} from './ordinary-npc-card-history-draft.mjs';
 import {createOrdinaryEventHistoryDraft} from './ordinary-event-history-draft.mjs';
 import {createOrdinaryNpcWitnessFactDraft} from './ordinary-npc-memory-draft.mjs';
 import {createOrdinaryNpcPairMemoryDraft,createOrdinaryNpcRelationshipDraft} from './ordinary-npc-relationship-draft.mjs';
@@ -22,7 +23,7 @@ import {createOrdinaryNpcDirectRoundDraft,createOrdinaryNpcOpponentDraft,createO
 import {createOrdinaryRepeatViewerEffect} from './ordinary-repeat-viewer-effect-draft.mjs';
 
 export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,checkPair,buildGenesis,isOrdinaryPairAvailable,
- namedJudgeRoster,config,mixed=false,repeatVoter=false,publicChat=false,privateChat=false,revisionChat=false,moveChat=false}={}){
+ namedJudgeRoster,config,mixed=false,repeatVoter=false,publicChat=false,privateChat=false,revisionChat=false,moveChat=false,npcPublicHistory=false}={}){
  if(env?.ORDINARY_STAGING_ONLY!=='fictional-ordinary-staging'||!env.DB||!Array.isArray(fixturePeople)||fixturePeople.length<2||
   !fixturePeople.every(x=>x?.role==='citizen'&&typeof x.personId==='string'&&typeof x.displayName==='string'&&x.displayName.startsWith('Fictional '))||
   new Set(fixturePeople.map(x=>x.personId)).size!==fixturePeople.length||
@@ -39,13 +40,20 @@ export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,che
  const dm=privateChat?createOrdinaryPrivateChatDraft({...args,revisionReads:revisionChat}):null;
  const revisions=revisionChat?createOrdinaryMessageRevisionDraft(args):null;
  const move=moveChat?createOrdinaryMessageMoveDraft(args):null;
+ const privateHistory=createOrdinaryEventHistoryDraft(db),npcHistory=createOrdinaryNpcCardHistoryDraft(db);
+ const readHistory=npcPublicHistory?async personId=>{
+  const own=await privateHistory(personId);
+  if(!people.has(personId)||!await db.prepare('SELECT person_id FROM ordinary_draft_profile_admission WHERE person_id=?').bind(personId).first())return own;
+  const common=await npcHistory();
+  return [...own,...common].sort((a,b)=>b.completedAt-a.completedAt||a.eventId.localeCompare(b.eventId)).slice(0,50);
+ }:privateHistory;
  registerScopedOrdinaryFixture(db,createOrdinaryScopedBattlePersistence(db,config),now,{namedJudgeRoster,paidPersonal:true,paidViewerMixed:mixed});
  const worker=createGameplayWorker({voteClosure:{db,now},signedChatStart:profile.readOwn,signedChatBattle:challenge,
   signedChatCommit:prepareSignedChatCommitForWorker(env,now,()=>({quorum:7,durationMs:60000}),null,loader),
   readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,now,loader),
   signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,ordinaryOnly:true,
    readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db,{includeVoteId:true}),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db),
-   readOrdinaryViewerDialogue:createOrdinarySpectatorDialogueDraft(db),readOrdinaryEventHistory:createOrdinaryEventHistoryDraft(db),
+   readOrdinaryViewerDialogue:createOrdinarySpectatorDialogueDraft(db),readOrdinaryEventHistory:readHistory,
    ...(repeatVoter?{prepareOrdinaryViewerEffect:createOrdinaryRepeatViewerEffect(db,config)}:{})})});
  return Object.freeze({
   // One explicit fictional NPC encounter, no HTTP route or scheduler.
@@ -54,6 +62,7 @@ export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,che
   closeOrdinaryNpcEvent:createOrdinaryNpcEventCloseDraft({db,roster:namedJudgeRoster,config,now}),
   runOrdinaryNpcCycleOnce:createOrdinaryNpcCycleOnceDraft({db,roster:namedJudgeRoster,config,now}),
   // Internal projections only; no HTTP route, posting or relationship effect.
+  readOrdinaryNpcCardHistory:npcHistory,
   readOwnNpcWitnessFact:createOrdinaryNpcWitnessFactDraft(db),
   readOwnNpcPairMemory:createOrdinaryNpcPairMemoryDraft(db),
   readOwnNpcRelationship:createOrdinaryNpcRelationshipDraft(db),
