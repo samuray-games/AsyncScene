@@ -53,6 +53,8 @@ const revisionEnabled=process.env.ORDINARY_BROWSER_REVISION==='1';
 const moveEnabled=process.env.ORDINARY_BROWSER_MOVE==='1';
 const stickerEnabled=process.env.ORDINARY_BROWSER_STICKER==='1';
 const panelLayout=process.env.ORDINARY_BROWSER_NETWORK_PANELS==='1';
+const desktop=process.env.ORDINARY_BROWSER_DESKTOP==='1';
+if(desktop)assert.ok(process.env.ORDINARY_EXPLICIT_MODE==='1'&&!panelLayout,'desktop ordinary cycle uses the standard entry');
 const playerNpcEntry=process.env.ORDINARY_BROWSER_PLAYER_NPC_ENTRY==='1';
 const playerNpcDirect=process.env.ORDINARY_BROWSER_PLAYER_NPC_DIRECT==='1';
 const playerNpcDraw=process.env.ORDINARY_BROWSER_PLAYER_NPC_DRAW==='1';
@@ -203,12 +205,13 @@ async function run(browser,tree,tls){
   if(moveEnabled)assert.ok(revisionEnabled);
   if(stickerEnabled)assert.ok(moveEnabled);
   for(const [i,personId] of (mixed||privateChatEnabled?[a,b,c]:[a,b]).entries()){
-   const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
+   const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:desktop?{width:1440,height:900}:{width:390,height:844},hasTouch:!desktop,serviceWorkers:'block'});
    contexts.push(context);
    // Block every off-origin request without intercepting the legitimate
    // same-origin transport: WebKit navigation manages that request lifetime.
    await context.route(url=>url.origin!==origin,r=>r.abort());
    const page=await context.newPage();browserPhase.set(page,'initial');
+   if(desktop)assert.deepEqual(page.viewportSize(),{width:1440,height:900});
    if(process.env.BROWSER_ENGINE==='webkit'&&(privateChatEnabled||playerNpcEntry)){
     await observeJsErrors(page);page.on('console',msg=>{if(msg.text().startsWith('FIXTURE_JS_EVENT '))console.log(tree+' '+i+' '+browserPhase.get(page)+' '+msg.text());});
    }
@@ -969,7 +972,7 @@ async function run(browser,tree,tls){
    console.log(tree+' ORDINARY_STAGING_COMPOSED_BROWSER_PASS');
   }
   assert.deepEqual(errors,[]);
-  console.log(tree+' ORDINARY_SIGNED_BROWSER_CYCLE_PASS');if(equalRank!=='y')console.log(tree+' ORDINARY_TERRITORY_EQUAL_RANK_BROWSER_PASS '+equalRank+' '+rankZone);
+  console.log(tree+' ORDINARY_SIGNED_BROWSER_CYCLE_PASS');if(desktop)console.log(tree+' ORDINARY_DESKTOP_SIGNED_BROWSER_PASS');if(equalRank!=='y')console.log(tree+' ORDINARY_TERRITORY_EQUAL_RANK_BROWSER_PASS '+equalRank+' '+rankZone);
  }finally{for(const c of contexts)await c.close();await new Promise(resolve=>server.close(resolve));sqlite.close();}
 }
 const tls=makeTLS(),engine=process.env.BROWSER_ENGINE==='webkit'?webkit:chromium;
