@@ -57,7 +57,7 @@ export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,che
   const common=await npcHistory();
   return [...own,...common].sort((a,b)=>b.completedAt-a.completedAt||a.eventId.localeCompare(b.eventId)).slice(0,50);
  }:privateHistory;
- registerScopedOrdinaryFixture(db,createOrdinaryScopedBattlePersistence(db,config),now,{namedJudgeRoster,paidPersonal:true,paidViewerMixed:mixed,combinedPaidVotes});
+ registerScopedOrdinaryFixture(db,createOrdinaryScopedBattlePersistence(db,config,{incomingDirection:playerNpcIncomingDraft===true}),now,{namedJudgeRoster,paidPersonal:true,paidViewerMixed:mixed,combinedPaidVotes});
  const worker=createGameplayWorker({voteClosure:{db,now,allowTypedOrdinaryNpc:playerNpcReadyDraft===true,allowTypedOrdinaryNpcVote:playerNpcVoteDraft===true},signedChatStart:profile.readOwn,signedChatBattle:challenge,
   signedChatCommit:prepareSignedChatCommitForWorker(env,now,()=>({quorum:7,durationMs:60000}),null,loader,{allowTypedOrdinaryNpc:playerNpcReadyDraft===true,allowTypedOrdinaryNpcVote:playerNpcVoteDraft===true}),
   readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,now,loader),

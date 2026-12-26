@@ -4,7 +4,7 @@
 import {createOrdinaryBattlePersistence} from './ordinary-battle-persistence.mjs';
 import {ordinaryNetworkActorId} from './ordinary-network-entry.mjs';
 
-export function createOrdinaryScopedBattlePersistence(db, config) {
+export function createOrdinaryScopedBattlePersistence(db, config, {incomingDirection=false}={}) {
   const isOrdinary = async battleId => Boolean(await db.prepare(
     'SELECT battle_id FROM ordinary_draft_battle_scope WHERE battle_id=?'
   ).bind(battleId).first());
@@ -43,7 +43,15 @@ export function createOrdinaryScopedBattlePersistence(db, config) {
       participants[side]={...participant,id:actorId};
     }
     if(participants.A.id===participants.B.id) throw Error('Ordinary participants must be distinct');
-    return {...state,participants};
+    // Native A stays the signed citizen; the existing immutable ordinary
+    // create receipt supplies the actual initiator for game accounting only.
+    let ordinaryIncomingNpc=false;
+    if(incomingDirection&&state.participants.A.role==='citizen'&&state.participants.B.role==='crowd'){
+      const created=await db.prepare('SELECT actor_id,npc_opponent_id,npc_incoming FROM ordinary_draft_chat_battle_creates WHERE battle_id=?').bind(state.battleId).first();
+      if(!created||created.actor_id!==rows.find(r=>r.side==='A')?.person_id||created.npc_opponent_id!==state.participants.B.id)throw Error('Ordinary NPC create receipt unavailable');
+      ordinaryIncomingNpc=created.npc_incoming===1;
+    }
+    return {...state,participants,...(ordinaryIncomingNpc?{ordinaryIncomingNpc:true}:{})};
   }
 
   async function runNativeTransition(statement, state, nowMs) {

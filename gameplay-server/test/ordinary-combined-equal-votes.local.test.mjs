@@ -101,6 +101,21 @@ test('same equal-rank fictional world: mixed human vote then seven NPC personal 
   assert.equal((await row('SELECT COUNT(*) n FROM gameplay_battle_text_commits WHERE battle_id=? AND side=\'A\'',second)).n,0);
   const r=await commit(a,second,'cycle-npc-authored','N','S','Я готов обсудить факты и ответить за свои слова.');assert.equal(r.status,200,await r.clone().text());
   const vote=await row('SELECT v.vote_id,d.deadline_at_ms FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?',second);assert.ok(vote);
+  // Both possible public recognized directions, using the same ready native
+  // battle and real current fictional wallet snapshot; no mutation or forced vote.
+  const {planOrdinaryPersonalPaidVote}=await import('../src/ordinary-progress/ordinary-personal-paid-vote.local.mjs');
+  const raw=JSON.parse((await row('SELECT state_json FROM gameplay_battles WHERE battle_id=?',second)).state_json);
+  const playerId='ordinary-network-'+a.personId,npcId=incoming.npc_opponent_id;
+  const accounting={...raw,participants:{...raw.participants,A:{...raw.participants.A,id:playerId}},ordinaryIncomingNpc:true};
+  const preVote=await readOrdinaryProgressSnapshot(db),judges=Object.keys(npcNames).filter(id=>id!==npcId).slice(0,7);
+  const expectedRemainder=(winner,remainder)=>remainder===0?[]:winner==='B'?[{targetId:npcId,amount:remainder,reason:'crowd_vote_remainder_win'}]:[
+   {targetId:playerId,amount:Math.ceil(remainder/2),reason:'crowd_vote_remainder_split_defender'},
+   {targetId:npcId,amount:Math.floor(remainder/2),reason:'crowd_vote_remainder_split_attacker'}].filter(x=>x.amount>0);
+  for(const winner of ['A','B']){
+   const ballots=judges.map((npcId,i)=>({npcId,choice:i<4?winner:winner==='A'?'B':'A'}));
+   const p=planOrdinaryPersonalPaidVote(accounting,{phase:'final',battleId:second,version:raw.version,recognizedOutcome:winner+'_WIN'},preVote.snapshot,{...config,nowMs:clock},ballots);
+   assert.equal(p.kind,'planned');assert.deepEqual(p.result.nativeLog.filter(x=>x.reason.startsWith('crowd_vote_remainder_')).map(({targetId,amount,reason})=>({targetId,amount,reason})),expectedRemainder(winner,3));
+  }
   clock=vote.deadline_at_ms+1;await app.scheduled({});
   const secondA=await read(a,'/v1/battles/'+second);assert.equal(secondA.phase,'final');const tally=await row('SELECT status,final_choice,count_a,count_b,npc_count,human_count FROM gameplay_social_vote_deadlines WHERE vote_id=?',vote.vote_id);
   assert.equal(tally.status,'closed');assert.equal(tally.npc_count,7);assert.equal(tally.human_count,0);assert.equal(tally.count_a+tally.count_b,7);assert.equal(secondA.recognizedOutcome,(tally.count_a>=4?'A':'B')+'_WIN');
@@ -109,6 +124,8 @@ test('same equal-rank fictional world: mixed human vote then seven NPC personal 
   assert.equal((await row('SELECT COUNT(*) n FROM ordinary_draft_viewer_vote_charge WHERE vote_id=?',vote.vote_id)).n,0);
   assert.deepEqual({...await row('SELECT source_id,target_id,amount,reason FROM ordinary_draft_ledger WHERE entry_id=?',second+':entry-debit:fee')},{source_id:incoming.npc_opponent_id,target_id:'sink',amount:1,reason:'battle_entry_npc'});
   const current=await readOrdinaryProgressSnapshot(db);assert.deepEqual(new Set(current.snapshot.settled),new Set([first,second]));
+  const left=7-Math.max(tally.count_a,tally.count_b);
+  assert.deepEqual(current.snapshot.ledger.filter(x=>x.relatedEvent===second&&x.reason.startsWith('crowd_vote_remainder_')).map(x=>({targetId:x.receiver,amount:x.amount,reason:x.reason})),expectedRemainder(tally.final_choice,left));
   const actorId='ordinary-network-'+a.personId,canonical=current.snapshot.players.find(x=>x.actorId===actorId);
   const delta=field=>current.snapshot.ledger.filter(x=>x.relatedEvent===second&&x.field===field).reduce((sum,x)=>sum+(x.receiver===actorId?x.amount:0)-(x.source===actorId?x.amount:0),0);
   assert.equal(finalA.ordinaryProgress.progress.points,savedA.ordinaryProgress.progress.points+delta('points'));

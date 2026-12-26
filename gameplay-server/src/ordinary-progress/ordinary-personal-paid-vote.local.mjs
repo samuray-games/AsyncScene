@@ -65,13 +65,18 @@ export function planOrdinaryPersonalPaidVote(state,recorded,previous,config,vote
   log.push({battleId:state.battleId,sourceId:'rep_emitter',targetId:v.viewerId,amount:delta,reason:delta>0?'rep_crowd_vote_majority':'rep_crowd_vote_minority',currency:'rep'});
  }
  const remainder=rows.get(pool).points;
- if(w==='A'){
-  if(!payout(a,remainder,'crowd_vote_remainder_win'))return unavailable();
+ // The signed citizen is always native A; the existing create receipt
+ // marks an incoming NPC as the actual attacker for the local game rule.
+ const incoming=state.ordinaryIncomingNpc===true;
+ if(incoming&&state.participants.B.role!=='crowd')return unavailable();
+ const attacker=incoming?b:a,defender=incoming?a:b;
+ const loser=w==='A'?b:a,winner=w==='A'?a:b;
+ if(winner===attacker){
+  if(!payout(attacker,remainder,'crowd_vote_remainder_win'))return unavailable();
  }else{
   const hi=Math.ceil(remainder/2),lo=remainder-hi;
-  if(!payout(b,hi,'crowd_vote_remainder_split_defender')||!payout(a,lo,'crowd_vote_remainder_split_attacker'))return unavailable();
+  if(!payout(defender,hi,'crowd_vote_remainder_split_defender')||!payout(attacker,lo,'crowd_vote_remainder_split_attacker'))return unavailable();
  }
- const loser=w==='A'?b:a,winner=w==='A'?a:b;
  if(rows.get(loser).points>=2&&!transfer(loser,winner,2,'crowd_vote_loser_penalty'))return unavailable();
  if(rows.get(pool).points!==0)return unavailable();
  return {kind:'planned',result:{...base.result,nativeLog:log,nativeProgress:base.result.nativeProgress.map(p=>({...p,points:rows.get(p.actorId).points})),newCrowdPool:pool}};
