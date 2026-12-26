@@ -999,6 +999,9 @@ async function run(browser,tree,tls){
    assert.equal(npcFinal.kind,'saved');assert.equal(npcFinal.votes.length,7);
    const cards=await staging.readOrdinaryNpcCardHistory();
    assert.equal(cards.length,2);
+   const npcReaction={id:"ordinary-result:"+directNpcId+":relationship:B",speaker:"Слабак",text:"@Ветеран, не хочу снова с тобой спорить"};
+   assert.deepEqual(cards.find(x=>x.battleId===directNpcId).npcReaction,npcReaction);
+   assert.equal(cards.find(x=>x.battleId===drawNpcId).npcReaction,undefined);
    for(const page of [A,B]){
     await page.reload({waitUntil:'domcontentloaded'});
     for(const card of cards){
@@ -1012,6 +1015,10 @@ async function run(browser,tree,tls){
      const square=page.locator('#socialSpectatorRoot [data-npc-event-id="'+card.eventId+'"]');
      await square.waitFor({state:'visible',timeout:15000});assert.equal(await square.count(),1);
      assert.match(await square.locator('summary').innerText(),/Общий спор/);
+     for(const target of [row,square]){
+      const reaction=target.locator('.sp-npc-reaction');assert.equal(await reaction.count(),card.npcReaction?1:0);
+      if(card.npcReaction){assert.ok(await reaction.isVisible());assert.equal(await reaction.getAttribute('data-reaction-id'),npcReaction.id);assert.equal(await reaction.innerText(),npcReaction.speaker+': '+npcReaction.text);}
+     }
      await square.locator('summary').click();
      assert.deepEqual(await square.locator('.sp-npc-dialogue .sp-plate').allTextContents(),card.npcDialogue.map(l=>l.speaker+': '+l.text));
      assert.equal(await square.locator('button,input,textarea,[contenteditable=true]').count(),0);
@@ -1019,6 +1026,7 @@ async function run(browser,tree,tls){
     assert.equal(await page.locator('#socialSpectatorRoot [data-npc-event-id]').count(),2);
    }
    console.log(tree+' ORDINARY_NPC_EVENT_CARD_BROWSER_PASS');console.log(tree+' ORDINARY_NPC_SQUARE_CARD_BROWSER_PASS');
+   console.log(tree+' ORDINARY_PUBLIC_NPC_REACTION_BROWSER_PASS');
   }
   if(explicit){
    for(const [i,page] of pages.entries()){

@@ -179,6 +179,7 @@ jobs:
           grep -Fxq 'ORDINARY_NPC_EVENT_MEMORY_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_NPC_CYCLE_ONCE_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_NPC_EVENT_CARD_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_PUBLIC_NPC_REACTION_D1_PASS' "$log"
           ORDINARY_NPC_REHEARSAL_D1=1 node gameplay-server/test/ordinary-fictional-npc-rehearsal.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_FICTIONAL_NPC_REHEARSAL_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_NPC_OCCUPANCY_ATOMIC_D1_PASS' "$log"
@@ -513,6 +514,7 @@ jobs:
             grep -Fxq "$tree ORDINARY_NO_VOTE_FINAL_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_NPC_EVENT_CARD_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_NPC_SQUARE_CARD_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PUBLIC_NPC_REACTION_BROWSER_PASS" "$log"
           done
 
 
@@ -781,6 +783,7 @@ jobs:
             grep -Fxq "$tree ORDINARY_NO_VOTE_FINAL_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_NPC_EVENT_CARD_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_NPC_SQUARE_CARD_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PUBLIC_NPC_REACTION_BROWSER_PASS" "$log"
           done
 
       - name: Actual WebKit ordinary network game panels and canonical navigation

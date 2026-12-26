@@ -10,6 +10,9 @@ const profiles=Object.freeze({
  npc_weak:Object.freeze({defeat:Object.freeze(["не хочу снова с тобой спорить","ладно с тобой лучше не спорить"])}),
  npc_veteran:Object.freeze({defeat:Object.freeze(["за тот спор тебе уважение","сильный был ответ в том споре"]),neutral:Object.freeze(["достойный был спор","уважаю твой ход в прошлом споре"])})
 });
+// Shared ordinary character vocabulary; public projection may choose an existing
+// line only from an already validated public NPC-only result.
+export function ordinaryNpcRelationshipLines(npc,block){return profiles[npc]?.[block]??null;}
 export function createOrdinaryNpcPairMemoryDraft(db){
  return async function readOwnPair(npc,opponent){
   if(!npcId(npc)||!npcId(opponent)||npc===opponent)return null;
@@ -50,7 +53,7 @@ export function createOrdinaryNpcRelationshipDraft(db){
  const memory=createOrdinaryNpcPairMemoryDraft(db);
  return async function readOwnRelationship(npc,opponent){
   const fact=await memory(npc,opponent);
-  const lines=fact?profiles[npc]?.[fact.block]:null;
+  const lines=fact?ordinaryNpcRelationshipLines(npc,fact.block):null;
   // Return the existing candidate phrases; no autonomous publication or
   // extra numeric relationship rule.
   return fact&&lines?Object.freeze({...fact,lines}):null;

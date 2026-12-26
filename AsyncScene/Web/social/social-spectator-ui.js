@@ -196,7 +196,9 @@
       const title=names.A+" и "+names.B+" · "+summary+" · "+historyPlaceTime(item);
       const row=el("details","sp-event-final");
       row.open=opened;row.setAttribute(idAttribute,item.eventId);
-      row.append(el("summary","",title));
+      const summaryEl=el("summary","",title);
+      if(item.npcReaction){const reaction=el("span","sp-npc-reaction",item.npcReaction.speaker+": "+item.npcReaction.text);reaction.dataset.reactionId=item.npcReaction.id;reaction.style.display="block";summaryEl.append(reaction);}
+      row.append(summaryEl);
       const dialogue=el("div","sp-npc-dialogue");
       for(const line of item.npcDialogue)dialogue.append(el("div","sp-plate",line.speaker+": "+line.text));
       row.append(dialogue);return row;
@@ -420,6 +422,14 @@
              !Array.isArray(row.npcDialogue)||row.npcDialogue.length!==4||row.npcDialogue.some((l,i)=>
                l?.speaker!==row.participants[i===0||i===3?"A":"B"]||l.kind!==(i===0||i===2?"attack":"defense")||
                typeof l.text!=="string"||!l.text.trim())))continue;
+          if(row.npcReaction!==undefined){
+            const losingSide=row.recognizedOutcome==="A_WIN"?"B":row.recognizedOutcome==="B_WIN"?"A":null;
+            const reaction=row.npcReaction;
+            if(!row.npcDialogue||!losingSide||!reaction||reaction.id!==row.eventId+":relationship:"+losingSide||
+               reaction.speaker!==row.participants[losingSide]||typeof reaction.text!=="string"||!reaction.text.trim()||reaction.text.length>180){
+              const {npcReaction:unused,...verifiedCard}=row;ordinaryHistory.set(row.eventId,verifiedCard);continue;
+            }
+          }
           ordinaryHistory.set(row.eventId,row);
         }
       }

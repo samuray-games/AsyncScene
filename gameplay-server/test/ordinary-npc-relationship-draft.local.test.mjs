@@ -243,6 +243,7 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  assert.equal(drawnCard.provenance,'ordinary-npc-event-ballots');
  assert.deepEqual(drawnCard.npcDialogue.map(l=>l.speaker),['Рин','Грустный','Грустный','Рин']);
  assert.equal(directCard.provenance,'ordinary-npc-direct-result');assert.equal(directCard.npcDialogue.length,4);
+ assert.equal(directCard.npcReaction,undefined);assert.equal(drawnCard.npcReaction,undefined);
  assert.ok(!cards.some(c=>c.battleId===legacy.battleId));
  const afterDraw=await readOrdinaryProgressSnapshot(db);
  assert.equal(afterDraw.revision,beforeDraw.revision+1);
@@ -282,4 +283,14 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  assert.equal((await app.fetch(new Request(origin+'/v1/ordinary/npc-direct-round',{method:'POST'}))).status,404);
  console.log(useD1?'ORDINARY_NPC_DIRECT_ROUND_D1_PASS':'ORDINARY_NPC_DIRECT_ROUND_SQLITE_PASS');
  console.log(useD1?'ORDINARY_NPC_OWN_RELATIONSHIP_D1_PASS':'ORDINARY_NPC_OWN_RELATIONSHIP_SQLITE_PASS');
+ const reactionId='b1000000-0000-4000-8000-000000000006';now+=1000;
+ const publicRound=await app.runOrdinaryNpcDirectRound({battleId:reactionId,a:'npc_queen',b:'npc_weak',pick:pick([0,0,0,0])});
+ assert.equal(publicRound.kind,'saved');assert.equal(publicRound.recognizedOutcome??publicRound.state.recognizedOutcome,'A_WIN');
+ const reactionCard=(await app.readOrdinaryNpcCardHistory()).find(c=>c.battleId===reactionId);
+ assert.deepEqual(reactionCard.npcReaction,{id:'ordinary-result:'+reactionId+':relationship:B',speaker:'Слабак',text:'@Королева, не хочу снова с тобой спорить'});
+ const afterReaction=await readOrdinaryProgressSnapshot(db);
+ if(useD1){await platform.dispose();platform=await openD1();}else{sqlite.close();sqlite=new DatabaseSync(path);}
+ app=makeApp();assert.deepEqual((await app.readOrdinaryNpcCardHistory()).find(c=>c.battleId===reactionId),reactionCard);
+ assert.deepEqual(await readOrdinaryProgressSnapshot(db),afterReaction);
+ console.log(useD1?'ORDINARY_PUBLIC_NPC_REACTION_D1_PASS':'ORDINARY_PUBLIC_NPC_REACTION_SQLITE_PASS');
 }finally{if(platform)await platform.dispose();if(sqlite)sqlite.close();rmSync(dir,{recursive:true,force:true});}
