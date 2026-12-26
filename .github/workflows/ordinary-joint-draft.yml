@@ -542,6 +542,9 @@ jobs:
           ORDINARY_BROWSER_MIXED: '1'
           ORDINARY_BROWSER_PUBLIC_CHAT: '1'
           ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+          ORDINARY_BROWSER_REVISION: '1'
+          ORDINARY_BROWSER_MOVE: '1'
+          ORDINARY_BROWSER_STICKER: '1'
           ORDINARY_BROWSER_NETWORK_PANELS: '1'
         shell: bash
         run: |
@@ -553,6 +556,7 @@ jobs:
           node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_NETWORK_PANELS_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NETWORK_FULL_PANELS_CYCLE_BROWSER_PASS" "$log"
           done
 
   ordinary-joint-webkit:
@@ -659,6 +663,9 @@ jobs:
           ORDINARY_BROWSER_MIXED: '1'
           ORDINARY_BROWSER_PUBLIC_CHAT: '1'
           ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+          ORDINARY_BROWSER_REVISION: '1'
+          ORDINARY_BROWSER_MOVE: '1'
+          ORDINARY_BROWSER_STICKER: '1'
           ORDINARY_BROWSER_NETWORK_PANELS: '1'
         shell: bash
         run: |
@@ -668,4 +675,5 @@ jobs:
           node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_NETWORK_PANELS_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NETWORK_FULL_PANELS_CYCLE_BROWSER_PASS" "$log"
           done

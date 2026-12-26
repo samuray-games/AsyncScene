@@ -53,7 +53,7 @@ const revisionEnabled=process.env.ORDINARY_BROWSER_REVISION==='1';
 const moveEnabled=process.env.ORDINARY_BROWSER_MOVE==='1';
 const stickerEnabled=process.env.ORDINARY_BROWSER_STICKER==='1';
 const panelLayout=process.env.ORDINARY_BROWSER_NETWORK_PANELS==='1';
-if(panelLayout)assert.ok(publicChatEnabled&&privateChatEnabled&&mixed&&process.env.ORDINARY_EXPLICIT_MODE==='1');
+if(panelLayout)assert.ok(publicChatEnabled&&privateChatEnabled&&revisionEnabled&&moveEnabled&&stickerEnabled&&mixed&&process.env.ORDINARY_EXPLICIT_MODE==='1');
 function open(){
  const sqlite=new DatabaseSync(':memory:');
  sqlite.exec('PRAGMA foreign_keys=ON');
@@ -243,8 +243,46 @@ async function run(browser,tree,tls){
    await tab(B,'dm').click();await state(B,'dm');
    await dm(B).getByRole('button',{name:'Fictional Alpha',exact:true}).click();
    await dm(B).getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});
-   assert.equal(await chat(C).getByText(secret,{exact:true}).count(),0);
+   const privateId=await dm(A).locator('article').filter({hasText:secret}).getAttribute('data-message-id');
+   const ownPrivate=dm(A).locator('article[data-message-id="'+privateId+'"]');
+   await ownPrivate.click({button:'right'});await ownPrivate.getByRole('button',{name:'Редактировать',exact:true}).click();
+   await ownPrivate.getByRole('textbox',{name:'Изменить сообщение',exact:true}).fill('Личка после правки');
+   await ownPrivate.getByRole('button',{name:'Сохранить',exact:true}).click();
+   await dm(B).getByText('Личка после правки',{exact:true}).waitFor({state:'visible',timeout:15000});
+   const sendSticker=async(p,area,title)=>{
+    await area(p).getByRole('button',{name:'Стикеры',exact:true}).click();
+    await area(p).locator('.ordinary-network-sticker-picker article').filter({hasText:title}).getByRole('button',{name:'Отправить',exact:true}).click();
+   };
+   const privateAlt='Эхо уютно укрылась в капюшоне рядом с чёрным котом.';
+   await sendSticker(A,dm,'Я в домике');await dm(B).locator('#ordinaryNetworkPrivateChatLog').getByAltText(privateAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
+   const dmSticker=sqlite.prepare("SELECT message_id FROM ordinary_draft_private_messages WHERE sticker_id='046-0012'").get().message_id;
+   await C.waitForFunction(()=>document.getElementById('ordinaryNetworkPrivateChat')?.dataset.historyReady==='true',null,{timeout:15000});
+   assert.equal(await C.locator('article[data-message-id="'+privateId+'"],article[data-message-id="'+dmSticker+'"]').count(),0);
+   assert.equal(await C.getByText('Личка после правки',{exact:true}).count(),0);
    for(const p of [A,B]){await tab(p,'square').click();await state(p,'square');}
+   const ownPublic=chat(B).locator('article').filter({hasText:pub});
+   await ownPublic.click({button:'right'});await ownPublic.getByRole('button',{name:'Редактировать',exact:true}).click();
+   await ownPublic.getByRole('textbox',{name:'Изменить сообщение',exact:true}).fill('Площадь после правки');
+   await ownPublic.getByRole('button',{name:'Сохранить',exact:true}).click();
+   await chat(A).getByText('Площадь после правки',{exact:true}).waitFor({state:'visible',timeout:15000});
+   const publicAlt='Блик широко улыбается и показывает на собеседника, рядом выглядывает чёрный кот.';
+   await sendSticker(A,chat,'О, свои!');
+   for(const p of [A,B,C])await chat(p).locator('#ordinaryNetworkPublicChatLog').getByAltText(publicAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
+   const moved='Через панель в личку';
+   await chat(A).getByRole('textbox',{name:'Сообщение в общий сетевой чат'}).fill(moved);
+   await chat(A).getByRole('button',{name:'Заслать',exact:true}).click();
+   const source=chat(A).locator('article').filter({hasText:moved});await source.waitFor({state:'visible',timeout:15000});
+   const sourceId=await source.getAttribute('data-message-id');
+   await source.click({button:'right'});await source.getByRole('button',{name:'Перенести в личку',exact:true}).click();
+   const sourceRow=chat(A).locator('article[data-message-id="'+sourceId+'"]');
+   await sourceRow.getByLabel('Получатель личного сообщения').selectOption({label:'Fictional Bravo'});
+   await sourceRow.getByRole('button',{name:'Перенести',exact:true}).click();
+   await sourceRow.getByText('Сообщение удалено',{exact:true}).waitFor({state:'visible',timeout:15000});
+   const movedId=sqlite.prepare('SELECT private_message_id FROM ordinary_draft_message_move WHERE original_message_id=?').get(sourceId).private_message_id;
+   await tab(B,'dm').click();await state(B,'dm');
+   await dm(B).locator('article[data-message-id="'+movedId+'"]').getByText(moved,{exact:true}).waitFor({state:'visible',timeout:15000});
+   await tab(B,'dm').click();await state(B,'square');
+   assert.equal(await C.locator('article[data-message-id="'+movedId+'"]').count(),0);
    await A.locator('.sb-opponent').selectOption(b);
    await A.getByRole('button',{name:'Вызвать',exact:true}).click();
    const cardA=A.locator('.sb-card').first();await cardA.locator('.sb-commit').waitFor({state:'visible',timeout:15000});
@@ -265,7 +303,23 @@ async function run(browser,tree,tls){
    const event=C.locator('#ordinaryNetworkEvents [data-vote-id="'+voteId+'"]');
    await event.getByRole('button',{name:'Показать в чате',exact:true}).click({timeout:15000});await state(C,'square');
    await C.locator('#socialSpectatorRoot .sp-card[data-battle-id="'+id+'"]').waitFor({state:'visible',timeout:15000});
-   assert.equal(await C.locator('#socialSpectatorRoot .sp-card[data-battle-id="'+id+'"]').count(),1);
+   const ballot=C.locator('#socialSpectatorRoot .sp-card[data-battle-id="'+id+'"]');
+   assert.equal(await ballot.count(),1);
+   await ballot.locator('.sp-vote-button[data-vote-choice="B"]').click();
+   await C.waitForFunction(()=>Game.SocialBattles.controller.state.me?.ordinaryProgress?.progress?.points===9,null,{timeout:15000});
+   const deadline=sqlite.prepare('SELECT deadline_at_ms FROM gameplay_social_vote_deadlines WHERE vote_id=?').get(voteId).deadline_at_ms;
+   clock=deadline+1;await worker.scheduled({},env);await worker.scheduled({},env);
+   assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result WHERE battle_id=?').get(id).n,1);
+   const finalVote=sqlite.prepare('SELECT final_choice,count_a,count_b FROM gameplay_social_vote_deadlines WHERE vote_id=?').get(voteId);
+   assert.equal(finalVote.final_choice,'B');assert.equal(finalVote.count_a+finalVote.count_b,7);
+   assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM gameplay_social_npc_ballots WHERE vote_id=?').get(voteId).n,6);
+   assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM gameplay_social_ballots WHERE vote_id=?').get(voteId).n,1);
+   for(const p of [A,B,C]){
+    await p.reload({waitUntil:'domcontentloaded'});await tab(p,'events').waitFor({state:'visible',timeout:15000});
+    await tab(p,'events').click();await state(p,'events');
+    const eventRow=p.locator('#ordinaryNetworkEvents [data-event-id="ordinary-result:'+id+'"]');
+    await eventRow.waitFor({state:'visible',timeout:15000});assert.equal(await eventRow.count(),1);
+   }
    for(const [i,p] of pages.entries()){
     const local=localSaves[i];assert.equal(await p.evaluate(()=>document.getElementById('app').inert),true);
     const checkpoint=await p.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,local.key);
@@ -274,7 +328,7 @@ async function run(browser,tree,tls){
     await p.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});await p.evaluate(()=>Game.UI.stopLoops());
     assert.equal(await p.locator('[data-network-tab]').count(),0);assert.equal(await p.evaluate(()=>Game.__S.me.name),local.name);
    }
-   assert.deepEqual(errors,[]);console.log(tree+' ORDINARY_NETWORK_PANELS_BROWSER_PASS');return;
+   assert.deepEqual(errors,[]);console.log(tree+' ORDINARY_NETWORK_PANELS_BROWSER_PASS');console.log(tree+' ORDINARY_NETWORK_FULL_PANELS_CYCLE_BROWSER_PASS');return;
   }
   if(equalRank!=='y'){
    for(const [page,personId] of [[A,a],[B,b]]){
