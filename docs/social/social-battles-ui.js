@@ -659,6 +659,9 @@
         if (state.me.ranklessFirstBattle) state.players = [];
         initialOpen = false;
         state.expanded = res.battleId;
+        // Successful ordinary initiation may have charged the confirmed entry fee.
+        // Refresh from the existing canonical progress source, never the local wallet.
+        if (ownsOrdinaryProgress && ordinaryOwned(state.me)) ownProgressDirty = true;
         await refreshAll();
         focusCard();
       } catch (error) {
