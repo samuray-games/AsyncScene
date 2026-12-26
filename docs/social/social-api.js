@@ -11,7 +11,8 @@
   }
 
   function create({ apiOrigin, sessionId, session = root.Game.SocialSession, fetchImpl = root.fetch.bind(root) }) {
-    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const readCtrl = typeof AbortController === "function" ? new AbortController() : null;
+    const writeCtrl = typeof AbortController === "function" ? new AbortController() : null;
     let disposed = false;
 
     async function request(method, path, body, {
@@ -19,6 +20,7 @@
       postDispatchDisposeErrorCode = null,
     } = {}) {
       if (disposed) throw new SocialApiError("DISPOSED", 0);
+      const ctrl = method === "GET" ? readCtrl : writeCtrl;
       const bodyText = body === undefined ? "" : JSON.stringify(body);
       const headers = await session.signRequest({ method, path, bodyText, sessionId });
       if (disposed) throw new SocialApiError("DISPOSED", 0);
@@ -45,8 +47,8 @@
         }
         payload = null;
       }
-      if (disposed && postDispatchDisposeErrorCode) {
-        throw new SocialApiError(postDispatchDisposeErrorCode, 0);
+      if (disposed) {
+        throw new SocialApiError(postDispatchDisposeErrorCode || "DISPOSED", 0);
       }
       if (!response.ok) {
         const code = payload && typeof payload.error === "string" ? payload.error : "HTTP_" + response.status;
@@ -105,6 +107,10 @@
     const enc = encodeURIComponent;
     return Object.freeze({
       me: () => request("GET", "/v1/me"),
+      moveOrdinaryTerritory(territoryId) {
+        if (!["pond","yard","district","center"].includes(territoryId)) throw new SocialApiError("INVALID_TERRITORY",0);
+        return request("POST","/v1/ordinary-profile",{action:"move-territory",territoryId});
+      },
       players: () => request("GET", "/v1/players?scope=challengeable"),
       listBattles: () => request("GET", "/v1/battles?scope=mine"),
       listPublicBattles: (cursor) => request("GET", "/v1/battles?scope=public" + (cursor ? "&cursor=" + enc(cursor) : "")),
@@ -121,11 +127,48 @@
         return result.eligible;
       },
       castVote,
+      listOrdinaryPublicMessages: (after,revisionAfter=null) => {
+        if(!Number.isSafeInteger(after)||after<0)throw new SocialApiError("INVALID_CURSOR",0);
+        if(revisionAfter!==null&&(!Number.isSafeInteger(revisionAfter)||revisionAfter<0))throw new SocialApiError("INVALID_CURSOR",0);
+        return request("GET","/v1/ordinary/public-messages?after="+String(after)+(revisionAfter===null?"":"&revisionAfter="+String(revisionAfter)));
+      },
+      sendOrdinaryPublicMessage: (clientOperationId,text) =>
+        withRetry(() => request("POST","/v1/ordinary/public-messages",
+          {type:"message.create",clientOperationId,content:{text}})),
+      sendOrdinaryPublicTrophy: (clientOperationId,trophyBattleId) =>
+        withRetry(()=>request("POST","/v1/ordinary/public-messages",{type:"message.create",clientOperationId,content:{trophyBattleId}})),
+      sendOrdinaryPublicSticker: (clientOperationId,stickerId) =>
+        withRetry(()=>request("POST","/v1/ordinary/public-messages",{type:"message.create",clientOperationId,content:{stickerId}})),
+      sendOrdinaryPrivateSticker: (clientOperationId,recipientActorId,stickerId) =>
+        withRetry(()=>request("POST","/v1/ordinary/private-messages",{type:"message.create",clientOperationId,recipientActorId,content:{stickerId}})),
+      listOrdinaryPrivateMessages: (after,revisionAfter=null) => {
+        if(!Number.isSafeInteger(after)||after<0)throw new SocialApiError("INVALID_CURSOR",0);
+        if(revisionAfter!==null&&(!Number.isSafeInteger(revisionAfter)||revisionAfter<0))throw new SocialApiError("INVALID_CURSOR",0);
+        return request("GET","/v1/ordinary/private-messages?after="+String(after)+(revisionAfter===null?"":"&revisionAfter="+String(revisionAfter)));
+      },
+      sendOrdinaryPrivateMessage: (clientOperationId,recipientActorId,text) =>
+        withRetry(() => request("POST","/v1/ordinary/private-messages",
+          {type:"message.create",clientOperationId,recipientActorId,content:{text}})),
+      getOrdinaryMessageHistory: id => request("GET","/v1/ordinary/messages/"+enc(id)+"/history"),
+      editOrdinaryMessage: (id,clientOperationId,expectedRevision,text) =>
+        withRetry(()=>request("PATCH","/v1/ordinary/messages/"+enc(id),{clientOperationId,expectedRevision,content:{text}})),
+      deleteOrdinaryMessage: (id,clientOperationId,expectedRevision) =>
+        withRetry(()=>request("DELETE","/v1/ordinary/messages/"+enc(id),{clientOperationId,expectedRevision})),
+      moveOrdinaryMessage: (id,clientOperationId,expectedRevision,recipientActorId) =>
+        withRetry(()=>request("POST","/v1/ordinary/messages/"+enc(id)+"/move-to-dm",{clientOperationId,expectedRevision,recipientActorId})),
+      requestOrdinaryNpcInitiative: clientOperationId => request("POST","/v1/ordinary/npc-initiative",{clientOperationId}),
       createBattle: (opponentActorId, clientOperationId) =>
         withRetry(() => request("POST", "/v1/battles", { opponentActorId, clientOperationId })),
       commit: (battleId, commandId, selection, textIntent) =>
         withRetry(() => request("POST", "/v1/battles/" + enc(battleId) + "/commit", { commandId, selection, textIntent })),
-      dispose() { disposed = true; if (ctrl) ctrl.abort(); }
+      // A departing document owns transport cancellation of its already
+      // dispatched reads. Explicit session disposal still aborts both kinds;
+      // pagehide can avoid racing WebKit's navigation cancellation for GETs.
+      dispose({abortReads=true}={}) {
+        disposed=true;
+        if(abortReads && readCtrl)readCtrl.abort();
+        if(writeCtrl)writeCtrl.abort();
+      }
     });
   }
 

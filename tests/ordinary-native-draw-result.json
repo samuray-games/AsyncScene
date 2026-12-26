@@ -1,0 +1,256 @@
+{
+  "vote": {
+    "status": "closed",
+    "final_choice": "A",
+    "npc_count": 7,
+    "human_count": 0,
+    "count_a": 7,
+    "count_b": 0
+  },
+  "views": [
+    {
+      "schemaVersion": 1,
+      "battleId": "b0d989a8-9fa2-46d7-bfe2-b24515c48dd7",
+      "version": 3,
+      "rulesVersion": "tactical_v1",
+      "phase": "final",
+      "deadlineAt": 1700003600000,
+      "participants": {
+        "self": "fighter-one",
+        "opponent": "fighter-two"
+      },
+      "selfCommitted": true,
+      "opponentCommitted": true,
+      "revealed": true,
+      "selections": {
+        "A": {
+          "attackColor": "y",
+          "defenseColor": "y",
+          "attackType": "N",
+          "defenseType": "S",
+          "role": "citizen"
+        },
+        "B": {
+          "attackColor": "y",
+          "defenseColor": "y",
+          "attackType": "N",
+          "defenseType": "S",
+          "role": "citizen"
+        }
+      },
+      "mechanicalOutcome": "DRAW",
+      "resolution": {
+        "ok": true,
+        "rulesVersion": "tactical_v1",
+        "pressureA": 2,
+        "pressureB": 2,
+        "defenseA": 3,
+        "defenseB": 3,
+        "hitA": false,
+        "hitB": false,
+        "mechanicalOutcome": "DRAW",
+        "close": true,
+        "lead": 0,
+        "explanation": {
+          "code": "BOTH_DEFENSES_HELD",
+          "text": "A не пробил: защита удержала равное или большее значение; B не пробил: защита удержала равное или большее значение. Обе защиты удержали удар.",
+          "hitReasonA": "DEFENSE_HOLDS",
+          "hitReasonB": "DEFENSE_HOLDS"
+        }
+      },
+      "socialOutcome": "A_SUPPORT",
+      "recognizedOutcome": "A_WIN",
+      "socialVoteTrigger": "DRAW",
+      "committedTexts": {
+        "A": {
+          "attack": {
+            "offerId": "attack_N",
+            "text": "Ты за собственные слова вообще отвечаешь?",
+            "wordsEdited": false
+          },
+          "defense": {
+            "offerId": "defense_S",
+            "text": "Я выслушал. Теперь давай без ярлыков.",
+            "wordsEdited": false
+          }
+        },
+        "B": {
+          "attack": {
+            "offerId": "attack_N",
+            "text": "Говори по делу. Громче не значит убедительнее.",
+            "wordsEdited": false
+          },
+          "defense": {
+            "offerId": "defense_S",
+            "text": "Я выслушал. Теперь давай без ярлыков.",
+            "wordsEdited": false
+          }
+        }
+      },
+      "selfSide": "A",
+      "participantNames": {
+        "self": "Player A",
+        "opponent": "Player B"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "battleId": "b0d989a8-9fa2-46d7-bfe2-b24515c48dd7",
+      "version": 3,
+      "rulesVersion": "tactical_v1",
+      "phase": "final",
+      "deadlineAt": 1700003600000,
+      "participants": {
+        "self": "fighter-two",
+        "opponent": "fighter-one"
+      },
+      "selfCommitted": true,
+      "opponentCommitted": true,
+      "revealed": true,
+      "selections": {
+        "A": {
+          "attackColor": "y",
+          "defenseColor": "y",
+          "attackType": "N",
+          "defenseType": "S",
+          "role": "citizen"
+        },
+        "B": {
+          "attackColor": "y",
+          "defenseColor": "y",
+          "attackType": "N",
+          "defenseType": "S",
+          "role": "citizen"
+        }
+      },
+      "mechanicalOutcome": "DRAW",
+      "resolution": {
+        "ok": true,
+        "rulesVersion": "tactical_v1",
+        "pressureA": 2,
+        "pressureB": 2,
+        "defenseA": 3,
+        "defenseB": 3,
+        "hitA": false,
+        "hitB": false,
+        "mechanicalOutcome": "DRAW",
+        "close": true,
+        "lead": 0,
+        "explanation": {
+          "code": "BOTH_DEFENSES_HELD",
+          "text": "A не пробил: защита удержала равное или большее значение; B не пробил: защита удержала равное или большее значение. Обе защиты удержали удар.",
+          "hitReasonA": "DEFENSE_HOLDS",
+          "hitReasonB": "DEFENSE_HOLDS"
+        }
+      },
+      "socialOutcome": "A_SUPPORT",
+      "recognizedOutcome": "A_WIN",
+      "socialVoteTrigger": "DRAW",
+      "committedTexts": {
+        "A": {
+          "attack": {
+            "offerId": "attack_N",
+            "text": "Ты за собственные слова вообще отвечаешь?",
+            "wordsEdited": false
+          },
+          "defense": {
+            "offerId": "defense_S",
+            "text": "Я выслушал. Теперь давай без ярлыков.",
+            "wordsEdited": false
+          }
+        },
+        "B": {
+          "attack": {
+            "offerId": "attack_N",
+            "text": "Говори по делу. Громче не значит убедительнее.",
+            "wordsEdited": false
+          },
+          "defense": {
+            "offerId": "defense_S",
+            "text": "Я выслушал. Теперь давай без ярлыков.",
+            "wordsEdited": false
+          }
+        }
+      },
+      "selfSide": "B",
+      "participantNames": {
+        "self": "Player B",
+        "opponent": "Player A"
+      }
+    }
+  ],
+  "progress": {
+    "snapshot": {
+      "players": [
+        {
+          "actorId": "fighter-one",
+          "role": "citizen",
+          "points": 12,
+          "rep": 4,
+          "wins": 1,
+          "influence": 1
+        },
+        {
+          "actorId": "fighter-two",
+          "role": "citizen",
+          "points": 8,
+          "rep": 2,
+          "wins": 0,
+          "influence": 1
+        }
+      ],
+      "ledger": [
+        {
+          "entryId": "b0d989a8-9fa2-46d7-bfe2-b24515c48dd7:battle_win_take:fighter-two:fighter-one:0",
+          "source": "fighter-two",
+          "receiver": "fighter-one",
+          "amount": 2,
+          "reason": "battle_win_take",
+          "relatedEvent": "b0d989a8-9fa2-46d7-bfe2-b24515c48dd7",
+          "field": "points"
+        },
+        {
+          "entryId": "b0d989a8-9fa2-46d7-bfe2-b24515c48dd7:rep_battle_win_delta:crowd_pool:fighter-one:1",
+          "source": "crowd_pool",
+          "receiver": "fighter-one",
+          "amount": 1,
+          "reason": "rep_battle_win_delta",
+          "relatedEvent": "b0d989a8-9fa2-46d7-bfe2-b24515c48dd7",
+          "field": "rep"
+        },
+        {
+          "entryId": "b0d989a8-9fa2-46d7-bfe2-b24515c48dd7:rep_battle_lose_delta:fighter-two:crowd_pool:2",
+          "source": "fighter-two",
+          "receiver": "crowd_pool",
+          "amount": 1,
+          "reason": "rep_battle_lose_delta",
+          "relatedEvent": "b0d989a8-9fa2-46d7-bfe2-b24515c48dd7",
+          "field": "rep"
+        }
+      ],
+      "settled": [
+        "b0d989a8-9fa2-46d7-bfe2-b24515c48dd7"
+      ],
+      "localWeekly": {
+        "fighter-one": 0,
+        "fighter-two": 0
+      },
+      "localWinAwards": {
+        "fighter-one": [],
+        "fighter-two": []
+      },
+      "localRecognizedWins": {
+        "b0d989a8-9fa2-46d7-bfe2-b24515c48dd7": "fighter-one"
+      }
+    },
+    "results": [
+      {
+        "battleId": "b0d989a8-9fa2-46d7-bfe2-b24515c48dd7",
+        "recognizedOutcome": "A_WIN",
+        "winnerId": "fighter-one",
+        "citizenWinnerId": "fighter-one",
+        "version": 3
+      }
+    ]
+  }
+}

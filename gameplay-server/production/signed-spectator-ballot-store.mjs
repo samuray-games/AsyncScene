@@ -37,7 +37,13 @@ async function readChatResult(db, actorId) {
   `).bind(actorId).first();
 }
 
-const openSpectatorVoteFrom = requireVoteWindow => `FROM gameplay_social_votes AS v
+// This optional scope is configured only by the isolated ordinary owner.
+const ordinaryBattleClause = (ordinaryOnly,npcOnlyTypedVotes=false) => ordinaryOnly
+  ? " AND EXISTS (SELECT 1 FROM ordinary_draft_battle_scope ordinary_scope WHERE ordinary_scope.battle_id=v.battle_id)" +
+    (npcOnlyTypedVotes ? " AND (SELECT COUNT(*) FROM gameplay_battle_persons pair WHERE pair.battle_id=v.battle_id)=2" : "") : "";
+const ordinaryViewerClause = ordinaryOnly => ordinaryOnly
+  ? " AND EXISTS (SELECT 1 FROM ordinary_draft_profile_admission ordinary_viewer WHERE ordinary_viewer.person_id=c.person_id)" : "";
+const openSpectatorVoteFrom = (requireVoteWindow,ordinaryOnly=false,npcOnlyTypedVotes=false) => `FROM gameplay_social_votes AS v
 ${requireVoteWindow ? "JOIN gameplay_social_vote_deadlines AS d ON d.vote_id = v.vote_id" : ""}
 JOIN gameplay_battles AS b
   ON b.battle_id = v.battle_id
@@ -49,6 +55,8 @@ WHERE v.status = 'open'
     "json_type(b.state_json, '$.deadlineAt') = 'integer' AND CAST(json_extract(b.state_json, '$.deadlineAt') AS INTEGER) > ?"}
   AND c.person_id = ?
   AND c.status = 'active'
+  ${ordinaryBattleClause(ordinaryOnly,npcOnlyTypedVotes)}
+  ${ordinaryViewerClause(ordinaryOnly)}
   AND NOT EXISTS (
     SELECT 1
     FROM gameplay_battle_persons AS participant
@@ -57,7 +65,7 @@ WHERE v.status = 'open'
   )
 `;
 
-const eligibleVoteFrom = requireVoteWindow => `${openSpectatorVoteFrom(requireVoteWindow)}
+const eligibleVoteFrom = (requireVoteWindow,ordinaryOnly=false,npcOnlyTypedVotes=false) => `${openSpectatorVoteFrom(requireVoteWindow,ordinaryOnly,npcOnlyTypedVotes)}
   AND v.battle_id = ?
   AND NOT EXISTS (
     SELECT 1
@@ -92,14 +100,15 @@ function toHex(bytes) {
 }
 
 /** Grant the verified viewer a private, battle-scoped spectator capability for an open draw. */
-async function admitSignedDrawViewer(db, { actorId, nowMs, battleId = null, cryptoProvider }) {
+async function admitSignedDrawViewer(db, { actorId, nowMs, battleId = null, cryptoProvider, ordinaryOnly=false,npcOnlyTypedVotes=false }) {
   if (typeof actorId !== "string" || !Number.isSafeInteger(nowMs) || nowMs < 0
       || !cryptoProvider?.subtle || typeof cryptoProvider.getRandomValues !== "function") return;
 
+  if(ordinaryOnly && !(await db.prepare("SELECT 1 AS present FROM ordinary_draft_profile_admission WHERE person_id=?").bind(actorId).first())?.present)return;
   const onlyBattle = battleId === null ? "" : " AND v.battle_id = ?";
   const limit = battleId === null ? " LIMIT 2" : " LIMIT 1";
   const bindings = battleId === null ? [nowMs, actorId, actorId] : [nowMs, actorId, actorId, battleId];
-  const candidates = await db.prepare(`SELECT v.battle_id AS battleId ${drawViewerGrantFrom}${onlyBattle}
+  const candidates = await db.prepare(`SELECT v.battle_id AS battleId ${drawViewerGrantFrom}${ordinaryBattleClause(ordinaryOnly,npcOnlyTypedVotes)}${onlyBattle}
     ORDER BY v.battle_id${limit}`).bind(...bindings).all();
 
   for (const candidate of candidates.results || []) {
@@ -116,7 +125,9 @@ async function admitSignedDrawViewer(db, { actorId, nowMs, battleId = null, cryp
         JOIN gameplay_battles AS b ON b.battle_id = v.battle_id
         WHERE v.battle_id = ? AND v.status = 'open' AND v.trigger_reason = 'DRAW'
           AND b.phase = 'revealed' AND d.status = 'open' AND d.deadline_at_ms > ?
+          ${ordinaryBattleClause(ordinaryOnly,npcOnlyTypedVotes)}
       )
+        ${ordinaryOnly?"AND EXISTS (SELECT 1 FROM ordinary_draft_profile_admission WHERE person_id=?)":""}
         AND NOT EXISTS (
           SELECT 1 FROM gameplay_battle_persons AS participant
           WHERE participant.battle_id = ? AND participant.person_id = ?
@@ -126,11 +137,11 @@ async function admitSignedDrawViewer(db, { actorId, nowMs, battleId = null, cryp
           WHERE existing.battle_id = ? AND existing.person_id = ?
         )
     `).bind(candidate.battleId, actorId, tokenHash, nowMs,
-      candidate.battleId, nowMs, candidate.battleId, actorId, candidate.battleId, actorId).run();
+      candidate.battleId, nowMs, ...(ordinaryOnly?[actorId]:[]), candidate.battleId, actorId, candidate.battleId, actorId).run();
   }
 }
 
-const insertCanonicalBallotSql = requireVoteWindow => `
+const insertCanonicalBallotSql = (requireVoteWindow,ordinaryOnly=false,npcOnlyTypedVotes=false) => `
 INSERT INTO gameplay_social_ballots
   (vote_id, person_id, choice, capability_token_sha256, capability_generation, cast_at_ms)
 SELECT
@@ -140,7 +151,9 @@ SELECT
   c.token_sha256,
   c.generation,
   ?
-${eligibleVoteFrom(requireVoteWindow)}`;
+${eligibleVoteFrom(requireVoteWindow,ordinaryOnly,npcOnlyTypedVotes)}`;
+// Reuse the exact native eligibility/insert in an explicitly composed ordinary fixture.
+export const ordinaryFixtureNativeBallotSql=()=>insertCanonicalBallotSql(true,true);
 
 const PROOF_FIELDS = Object.freeze([
   "scheme",
@@ -194,11 +207,11 @@ function rejected() {
 }
 
 /** Read-only hint for an already verified server-side identity. The write rechecks it atomically. */
-export async function readSpectatorVoteEligibility(db, { battleId, actorId, nowMs, requireVoteWindow = false } = {}) {
+export async function readSpectatorVoteEligibility(db, { battleId, actorId, nowMs, requireVoteWindow = false, ordinaryOnly=false,npcOnlyTypedVotes=false } = {}) {
   if (typeof battleId !== "string" || !BATTLE_ID_RE.test(battleId)
       || typeof actorId !== "string" || actorId.length < 1 || actorId.length > 64
       || !Number.isSafeInteger(nowMs) || nowMs < 0) return false;
-  const row = await db.prepare(`SELECT 1 AS eligible ${eligibleVoteFrom(requireVoteWindow)} LIMIT 1`)
+  const row = await db.prepare(`SELECT 1 AS eligible ${eligibleVoteFrom(requireVoteWindow,ordinaryOnly,npcOnlyTypedVotes)} LIMIT 1`)
     .bind(nowMs, actorId, battleId).first();
   return row?.eligible === 1;
 }
@@ -222,7 +235,7 @@ export function createSignedSpectatorBallotStore({
   approvedSettings,
   now = () => Date.now(),
   cryptoProvider = globalThis.crypto,
-  requireVoteWindow = false,
+  requireVoteWindow = false, ordinaryOnly=false,npcOnlyTypedVotes=false,prepareOrdinaryViewerEffect=null,
 } = {}) {
   if (!db || typeof db.prepare !== "function" || typeof db.batch !== "function") {
     throw new TypeError("The authoritative D1 database is required");
@@ -269,6 +282,9 @@ export function createSignedSpectatorBallotStore({
 
     let applied;
     try {
+      const prepared=ordinaryOnly&&requireVoteWindow&&typeof prepareOrdinaryViewerEffect==="function"
+        ? await prepareOrdinaryViewerEffect({personId:verifiedRequest.actorId,battleId,choice}):null;
+      if(ordinaryOnly&&requireVoteWindow&&typeof prepareOrdinaryViewerEffect==="function"&&typeof prepared!=="function")return rejected();
       applied = await sessionEffects.applySignedRequest({
         request,
         composeTrustedEffect: ({ personId, verifiedRequest: transactionProof } = {}) => {
@@ -285,7 +301,8 @@ export function createSignedSpectatorBallotStore({
             return null;
           }
 
-          return db.prepare(insertCanonicalBallotSql(requireVoteWindow)).bind(
+          if(prepared)return prepared(trustedNowMs);
+          return db.prepare(insertCanonicalBallotSql(requireVoteWindow,ordinaryOnly,npcOnlyTypedVotes)).bind(
             choice,
             trustedNowMs,
             trustedNowMs,
@@ -313,7 +330,8 @@ export function createSignedSpectatorBallotStore({
 /** Compose the existing route and transaction using the same trusted database. */
 export function createSignedSpectatorVoteHandler(options) {
   const { db, expectedDestinationOrigin, approvedSettings,
-    now = () => Date.now(), cryptoProvider = globalThis.crypto, requireVoteWindow = false } = options;
+    now = () => Date.now(), cryptoProvider = globalThis.crypto, requireVoteWindow = false,
+    readOrdinaryViewerResult = null, readOrdinaryViewerNames = null, readOrdinaryViewerDialogue = null, readOrdinaryEventHistory=null, ordinaryOnly=false,npcOnlyTypedVotes=false } = options;
   const voteTransaction = createSignedSpectatorBallotStore(options);
   function verifyProof(request, { expectedMethod, expectedPath }) {
     const seam = {
@@ -346,30 +364,49 @@ export function createSignedSpectatorVoteHandler(options) {
     const nowMs = now();
     if (!Number.isSafeInteger(nowMs) || nowMs < 0) return new Response(null, { status: 503, headers });
     if (requireVoteWindow) {
-      await admitSignedDrawViewer(db, { actorId, nowMs, battleId: directory ? null : battleId, cryptoProvider });
+      await admitSignedDrawViewer(db, { actorId, nowMs, battleId: directory ? null : battleId, cryptoProvider,ordinaryOnly,npcOnlyTypedVotes });
     }
     if (directory) {
       // Only open draw ballots for this verified viewer and existing authorized spectators.
       // Never enumerate the general battle table.
-      const found = await db.prepare(`SELECT v.battle_id AS battleId ${openSpectatorVoteFrom(requireVoteWindow)}
+      const found = await db.prepare(`SELECT v.battle_id AS battleId,v.vote_id AS voteId ${openSpectatorVoteFrom(requireVoteWindow,ordinaryOnly,npcOnlyTypedVotes)}
         ORDER BY v.battle_id LIMIT 2`).bind(nowMs, actorId).all();
-      const battles = found.results.map(row => ({ battleId: row.battleId, phase: "revealed" }));
-      const chatResult = requireVoteWindow && !battles.length ? await readChatResult(db, actorId) : null;
-      return Response.json(chatResult ? { battles, chatResult } : { battles }, { headers });
+      const battles = await Promise.all(found.results.map(async row => {
+        const projected={battleId:row.battleId,phase:"revealed"};
+        if(ordinaryOnly&&typeof readOrdinaryViewerDialogue==="function"&&typeof readOrdinaryViewerNames==="function"){
+          const names=await readOrdinaryViewerNames(actorId,row.battleId);
+          return {...projected,participantNames:names||{A:"Сторона А",B:"Сторона Б"},voteStatus:"open",voteId:row.voteId};
+        }
+        return projected;
+      }));
+      // Explicit ordinary draft adapter only. It owns this projection when
+      // supplied; never fall back to an old pilot result for ordinary mode.
+      // The same verified person is passed, never a client-supplied identity.
+      const chatResult = requireVoteWindow && !battles.length
+        ? (typeof readOrdinaryViewerResult === "function" ? await readOrdinaryViewerResult(actorId) : ordinaryOnly?null:await readChatResult(db, actorId)) : null;
+      const ordinaryHistory=ordinaryOnly&&typeof readOrdinaryEventHistory==="function"
+        ? await readOrdinaryEventHistory(actorId):null;
+      return Response.json({battles,...(chatResult?{chatResult}:{}),...(Array.isArray(ordinaryHistory)?{ordinaryHistory}:{})},{headers});
     }
-    const eligible = await readSpectatorVoteEligibility(db, { battleId, actorId, nowMs, requireVoteWindow });
+    const eligible = await readSpectatorVoteEligibility(db, { battleId, actorId, nowMs, requireVoteWindow,ordinaryOnly,npcOnlyTypedVotes });
     if (battlePath[2]) return Response.json({ eligible }, { headers });
-    const row = await db.prepare(`SELECT
+    const row = await db.prepare(`SELECT v.vote_id AS voteId,
       (SELECT choice FROM gameplay_social_ballots
        WHERE vote_id = v.vote_id AND person_id = c.person_id) AS myBallot
-      ${openSpectatorVoteFrom(requireVoteWindow)} AND v.battle_id = ? LIMIT 1`).bind(nowMs, actorId, battleId).first();
+      ${openSpectatorVoteFrom(requireVoteWindow,ordinaryOnly,npcOnlyTypedVotes)} AND v.battle_id = ? LIMIT 1`).bind(nowMs, actorId, battleId).first();
     if (!row) return Response.json({ error: "NOT_FOUND" }, { status: 404, headers });
     const vote = { status: "open", eligible };
     if (row.myBallot === "A" || row.myBallot === "B") {
       vote.myBallot = row.myBallot;
       vote.eligible = false;
     }
+    const participantNames = typeof readOrdinaryViewerNames === "function"
+      ? await readOrdinaryViewerNames(actorId,battleId) : null;
+    const dialogue=ordinaryOnly&&typeof readOrdinaryViewerDialogue==="function"
+      ? await readOrdinaryViewerDialogue(actorId,battleId):null;
     return Response.json({ battleId, phase: "revealed",
-      participantNames: { A: "Сторона А", B: "Сторона Б" }, vote }, { headers });
+      participantNames: participantNames || { A: "Сторона А", B: "Сторона Б" }, vote,
+      ...(ordinaryOnly&&typeof readOrdinaryViewerDialogue==="function"?{voteId:row.voteId}:{}),
+      ...(dialogue?{dialogue}:{}) }, { headers });
   };
 }

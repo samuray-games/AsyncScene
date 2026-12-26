@@ -10,6 +10,10 @@
 
   // Reuse the already approved gameplay origin. Production needs no second opt-in.
   function readConfig() {
+    const entry=root.Game?.OrdinaryGameplayEntry;
+    if(entry?.blocked?.())return entry.networkMount?.()
+      ? root.Game?.SocialConfig?.ordinaryDraftConfig?.() || {enabled:false}
+      : {enabled:false};
     const k1 = root.Game && root.Game.SocialConfig ? root.Game.SocialConfig.read() : { enabled: false };
     if (!k1.enabled) return { enabled: false };
     if (root.Game.SocialConfig.isPublishedGame?.()) return { enabled: true, apiOrigin: k1.apiOrigin };
@@ -75,6 +79,7 @@
     const names = proj.participantNames || { A: "Сторона А", B: "Сторона Б" };
     const card = el("article", "sp-card");
     card.setAttribute("data-battle-id", proj.battleId);
+    if(typeof proj.voteId==="string"&&/^sv1_[0-9a-f]{64}$/.test(proj.voteId))card.setAttribute("data-vote-id",proj.voteId);
 
     const head = el("div", "sp-card-head");
     head.append(el("span", "sp-names", names.A + " и " + names.B));
@@ -177,12 +182,64 @@
     const confirmedVotes = new Map();
     const unknownVotes = new Set();
     const shownCards = new Map();
+    let ordinaryDirectory=new Map(),ordinaryFocus=null,ordinaryHistory=new Map();
 
     // Navigation only. Never put a second ballot in the legacy NPC events store.
+    function historyPlaceTime(item){
+      const zone=item.territoryId==="common"&&item.npcDialogue?"Общий спор":root.Game?.OrdinaryTerritory?.zones?.[item.territoryId]?.name||"Территория";
+      return zone+" · "+new Date(item.completedAt).toLocaleString("ru-RU");
+    }
+    // One read-only rendering of precisely the same verified common NPC
+    // history row. No synthetic message, voter eligibility or second result.
+    function npcHistoryCard(item,opened,idAttribute){
+      const names=item.participants,summary=OUTCOME_LABEL(item.recognizedOutcome,names);
+      const title=names.A+" и "+names.B+" · "+summary+" · "+historyPlaceTime(item);
+      const row=el("details","sp-event-final");
+      row.open=opened;row.setAttribute(idAttribute,item.eventId);
+      const summaryEl=el("summary","",title);
+      if(item.npcReaction){const reaction=el("span","sp-npc-reaction",item.npcReaction.speaker+": "+item.npcReaction.text);reaction.dataset.reactionId=item.npcReaction.id;reaction.style.display="block";summaryEl.append(reaction);}
+      row.append(summaryEl);
+      const dialogue=el("div","sp-npc-dialogue");
+      for(const line of item.npcDialogue)dialogue.append(el("div","sp-plate",line.speaker+": "+line.text));
+      row.append(dialogue);return row;
+    }
     function updateEvents() {
       const nav = mount.events;
       if (!nav) return;
+      const openedNpcHistory=new Set([...nav.querySelectorAll("details[open][data-event-id]")].map(row=>row.dataset.eventId));
       nav.replaceChildren();
+      if(mount.ordinary){
+        if(result&&isVoteId(result.voteId)){
+          const final=el("p","sp-event-final",winnerText(result.winnerName)+" · "+result.winnerVotes+":"+result.otherVotes);
+          final.dataset.voteId=result.voteId;
+          const savedHistory=[...ordinaryHistory.values()].find(item=>item.battleId===result.battleId);
+          if(savedHistory){final.dataset.eventId=savedHistory.eventId;final.append(el("span",""," · "+historyPlaceTime(savedHistory)));}
+          nav.append(final);
+        }
+        for(const [id,row] of ordinaryDirectory){
+          if(!isVoteId(row.voteId))continue;
+          const event=el("div","sp-event");event.dataset.voteId=row.voteId;
+          const names=row.participantNames;
+          event.append(el("span","",(confirmedVotes.has(id)?"Голос учтён":"Голосование")+(names?" · "+names.A+" и "+names.B:"")));
+          const jump=el("button","sp-jump","Показать в чате");jump.type="button";
+          jump.addEventListener("click",()=>{
+            if(disposed||ordinaryDirectory.get(id)?.voteId!==row.voteId)return;
+            expandedId=id;ordinaryFocus=id;
+            const shown=shownCards.get(id);
+            if(shown?.slot.isConnected){focusOrdinary(shown.slot,id);return;}
+            poll();
+          });
+          event.append(jump);nav.append(event);
+        }
+        for(const item of ordinaryHistory.values()){
+          if(item.battleId===result?.battleId||ordinaryDirectory.has(item.battleId))continue;
+          const names=item.participants,summary=OUTCOME_LABEL(item.recognizedOutcome,names);
+          const title=names.A+" и "+names.B+" · "+summary+" · "+historyPlaceTime(item);
+          const row=item.npcDialogue?npcHistoryCard(item,openedNpcHistory.has(item.eventId),"data-event-id"):el("p","sp-event-final",title);
+          row.dataset.eventId=item.eventId;if(item.voteId)row.dataset.voteId=item.voteId;nav.append(row);
+        }
+        return;
+      }
       if (result) {
         nav.append(el("p", "sp-event-final", winnerText(result.winnerName) + " · " +
           result.winnerVotes + ":" + result.otherVotes));
@@ -226,6 +283,11 @@
       root.Game.UI?.updateMobileCounters?.();
     }
 
+    function focusOrdinary(slot,id){
+      if(!mount.ordinary||ordinaryFocus!==id||!slot.isConnected)return;
+      ordinaryFocus=null;slot.scrollIntoView({block:"nearest"});slot.focus({preventScroll:true});
+    }
+
     function repaintCard(battleId, proj, slot) {
       if (disposed || !slot.isConnected) return;
       shownCards.set(battleId, { proj, slot });
@@ -235,7 +297,7 @@
         unknown: unknownVotes.has(battleId),
         onVote: choice => submitVote(battleId, proj, choice, slot)
       }));
-      updateEvents();
+      updateEvents();focusOrdinary(slot,battleId);
     }
 
     async function submitVote(battleId, proj, choice, slot) {
@@ -256,6 +318,7 @@
         if (disposed) return;
         confirmedVotes.set(battleId, receipt);
         unknownVotes.delete(battleId);
+        root.Game.SocialBattles?.controller?.refreshAfterOrdinaryViewerVote?.(sessionId);
       } catch (error) {
         if (error?.status === 401 || error?.status === 403 || error?.code === "UNAUTHORIZED") {
           dispose();
@@ -278,6 +341,7 @@
       mount.events?.replaceChildren();
       root.Game.UI?.updateMobileCounters?.();
       shownCards.clear();
+      ordinaryDirectory.clear();ordinaryHistory.clear();ordinaryFocus=null;
       slots.clear();
       confirmedVotes.clear();
       pendingVotes.clear();
@@ -295,7 +359,7 @@
       try {
         const result = await api.listPublicBattles();
         if (disposed || pollGen !== gen) return; // stale: a newer poll was started
-        renderDirectory(Array.isArray(result?.battles) ? result.battles : [], result?.chatResult);
+        renderDirectory(Array.isArray(result?.battles) ? result.battles : [], result?.chatResult,result?.ordinaryHistory);
       } catch (error) {
         if (disposed || pollGen !== gen) return;
         if (error?.status === 401 || error?.status === 403 || error?.code === "UNAUTHORIZED") return dispose();
@@ -306,6 +370,7 @@
     }
 
     const isId = value => typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+    const isVoteId=value=>typeof value==="string"&&/^sv1_[0-9a-f]{64}$/.test(value);
     let result = null;
     let resultSlot = null;
     let lastList = "";
@@ -329,7 +394,7 @@
       resultSlot.append(card);
     }
 
-    function renderDirectory(list, saved) {
+    function renderDirectory(list, saved, history=[]) {
       // The full K2 directory names public disputes. The signed pilot only
       // returns IDs of open draws. Never discover additional IDs or infer eligibility.
       const items = new Map();
@@ -342,21 +407,50 @@
         items.set(row.battleId, { row, direct: mount.inline && !directory });
       }
       if (!items.has(expandedId)) expandedId = null;
+      if(mount.ordinary){ordinaryDirectory=new Map([...items].map(([id,item])=>[id,item.row]));if(!items.has(ordinaryFocus))ordinaryFocus=null;}
+      if(mount.ordinary){
+        ordinaryHistory=new Map();
+        for(const row of Array.isArray(history)?history.slice(0,50):[]){
+          if(!row||!isId(row.battleId)||row.eventId!=="ordinary-result:"+row.battleId||ordinaryHistory.has(row.eventId)||
+             row.voteId!==null&&!isVoteId(row.voteId)||typeof row.participants?.A!=="string"||typeof row.participants?.B!=="string"||
+             !["A_WIN","B_WIN","DRAW"].includes(row.recognizedOutcome)||!Number.isSafeInteger(row.completedAt)||row.completedAt<0||
+             typeof row.territoryId!=="string")continue;
+          // Completed ordinary NPC events are common, read-only dialogue. No
+          // signed vote ID or participant capabilities are inferred from them.
+          if(row.npcDialogue!==undefined&&(
+             !["ordinary-npc-direct-result","ordinary-npc-event-ballots"].includes(row.provenance)||row.territoryId!=="common"||row.voteId!==null||
+             !Array.isArray(row.npcDialogue)||row.npcDialogue.length!==4||row.npcDialogue.some((l,i)=>
+               l?.speaker!==row.participants[i===0||i===3?"A":"B"]||l.kind!==(i===0||i===2?"attack":"defense")||
+               typeof l.text!=="string"||!l.text.trim())))continue;
+          if(row.npcReaction!==undefined){
+            const losingSide=row.recognizedOutcome==="A_WIN"?"B":row.recognizedOutcome==="B_WIN"?"A":null;
+            const reaction=row.npcReaction;
+            if(!row.npcDialogue||!losingSide||!reaction||reaction.id!==row.eventId+":relationship:"+losingSide||
+               reaction.speaker!==row.participants[losingSide]||typeof reaction.text!=="string"||!reaction.text.trim()||reaction.text.length>180){
+              const {npcReaction:unused,...verifiedCard}=row;ordinaryHistory.set(row.eventId,verifiedCard);continue;
+            }
+          }
+          ordinaryHistory.set(row.eventId,row);
+        }
+      }
       result = !items.size && isId(saved?.battleId) &&
         typeof saved.winnerName === "string" && saved.winnerName.trim() &&
         Number.isSafeInteger(saved.winnerVotes) && Number.isSafeInteger(saved.otherVotes) &&
-        saved.winnerVotes > saved.otherVotes && saved.otherVotes >= 0 ? saved : null;
+        saved.winnerVotes > saved.otherVotes && saved.otherVotes >= 0 && (!mount.ordinary||isVoteId(saved.voteId)) ? saved : null;
 
-      const key = JSON.stringify([[...items.values()], expandedId, result]);
+      const key = JSON.stringify([[...items.values()], expandedId, result,mount.ordinary?[...ordinaryHistory.values()]:null]);
       if (key !== lastList) {
+        if(result)root.Game.SocialBattles?.controller?.refreshAfterOrdinaryViewerVote?.(sessionId);
         lastList = key;
         shownCards.clear();
         slots.clear();
         resultSlot = null;
+        const npcHistory=mount.ordinary?[...ordinaryHistory.values()].filter(row=>row.npcDialogue&&!items.has(row.battleId)&&row.battleId!==result?.battleId):[];
+        const openedNpcSquare=new Set([...mount.body.querySelectorAll("details[open][data-npc-event-id]")].map(row=>row.dataset.npcEventId));
         mount.body.replaceChildren();
         const container = el("div", "sp-root");
         if (mount.inline) container.id = "socialSpectatorBlock";
-        if (items.size || result || !mount.inline) mount.body.append(container);
+        if (items.size || result || npcHistory.length || !mount.inline) mount.body.append(container);
         if (!items.size && !mount.inline) container.append(el("p", "sp-empty", "Публичных боёв пока нет."));
         for (const [id, { row, direct }] of items) {
           if (!direct) {
@@ -383,6 +477,11 @@
             slots.set(id, slot);
           }
         }
+        if(npcHistory.length){
+          const common=el("section","sp-ordinary-npc-history");common.setAttribute("aria-label","Завершённые общие споры NPC");
+          for(const item of npcHistory)common.append(npcHistoryCard(item,openedNpcSquare.has(item.eventId),"data-npc-event-id"));
+          container.append(common);
+        }
         if (result) {
           resultSlot = el("div", "sp-saved");
           container.append(resultSlot);
@@ -402,7 +501,7 @@
       try {
         const proj = await api.getBattle(battleId);
         if (!current()) return;
-        if (!spectatorView(proj, battleId)) {
+        if (!spectatorView(proj, battleId)||mount.ordinary&&(!isVoteId(proj.voteId)||ordinaryDirectory.get(battleId)?.voteId!==proj.voteId)) {
           shownCards.delete(battleId);
           updateEvents();
           slot.replaceChildren();
@@ -432,18 +531,33 @@
   let chatVoteHost = null;
 
   function reattachChatCard(chat) {
+    const entry=root.Game?.OrdinaryGameplayEntry;
+    if(entry?.blocked?.()&&chat!==entry.networkMount?.())return;
     if (chatVoteHost && chat && chatVoteHost.parentNode !== chat) chat.append(chatVoteHost);
   }
 
   function ensureMount() {
-    const chat = doc.getElementById("chatLog");
+    const entry=root.Game?.OrdinaryGameplayEntry;
+    const isolated=entry?.blocked?.()?entry.networkMount?.():null;
+    if(entry?.blocked?.()&&!isolated)return null;
+    const chat = isolated || doc.getElementById("chatLog");
     if (chat) {
       if (!chatVoteHost) {
         chatVoteHost = el("div", "sp-chat-vote");
         chatVoteHost.id = "socialSpectatorRoot";
       }
       reattachChatCard(chat);
-      const panel = doc.getElementById("eventsBlock");
+      if(isolated){
+        let events=isolated.querySelector("#ordinaryNetworkEvents");
+        if(!events){
+          const panel=el("section","sp-ordinary-events");
+          panel.append(el("h3","","События"));
+          events=el("nav","sp-links");events.id="ordinaryNetworkEvents";events.setAttribute("aria-label","Сетевые события");
+          panel.append(events);isolated.prepend(panel);
+        }
+        return {body:chatVoteHost,inline:true,events,ordinary:true};
+      }
+      const panel = isolated?null:doc.getElementById("eventsBlock");
       let events = doc.getElementById("socialVoteLinks");
       if (panel && !events) {
         events = el("nav", "sp-links");
@@ -492,6 +606,8 @@
     mount.body.replaceChildren(); // synchronous clear: prevents stale account data from persisting during session lookup
     const session = await root.Game.SocialSession.getSession(config.apiOrigin).catch(() => null);
     if (seq !== bootSeq) return;
+    const entry=root.Game?.OrdinaryGameplayEntry;
+    if(entry?.blocked?.()&&!entry.acceptsSession?.(session?.sessionId))return;
     if (!session) {
       if (!mount.inline) mount.body.replaceChildren(el("p", "sp-empty", "Споры доступны после входа по приглашению."));
       return;

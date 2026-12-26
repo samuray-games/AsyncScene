@@ -1,0 +1,111 @@
+// Isolated ordinary private text view. Server membership is authoritative;
+// the same allowed messageId appears here and in the actor's private preview
+// within the shared chat area. No private row enters the public feed/API.
+import {ordinaryStickerKnown,renderOrdinarySticker,mountNetworkStickerPicker} from "./ordinary-network-stickers.local.mjs";
+import {bindOrdinaryMessageActions} from "./ordinary-message-actions.local.mjs";
+export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publicUI){
+ const G=window.Game,entry=G.OrdinaryGameplayEntry;
+ if(!target||target!==entry?.networkMount?.()||!entry.acceptsSession(sessionId)||
+    G.SocialConfig?.ordinaryDraftConfig?.()?.privateChat!==true||!publicUI?.panel||!publicUI.privatePreview)return;
+ const api=G.SocialApi.create({apiOrigin:config.apiOrigin,sessionId});
+ const d=window.document,el=(tag,cls="",text="")=>{const e=d.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
+ const panel=el("section");panel.id="ordinaryNetworkPrivateChat";panel.setAttribute("aria-label","Сетевая личка");
+ const heading=el("h3","","Личка"),contacts=el("div");contacts.id="ordinaryNetworkPrivateContacts";
+ const log=el("div","chatLog");log.id="ordinaryNetworkPrivateChatLog";log.setAttribute("role","log");log.style.minHeight="80px";log.style.maxHeight="250px";log.style.overflowY="auto";
+ const form=el("form","chatInputRow"),input=el("input","input");input.type="text";input.maxLength=2000;input.disabled=true;input.placeholder="Выбери имя в чате";input.setAttribute("aria-label","Личное сетевое сообщение");
+ const button=el("button","btn","Заслать");button.type="submit";button.disabled=true;const status=el("p");status.setAttribute("role","status");form.append(input,button);
+ panel.append(heading,contacts,log,form,status);publicUI.panel.after(panel);
+ const messages=new Map(),people=new Map();let selected=null,after=0,revisionAfter=0,disposed=false,timer=null,polling=false,sending=false,pending=null,trophyOpen=false,trophyEpoch=0;
+ const current=()=>!disposed&&entry.acceptsSession(sessionId)&&entry.networkMount()===target;
+ function other(m){return m.authorActorId===ownActorId?{id:m.recipientActorId,name:m.recipientDisplayName}:{id:m.authorActorId,name:m.authorDisplayName};}
+ function bubble(m){const b=el("article","bubble");b.dataset.messageId=m.messageId;b.dataset.revision=String(m.revision);b.append(el("strong","",m.authorDisplayName+" → "+m.recipientDisplayName),m.kind==="sticker"?renderOrdinarySticker(d,m.content.stickerId):el("div","",m.state==="deleted"?"Сообщение удалено":m.content.text));
+  if(config.revisionChat===true&&m.kind==="text")bindOrdinaryMessageActions(b,m,{api,ownActorId,current,refresh:poll,status});return b;}
+ const stickers=config.stickerChat===true?mountNetworkStickerPicker(form,{api,channel:"private",current,recipient:()=>selected,refresh:poll,status}):null;
+ function render(){
+  contacts.replaceChildren();const trophies=el("button","btn","🏆 Трофеи");trophies.type="button";trophies.setAttribute("aria-pressed",String(trophyOpen));trophies.addEventListener("click",openTrophies);contacts.append(trophies);for(const [id,name] of people){const btn=el("button","btn",name);btn.type="button";btn.setAttribute("aria-pressed",String(!trophyOpen&&id===selected));btn.addEventListener("click",()=>selectRecipient(id,name));contacts.append(btn);}
+  form.style.display=trophyOpen?"none":"";
+  if(trophyOpen){heading.textContent="Личка: Трофеи · Система";return;}
+  heading.textContent="Личка";
+  log.replaceChildren();for(const m of messages.values())if(other(m).id===selected)log.append(bubble(m));log.scrollTop=log.scrollHeight;
+  input.disabled=!selected;button.disabled=!selected||sending;input.placeholder=selected?"Сообщение для "+people.get(selected):"Выбери имя в чате";stickers?.update();
+ }
+ async function openTrophies(){
+  if(!current()||sending)return;
+  const T=G.OrdinaryTrophies;if(!T?.fromNetworkView||!T?.renderNetworkCard)return;
+  stickers?.close();trophyOpen=true;const epoch=++trophyEpoch;render();log.replaceChildren(el("p","","Загружаем трофеи…"));
+  const still=()=>current()&&trophyOpen&&epoch===trophyEpoch;
+  try{
+   const data=await api.listBattles();if(!still())return;
+   if(!Array.isArray(data?.battles))throw Error("TROPHY_HISTORY_INVALID");
+   const own=ownActorId.startsWith("ordinary-network-")?ownActorId.slice("ordinary-network-".length):null;
+   if(!own)throw Error("TROPHY_ACTOR_INVALID");
+   const ids=[...new Set(data.battles.filter(b=>["final","revealed"].includes(b?.phase)&&typeof b.battleId==="string").map(b=>b.battleId))].slice(0,50);
+   const cards=[];
+   for(const id of ids){
+    const view=await api.getBattle(id);if(!still())return;
+    const trophy=T.fromNetworkView(view,id,own);if(trophy){const publish=config.trophyChat===true?async summary=>{
+      if(!still()||typeof api.sendOrdinaryPublicTrophy!=="function")return false;
+      const key="trophy-"+summary.id,ack=await api.sendOrdinaryPublicTrophy(key,summary.id);
+      const received=T.publicMessageSummary?.(ack?.message);
+      return still()&&ack?.ok===true&&ack.clientOperationId===key&&!!received&&received.id===summary.id&&received.me===summary.me&&received.opponent===summary.opponent&&received.result===summary.result;
+    }:null;const card=T.renderNetworkCard(d,trophy,still,publish);if(card)cards.push(card);}
+   }
+   if(!still())return;log.replaceChildren(...cards);
+   if(!cards.length)log.append(el("p","","Здесь появятся карточки твоих завершённых споров."));
+  }catch(e){if(!still())return;if(e?.status===401||e?.status===403){dispose();return;}log.replaceChildren(el("p","","Не удалось обновить трофеи. Нажми «Трофеи» ещё раз."));}
+ }
+ function selectRecipient(id,name){
+  if(!current()||sending||typeof id!=="string"||!id.startsWith("ordinary-network-")||id===ownActorId||typeof name!=="string")return;
+  trophyOpen=false;trophyEpoch++;if(selected!==id){stickers?.close();selected=id;input.value="";pending=null;}people.set(id,name);render();input.focus();
+ }
+ function put(m,{change=false}={}){
+  if(!m||m.channel!=="private"||!(m.kind==="text"||config.stickerChat===true&&m.kind==="sticker"&&m.state==="active"&&ordinaryStickerKnown(m.content?.stickerId))||!["active","deleted"].includes(m.state)||typeof m.messageId!=="string"||
+    typeof m.authorDisplayName!=="string"||typeof m.recipientDisplayName!=="string"||m.kind==="text"&&m.state==="active"&&typeof m.content?.text!=="string"||
+    !Number.isSafeInteger(m.revision)||m.revision<1||![m.authorActorId,m.recipientActorId].includes(ownActorId))return false;
+  const old=messages.get(m.messageId);if(old&&old.revision>=m.revision||change&&!old)return false;
+  const peer=other(m);if(typeof peer.id!=="string"||peer.id===ownActorId)return false;
+  messages.set(m.messageId,m);people.set(peer.id,peer.name);
+  const preview=bubble(m);preview.style.borderColor="rgba(120,180,255,.85)";preview.prepend(el("span","","✉ ЛС "));const prior=Array.from(publicUI.privatePreview.children).find(x=>x.dataset.messageId===m.messageId);
+  if(prior)prior.replaceWith(preview);else if(!old)publicUI.privatePreview.append(preview);publicUI.privatePreview.hidden=false;
+  while(publicUI.privatePreview.children.length>200)publicUI.privatePreview.firstElementChild.remove();
+  return true;
+ }
+ function dispose(event){
+  if(disposed)return;disposed=true;stickers?.dispose();if(timer)clearTimeout(timer);api.dispose({abortReads:event?.type!=="pagehide"});messages.clear();people.clear();pending=null;selected=null;trophyOpen=false;trophyEpoch++;form.style.display="";heading.textContent="Личка";delete panel.dataset.historyReady;contacts.replaceChildren();log.replaceChildren();input.value="";input.disabled=true;button.disabled=true;publicUI.privatePreview.replaceChildren();publicUI.privatePreview.hidden=true;status.textContent="Сессия изменилась. Обнови страницу.";window.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);
+ }
+ window.addEventListener(G.SocialSession.SESSION_EVENT,dispose);window.addEventListener("pagehide",dispose,{once:true});
+ async function poll(){
+  if(!current()||polling)return;polling=true;if(timer)clearTimeout(timer);
+  try{
+   let changed=false;
+   for(let i=0;i<4;i++){
+    const result=await api.listOrdinaryPrivateMessages(after,config.revisionChat===true?revisionAfter:null);
+    if(!current())return;
+    if(!Array.isArray(result?.messages)||!Number.isSafeInteger(result.nextAfter)||result.nextAfter<after||typeof result.hasMore!=="boolean"||(result.hasMore&&result.nextAfter===after))throw Error("DM_HISTORY_INVALID");
+    result.messages.forEach(m=>{changed=put(m)||changed;});after=result.nextAfter;
+    if(config.revisionChat===true){
+     if(!Array.isArray(result.changes)||!Number.isSafeInteger(result.nextRevisionAfter)||result.nextRevisionAfter<revisionAfter||typeof result.hasMoreChanges!=="boolean"||(result.hasMoreChanges&&result.nextRevisionAfter===revisionAfter))throw Error("DM_REVISION_INVALID");
+     result.changes.forEach(m=>{changed=put(m,{change:true})||changed;});revisionAfter=result.nextRevisionAfter;
+    }
+    if(!result.hasMore&&!result.hasMoreChanges)break;
+   }
+   panel.dataset.historyReady="true";
+   if(changed)render();
+   if(status.textContent==="История лички пока недоступна.")status.textContent="";
+  }catch(e){if(e?.status===401||e?.status===403){dispose();return;}if(current())status.textContent="История лички пока недоступна.";}
+  finally{polling=false;if(current())timer=setTimeout(poll,2000);}
+ }
+ form.addEventListener("submit",async ev=>{
+  ev.preventDefault();if(!current()||sending||!selected||trophyOpen)return;const text=input.value;if(!text.trim()||text.length>2000)return;
+  if(!pending||pending.text!==text||pending.recipient!==selected)pending={text,recipient:selected,key:crypto.randomUUID()};
+  const op=pending;sending=true;button.disabled=true;
+  try{
+   const ack=await api.sendOrdinaryPrivateMessage(op.key,op.recipient,op.text);
+   if(!current())return;
+   if(ack?.ok!==true||ack.clientOperationId!==op.key||ack.message?.content?.text!==op.text||ack.message?.recipientActorId!==op.recipient)throw Error("DM_ACK_INVALID");
+   if(input.value===op.text)input.value="";pending=null;status.textContent="";void poll();
+  }catch(e){if(e?.status===401){dispose();return;}if(current())status.textContent="Не удалось подтвердить отправку.";}
+  finally{sending=false;if(current())button.disabled=!selected;}
+ });
+ render();void poll();return {dispose,selectRecipient};
+}

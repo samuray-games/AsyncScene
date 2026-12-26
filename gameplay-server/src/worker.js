@@ -1,3 +1,5 @@
+// Isolated ordinary product fixture integration, not the real Worker.
+import {runJointFixtureTransition,runJointFixtureVoteClose,planJointFixtureNamedNpcVotes,hasScopedOrdinaryFixture} from "./ordinary-progress/ordinary-joint-draft.local.mjs";
 // Chat 03B2 PRIVATE ALPHA PROTOTYPE. NOT DEPLOYED.
 // Separate gameplay D1, separate admin secret; never telemetry owner credentials.
 // Participants authenticate by server-minted, battle-scoped random capabilities.
@@ -261,7 +263,7 @@ function validateTextOffers(body) {
   return { catalogVersion: body.catalogVersion, normalizationVersion: TEXT_NORMALIZATION_VERSION, offers: normalized };
 }
 
-async function pinTextOffers(db, battleId, body) {
+async function pinTextOffers(db, battleId, body, allowTypedOrdinaryNpc = false) {
   const catalog = validateTextOffers(body);
   if (!catalog) return { error: "INVALID_TEXT_CATALOG", status: 400 };
   const battle = await db.prepare("SELECT state_json FROM gameplay_battles WHERE battle_id=?").bind(battleId).first();
@@ -272,7 +274,26 @@ async function pinTextOffers(db, battleId, body) {
   }
   const bindings = await db.prepare("SELECT COUNT(*) AS count FROM gameplay_battle_persons WHERE battle_id=?")
     .bind(battleId).first();
-  if (bindings?.count !== 2) return { error: "TEXT_PARTICIPANTS_UNBOUND", status: 409 };
+  if (bindings?.count !== 2) {
+    // Only the explicitly composed ordinary mixed draft uses this typed
+    // receipt. A server NPC is not a second person or capability. The
+    // generic/admin and legacy catalog paths retain the original gate.
+    if (!allowTypedOrdinaryNpc || bindings?.count !== 1 || catalog.catalogVersion !== "ordinary-chat-existing-lines-v1")
+      return { error: "TEXT_PARTICIPANTS_UNBOUND", status: 409 };
+    const typed = await db.prepare(`SELECT 1 AS present FROM ordinary_draft_chat_battle_creates c
+      JOIN ordinary_draft_battle_scope s ON s.battle_id=c.battle_id
+      JOIN gameplay_battle_persons p ON p.battle_id=c.battle_id AND p.side='A' AND p.person_id=c.actor_id
+      JOIN ordinary_draft_profile_admission a ON a.person_id=p.person_id
+      JOIN ordinary_draft_progress npc ON npc.actor_id=c.npc_opponent_id AND npc.role='crowd'
+      JOIN gameplay_battles b ON b.battle_id=c.battle_id
+      WHERE c.battle_id=? AND c.opponent_id IS NULL
+        AND c.npc_opponent_id IN ('npc_weak','npc_sad','npc_meme','npc_rin','npc_troll','npc_hot','npc_yuna','npc_queen','npc_veteran')
+        AND json_extract(b.state_json,'$.participants.A.id')=p.person_id
+        AND json_extract(b.state_json,'$.participants.A.role')='citizen'
+        AND json_extract(b.state_json,'$.participants.B.id')=c.npc_opponent_id
+        AND json_extract(b.state_json,'$.participants.B.role')='crowd'`).bind(battleId).first();
+    if (!typed?.present) return { error: "TEXT_PARTICIPANTS_UNBOUND", status: 409 };
+  }
   const manifestOffers = catalog.offers.slice().sort((a, b) =>
     (a.side + ":" + a.channel + ":" + a.offerId).localeCompare(b.side + ":" + b.channel + ":" + b.offerId));
   const manifestHash = await sha256hex(canonical({
@@ -330,7 +351,7 @@ async function participantView(db, state, participantId) {
   const catalog = await db.prepare("SELECT catalog_version,normalization_version FROM gameplay_battle_text_catalogs WHERE battle_id=? AND sealed=1")
     .bind(state.battleId).first();
   if (!catalog) return view;
-  if (state.phase !== "revealed") {
+  if (state.phase !== "revealed" && !(state.phase === "final" && state.socialVoteTrigger === "NONE")) {
     const rows = await db.prepare("SELECT channel,offer_id,phrase_text FROM gameplay_battle_text_offers WHERE battle_id=? AND side=? ORDER BY channel,offer_id")
       .bind(state.battleId, side).all();
     const offers = rows.results || [];
@@ -452,7 +473,7 @@ function textTransitionStatement(db, current, result, commandId, fingerprint, no
     textIntent.defense.finalText, textIntent.defense.wordSignature, Number(textIntent.defense.wordsEdited));
 }
 function insertTransition(db, current, result, commandId, fingerprint, now) {
-  return transitionStatement(db, current, result, commandId, fingerprint, now).run();
+  return runJointFixtureTransition(db,transitionStatement(db,current,result,commandId,fingerprint,now),result.state);
 }
 
 function insertParticipantTransition(db, current, result, commandId, fingerprint, now, authorized) {
@@ -678,8 +699,17 @@ async function closeSocialVoteIfDue(db, voteId, now, policy) {
     ).bind(voteId).all();
     const used = new Set((existingSlots.results || []).map(row => Number(row.fixture_slot)));
     const missing = quorum - humanCount - priorNpcCount;
-    const fixtureRows = [];
-    for (let slot = 1; fixtureRows.length < missing && slot <= quorum; slot++) {
+    // Explicit ordinary disposable fixture only. Unregistered/live and legacy
+    // votes retain the exact existing deterministic fixture path.
+    const named = await planJointFixtureNamedNpcVotes(db,voteId,{quorum,missing,usedSlots:used,
+      fallbackChoice:slot=>deterministicFixtureChoice(voteId,slot)});
+    if(named?.error){
+      const latest=await ensureSocialVoteDeadline(db,voteId,policy);
+      if(!latest.error&&latest.status==="closed")return closedVoteResult(db,voteId);
+      return {error:"ORDINARY_NAMED_FIXTURE_PLAN_UNAVAILABLE",status:503};
+    }
+    const fixtureRows = named?.rows || [];
+    if(!named)for (let slot = 1; fixtureRows.length < missing && slot <= quorum; slot++) {
       if (used.has(slot)) continue;
       fixtureRows.push({ slot, choice: await deterministicFixtureChoice(voteId, slot) });
     }
@@ -694,7 +724,13 @@ async function closeSocialVoteIfDue(db, voteId, now, policy) {
       if (!latest.error && latest.status === "closed") return closedVoteResult(db, voteId);
       continue;
     }
-    const inserts = fixtureRows.map(row => db.prepare(
+    const inserts = fixtureRows.map(row => named ? db.prepare(
+      `INSERT INTO gameplay_social_npc_ballots (vote_id,fixture_slot,fixture_version,choice,cast_at_ms,ordinary_npc_id,ordinary_judge_version)
+       SELECT ?,?,?,?,?,?,? WHERE EXISTS (
+         SELECT 1 FROM gameplay_social_vote_deadlines d
+         WHERE d.vote_id=? AND d.status='open' AND d.deadline_at_ms<=?
+       )`
+    ).bind(voteId,row.slot,"chat05b-deterministic-fixture-v1",row.choice,now,row.npcId,"ordinary_style_v1",voteId,now) : db.prepare(
       `INSERT INTO gameplay_social_npc_ballots (vote_id,fixture_slot,fixture_version,choice,cast_at_ms)
        SELECT ?,?,?,?,? WHERE EXISTS (
          SELECT 1 FROM gameplay_social_vote_deadlines d
@@ -707,7 +743,7 @@ async function closeSocialVoteIfDue(db, voteId, now, policy) {
        WHERE vote_id=? AND status='open' AND deadline_at_ms<=?`
     ).bind(now, humanCount, priorNpcCount + fixtureRows.length, a, b, winner, voteId, now);
     try {
-      await db.batch([...inserts, close]);
+      await runJointFixtureVoteClose(db,[...inserts,close],voteId,winner,named?.rows??null);
     } catch (_) {
       // Another closer may have committed first; return its immutable result.
       // Otherwise a racing human write or injected failure is retried from a
@@ -735,11 +771,135 @@ async function recoverExpiredSocialVotes(db, now, policy, limit = 100) {
   }
 }
 
+// R2 candidate-only: the trusted signed-create effect is the durable origin;
+// the current owner pair is an additional scope fence, not provenance itself.
+const SIGNED_PILOT_FINALIZE = Symbol("signed-pilot-finalize");
+const signedPilotOriginSQL = `
+  FROM gameplay_battles b
+  JOIN gameplay_chat_battle_creates c ON c.battle_id=b.battle_id
+  JOIN gameplay_owner_battle_pair p ON p.singleton=1 AND (
+    (c.actor_id=p.a_person AND c.opponent_id=p.b_person) OR
+    (c.actor_id=p.b_person AND c.opponent_id=p.a_person))
+  JOIN gameplay_battle_text_catalogs cat ON cat.battle_id=b.battle_id AND cat.sealed=1
+  JOIN gameplay_battle_persons pa ON pa.battle_id=b.battle_id AND pa.side='A' AND pa.person_id=c.actor_id
+  JOIN gameplay_battle_persons pb ON pb.battle_id=b.battle_id AND pb.side='B' AND pb.person_id=c.opponent_id
+  WHERE json_extract(c.genesis_json,'$.battleId')=b.battle_id
+    AND json_extract(c.genesis_json,'$.participants.A.id')=c.actor_id
+    AND json_extract(c.genesis_json,'$.participants.B.id')=c.opponent_id
+    AND json_extract(b.state_json,'$.battleId')=b.battle_id
+    AND json_extract(b.state_json,'$.participants.A.id')=c.actor_id
+    AND json_extract(b.state_json,'$.participants.B.id')=c.opponent_id
+`;
+
+// Separate ordinary scope; the existing pilot origin and owner fence remain unchanged.
+const ordinarySignedOriginSQL = `
+  FROM gameplay_battles b
+  JOIN ordinary_draft_battle_scope s ON s.battle_id=b.battle_id
+  JOIN ordinary_draft_chat_battle_creates c ON c.battle_id=b.battle_id
+  JOIN gameplay_battle_text_catalogs cat ON cat.battle_id=b.battle_id AND cat.sealed=1
+  JOIN gameplay_battle_persons pa ON pa.battle_id=b.battle_id AND pa.side='A' AND pa.person_id=c.actor_id
+  JOIN gameplay_battle_persons pb ON pb.battle_id=b.battle_id AND pb.side='B' AND pb.person_id=c.opponent_id
+  WHERE json_extract(c.genesis_json,'$.battleId')=b.battle_id
+    AND json_extract(c.genesis_json,'$.participants.A.id')=c.actor_id
+    AND json_extract(c.genesis_json,'$.participants.B.id')=c.opponent_id
+    AND json_extract(b.state_json,'$.battleId')=b.battle_id
+    AND json_extract(b.state_json,'$.participants.A.id')=c.actor_id
+    AND json_extract(b.state_json,'$.participants.B.id')=c.opponent_id
+`;
+
+// Explicit mixed typed ordinary fixture origin: one signed citizen A and
+// one authenticated-by-server NPC ready receipt B. No membership or bearer
+// is synthesized for B and the legacy origin remains unchanged.
+const ordinaryTypedNpcOriginSQL = `
+ FROM gameplay_battles b
+ JOIN ordinary_draft_battle_scope s ON s.battle_id=b.battle_id
+ JOIN ordinary_draft_chat_battle_creates c ON c.battle_id=b.battle_id AND c.opponent_id IS NULL
+ JOIN gameplay_battle_text_catalogs cat ON cat.battle_id=b.battle_id AND cat.sealed=1
+ JOIN gameplay_battle_persons pa ON pa.battle_id=b.battle_id AND pa.side='A' AND pa.person_id=c.actor_id
+ JOIN gameplay_battle_text_commits npc ON npc.battle_id=b.battle_id AND npc.side='B' AND npc.ordinary_npc_id=c.npc_opponent_id
+ WHERE npc.signed_session_id IS NULL AND npc.signed_nonce IS NULL
+ AND NOT EXISTS (SELECT 1 FROM gameplay_battle_persons pb WHERE pb.battle_id=b.battle_id AND pb.side='B')
+ AND json_extract(c.genesis_json,'$.participants.A.id')=c.actor_id
+ AND json_extract(c.genesis_json,'$.participants.B.id')=c.npc_opponent_id
+ AND json_extract(b.state_json,'$.participants.A.id')=c.actor_id
+ AND json_extract(b.state_json,'$.participants.B.id')=c.npc_opponent_id
+ AND json_extract(b.state_json,'$.participants.B.role')='crowd'
+`;
+
+// One native finalization algorithm for an already-established game origin.
+async function finalizeNoVoteFromOrigin(db, id, now, originSQL) {
+  if (!Number.isSafeInteger(now) || now < 0) return false;
+  const commandId = "system:finalize:" + id;
+  for (let attempt = 0; attempt < MAX_COMMAND_RETRIES; attempt++) {
+    const row = await db.prepare(`SELECT b.version,b.state_json,b.updated_at_ms ${originSQL} AND b.battle_id=?`).bind(id).first();
+    if (!row || now < row.updated_at_ms) return false;
+    const restored = lifecycle.restore(row.state_json);
+    if (!restored.ok || restored.state.version !== row.version) throw Error("CORRUPT_BATTLE");
+    const state = restored.state;
+    if (state.socialVoteTrigger !== "NONE" || state.socialOutcome !== "NONE" ||
+        !["A_WIN", "B_WIN"].includes(state.mechanicalOutcome)) return false;
+    const fingerprint = canonical({actor: "system", type: "finalize", recognizedOutcome: state.mechanicalOutcome});
+    const prior = await storedReceipt(db, id, commandId);
+    if (prior) return prior.fingerprint === fingerprint && prior.code === "FINALIZED" && state.phase === "final" && state.recognizedOutcome === state.mechanicalOutcome;
+    if (state.phase !== "revealed" || state.recognizedOutcome !== "PENDING") return false;
+    const vote = await db.prepare("SELECT 1 AS present FROM gameplay_social_votes WHERE battle_id=?").bind(id).first();
+    if (vote) return false;
+    const result = lifecycle.execute(state, {commandId, expectedVersion: state.version, type: "finalize", actorId: "system", recognizedOutcome: state.mechanicalOutcome}, now);
+    if (!result.ok) return false;
+    try {
+      await insertTransition(db, state, result, commandId, fingerprint, now);
+      return true;
+    } catch (error) {
+      if (!String(error).includes("VERSION_CONFLICT") && !String(error).includes("COMMAND_ID_REUSE")) throw error;
+    }
+  }
+  return false;
+}
+
+function finalizeSignedNoVote(db,id,now){
+  return finalizeNoVoteFromOrigin(db,id,now,signedPilotOriginSQL);
+}
+function finalizeOrdinaryNoVote(db,id,now){
+  if(!hasScopedOrdinaryFixture(db))return false;
+  return finalizeNoVoteFromOrigin(db,id,now,ordinarySignedOriginSQL);
+}
+async function recoverOrdinaryNoVotes(db,now,allowTypedOrdinaryNpc=false){
+  if(!hasScopedOrdinaryFixture(db))return;
+  const origins=allowTypedOrdinaryNpc===true?[ordinarySignedOriginSQL,ordinaryTypedNpcOriginSQL]:[ordinarySignedOriginSQL];
+  for(const origin of origins){
+    const rows=await db.prepare(`SELECT b.battle_id ${origin}
+      AND b.phase='revealed' AND json_extract(b.state_json,'$.socialVoteTrigger')='NONE'
+      AND json_extract(b.state_json,'$.socialOutcome')='NONE'
+      AND json_extract(b.state_json,'$.recognizedOutcome')='PENDING'
+      ORDER BY b.updated_at_ms,b.battle_id LIMIT 100`).all();
+    for(const row of rows.results||[]){
+      try{await finalizeNoVoteFromOrigin(db,row.battle_id,now,origin);}
+      catch(_){ /* next existing scheduled recovery retries */ }
+    }
+  }
+}
+
+// The explicit isolated ordinary owner has no generic administrator token.
+// Recover its own already typed native NPC encounter only; legacy scheduling
+// and configured admin policy remain unchanged.
+async function recoverOrdinaryTypedNpcRounds(db,now,policy,allowVote){
+  if(!hasScopedOrdinaryFixture(db))return;
+  const rows=await db.prepare(`SELECT b.battle_id,b.phase ${ordinaryTypedNpcOriginSQL}
+    AND (b.phase='committed' OR (b.phase IN ('created','waiting') AND json_extract(b.state_json,'$.deadlineAt')<=?))
+    ORDER BY b.updated_at_ms,b.battle_id LIMIT 100`).bind(now).all();
+  for(const row of rows.results||[]){
+    try{
+      if(row.phase==='committed')await applySystem(db,row.battle_id,'reveal',()=>policy,allowVote===true);
+      else await applySystem(db,row.battle_id,'expire');
+    }catch(_){ /* next existing scoped recovery retries */ }
+  }
+}
+
 // Recovery for the current signed pilot only. Older replays (including a
 // previous zero-ballot draw) and unrelated battles retain their stored state.
 async function recoverCurrentSignedBattle(db, now, policy) {
   const current = await db.prepare(
-    `SELECT b.battle_id AS battleId,b.phase
+    `SELECT b.battle_id AS battleId,b.phase,json_extract(b.state_json,'$.deadlineAt') AS deadlineAt
      FROM gameplay_owner_battle_pair p
      JOIN gameplay_chat_battle_creates c ON
        (c.actor_id=p.a_person AND c.opponent_id=p.b_person) OR
@@ -750,7 +910,19 @@ async function recoverCurrentSignedBattle(db, now, policy) {
   ).first();
   if (!current) return;
   if (current.phase === "committed") {
-    await applySystem(db, current.battleId, "reveal", () => policy);
+    try { await applySystem(db, current.battleId, "reveal", () => policy); }
+    catch (_) { /* retry the current reveal later */ }
+  } else if (["created", "waiting"].includes(current.phase) &&
+      Number.isSafeInteger(current.deadlineAt) && current.deadlineAt <= now) {
+    // Use the existing canonical timeout transition for the current pilot.
+    try { await applySystem(db, current.battleId, "expire"); }
+    catch (_) { /* next approved recovery pass retries */ }
+  }
+  // Recover the current signed pilot only. Older replay/history battles
+  // retain their stored state, as required by the existing lifecycle contract.
+  if (["committed", "revealed"].includes(current.phase)) {
+    try { await finalizeSignedNoVote(db, current.battleId, now); }
+    catch (_) { /* retry current completion on a later recovery pass */ }
   }
   const due = await db.prepare(
     `SELECT d.vote_id AS voteId FROM gameplay_social_votes v
@@ -975,7 +1147,7 @@ async function mutateCapability(db, battleId, side, operation, expectedGeneratio
     : { generation: expectedGeneration + 1, status: 200 };
 }
 
-async function applySystem(db, id, type, readVotePolicy = null) {
+async function applySystem(db, id, type, readVotePolicy = null, allowTypedOrdinaryNpcVote = false) {
   const commandId = "system:" + type + ":" + id;
   const fingerprint = canonical({ actor: "system", type });
   for (let attempt = 0; attempt < MAX_COMMAND_RETRIES; attempt++) {
@@ -1018,7 +1190,9 @@ async function applySystem(db, id, type, readVotePolicy = null) {
       const bindingCount = type === "reveal" && socialVoteTrigger !== "NONE"
         ? await db.prepare("SELECT COUNT(*) AS count FROM gameplay_battle_persons WHERE battle_id=?").bind(id).first()
         : null;
-      if (type === "reveal" && socialVoteTrigger !== "NONE" && bindingCount?.count === 2) {
+      const typedNpcVote = allowTypedOrdinaryNpcVote === true && bindingCount?.count === 1 && hasScopedOrdinaryFixture(db)
+        && !!(await db.prepare(`SELECT 1 present ${ordinaryTypedNpcOriginSQL} AND b.battle_id=?`).bind(id).first());
+      if (type === "reveal" && socialVoteTrigger !== "NONE" && (bindingCount?.count === 2 || typedNpcVote)) {
         const voteId = await deriveSocialVoteId(id);
         const writes = [
           transitionStatement(db, state, result, commandId, fingerprint, now),
@@ -1427,7 +1601,8 @@ export function createGameplayWorker({ invitedEntry = null, signedVote = null, r
         for (const row of rows.results || []) {
           try {
             if (row.phase === "committed") await applySystem(env.DB, row.battle_id, "reveal",
-              voteClosure?.db === env.DB ? () => socialVotePolicy(env) : null);
+              voteClosure?.db === env.DB ? () => socialVotePolicy(env) : null,
+              voteClosure?.db === env.DB && voteClosure.allowTypedOrdinaryNpcVote === true);
             else if (JSON.parse(row.state_json).deadlineAt <= Date.now()) {
               await applySystem(env.DB, row.battle_id, "expire");
             }
@@ -1438,7 +1613,10 @@ export function createGameplayWorker({ invitedEntry = null, signedVote = null, r
         try {
           const now = voteClosure.now();
           if (!Number.isSafeInteger(now) || now < 0) return;
-          await recoverExpiredSocialVotes(env.DB, now, socialVotePolicy(env));
+          const policy=socialVotePolicy(env);
+          if(voteClosure.allowTypedOrdinaryNpc===true)await recoverOrdinaryTypedNpcRounds(env.DB,now,policy,voteClosure.allowTypedOrdinaryNpcVote===true);
+          await recoverExpiredSocialVotes(env.DB, now, policy);
+          await recoverOrdinaryNoVotes(env.DB,now,voteClosure.allowTypedOrdinaryNpc===true);
         } catch (_) { /* no fallback policy; next approved run may retry */ }
       }
     },
@@ -1481,21 +1659,27 @@ export function createConfiguredGameplayWorker(now = () => Date.now(), invitedEn
   };
 }
 
+// The existing native catalog writer, shared by the isolated ordinary draft
+// and legacy signed creation. The actual default Worker remains unchanged.
+export function prepareNativeChatCatalogForWorker(env, playerLine = null, {allowTypedOrdinaryNpc=false}={}) {
+  const catalog = playerLine === null ? null : buildOrdinaryBattleCatalog(playerLine);
+  return async function ensureCatalog(battleId) {
+    if (!catalog) return true;
+    const sealed = async () => env.DB.prepare(
+      "SELECT catalog_version FROM gameplay_battle_text_catalogs WHERE battle_id=? AND sealed=1"
+    ).bind(battleId).first();
+    const existing = await sealed();
+    if (existing) return existing.catalog_version === catalog.catalogVersion;
+    await pinTextOffers(env.DB, battleId, catalog, allowTypedOrdinaryNpc===true);
+    return (await sealed())?.catalog_version === catalog.catalogVersion;
+  };
+}
+
 // Prepared composition only. The default production worker is unchanged until
 // both fighters can use the signed battle and the existing schema is approved.
 export function prepareSignedChatBattleForWorker(env, now = () => Date.now(), playerLine = null) {
-  const catalog = playerLine === null ? null : buildOrdinaryBattleCatalog(playerLine);
   return createSignedChatBattleHandler({
-    async ensureCatalog(battleId) {
-      if (!catalog) return true;
-      const sealed = async () => env.DB.prepare(
-        "SELECT catalog_version FROM gameplay_battle_text_catalogs WHERE battle_id=? AND sealed=1"
-      ).bind(battleId).first();
-      const existing = await sealed();
-      if (existing) return existing.catalog_version === catalog.catalogVersion;
-      await pinTextOffers(env.DB, battleId, catalog);
-      return (await sealed())?.catalog_version === catalog.catalogVersion;
-    },
+    ensureCatalog: prepareNativeChatCatalogForWorker(env, playerLine),
     db: env.DB,
     expectedDestinationOrigin: env.SIGNED_VOTE_API_ORIGIN,
     approvedSettings: {
@@ -1515,14 +1699,18 @@ export function prepareSignedChatBattleForWorker(env, now = () => Date.now(), pl
 }
 
 async function ranklessParticipantProjection(db,row,actor,view) {
+  // Only the explicit ordinary draft reader carries this marker and the
+  // actual saved ordinary profile names. Never borrow an old pilot pair.
+  if(row.ordinary_profile===1 && typeof row.self_name==="string" && typeof row.opponent_name==="string")
+    return {...view,selfSide:row.side,participantNames:{self:row.self_name,opponent:row.opponent_name},...(row.npc_incoming===1?{npcInitiated:true}:{})};
   const pair=await readFirstBattlePair(db,actor);
   if(!pair || pair.opponentId!==view.participants.opponent) return view;
   return {...view,selfSide:row.side,participantNames:{self:pair.selfName,opponent:pair.opponentName}};
 }
 
-export function prepareSignedChatBattleReadForWorker(env, now = () => Date.now()) {
+export function prepareSignedChatBattleReadForWorker(env, now = () => Date.now(), loadBattle = undefined) {
   return createSignedChatBattleRead({
-    db: env.DB, now, expectedDestinationOrigin: env.SIGNED_VOTE_API_ORIGIN,
+    db: env.DB, now, expectedDestinationOrigin: env.SIGNED_VOTE_API_ORIGIN, loadBattle,
     approvedSettings: {
       maxClockSkewMs: Number(env.SIGNED_VOTE_MAX_CLOCK_SKEW_MS),
       maxBodyBytes: Number(env.SIGNED_VOTE_MAX_BODY_BYTES),
@@ -1540,9 +1728,9 @@ export function prepareSignedChatBattleReadForWorker(env, now = () => Date.now()
   });
 }
 
-export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePolicy=null) {
+export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePolicy=null, pilotScope=null, loadBattle=undefined, {allowTypedOrdinaryNpc=false,allowTypedOrdinaryNpcVote=false}={}) {
   return createSignedChatBattleCommit({
-    db:env.DB,now,expectedDestinationOrigin:env.SIGNED_VOTE_API_ORIGIN,
+    db:env.DB,now,expectedDestinationOrigin:env.SIGNED_VOTE_API_ORIGIN,loadBattle,
     approvedSettings:{maxClockSkewMs:Number(env.SIGNED_VOTE_MAX_CLOCK_SKEW_MS),
       maxBodyBytes:Number(env.SIGNED_VOTE_MAX_BODY_BYTES)},
     readBody:parseBody,
@@ -1551,13 +1739,16 @@ export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePo
          typeof body.commandId!=="string" || !/^[A-Za-z0-9:_-]{4,100}$/.test(body.commandId)) {
         return {error:"INVALID_COMMAND",status:400};
       }
-      if(body.selection?.attackColor!=="y" || body.selection?.defenseColor!=="y") {
-        return {error:"INVALID_SELECTION",status:409};
-      }
       const restored=lifecycle.restore(snap.state_json);
       if(!restored.ok || restored.state.version!==snap.version) throw Error("CORRUPT_BATTLE");
       const state=restored.state;
       if(state.participants[snap.side]?.id!==actor) return {error:"NOT_FOUND",status:404};
+      // Existing pilot remains yellow-only. The separate ordinary draft
+      // uses the color pinned in its own already admitted battle.
+      const savedColor=snap.ordinary_profile===1 ? (state.participants[snap.side].ordinaryColor ?? "y") : "y";
+      if(!["y","o","r"].includes(savedColor) || body.selection?.attackColor!==savedColor || body.selection?.defenseColor!==savedColor) {
+        return {error:"INVALID_SELECTION",status:409};
+      }
       const text=await prepareTextIntent(db,battleId,snap.side,body);
       if(text.error) return text;
       if(!text.value) return {error:"TEXT_INTENT_REQUIRED",status:409};
@@ -1582,7 +1773,12 @@ export function prepareSignedChatCommitForWorker(env, now=()=>Date.now(), votePo
       return ranklessParticipantProjection(env.DB,row,actor,await participantView(env.DB,restored.state,actor));
     },
     async reveal(battleId) {
-      try { await applySystem(env.DB,battleId,"reveal",votePolicy); } catch (_) { /* existing recovery owns reveal */ }
+      try {
+        await applySystem(env.DB,battleId,"reveal",votePolicy,allowTypedOrdinaryNpcVote===true);
+        if (pilotScope === SIGNED_PILOT_FINALIZE) await finalizeSignedNoVote(env.DB,battleId,now());
+        else {const finalized=await finalizeOrdinaryNoVote(env.DB,battleId,now());
+         if(!finalized&&allowTypedOrdinaryNpc===true&&hasScopedOrdinaryFixture(env.DB))await finalizeNoVoteFromOrigin(env.DB,battleId,now(),ordinaryTypedNpcOriginSQL);}
+      } catch (_) { /* existing current-pilot recovery owns reveal and finalization */ }
     },
   });
 }
@@ -1601,7 +1797,7 @@ export function prepareRanklessFirstBattleWorker(env,playerLine,now=()=>Date.now
     signedChatStart:prepareRanklessFirstBattleStart(options),
     signedChatBattle:prepareSignedChatBattleForWorker(env,now,playerLine),
     readSignedChatBattle:prepareSignedChatBattleReadForWorker(env,now),
-    signedChatCommit:prepareSignedChatCommitForWorker(env,now,usePolicy),
+    signedChatCommit:prepareSignedChatCommitForWorker(env,now,usePolicy,SIGNED_PILOT_FINALIZE),
     voteClosure:{db:env.DB,now,pilotOnly:true},
   });
 }

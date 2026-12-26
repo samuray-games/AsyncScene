@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync,readdirSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
+import {insertFictionalProfileSession,signedProfileFixtureRequest} from './fixtures/ordinary-progress/ordinary-profile-signing-fixture.mjs';
+import {readOrdinaryProgressSnapshot} from '../src/ordinary-progress/ordinary-progress-store.mjs';
+
+const origin='https://ordinary-admission.example';
+const now=Date.now(),settings={maxClockSkewMs:60000,maxBodyBytes:1024};
+function open(){
+ const sql=new DatabaseSync(':memory:');
+ sql.exec('PRAGMA foreign_keys=ON');
+ const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
+ for(const name of readdirSync(new URL('../migrations/',import.meta.url)).sort())sql.exec(read('../migrations/'+name));
+ sql.exec(read('../production/identity-session-schema.sql'));
+ for(const name of ['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-challenge-draft.sql','ordinary-message-operation-draft.sql','ordinary-public-chat-draft.sql','ordinary-private-chat-draft.sql','ordinary-message-revision-draft.sql','ordinary-message-move-draft.sql'])sql.exec(read('./fixtures/ordinary-progress/'+name));
+ const bind=(s,args=[])=>({s,args,bind(...v){return bind(s,v)},run(){const r=sql.prepare(s).run(...args);return {success:true,meta:{changes:Number(r.changes)}}},first(){return sql.prepare(s).get(...args)??null},all(){return {success:true,results:sql.prepare(s).all(...args)}}});
+ const db={prepare(s){return bind(s)},async batch(stmts){sql.exec('BEGIN IMMEDIATE');try{const out=stmts.map(s=>/^\s*SELECT\b/i.test(s.s)?s.all():s.run());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}};
+ return {db,sql};
+}
+async function openNpcEntryFixture(ready=false,vote=false){
+ if(process.env.ORDINARY_PUBLIC_TROPHY_D1!=='1'){
+  const {db,sql}=open();
+  if(ready)for(const f of ['../production/owner-battle-pair-schema.sql','../production/chat-battle-create-effect.sql','../production/chat-battle-commit-effect.sql','./fixtures/ordinary-progress/ordinary-signed-move-draft.sql','./fixtures/ordinary-progress/ordinary-player-npc-ready-draft.sql'])sql.exec(readFileSync(new URL(f,import.meta.url),'utf8'));
+  if(vote)for(const f of ['ordinary-named-judge-fixture.sql','ordinary-authored-draw-recognition-draft.sql','ordinary-player-npc-vote-draft.sql'])sql.exec(readFileSync(new URL('./fixtures/ordinary-progress/'+f,import.meta.url),'utf8'));
+  return {db,dispose:()=>sql.close()};
+ }
+ const {getPlatformProxy}=await import('wrangler');
+ const {mkdtempSync,writeFileSync,rmSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');const {join}=await import('node:path');
+ const {execFileSync}=await import('node:child_process');
+ const dir=mkdtempSync(join(tmpdir(),'ordinary-public-trophy-')),cfg=join(dir,'wrangler.json');
+ writeFileSync(join(dir,'fixture.mjs'),'export default {fetch(){return new Response("fixture")}};');
+ writeFileSync(cfg,JSON.stringify({name:'ordinary-public-trophy-local',main:'fixture.mjs',compatibility_date:'2026-12-24',workers_dev:false,d1_databases:[{binding:'DB',database_name:'fictional-public-trophy',database_id:'00000000-0000-4000-8000-000000000001',remote:false}]}));
+ let proxy;
+ try{
+  proxy=await getPlatformProxy({configPath:cfg,persist:false,remoteBindings:false});const db=proxy.env.DB;
+  const files=[...readdirSync(new URL('../migrations/',import.meta.url)).sort().map(f=>new URL('../migrations/'+f,import.meta.url)),
+   new URL('../production/identity-session-schema.sql',import.meta.url),
+   ...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-challenge-draft.sql','ordinary-message-operation-draft.sql','ordinary-public-chat-draft.sql','ordinary-private-chat-draft.sql','ordinary-message-revision-draft.sql','ordinary-message-move-draft.sql'].map(f=>new URL('./fixtures/ordinary-progress/'+f,import.meta.url)),
+   ...(ready?['../production/owner-battle-pair-schema.sql','../production/chat-battle-create-effect.sql','../production/chat-battle-commit-effect.sql','./fixtures/ordinary-progress/ordinary-signed-move-draft.sql','./fixtures/ordinary-progress/ordinary-player-npc-ready-draft.sql'].map(f=>new URL(f,import.meta.url)):[]),
+   ...(vote?['ordinary-named-judge-fixture.sql','ordinary-authored-draw-recognition-draft.sql','ordinary-player-npc-vote-draft.sql'].map(f=>new URL('./fixtures/ordinary-progress/'+f,import.meta.url)):[])];
+  for(const file of files){
+   const script=readFileSync(file,'utf8');
+   const statements=JSON.parse(execFileSync('python3',['-c',`import sys,sqlite3,json
+buffer='';out=[]
+for char in sys.stdin.read():
+ buffer+=char
+ if char==';' and sqlite3.complete_statement(buffer):
+  out.append(buffer);buffer=''
+if buffer.strip() and not all(x.strip().startswith('--') or not x.strip() for x in buffer.splitlines()):raise ValueError("incomplete SQL")
+print(json.dumps(out))`],{input:script,encoding:'utf8'}));
+   for(const st of statements){const effective=st.replace(/^\s*(?:--[^\n]*\n\s*)*/,'').trim();if(/^PRAGMA foreign_keys\s*=\s*ON\s*;$/i.test(effective))continue;await db.prepare(st).run();}
+  }
+  return {db,async dispose(){await proxy.dispose();rmSync(dir,{recursive:true,force:true});}};
+ }catch(error){if(proxy)await proxy.dispose();rmSync(dir,{recursive:true,force:true});throw error;}
+}
+
+test('actual native own completed trophy summary excludes private lines and outsider',async()=>{
+ const {db,dispose}=await openNpcEntryFixture(true,true);
+ const realNow=Date.now;
+ try{
+  const {createOrdinaryFictionalEntrypoint}=await import('../staging/ordinary-fictional-entrypoint-draft.mjs');
+  const {npcNames}=await import('../src/ordinary-progress/ordinary-npc-event-fact-draft.mjs');
+  let clock=realNow();const app=createOrdinaryFictionalEntrypoint({now:()=>clock});
+  const env={DB:db,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging',ORDINARY_STAGING_DATASET:'disposable-fictional-personal-npc-v3',ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'4096',COMMIT_WINDOW_MS:'600000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
+  for(const id of Object.keys(npcNames))await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'crowd',10,0,0,1)").bind(id).run();
+  for(const id of ['worldBank','sink','crowd_pool'])await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'fixture-pool',0,0,0,0)").bind(id).run();
+  const a=await insertFictionalProfileSession(db,{personId:'a2000000-0000-4000-8000-000000000001',tag:'expiry_personal_a',now:clock,origin});
+  const b=await insertFictionalProfileSession(db,{personId:'a2000000-0000-4000-8000-000000000002',tag:'expiry_personal_b',now:clock,origin});
+  const request=async(person,n,method,path,body)=>app.fetch(await signedProfileFixtureRequest(person,{n,now:clock,origin,method,path,body}),env);
+  const list=async(person,n)=>(await (await request(person,n,'GET','/v1/players?scope=challengeable')).json()).players;
+  const challenge=(person,n,operation)=>request(person,n,'POST','/v1/battles',JSON.stringify({opponentActorId:'npc_weak',clientOperationId:operation}));
+  for(const [person,n] of [[a,1],[b,2]])assert.equal((await request(person,n,'POST','/v1/ordinary-profile','{"action":"enter"}')).status,200);
+  assert.ok((await list(b,3)).some(p=>p.actorId==='npc_weak'));
+  const created=await challenge(a,4,'personal-expiry-one');assert.equal(created.status,201);const {battleId}=await created.json(),path='/v1/battles/'+battleId;
+  const state=async()=>JSON.parse((await db.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first()).state_json);
+  const waiting=await state();assert.equal(waiting.phase,'waiting');assert.ok(waiting.commits.B);assert.equal(waiting.commits.A,undefined);
+  assert.ok(!(await list(b,5)).some(p=>p.actorId==='npc_weak'));
+  const busy=await challenge(b,6,'personal-expiry-busy');assert.equal(busy.status,409,await busy.clone().text());
+  
+  // The fake clock applies to this local process only. Test the actual existing
+  // scheduler just before and exactly after its unchanged native deadline.
+  clock=waiting.deadlineAt-1;Date.now=()=>clock;await app.scheduled({},env);
+  assert.equal((await state()).phase,'waiting');assert.ok(!(await list(b,7)).some(p=>p.actorId==='npc_weak'));
+  clock=waiting.deadlineAt+1;await app.scheduled({},env);
+  const expired=await state();assert.equal(expired.phase,'expired');assert.equal(expired.version,waiting.version+1);
+  
+  const own=await (await request(a,8,'GET','/v1/battles?scope=mine')).json();
+  const old=own.battles.find(x=>x.battleId===battleId);assert.equal(old?.phase,'expired');assert.equal(old.awaitingMyAction,false);
+  assert.equal((await (await request(a,9,'GET','/v1/battles?scope=public')).json()).ordinaryHistory.length,0);
+  const late=await request(a,10,'POST',path+'/commit',JSON.stringify({commandId:'personal-expiry-late',selection:{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'S',role:'citizen'},textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_S'}}}));
+  assert.ok(late.status>=400);await app.scheduled({},env);assert.deepEqual(await state(),expired);
+  assert.ok((await list(a,11)).some(p=>p.actorId==='npc_weak'));assert.ok((await list(b,12)).some(p=>p.actorId==='npc_weak'));
+  const next=await challenge(b,13,'personal-expiry-two');assert.equal(next.status,201,await next.clone().text());assert.notEqual((await next.json()).battleId,battleId);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM gameplay_battles').first()).n,2);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_result').first()).n,0);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM gameplay_social_votes').first()).n,0);
+  
+  const second=(await db.prepare("SELECT battle_id FROM gameplay_battles WHERE battle_id<>?").bind(battleId).first()).battle_id, secondPath='/v1/battles/'+second;
+  const ownText='Я готов обсудить факты и ответить за свои слова.';
+  const committed=await request(b,14,'POST',secondPath+'/commit',JSON.stringify({commandId:'personal-second-commit',selection:{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'S',role:'citizen'},textIntent:{attack:{offerId:'attack_N',finalText:ownText},defense:{offerId:'defense_S'}}}));
+  assert.equal(committed.status,200,await committed.clone().text());
+  const pending=await db.prepare('SELECT d.vote_id,d.deadline_at_ms FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').bind(second).first();assert.ok(pending);
+  assert.ok(!(await list(a,15)).some(p=>p.actorId==='npc_weak'));
+  clock=pending.deadline_at_ms+1;await app.scheduled({},env);
+  const final=await (await request(b,16,'GET',secondPath)).json();assert.equal(final.phase,'final');
+  const {createOwnOrdinaryTrophySummaryReader}=await import('../src/ordinary-progress/ordinary-trophy-summary.local.mjs');
+  const trophy=createOwnOrdinaryTrophySummaryReader(db,{includeTypedPlayerNpc:true}),summary=await trophy(b.personId,second);
+  assert.ok(summary);assert.equal(summary.id,second);assert.equal(summary.me,final.participantNames.self);assert.equal(summary.opponent,final.participantNames.opponent);
+  assert.deepEqual(Object.keys(summary),['id','me','opponent','result']);assert.doesNotMatch(JSON.stringify(summary),/Я готов обсудить/);
+  assert.equal(summary.result,final.recognizedOutcome==='DRAW'?'draw':final.recognizedOutcome==='A_WIN'?'win':'lose');
+  assert.equal(await trophy(a.personId,second),null);assert.equal(await trophy(a.personId,battleId),null);
+  const beforeShare=await readOrdinaryProgressSnapshot(db);
+  const {createOrdinaryPublicChatDraft}=await import('../src/ordinary-progress/ordinary-public-chat-draft.mjs');
+  const {createOrdinaryMessageRevisionDraft}=await import('../src/ordinary-progress/ordinary-message-revision-draft.mjs');
+  const {createOrdinaryMessageMoveDraft}=await import('../src/ordinary-progress/ordinary-message-move-draft.mjs');
+  const allowed=new Set([a.personId,b.personId]);
+  const chatArgs={db,expectedDestinationOrigin:origin,approvedSettings:{maxClockSkewMs:60000,maxBodyBytes:4096},now:()=>clock,resolveOrdinaryAdmission:id=>allowed.has(id)?{personId:id,role:'citizen'}:null,revisionReads:true};
+  assert.equal(await createOwnOrdinaryTrophySummaryReader(db)(b.personId,second),null);
+  const chat=createOrdinaryPublicChatDraft({...chatArgs,typedTrophies:true,includeTypedPlayerNpc:true});
+  const p='/v1/ordinary/public-messages',op={type:'message.create',clientOperationId:'trophy-'+second,content:{trophyBattleId:second}};
+  const messageRequest=(person,n,method='GET',path=p+'?after=0&revisionAfter=0',body)=>signedProfileFixtureRequest(person,{n,now:clock,origin,method,path,body});
+  const post=(person,n,v,handler=chat)=>messageRequest(person,n,'POST',p,JSON.stringify(v)).then(handler);
+  const disabled=createOrdinaryPublicChatDraft(chatArgs);assert.equal((await post(b,100,op,disabled)).status,400);
+  assert.equal((await post(a,100,op)).status,403);
+  assert.equal((await post(a,101,{...op,clientOperationId:'trophy-'+battleId,content:{trophyBattleId:battleId}})).status,403);
+  assert.equal((await post(b,101,{...op,content:{...op.content,result:'win'}})).status,400);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_public_messages').first()).n,0);
+  const shared=await post(b,102,op);assert.equal(shared.status,200,await shared.clone().text());const ack=await shared.json();
+  assert.equal(ack.message.kind,'trophy');assert.deepEqual(ack.message.content,summary);assert.equal(ack.message.authorDisplayName,summary.me);
+  assert.deepEqual(await (await post(b,103,op)).json(),ack);
+  const regular=await post(a,104,{type:'message.create',clientOperationId:'regular_label_only_0001',content:{text:'ТРОФЕЙ СПОРА'}});
+  assert.equal(regular.status,200);assert.equal((await regular.json()).message.kind,'text');
+  for(const [person,n] of [[a,105],[b,105]]){
+   const fresh=createOrdinaryPublicChatDraft({...chatArgs,typedTrophies:true,includeTypedPlayerNpc:true});const list=await fresh(await messageRequest(person,n));assert.equal(list.status,200);const read=await list.json();
+   assert.equal(read.messages.length,2);assert.deepEqual(read.messages[0],ack.message);assert.equal(read.messages[1].kind,'text');
+   assert.doesNotMatch(JSON.stringify(read),/Я готов обсудить/);
+  }
+  const revision=createOrdinaryMessageRevisionDraft(chatArgs),move=createOrdinaryMessageMoveDraft(chatArgs),messagePath='/v1/ordinary/messages/'+ack.message.messageId;
+  assert.equal((await revision(await messageRequest(b,106,'PATCH',messagePath,JSON.stringify({clientOperationId:'trophy_edit_attempt_001',expectedRevision:1,content:{text:'not a trophy'}})))).status,404);
+  assert.equal((await revision(await messageRequest(b,107,'DELETE',messagePath,JSON.stringify({clientOperationId:'trophy_delete_attempt_001',expectedRevision:1})))).status,404);
+  assert.equal((await move(await messageRequest(b,108,'POST',messagePath+'/move-to-dm',JSON.stringify({clientOperationId:'trophy_move_attempt_001',expectedRevision:1,recipientActorId:'ordinary-network-'+a.personId})))).status,404);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_public_messages WHERE trophy_battle_id=?').bind(second).first()).n,1);
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeShare);
+  console.log(process.env.ORDINARY_PUBLIC_TROPHY_D1==='1'?'ORDINARY_PUBLIC_TROPHY_TYPED_D1_PASS':'ORDINARY_PUBLIC_TROPHY_TYPED_SQLITE_PASS');
+ }finally{Date.now=realNow;await dispose();}
+});

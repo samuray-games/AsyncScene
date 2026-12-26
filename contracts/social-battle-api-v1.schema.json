@@ -30,20 +30,180 @@
 
     "meResponse": {
       "type": "object",
-      "required": ["actorId", "displayName", "role", "allowedColors", "progress"],
+      "required": [
+        "actorId",
+        "displayName",
+        "role",
+        "allowedColors"
+      ],
       "additionalProperties": false,
       "properties": {
-        "actorId": { "$ref": "#/$defs/id" },
-        "displayName": { "$ref": "#/$defs/displayName" },
-        "role": { "$ref": "#/$defs/id" },
-        "allowedColors": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/color" } },
+        "actorId": {
+          "$ref": "#/$defs/id"
+        },
+        "displayName": {
+          "$ref": "#/$defs/displayName"
+        },
+        "role": {
+          "$ref": "#/$defs/id"
+        },
+        "allowedColors": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/color"
+          }
+        },
         "progress": {
           "type": "object",
-          "required": ["rep", "points", "wins"],
+          "required": [
+            "rep",
+            "points",
+            "wins"
+          ],
           "additionalProperties": false,
-          "properties": { "rep": { "type": "integer" }, "points": { "type": "integer" }, "wins": { "type": "integer" } }
+          "properties": {
+            "rep": {
+              "type": "integer"
+            },
+            "points": {
+              "type": "integer"
+            },
+            "wins": {
+              "type": "integer"
+            }
+          }
+        },
+        "ordinaryProgressMode": {
+          "const": "server-owned"
+        },
+        "ordinaryProgress": {
+          "$ref": "#/$defs/ordinaryOwnProgress"
+        },
+        "ordinaryTerritoryId": {
+          "enum": ["pond", "yard", "district", "center"]
         }
-      }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "progress"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "ordinaryProgressMode"
+                ]
+              },
+              {
+                "required": [
+                  "ordinaryProgress"
+                ]
+              },
+              {
+                "required": [
+                  "ordinaryTerritoryId"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "ordinaryProgressMode",
+            "ordinaryProgress"
+          ],
+          "not": {
+            "required": [
+              "progress"
+            ]
+          }
+        }
+      ]
+    },
+    "ordinaryOwnProgress": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "unavailable"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "progress"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "available"
+            },
+            "progress": {
+              "type": "object",
+              "required": [
+                "points",
+                "rep",
+                "wins",
+                "influence",
+                "weekly"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "points": {
+                  "$ref": "#/$defs/ordinaryCounter"
+                },
+                "rep": {
+                  "$ref": "#/$defs/ordinaryCounter"
+                },
+                "wins": {
+                  "$ref": "#/$defs/ordinaryCounter"
+                },
+                "influence": {
+                  "$ref": "#/$defs/ordinaryCounter"
+                },
+                "weekly": {
+                  "anyOf": [
+                    {
+                      "const": null
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "gained",
+                        "startAt"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "gained": {
+                          "$ref": "#/$defs/ordinaryCounter"
+                        },
+                        "startAt": {
+                          "$ref": "#/$defs/ordinaryCounter"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ordinaryCounter": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
     },
 
     "playersResponse": {

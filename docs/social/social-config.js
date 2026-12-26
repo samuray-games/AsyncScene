@@ -103,6 +103,18 @@
     return { enabled: true, apiOrigin: api.origin };
   }
 
+  // Isolated ordinary-mode stand only. It is never a production entry
+  // or an exception to published-game invitation/session authority.
+  function ordinaryDraftConfig() {
+    let raw = null;
+    try { raw = JSON.parse(root.localStorage.getItem(STORAGE_KEY) || "null"); } catch (_) {}
+    const api = parseOrigin(raw?.apiOrigin);
+    if (raw?.enabled === true && pageIsLoopback() && isLoopback(api) &&
+        api.protocol === "https:" && api.origin === root.location.origin)
+      return {enabled:true, apiOrigin:api.origin, ...(raw.ordinaryPublicChat===true?{publicChat:true}:{}) ,...(raw.ordinaryPrivateChat===true?{privateChat:true}:{}) ,...(raw.ordinaryRevisionChat===true?{revisionChat:true}:{}),...(raw.ordinaryMoveChat===true?{moveChat:true}:{}),...(raw.ordinaryStickerChat===true?{stickerChat:true}:{}),...(raw.ordinaryNetworkPanels===true&&raw.ordinaryPublicChat===true?{networkPanels:true}:{}),...(raw.ordinaryNpcInitiative===true?{npcInitiative:true}:{}),...(raw.ordinaryTrophyChat===true&&raw.ordinaryPublicChat===true&&raw.ordinaryPrivateChat===true?{trophyChat:true}:{})};
+    return {enabled:false, reason:"ORDINARY_DRAFT_UNBOUND"};
+  }
+
   root.Game = root.Game || {};
-  root.Game.SocialConfig = Object.freeze({ STORAGE_KEY, read, confirmInvitedEntry, isPublishedGame, canOpenLocalPlay, openLocalPlay, legacyApiForLocalForget });
+  root.Game.SocialConfig = Object.freeze({ STORAGE_KEY, read, confirmInvitedEntry, isPublishedGame, canOpenLocalPlay, openLocalPlay, legacyApiForLocalForget, ordinaryDraftConfig });
 })(typeof window === "object" ? window : globalThis);

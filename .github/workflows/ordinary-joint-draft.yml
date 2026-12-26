@@ -1,0 +1,968 @@
+name: Ordinary joint server draft
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  ordinary-joint-draft:
+    name: Ordinary joint draft (isolated product fixtures)
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Fictional staging composition boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-staging-composition-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_STAGING_COMPOSITION_BOUNDARY_PASS' "$log"
+      - name: Existing ordinary local product checks on the combined exact head
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node --test tools/test_social_contract.mjs
+          node --test gameplay-server/test/dot-combined-outcome-regression.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-candidate.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-valid-session.probe.mjs gameplay-server/test/ordinary-progress-plan.test.mjs gameplay-server/test/ordinary-storage-draft.local.test.mjs gameplay-server/test/ordinary-d1-batch-plan.local.test.mjs gameplay-server/test/ordinary-first-fictional-battle.test.mjs gameplay-server/test/ordinary-incremental-fictional-citizen.test.mjs gameplay-server/test/ordinary-progress-view.local.test.mjs gameplay-server/test/ordinary-progress-store.local.test.mjs gameplay-server/test/ordinary-profile-admission-draft.test.mjs gameplay-server/test/rankless-first-battle.test.mjs
+      - name: Explicit ordinary mode and actual native NPC-only scheduler (local fixtures)
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap gameplay-server/test/ordinary-scoped-battle.local.test.mjs gameplay-server/test/ordinary-scoped-native-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq '# tests 2' "$log"
+          grep -Fxq '# pass 2' "$log"
+          grep -Fxq '# fail 0' "$log"
+          grep -Fq 'ORDINARY_SCOPE_DRAFT_FIXTURE' "$log"
+          grep -Fq 'ORDINARY_SCOPED_NATIVE_NPC_VOTE' "$log"
+      - name: Named ordinary NPC judges and native SQLite closure
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test gameplay-server/test/ordinary-npc-style-judges.local.test.mjs
+          node gameplay-server/test/ordinary-npc-event-paid-result-draft.local.test.mjs
+          node gameplay-server/test/ordinary-npc-relationship-draft.local.test.mjs
+          for tree in docs AsyncScene/Web; do
+            POLEMIA_TEST_TREE="$tree" node --test tools/test_ordinary_style_judges.mjs
+            POLEMIA_TEST_TREE="$tree" node --test tools/test_ordinary_vote_payment_native.mjs
+          done
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NAMED_SQLITE_PASS' "$log"
+          ORDINARY_NAMED_INSUFFICIENT=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NAMED_SQLITE_INSUFFICIENT_PASS' "$log"
+          ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-battle.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NATIVE_PERSON_ACCOUNTING_DIRECT_PASS' "$log"
+      - name: Install pinned Wrangler for disposable local D1 fixtures
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: npm install --no-save --package-lock=false wrangler@4.154.0
+      - name: Fictional staging entrypoint local bundle dry run (no cloud deployment)
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          out="$(mktemp -d)"
+          trap 'rm -f "$log"; rm -rf "$out"' EXIT
+          node gameplay-server/test/ordinary-fictional-entrypoint-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_FICTIONAL_ENTRYPOINT_FAIL_CLOSED_PASS' "$log"
+          node gameplay-server/test/ordinary-fictional-npc-rehearsal.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_FICTIONAL_NPC_REHEARSAL_SQLITE_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_OCCUPANCY_ATOMIC_SQLITE_PASS' "$log"
+          npx --no-install wrangler deploy --dry-run --config gameplay-server/staging/wrangler.fictional-dry-run.jsonc --outdir "$out"
+          test -n "$(find "$out" -maxdepth 1 -type f -name '*.js' -size +0c -print -quit)"
+      - name: Named ordinary NPC judges on disposable local workerd D1
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+          ORDINARY_NAMED_WORKERD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NAMED_WORKERD_D1_PASS' "$log"
+          ORDINARY_NAMED_INSUFFICIENT=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NAMED_WORKERD_INSUFFICIENT_PASS' "$log"
+          ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NATIVE_PERSON_WORKERD_PASS' "$log"
+          ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_NAMED_INSUFFICIENT=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NATIVE_PERSON_WORKERD_INSUFFICIENT_PASS' "$log"
+          ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_PAID_PERSONAL_D1_PASS' "$log"
+          ORDINARY_SIGNED_ADMISSION=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_SIGNED_ADMISSION_D1_PASS' "$log"
+          ORDINARY_AUTHORED_FIXTURE=1 ORDINARY_AUTHORED_BASELINE=1 ORDINARY_SIGNED_ADMISSION=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_AUTHORED_BASELINE_D1_PASS' "$log"
+          ORDINARY_AUTHORED_FIXTURE=1 ORDINARY_SIGNED_ADMISSION=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_AUTHORED_NATIVE_D1_PASS' "$log"
+          ORDINARY_AUTHORED_FIXTURE=1 ORDINARY_AUTHORED_DECISIVE=1 ORDINARY_AUTHORED_BASELINE=1 ORDINARY_SIGNED_ADMISSION=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_AUTHORED_BASELINE_D1_PASS' "$log"
+          ORDINARY_AUTHORED_FIXTURE=1 ORDINARY_AUTHORED_DECISIVE=1 ORDINARY_SIGNED_ADMISSION=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_AUTHORED_DECISIVE_D1_PASS' "$log"
+          ORDINARY_SIGNED_CHALLENGE=1 ORDINARY_AUTHORED_FIXTURE=1 ORDINARY_AUTHORED_DECISIVE=1 ORDINARY_SIGNED_ADMISSION=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_SIGNED_CHALLENGE_D1_PASS' "$log"
+          ORDINARY_SIGNED_MOVE=1 ORDINARY_SIGNED_CHALLENGE=1 ORDINARY_AUTHORED_FIXTURE=1 ORDINARY_AUTHORED_DECISIVE=1 ORDINARY_SIGNED_ADMISSION=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_SIGNED_MOVE_D1_PASS' "$log"
+          ORDINARY_SIGNED_STARTUP=1 ORDINARY_SIGNED_MOVE=1 ORDINARY_SIGNED_CHALLENGE=1 ORDINARY_AUTHORED_FIXTURE=1 ORDINARY_AUTHORED_DECISIVE=1 ORDINARY_SIGNED_ADMISSION=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_SIGNED_STARTUP_D1_PASS' "$log"
+          ORDINARY_RESTART_D1=1 ORDINARY_SIGNED_STARTUP=1 ORDINARY_SIGNED_MOVE=1 ORDINARY_SIGNED_CHALLENGE=1 ORDINARY_AUTHORED_FIXTURE=1 ORDINARY_SIGNED_ADMISSION=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_D1_OPEN_VOTE_RESTART_PASS' "$log"
+          grep -Fxq 'ORDINARY_D1_FINAL_RESTART_PASS' "$log"
+          grep -Fxq 'ORDINARY_D1_PRIVATE_BACKUP_RESTORE_PASS' "$log"
+          grep -Fxq 'ORDINARY_SIGNED_STARTUP_D1_PASS' "$log"
+          for phase in created waiting; do
+            ORDINARY_TURN_EXPIRY_D1="$phase" ORDINARY_SIGNED_STARTUP=1 ORDINARY_SIGNED_MOVE=1 ORDINARY_SIGNED_CHALLENGE=1 ORDINARY_AUTHORED_FIXTURE=1 ORDINARY_SIGNED_ADMISSION=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+            grep -Fxq "ORDINARY_D1_TURN_EXPIRY_RELEASE_PASS $phase" "$log"
+          done
+          for mode in immediate recovery; do
+            ORDINARY_NO_VOTE_D1="$mode" ORDINARY_SIGNED_STARTUP=1 ORDINARY_SIGNED_MOVE=1 ORDINARY_SIGNED_CHALLENGE=1 ORDINARY_AUTHORED_FIXTURE=1 ORDINARY_SIGNED_ADMISSION=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+            winner=A_WIN; if [ "$mode" = recovery ]; then winner=B_WIN; fi
+            grep -Fxq "ORDINARY_D1_NO_VOTE_FINAL_PASS $mode $winner" "$log"
+          done
+          for rank in o r; do
+            ORDINARY_EQUAL_RANK_FIXTURE="$rank" ORDINARY_SIGNED_STARTUP=1 ORDINARY_SIGNED_MOVE=1 ORDINARY_SIGNED_CHALLENGE=1 ORDINARY_AUTHORED_FIXTURE=1 ORDINARY_SIGNED_ADMISSION=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+            zone=yard; if [ "$rank" = r ]; then zone=district; fi
+            grep -Fxq "ORDINARY_EQUAL_RANK_FULL_CYCLE_PASS $rank $zone" "$log"
+          done
+          ORDINARY_AUTHORED_OVERLAY=1 ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_AUTHORED_LEGACY_DRAW_D1_PASS' "$log"
+          ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_NAMED_INSUFFICIENT=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_PAID_PERSONAL_D1_INSUFFICIENT_PASS' "$log"
+          ORDINARY_PAID_PERSONAL=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_PAID_PERSONAL_FAULT=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_PAID_PERSONAL_D1_FAULT_PASS' "$log"
+          ORDINARY_SIGNED_ADMISSION=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_MIXED_VOTE_FIXTURE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_MIXED_QUORUM_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_VIEWER_SAVED_RESULT_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_VIEWER_SEPARATE_SCOPE_D1_PASS' "$log"
+          ORDINARY_SIGNED_ADMISSION=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_MIXED_VOTE_FIXTURE=1 ORDINARY_PAID_VIEWER_CAST=1 ORDINARY_PAID_VIEWER_CLOSE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_PAID_MIXED_CLOSE_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_VIEWER_SAVED_RESULT_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_VIEWER_SEPARATE_SCOPE_D1_PASS' "$log"
+          ORDINARY_SIGNED_ADMISSION=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_MIXED_VOTE_FIXTURE=1 ORDINARY_PAID_VIEWER_CAST=1 ORDINARY_PAID_VIEWER_CLOSE=1 ORDINARY_VIEWER_MINORITY=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_PAID_MIXED_MINORITY_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_VIEWER_SAVED_RESULT_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_VIEWER_SEPARATE_SCOPE_D1_PASS' "$log"
+          node gameplay-server/test/ordinary-voter-rep-progression.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_VOTER_REP_PROGRESSION_PURE_PASS' "$log"
+          ORDINARY_SIGNED_ADMISSION=1 ORDINARY_NATIVE_PERSON_STATE=1 ORDINARY_MIXED_VOTE_FIXTURE=1 ORDINARY_PAID_VIEWER_CAST=1 ORDINARY_PAID_VIEWER_CLOSE=1 ORDINARY_REPEAT_VIEWER_D1=1 ORDINARY_WITNESS_DRAFT_FIXTURE=1 node gameplay-server/test/ordinary-scoped-named-npc-vote.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_VIEWER_CONVERSION_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_REPEAT_VIEWER_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_WITNESS_FACT_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_WITNESS_FACT_D1_RESTART_PASS' "$log"
+          ORDINARY_NPC_PAIR_D1=1 node gameplay-server/test/ordinary-npc-relationship-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NPC_OWN_RELATIONSHIP_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_DIRECT_ROUND_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_MEMORY_TARGET_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_EVENT_VOTE_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_EVENT_MEMORY_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_CYCLE_ONCE_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_EVENT_CARD_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_PUBLIC_NPC_REACTION_D1_PASS' "$log"
+          ORDINARY_NPC_REHEARSAL_D1=1 node gameplay-server/test/ordinary-fictional-npc-rehearsal.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_FICTIONAL_NPC_REHEARSAL_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_OCCUPANCY_ATOMIC_D1_PASS' "$log"
+          ORDINARY_PLAYER_NPC_ENTRY_D1=1 node --test --test-name-pattern='typed equal-rank|typed ordinary NPC ready|typed ordinary NPC draw|typed ordinary NPC authored|fictional entrypoint explicitly' gameplay-server/test/ordinary-profile-admission-draft.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_SIGNED_PLAYER_NPC_CREATE_READ_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_SIGNED_PLAYER_NPC_DIRECT_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_SIGNED_PLAYER_NPC_RECOVERY_LOSS_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_SIGNED_PLAYER_NPC_DRAW_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_PLAYER_NPC_HISTORY_WITNESS_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_SIGNED_PLAYER_NPC_AUTHORED_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_SIGNED_PLAYER_NPC_AUTHORED_CONFIGURED_RECOVERY_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_FICTIONAL_PERSONAL_NPC_ENTRYPOINT_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_FICTIONAL_PERSONAL_NPC_SCHEMA_GUARD_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_FICTIONAL_PERSONAL_NPC_FOREIGN_GUARD_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_FICTIONAL_PERSONAL_NPC_EXPIRY_RELEASE_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_FICTIONAL_PERSONAL_NPC_TERMINAL_RELEASE_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_CROSS_MODE_OCCUPANCY_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_ADJACENT_WEAKER_NPC_OUTGOING_D1_PASS' "$log"
+      - name: Existing public text contract and ordinary shared signed chat
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test messaging-server/test/message-contract.test.mjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-public-chat-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_PUBLIC_CHAT_SIGNED_SQLITE_PASS' "$log"
+          ORDINARY_PUBLIC_CHAT_WORKERD=1 node gameplay-server/test/ordinary-public-chat-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_PUBLIC_CHAT_SIGNED_D1_PASS' "$log"
+      - name: Ordinary private text and participant-only history on disposable D1
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-private-chat-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_CHAT_SIGNED_SQLITE_PASS' "$log"
+          ORDINARY_PRIVATE_CHAT_WORKERD=1 node gameplay-server/test/ordinary-private-chat-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_CHAT_SIGNED_D1_PASS' "$log"
+      - name: Ordinary author revisions and tombstone on disposable D1
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-message-revision-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_MESSAGE_REVISION_SIGNED_SQLITE_PASS' "$log"
+          ORDINARY_MESSAGE_REVISION_WORKERD=1 node gameplay-server/test/ordinary-message-revision-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_MESSAGE_REVISION_SIGNED_D1_PASS' "$log"
+      - name: Ordinary atomic move to private mailbox on disposable D1
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-message-move-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_MESSAGE_MOVE_SIGNED_SQLITE_PASS' "$log"
+          ORDINARY_MESSAGE_MOVE_WORKERD=1 node gameplay-server/test/ordinary-message-move-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_MESSAGE_MOVE_SIGNED_D1_PASS' "$log"
+      - name: Official sticker message delivery on disposable D1
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-network-stickers-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NETWORK_STICKERS_SIGNED_SQLITE_PASS' "$log"
+          ORDINARY_NETWORK_STICKERS_WORKERD=1 node gameplay-server/test/ordinary-network-stickers-draft.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NETWORK_STICKERS_SIGNED_D1_PASS' "$log"
+      - name: Local workerd D1 storage and joint wrapper (no remote bindings)
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap gameplay-server/test/ordinary-d1-workerd-fixture.test.mjs gameplay-server/test/ordinary-joint-workerd-fixture.test.mjs | tee "$log"
+          grep -Fxq '# tests 5' "$log"
+          grep -Fxq '# pass 5' "$log"
+          grep -Fxq '# fail 0' "$log"
+          grep -Fxq '# skipped 0' "$log"
+      - name: Weekly product storage fixture with actual local workerd
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+          MAIN_STATE: AsyncScene/Web/state.js
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap gameplay-server/test/ordinary-weekly-storage.local.test.mjs gameplay-server/test/ordinary-weekly-d1.local.test.mjs | tee "$log"
+          grep -Fxq '# tests 4' "$log"
+          grep -Fxq '# pass 4' "$log"
+          grep -Fxq '# fail 0' "$log"
+          grep -Fxq '# skipped 0' "$log"
+      - name: Composed ordinary weekly progression with actual local workerd
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap gameplay-server/test/ordinary-weekly-composed.local.test.mjs | tee "$log"
+          grep -Fxq '# tests 6' "$log"
+          grep -Fxq '# pass 6' "$log"
+          grep -Fxq '# fail 0' "$log"
+          grep -Fxq '# skipped 0' "$log"
+      - name: Ordinary active-session NPC initiative native receipt (SQLite and disposable D1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test gameplay-server/test/ordinary-incoming-npc-plan.local.test.mjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test gameplay-server/test/ordinary-incoming-npc-native.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_INCOMING_NPC_SIGNED_SQLITE_PASS' "$log"
+          ORDINARY_INCOMING_NPC_D1=1 node --test gameplay-server/test/ordinary-incoming-npc-native.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_INCOMING_NPC_SIGNED_D1_PASS' "$log"
+
+      - name: Ordinary personal entry pricing, native expiry and one ledger (SQLite and disposable D1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test tools/test_ordinary_create_progress.mjs
+          node --test gameplay-server/test/ordinary-entry-pricing-native.local.test.mjs gameplay-server/test/ordinary-entry-pricing-expiry.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_ENTRY_PRICING_SIGNED_SQLITE_PASS' "$log"
+          grep -Fq 'ORDINARY_ENTRY_PRICING_EXPIRY_SQLITE_PASS' "$log"
+          grep -Fq 'ORDINARY_ENTRY_PRICING_TERMINAL_SQLITE_PASS' "$log"
+          ORDINARY_INCOMING_NPC_D1=1 node --test gameplay-server/test/ordinary-entry-pricing-native.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_ENTRY_PRICING_SIGNED_D1_PASS' "$log"
+          ORDINARY_PLAYER_NPC_ENTRY_D1=1 node --test gameplay-server/test/ordinary-entry-pricing-expiry.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_ENTRY_PRICING_EXPIRY_D1_PASS' "$log"
+          grep -Fq 'ORDINARY_ENTRY_PRICING_TERMINAL_D1_PASS' "$log"
+
+      - name: Ordinary human repeat-pair cooldown (SQLite and disposable D1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test gameplay-server/test/ordinary-human-pair-cooldown.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_HUMAN_PAIR_COOLDOWN_SQLITE_PASS' "$log"
+          ORDINARY_HUMAN_PAIR_COOLDOWN_D1=1 node --test gameplay-server/test/ordinary-human-pair-cooldown.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_HUMAN_PAIR_COOLDOWN_D1_PASS' "$log"
+
+      - name: One continuous ordinary fictional game (SQLite and disposable D1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test gameplay-server/test/ordinary-continuous-cycle.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_CONTINUOUS_CYCLE_SQLITE_PASS' "$log"
+          ORDINARY_CONTINUOUS_CYCLE_D1=1 node --test gameplay-server/test/ordinary-continuous-cycle.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_CONTINUOUS_CYCLE_D1_PASS' "$log"
+
+      - name: Combined equal-rank paid vote modes (SQLite and disposable D1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test gameplay-server/test/ordinary-combined-equal-votes.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_COMBINED_EQUAL_VOTES_SQLITE_PASS' "$log"
+          ORDINARY_COMBINED_EQUAL_VOTES_D1=1 node --test gameplay-server/test/ordinary-combined-equal-votes.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_COMBINED_EQUAL_VOTES_D1_PASS' "$log"
+          ORDINARY_COMBINED_ENTRYPOINT=1 node --test gameplay-server/test/ordinary-combined-equal-votes.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_COMBINED_ENTRYPOINT_SQLITE_PASS' "$log"
+          ORDINARY_COMBINED_ENTRYPOINT=1 ORDINARY_COMBINED_EQUAL_VOTES_D1=1 node --test gameplay-server/test/ordinary-combined-equal-votes.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_COMBINED_ENTRYPOINT_D1_PASS' "$log"
+
+      - name: Confirmed public trophy summary in ordinary chat (SQLite and disposable D1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test tools/test_ordinary_trophy_summary.cjs
+          node --test gameplay-server/test/ordinary-trophy-summary-native.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_PUBLIC_TROPHY_TYPED_SQLITE_PASS' "$log"
+          ORDINARY_PUBLIC_TROPHY_D1=1 node --test gameplay-server/test/ordinary-trophy-summary-native.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_PUBLIC_TROPHY_TYPED_D1_PASS' "$log"
+
+      - name: Render saved ordinary result in both fictional player views
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object docs/conflict/tactical-resolver.js)" = be66af4ca1075653261d37d7384108a48fe9de1a
+          test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 760480a3c0ca57d8fa140ea5ca57e8cbf2799357
+          test "$(git hash-object docs/social/social-battles-ui.js)" = 23478ee938e120807fe9ba7e8c99561117d3389f
+          test "$(git hash-object AsyncScene/Web/social/social-battles-ui.js)" = 23478ee938e120807fe9ba7e8c99561117d3389f
+          test "$(git hash-object docs/social/social-battles.css)" = d9e20099f7bd57cdba739f49e034cd699e658279
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-saved-result-renderer.local.mjs | tee "$log"
+          grep -Fxq 'A NATIVE_SAVED_RESULT_RENDER_RELOAD PASS' "$log"
+          grep -Fxq 'B NATIVE_SAVED_RESULT_RENDER_RELOAD PASS' "$log"
+          grep -Fxq 'BOTH_PERSPECTIVES_RENDERED_FROM_UNCHANGED_SQLITE PASS' "$log"
+      - name: Render complete saved draw-vote participant views (fictional capture)
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-native-draw-renderer.local.mjs | tee "$log"
+          grep -Fxq 'A REAL_LOCAL_PRODUCT_DRAW_RENDER_RELOAD PASS' "$log"
+          grep -Fxq 'B REAL_LOCAL_PRODUCT_DRAW_RENDER_RELOAD PASS' "$log"
+          grep -Fq 'BOTH_ORIGINAL_COMPLETE_VIEWS_RENDERED_UNCHANGED PASS' "$log"
+      - name: Verify explicit ordinary progress topbar in both game copies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          node --test tests/topbar-entry.local.test.mjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tests/topbar-entry.browser.test.mjs | tee "$log"
+          grep -Fxq 'docs EXPLICIT_ORDINARY_PROGRESS_TOPBAR_VISIBLE PASS' "$log"
+          grep -Fxq 'AsyncScene/Web EXPLICIT_ORDINARY_PROGRESS_TOPBAR_VISIBLE PASS' "$log"
+      - name: Deliver native persisted fictional progress to both game copies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          node --test tests/ordinary-live-progress-fixture.local.test.mjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tests/ordinary-live-progress-delivery.browser.test.mjs | tee "$log"
+          grep -Fxq 'docs NATIVE_PERSISTED_ORDINARY_PROGRESS_DELIVERY_VISIBLE PASS' "$log"
+          grep -Fxq 'AsyncScene/Web NATIVE_PERSISTED_ORDINARY_PROGRESS_DELIVERY_VISIBLE PASS' "$log"
+      - name: Refresh native ordinary own profile through existing client
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          node --test tests/ordinary-own-client.local.test.mjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tests/ordinary-own-client.browser.test.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_OWN_ME_NATIVE_SERVICE_REFRESH PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_ME_NATIVE_SERVICE_REFRESH PASS' "$log"
+      - name: Ordinary cold startup choice preserves existing local world (draft only)
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object docs/index.html)" = 6ea0ef3d38e96de92d2944560deeeac716c9413b
+          test "$(git hash-object docs/ui/ui-boot.js)" = d8dae05c541975114b611e471cf0ee1e299187e2
+          test "$(git hash-object docs/ui/ui-menu.js)" = 8165f59201cbcef75525e3f7d40b912b26850b7e
+          test "$(git hash-object docs/ui/ui-core.js)" = 64eb18fd47c9f3b06b5efaa5bc51976b7dab43ee
+          test "$(git hash-object docs/ui/ordinary-gameplay-entry.local.js)" = b332be8a6db97896d7a363927b8a1b4dc897f967
+          test "$(git hash-object docs/social/ordinary-network-panels.local.mjs)" = 3b820de269e49603558e9a281122126f5fe15149
+          test "$(git hash-object docs/social/social-config.js)" = 4319eb58702b8d002c377a454eaf08d157fce0ca
+          test "$(git hash-object AsyncScene/Web/index.html)" = 6ea0ef3d38e96de92d2944560deeeac716c9413b
+          test "$(git hash-object AsyncScene/Web/ui/ui-boot.js)" = e1f016533b37be86e2b565336280b2f0b5d0ac3b
+          test "$(git hash-object AsyncScene/Web/ui/ui-menu.js)" = b1d7d0a86c21ccefd0007589ed182b7674fd02e7
+          test "$(git hash-object AsyncScene/Web/ui/ui-core.js)" = 64eb18fd47c9f3b06b5efaa5bc51976b7dab43ee
+          test "$(git hash-object AsyncScene/Web/ui/ordinary-gameplay-entry.local.js)" = b332be8a6db97896d7a363927b8a1b4dc897f967
+          test "$(git hash-object AsyncScene/Web/social/ordinary-network-panels.local.mjs)" = 3b820de269e49603558e9a281122126f5fe15149
+          test "$(git hash-object AsyncScene/Web/social/social-config.js)" = 4319eb58702b8d002c377a454eaf08d157fce0ca
+          test "$(git hash-object tests/ordinary-startup-mode.browser.test.mjs)" = d237769c66a31afbf69e0a072892894354a497c5
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tests/ordinary-startup-mode.browser.test.mjs | tee "$log"
+          grep -Fxq 'docs COLD_ORDINARY_NETWORK_UNAVAILABLE_LOCAL_SAVE_UNTOUCHED PASS' "$log"
+          grep -Fxq 'docs RETURN_EXISTING_ORDINARY_LOCAL_WORLD PASS' "$log"
+          grep -Fxq 'AsyncScene/Web COLD_ORDINARY_NETWORK_UNAVAILABLE_LOCAL_SAVE_UNTOUCHED PASS' "$log"
+          grep -Fxq 'AsyncScene/Web RETURN_EXISTING_ORDINARY_LOCAL_WORLD PASS' "$log"
+
+
+      - name: Actual ordinary signed browser cycle in both game copies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_SIGNED_BROWSER_CYCLE_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_SIGNED_BROWSER_CYCLE_PASS' "$log"
+
+      - name: Actual explicit ordinary network mode preserves local game
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_EXPLICIT_MODE_BROWSER_CYCLE_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_EXPLICIT_MODE_BROWSER_CYCLE_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_STAGING_COMPOSED_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_STAGING_COMPOSED_BROWSER_PASS' "$log"
+
+      - name: Actual ordinary territory selection and equal-rank cycle
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for rank in o r; do
+            ORDINARY_BROWSER_EQUAL_RANK="$rank" node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+            zone=yard; if [ "$rank" = r ]; then zone=district; fi
+            for tree in docs AsyncScene/Web; do
+              grep -Fxq "$tree ORDINARY_TERRITORY_EQUAL_RANK_BROWSER_PASS $rank $zone" "$log"
+            done
+          done
+          ORDINARY_BROWSER_NO_VOTE=1 ORDINARY_BROWSER_NPC_HISTORY=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_NO_VOTE_FINAL_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NPC_EVENT_CARD_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NPC_SQUARE_CARD_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PUBLIC_NPC_REACTION_BROWSER_PASS" "$log"
+          done
+
+
+      - name: Actual paid fictional viewer votes and sees saved result in both game copies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_MIXED: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_MIXED_VIEWER_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_MIXED_VIEWER_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_REVEALED_SPECTATOR_DIALOGUE_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_REVEALED_SPECTATOR_DIALOGUE_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_NETWORK_VOTE_EVENTS_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_NETWORK_VOTE_EVENTS_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_OWN_BATTLE_NAVIGATION_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_BATTLE_NAVIGATION_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_TERMINAL_EVENT_HISTORY_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_TERMINAL_EVENT_HISTORY_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_DIRECT_NPC_WITNESS_HISTORY_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_DIRECT_NPC_WITNESS_HISTORY_PASS' "$log"
+          ORDINARY_BROWSER_REPEAT_VOTER=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_REPEAT_VIEWER_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_REPEAT_VIEWER_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_AUTHORIZED_HISTORY_UI_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_AUTHORIZED_HISTORY_UI_BROWSER_PASS' "$log"
+
+      - name: Actual ordinary same-pair availability and cooldown in both game copies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_NO_VOTE: '1'
+          ORDINARY_BROWSER_PAIR_COOLDOWN: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_HUMAN_PAIR_COOLDOWN_UI_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_HUMAN_PAIR_COOLDOWN_UI_BROWSER_PASS' "$log"
+
+      - name: Actual continuous equal-rank human and incoming NPC game
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_MIXED: '1'
+          ORDINARY_BROWSER_CONTINUOUS: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_ENTRY: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DIRECT: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_AUTHORED: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_INCOMING: '1'
+          ORDINARY_BROWSER_ENTRY_PRICING: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_CONTINUOUS_EQUAL_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_CONTINUOUS_EQUAL_BROWSER_PASS' "$log"
+
+      - name: Actual ordinary shared public chat in both game copies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_PUBLIC_CHAT: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_PUBLIC_CHAT_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_PUBLIC_CHAT_BROWSER_PASS' "$log"
+
+      - name: Actual ordinary private chat and permitted feed in both game copies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_PUBLIC_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_PRIVATE_CHAT_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_PRIVATE_CHAT_BROWSER_PASS' "$log"
+
+      - name: Actual ordinary message revisions propagate to open browser views
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_PUBLIC_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+          ORDINARY_BROWSER_REVISION: '1'
+          ORDINARY_BROWSER_MOVE: '1'
+          ORDINARY_BROWSER_STICKER: '1'
+        shell: bash
+          # marker is required in both copies
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_MESSAGE_REVISION_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_MESSAGE_REVISION_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_MESSAGE_MOVE_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_MESSAGE_MOVE_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_CHAT_PAGEHIDE_RELOAD_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_CHAT_PAGEHIDE_RELOAD_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_NETWORK_STICKERS_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_NETWORK_STICKERS_BROWSER_PASS' "$log"
+
+      - name: Actual ordinary network game panels and canonical navigation
+        env:
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_MIXED: '1'
+          ORDINARY_BROWSER_PUBLIC_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+          ORDINARY_BROWSER_REVISION: '1'
+          ORDINARY_BROWSER_MOVE: '1'
+          ORDINARY_BROWSER_STICKER: '1'
+          ORDINARY_BROWSER_NETWORK_PANELS: '1'
+          ORDINARY_BROWSER_PUBLIC_TROPHY: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_NETWORK_PANELS_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NETWORK_FULL_PANELS_CYCLE_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NETWORK_PRIVACY_SESSION_UI_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NETWORK_PUBLIC_TROPHY_BROWSER_PASS" "$log"
+          done
+
+      - name: Actual isolated signed ordinary player NPC entry and ready card
+        env:
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_ENTRY: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DIRECT: '1'
+          ORDINARY_BROWSER_ENTRY_PRICING: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_ENTRY_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_DIRECT_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_OUTGOING_PRICE_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_RELOAD_DURING_READ_BROWSER_PASS" "$log"
+          done
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_DRAW_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_HISTORY_BROWSER_PASS" "$log"
+          done
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW=1 ORDINARY_BROWSER_PLAYER_NPC_AUTHORED=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_AUTHORED_BROWSER_PASS" "$log"
+          done
+
+      - name: Actual active signed ordinary incoming NPC encounter and saved outcome
+        env:
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_ENTRY: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DIRECT: '1'
+          ORDINARY_BROWSER_ENTRY_PRICING: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_AUTHORED: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_INCOMING: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_INCOMING_NPC_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_INCOMING_PRICE_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_AUTHORED_BROWSER_PASS" "$log"
+          done
+
+  ordinary-joint-webkit:
+    name: Ordinary joint draft (isolated WebKit)
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225'
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.58.2-noble@sha256:65cefd09a5e943921ecd3a6e5414c603db2eb161e9eb48f2e2ccc63486dc7dc0
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install locked dependencies and verify preinstalled WebKit
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = "$EXPECTED_SHA"
+          npm ci --ignore-scripts --no-audit --no-fund
+          test "$(node -p "require('playwright/package.json').version")" = "1.58.2"
+          openssl version
+          node --input-type=module -e "import {webkit} from 'playwright'; import {accessSync,constants} from 'node:fs'; accessSync(webkit.executablePath(),constants.X_OK); console.log('LOCKED_WEBKIT_PREINSTALLED',webkit.executablePath());"
+      - name: Actual WebKit ordinary entry, battle, repeated spectator votes and history
+        env:
+          BROWSER_ENGINE: webkit
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_MIXED: '1'
+          ORDINARY_BROWSER_REPEAT_VOTER: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_STAGING_COMPOSED_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_MIXED_VIEWER_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_REPEAT_VIEWER_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_AUTHORIZED_HISTORY_UI_BROWSER_PASS" "$log"
+          done
+      - name: Actual WebKit ordinary public and private chat, revisions and stickers
+        env:
+          BROWSER_ENGINE: webkit
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_PUBLIC_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+          ORDINARY_BROWSER_REVISION: '1'
+          ORDINARY_BROWSER_MOVE: '1'
+          ORDINARY_BROWSER_STICKER: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_STAGING_COMPOSED_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PUBLIC_CHAT_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PRIVATE_CHAT_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_MESSAGE_REVISION_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_MESSAGE_MOVE_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_CHAT_PAGEHIDE_RELOAD_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NETWORK_STICKERS_BROWSER_PASS" "$log"
+          done
+
+
+      - name: Actual WebKit ordinary territory selection and equal-rank cycle
+        env:
+          BROWSER_ENGINE: webkit
+          ORDINARY_EXPLICIT_MODE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for rank in o r; do
+            ORDINARY_BROWSER_EQUAL_RANK="$rank" node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+            zone=yard; if [ "$rank" = r ]; then zone=district; fi
+            for tree in docs AsyncScene/Web; do
+              grep -Fxq "$tree ORDINARY_TERRITORY_EQUAL_RANK_BROWSER_PASS $rank $zone" "$log"
+            done
+          done
+          ORDINARY_BROWSER_NO_VOTE=1 ORDINARY_BROWSER_NPC_HISTORY=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_NO_VOTE_FINAL_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NPC_EVENT_CARD_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NPC_SQUARE_CARD_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PUBLIC_NPC_REACTION_BROWSER_PASS" "$log"
+          done
+
+      - name: Actual WebKit ordinary network game panels and canonical navigation
+        env:
+          BROWSER_ENGINE: webkit
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_MIXED: '1'
+          ORDINARY_BROWSER_PUBLIC_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+          ORDINARY_BROWSER_REVISION: '1'
+          ORDINARY_BROWSER_MOVE: '1'
+          ORDINARY_BROWSER_STICKER: '1'
+          ORDINARY_BROWSER_NETWORK_PANELS: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_NETWORK_PANELS_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NETWORK_FULL_PANELS_CYCLE_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NETWORK_PRIVACY_SESSION_UI_BROWSER_PASS" "$log"
+          done
+
+      - name: Actual WebKit isolated signed ordinary player NPC entry and ready card
+        env:
+          BROWSER_ENGINE: webkit
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_ENTRY: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DIRECT: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_ENTRY_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_DIRECT_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_RELOAD_DURING_READ_BROWSER_PASS" "$log"
+          done
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_DRAW_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_HISTORY_BROWSER_PASS" "$log"
+          done
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW=1 ORDINARY_BROWSER_PLAYER_NPC_AUTHORED=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_AUTHORED_BROWSER_PASS" "$log"
+          done
+
+  ordinary-joint-draft-desktop:
+    name: Ordinary joint draft (desktop browser)
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Actual isolated ordinary cycle at desktop viewport
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_DESKTOP: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          "$CHROMIUM" --version
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_DESKTOP_SIGNED_BROWSER_PASS" "$log"
+          done
+      - name: Actual integrated network panels at desktop viewport
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_DESKTOP: '1'
+          ORDINARY_BROWSER_PUBLIC_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+          ORDINARY_BROWSER_REVISION: '1'
+          ORDINARY_BROWSER_MOVE: '1'
+          ORDINARY_BROWSER_STICKER: '1'
+          ORDINARY_BROWSER_MIXED: '1'
+          ORDINARY_BROWSER_NETWORK_PANELS: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_DESKTOP_FULL_PANELS_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NETWORK_PRIVACY_SESSION_UI_BROWSER_PASS" "$log"
+          done
