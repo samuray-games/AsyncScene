@@ -106,7 +106,7 @@ test('actual native own completed trophy summary excludes private lines and outs
   clock=pending.deadline_at_ms+1;await app.scheduled({},env);
   const final=await (await request(b,16,'GET',secondPath)).json();assert.equal(final.phase,'final');
   const {createOwnOrdinaryTrophySummaryReader}=await import('../src/ordinary-progress/ordinary-trophy-summary.local.mjs');
-  const trophy=createOwnOrdinaryTrophySummaryReader(db),summary=await trophy(b.personId,second);
+  const trophy=createOwnOrdinaryTrophySummaryReader(db,{includeTypedPlayerNpc:true}),summary=await trophy(b.personId,second);
   assert.ok(summary);assert.equal(summary.id,second);assert.equal(summary.me,final.participantNames.self);assert.equal(summary.opponent,final.participantNames.opponent);
   assert.deepEqual(Object.keys(summary),['id','me','opponent','result']);assert.doesNotMatch(JSON.stringify(summary),/Я готов обсудить/);
   assert.equal(summary.result,final.recognizedOutcome==='DRAW'?'draw':final.recognizedOutcome==='A_WIN'?'win':'lose');
@@ -117,7 +117,8 @@ test('actual native own completed trophy summary excludes private lines and outs
   const {createOrdinaryMessageMoveDraft}=await import('../src/ordinary-progress/ordinary-message-move-draft.mjs');
   const allowed=new Set([a.personId,b.personId]);
   const chatArgs={db,expectedDestinationOrigin:origin,approvedSettings:{maxClockSkewMs:60000,maxBodyBytes:4096},now:()=>clock,resolveOrdinaryAdmission:id=>allowed.has(id)?{personId:id,role:'citizen'}:null,revisionReads:true};
-  const chat=createOrdinaryPublicChatDraft({...chatArgs,typedTrophies:true});
+  assert.equal(await createOwnOrdinaryTrophySummaryReader(db)(b.personId,second),null);
+  const chat=createOrdinaryPublicChatDraft({...chatArgs,typedTrophies:true,includeTypedPlayerNpc:true});
   const p='/v1/ordinary/public-messages',op={type:'message.create',clientOperationId:'trophy-'+second,content:{trophyBattleId:second}};
   const messageRequest=(person,n,method='GET',path=p+'?after=0&revisionAfter=0',body)=>signedProfileFixtureRequest(person,{n,now:clock,origin,method,path,body});
   const post=(person,n,v,handler=chat)=>messageRequest(person,n,'POST',p,JSON.stringify(v)).then(handler);
@@ -132,7 +133,7 @@ test('actual native own completed trophy summary excludes private lines and outs
   const regular=await post(a,104,{type:'message.create',clientOperationId:'regular_label_only_0001',content:{text:'ТРОФЕЙ СПОРА'}});
   assert.equal(regular.status,200);assert.equal((await regular.json()).message.kind,'text');
   for(const [person,n] of [[a,105],[b,105]]){
-   const fresh=createOrdinaryPublicChatDraft({...chatArgs,typedTrophies:true});const list=await fresh(await messageRequest(person,n));assert.equal(list.status,200);const read=await list.json();
+   const fresh=createOrdinaryPublicChatDraft({...chatArgs,typedTrophies:true,includeTypedPlayerNpc:true});const list=await fresh(await messageRequest(person,n));assert.equal(list.status,200);const read=await list.json();
    assert.equal(read.messages.length,2);assert.deepEqual(read.messages[0],ack.message);assert.equal(read.messages[1].kind,'text');
    assert.doesNotMatch(JSON.stringify(read),/Я готов обсудить/);
   }

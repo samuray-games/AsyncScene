@@ -165,7 +165,7 @@ async function run(browser,tree,tls){
    worker=staging;
   }else{
   const startup=createOrdinarySignedStartupDraft(args);
-  if(publicChatEnabled)publicChat=createOrdinaryPublicChatDraft({...args,revisionReads:revisionEnabled,typedTrophies:trophyShareEnabled});
+  if(publicChatEnabled)publicChat=createOrdinaryPublicChatDraft({...args,revisionReads:revisionEnabled,typedTrophies:trophyShareEnabled,includeTypedPlayerNpc:playerNpcDirect});
   if(privateChatEnabled)privateChat=createOrdinaryPrivateChatDraft({...args,revisionReads:revisionEnabled});
   if(revisionEnabled)revisionOwner=createOrdinaryMessageRevisionDraft(args);
   if(moveEnabled)moveOwner=createOrdinaryMessageMoveDraft(args);

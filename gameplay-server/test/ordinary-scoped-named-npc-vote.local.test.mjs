@@ -355,6 +355,10 @@ print(json.dumps(out))
   const history=createOrdinaryEventHistoryDraft(db),events=await history(personA);
   assert.equal(events.length,1);assert.deepEqual(events,await history(personB));
   assert.equal(events[0].battleId,battleId);assert.equal(events[0].voteId,null);assert.equal(events[0].provenance,'native-final-event');assert.equal(events[0].recognizedOutcome,expectedWinner);
+  // Human-only fixture deliberately does not install typed personal NPC schema.
+  const {createOwnOrdinaryTrophySummaryReader}=await import('../src/ordinary-progress/ordinary-trophy-summary.local.mjs');
+  const ownTrophy=createOwnOrdinaryTrophySummaryReader(db);
+  assert.deepEqual(await ownTrophy(personA,battleId),{id:battleId,me:events[0].participants.A,opponent:events[0].participants.B,result:expectedWinner==='A_WIN'?'win':'lose'});
   const wallets=saved.snapshot.players.filter(p=>p.actorId==='ordinary-network-'+personA||p.actorId==='ordinary-network-'+personB);
   const win=wallets.find(p=>p.actorId==='ordinary-network-'+(expectedWinner==='A_WIN'?personA:personB)),lose=wallets.find(p=>p!==win);
   assert.deepEqual([win.points,win.rep,win.wins,lose.points,lose.rep,lose.wins],[12,1,1,8,0,0]);

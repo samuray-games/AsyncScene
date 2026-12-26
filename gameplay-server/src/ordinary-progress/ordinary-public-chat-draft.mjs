@@ -25,12 +25,12 @@ function wire(row){
  if(!shaped.ok)throw Error('ordinary saved message invalid');
  return shaped.message;
 }
-export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission,revisionReads=false,typedTrophies=false}){
+export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission,revisionReads=false,typedTrophies=false,includeTypedPlayerNpc=false}){
  if(typeof resolveOrdinaryAdmission!=='function')throw TypeError('existing ordinary owner required');
  const seam={db,expectedDestinationOrigin,approvedSettings,now,createK1Verifier:createK1RequestVerifier};
  const ownerAllows=id=>{const p=resolveOrdinaryAdmission(id);return p?.personId===id&&p.role==='citizen';};
  const effects=createSessionEffectStore({...seam,expectedMethod:'POST',expectedPath:path});
- const readOwnTrophy=typedTrophies?createOwnOrdinaryTrophySummaryReader(db):null;
+ const readOwnTrophy=typedTrophies?createOwnOrdinaryTrophySummaryReader(db,{includeTypedPlayerNpc}):null;
  async function write(request){
   let value;
   try{value=await readBody(request,approvedSettings.maxBodyBytes);}catch{return send({error:'INVALID_MESSAGE'},400);}

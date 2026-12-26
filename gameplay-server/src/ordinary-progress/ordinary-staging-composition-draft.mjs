@@ -45,7 +45,7 @@ export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,che
  const challenge=createOrdinaryChallengeDraft({...args,prepareNpcTurn,ensureCatalog:prepareNativeChatCatalogForWorker(env,playerLine,{allowTypedOrdinaryNpc:playerNpcDraft===true}),buildGenesis});
  const incoming=playerNpcIncomingDraft===true?createOrdinaryIncomingNpcDraft({...args,prepareNpcTurn,ensureCatalog:prepareNativeChatCatalogForWorker(env,playerLine,{allowTypedOrdinaryNpc:true}),buildGenesis}):null;
  const loader=ordinarySignedBattleLoader(args.resolveOrdinaryAdmission,ordinaryNpcRoster);
- const pub=publicChat?createOrdinaryPublicChatDraft({...args,revisionReads:revisionChat,typedTrophies}):null;
+ const pub=publicChat?createOrdinaryPublicChatDraft({...args,revisionReads:revisionChat,typedTrophies,includeTypedPlayerNpc:playerNpcReadyDraft===true}):null;
  const dm=privateChat?createOrdinaryPrivateChatDraft({...args,revisionReads:revisionChat}):null;
  const revisions=revisionChat?createOrdinaryMessageRevisionDraft(args):null;
  const move=moveChat?createOrdinaryMessageMoveDraft(args):null;

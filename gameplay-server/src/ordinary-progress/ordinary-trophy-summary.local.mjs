@@ -12,8 +12,8 @@ export function projectOwnOrdinaryTrophySummary(fact,battleId,ownSide){
 import {createOrdinaryEventHistoryDraft} from './ordinary-event-history-draft.mjs';
 // Internal read seam, not a new route. The established owner passes its
 // verified person ID; a spectator's visible fact doesn't make it their trophy.
-export function createOwnOrdinaryTrophySummaryReader(db){
- const history=createOrdinaryEventHistoryDraft(db,{includeTypedPlayerNpc:true});
+export function createOwnOrdinaryTrophySummaryReader(db,{includeTypedPlayerNpc=false}={}){
+ const history=createOrdinaryEventHistoryDraft(db,{includeTypedPlayerNpc});
  return async function readOwnOrdinaryTrophySummary(personId,battleId){
   if(typeof personId!=='string'||!personId||personId.length>64||typeof battleId!=='string'||!battleId||battleId.length>128)return null;
   const side=await db.prepare(`SELECT p.side FROM gameplay_battle_persons p
