@@ -49,9 +49,10 @@ export function createOrdinaryFictionalEntrypoint({now=Date.now}={}){
   },
   async scheduled(event,env){
    const worker=await compose(env,now);if(!worker)return;
-   const result=await worker.scheduled(event);
-   if(env.ORDINARY_STAGING_DATASET!=='disposable-fictional-npc-v2')return result;
-   return runNpcRehearsalSlot(worker,event,env,now);
+   // v1 retains the existing personal timer. The v2 NPC-only rehearsal
+   // never invokes that timer, including on an unapproved slot.
+   if(env.ORDINARY_STAGING_DATASET==='disposable-fictional-npc-v2')return runNpcRehearsalSlot(worker,event,env,now);
+   return worker.scheduled(event);
   }
  });
 }
