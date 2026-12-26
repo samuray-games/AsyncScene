@@ -110,7 +110,8 @@
        !["A","B"].includes(view.selfSide)||!["A_WIN","B_WIN","DRAW"].includes(view.recognizedOutcome))return null;
     const self=view.selfSide,rival=self==="A"?"B":"A",me=view.participantNames?.self,opponent=view.participantNames?.opponent;
     const result=view.recognizedOutcome==="DRAW"?"draw":view.recognizedOutcome===self+"_WIN"?"win":"lose";
-    const lines=[[self,"attack",me],[rival,"defense",opponent],[rival,"attack",opponent],[self,"defense",me]].map(([side,channel,speaker])=>({
+    const order=view.npcInitiated===true?[[rival,"attack",opponent],[self,"defense",me],[self,"attack",me],[rival,"defense",opponent]]:[[self,"attack",me],[rival,"defense",opponent],[rival,"attack",opponent],[self,"defense",me]];
+    const lines=order.map(([side,channel,speaker])=>({
       speaker,kind:channel==="attack"?"Атака":"Защита",text:view.committedTexts?.[side]?.[channel]?.text
     }));
     const t={id:battleId,me,opponent,result,lines};

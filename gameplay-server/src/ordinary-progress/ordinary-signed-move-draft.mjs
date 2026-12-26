@@ -34,7 +34,7 @@ export function ordinarySignedBattleLoader(resolveOrdinaryAdmission,ordinaryNpcR
   // A typed server NPC cannot hold a person/session binding. The existing
   // signed human owner and current session remain the only reader here.
   const npc=await db.prepare(`
-      SELECT b.version,b.state_json,p.side,1 AS ordinary_profile,ordinary.display_name AS self_name,c.npc_opponent_id AS npcId
+      SELECT b.version,b.state_json,p.side,1 AS ordinary_profile,ordinary.display_name AS self_name,c.npc_opponent_id AS npcId,c.npc_incoming AS npc_incoming
       FROM gameplay_battles b
       JOIN ordinary_draft_chat_battle_creates c ON c.battle_id=b.battle_id
       JOIN ordinary_draft_battle_scope scope ON scope.battle_id=b.battle_id

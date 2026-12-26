@@ -7,6 +7,7 @@ import {playerLine} from '../../production/first-battle-existing-lines.mjs';
 import {createOrdinarySpectatorResultDraft,createOrdinarySpectatorNamesDraft,createOrdinarySpectatorDialogueDraft} from './ordinary-spectator-result-draft.mjs';
 import {createOrdinaryProfileAdmissionDraft} from './ordinary-profile-admission-draft.mjs';
 import {createOrdinaryChallengeDraft} from './ordinary-challenge-draft.mjs';
+import {createOrdinaryIncomingNpcDraft} from './ordinary-incoming-npc-draft.mjs';
 import {createOrdinarySignedStartupDraft} from './ordinary-signed-startup-draft.mjs';
 import {ordinarySignedBattleLoader} from './ordinary-signed-move-draft.mjs';
 import {createOrdinaryScopedBattlePersistence} from './ordinary-scoped-battle-persistence.mjs';
@@ -24,13 +25,14 @@ import {createOrdinaryPlayerNpcReadyDraft} from './ordinary-player-npc-ready-dra
 import {createOrdinaryRepeatViewerEffect} from './ordinary-repeat-viewer-effect-draft.mjs';
 
 export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,checkPair,buildGenesis,isOrdinaryPairAvailable,
- namedJudgeRoster,config,mixed=false,repeatVoter=false,publicChat=false,privateChat=false,revisionChat=false,moveChat=false,npcPublicHistory=false,playerNpcDraft=false,playerNpcReadyDraft=false,playerNpcVoteDraft=false,allowAdjacentNpcOutgoing=false,pickNpcReady=null}={}){
+ namedJudgeRoster,config,mixed=false,repeatVoter=false,publicChat=false,privateChat=false,revisionChat=false,moveChat=false,npcPublicHistory=false,playerNpcDraft=false,playerNpcReadyDraft=false,playerNpcVoteDraft=false,allowAdjacentNpcOutgoing=false,playerNpcIncomingDraft=false,pickNpcReady=null}={}){
  if(env?.ORDINARY_STAGING_ONLY!=='fictional-ordinary-staging'||!env.DB||!Array.isArray(fixturePeople)||fixturePeople.length<2||
   !fixturePeople.every(x=>x?.role==='citizen'&&typeof x.personId==='string'&&typeof x.displayName==='string'&&x.displayName.startsWith('Fictional '))||
   new Set(fixturePeople.map(x=>x.personId)).size!==fixturePeople.length||
   [now,checkPair,buildGenesis,isOrdinaryPairAvailable].some(x=>typeof x!=='function')||!Array.isArray(namedJudgeRoster)||repeatVoter&&!mixed||privateChat&&!publicChat||revisionChat&&!privateChat||moveChat&&!revisionChat)
   throw TypeError('Explicit fictional staging composition required');
  if(playerNpcVoteDraft===true&&(playerNpcReadyDraft!==true||mixed))throw TypeError("Isolated seven-NPC paid vote fixture required");
+ if(playerNpcIncomingDraft===true&&playerNpcVoteDraft!==true)throw TypeError('Complete typed ordinary incoming fixture required');
  if(playerNpcReadyDraft===true&&playerNpcDraft!==true)throw TypeError("Typed NPC fixture required");
  if(allowAdjacentNpcOutgoing===true&&playerNpcVoteDraft!==true)throw TypeError("Complete typed NPC fixture required for adjacent outgoing");
  const db=env.DB,origin=env.ALLOWED_ORIGIN,approvedSettings={maxClockSkewMs:Number(env.SIGNED_VOTE_MAX_CLOCK_SKEW_MS),maxBodyBytes:Number(env.SIGNED_VOTE_MAX_BODY_BYTES)};
@@ -41,6 +43,7 @@ export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,che
  const profile=createOrdinaryProfileAdmissionDraft({...args,readOrdinaryStartup:createOrdinarySignedStartupDraft(args).read});
  const prepareNpcTurn=playerNpcReadyDraft===true?createOrdinaryPlayerNpcReadyDraft({db,now,...(pickNpcReady?{pick:pickNpcReady}:{})}):null;
  const challenge=createOrdinaryChallengeDraft({...args,prepareNpcTurn,ensureCatalog:prepareNativeChatCatalogForWorker(env,playerLine,{allowTypedOrdinaryNpc:playerNpcDraft===true}),buildGenesis});
+ const incoming=playerNpcIncomingDraft===true?createOrdinaryIncomingNpcDraft({...args,prepareNpcTurn,ensureCatalog:prepareNativeChatCatalogForWorker(env,playerLine,{allowTypedOrdinaryNpc:true}),buildGenesis}):null;
  const loader=ordinarySignedBattleLoader(args.resolveOrdinaryAdmission,ordinaryNpcRoster);
  const pub=publicChat?createOrdinaryPublicChatDraft({...args,revisionReads:revisionChat}):null;
  const dm=privateChat?createOrdinaryPrivateChatDraft({...args,revisionReads:revisionChat}):null;
@@ -78,6 +81,7 @@ export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,che
    const path=url.pathname;
    if(request.headers.has("authorization")||request.headers.has("cookie"))return new Response(null,{status:401,headers:{"Cache-Control":"no-store"}});
    if(path==='/v1/ordinary-profile')return profile.enter(request);
+   if(path==='/v1/ordinary/npc-initiative'&&incoming)return incoming(request);
    if(path==='/v1/ordinary/public-messages'&&pub)return pub(request);
    if(path==='/v1/ordinary/private-messages'&&dm)return dm(request);
    if(path.startsWith('/v1/ordinary/messages/')&&path.endsWith('/move-to-dm')&&move)return move(request);

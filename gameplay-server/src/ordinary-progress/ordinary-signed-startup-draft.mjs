@@ -65,7 +65,7 @@ export function createOrdinarySignedStartupDraft({db,now=Date.now,resolveOrdinar
      CASE WHEN r.battle_id IS NOT NULL THEN 'final' ELSE b.phase END AS display_phase,
      CASE WHEN b.phase IN ('created','waiting') AND json_type(b.state_json,'$.commits.A') IS NULL
       AND json_extract(b.state_json,'$.deadlineAt')>? THEN 1 ELSE 0 END AS turn,
-     c.npc_opponent_id AS npc_id
+     c.npc_opponent_id AS npc_id,c.npc_incoming AS npc_incoming
     FROM ordinary_draft_chat_battle_creates c JOIN ordinary_draft_battle_scope sc ON sc.battle_id=c.battle_id
     JOIN gameplay_battles b ON b.battle_id=c.battle_id
     JOIN gameplay_battle_persons p ON p.battle_id=b.battle_id AND p.side='A' AND p.person_id=?
@@ -79,7 +79,7 @@ export function createOrdinarySignedStartupDraft({db,now=Date.now,resolveOrdinar
    for(const row of npcRows)if(npcIds.has(row.npc_id))rows.push({...row,opponent_name:npcNames[row.npc_id]});
    if(npcRows.length)rows.sort((a,b)=>b.created_at_ms-a.created_at_ms||b.battle_id.localeCompare(a.battle_id));
   }
-  const battles=rows.map(r=>({battleId:r.battle_id,phase:r.display_phase,version:r.version,opponentName:r.opponent_name,awaitingMyAction:Boolean(r.turn)}));
+  const battles=rows.map(r=>({battleId:r.battle_id,phase:r.display_phase,version:r.version,opponentName:r.opponent_name,awaitingMyAction:Boolean(r.turn),...(r.npc_incoming===1?{npcInitiated:true}:{})}));
   return {battles,awaitingMyAction:battles.filter(b=>b.awaitingMyAction).length};
  }
  return Object.freeze({read});

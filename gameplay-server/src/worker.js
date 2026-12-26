@@ -1702,7 +1702,7 @@ async function ranklessParticipantProjection(db,row,actor,view) {
   // Only the explicit ordinary draft reader carries this marker and the
   // actual saved ordinary profile names. Never borrow an old pilot pair.
   if(row.ordinary_profile===1 && typeof row.self_name==="string" && typeof row.opponent_name==="string")
-    return {...view,selfSide:row.side,participantNames:{self:row.self_name,opponent:row.opponent_name}};
+    return {...view,selfSide:row.side,participantNames:{self:row.self_name,opponent:row.opponent_name},...(row.npc_incoming===1?{npcInitiated:true}:{})};
   const pair=await readFirstBattlePair(db,actor);
   if(!pair || pair.opponentId!==view.participants.opponent) return view;
   return {...view,selfSide:row.side,participantNames:{self:pair.selfName,opponent:pair.opponentName}};

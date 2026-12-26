@@ -606,6 +606,39 @@ jobs:
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_AUTHORED_BROWSER_PASS" "$log"
           done
 
+      - name: Ordinary active-session NPC initiative native receipt (SQLite and disposable D1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test gameplay-server/test/ordinary-incoming-npc-plan.local.test.mjs
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test gameplay-server/test/ordinary-incoming-npc-native.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_INCOMING_NPC_SIGNED_SQLITE_PASS' "$log"
+          ORDINARY_INCOMING_NPC_D1=1 node --test gameplay-server/test/ordinary-incoming-npc-native.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_INCOMING_NPC_SIGNED_D1_PASS' "$log"
+
+      - name: Actual active signed ordinary incoming NPC encounter and saved outcome
+        env:
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_ENTRY: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DIRECT: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_AUTHORED: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_INCOMING: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_INCOMING_NPC_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_AUTHORED_BROWSER_PASS" "$log"
+          done
+
   ordinary-joint-webkit:
     name: Ordinary joint draft (isolated WebKit)
     if: >-

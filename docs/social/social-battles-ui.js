@@ -249,7 +249,7 @@
   const DISPOSED = Object.freeze({ code: "DISPOSED" });
   const ACCESS_REVOKED = Object.freeze({ code: "ACCESS_REVOKED" });
 
-  function createController({ api: rawApi, mount, apiOrigin, sessionId }) {
+  function createController({ api: rawApi, mount, apiOrigin, sessionId, npcInitiative=false }) {
     // After dispose() ignore late responses and never write a previous account's drafts.
     let disposed = false;
     let accessRevoked = false;
@@ -269,6 +269,8 @@
       views: new Map(), expanded: null, error: null, editing: 0, busy: new Set(), pendingCreate: null,
       selectedOpponent: null, creating: false
     };
+    let npcInitiativeTimer = null;
+    let npcInitiativePending = false;
     let pollTimer = null;
     let listTimer = null;
     const scope = () => ({ apiOrigin, actorId: state.me.actorId });
@@ -385,6 +387,7 @@
     };
 
     const clearProtectedState = ({ purgeSavedDrafts = true } = {}) => {
+      root.clearTimeout(npcInitiativeTimer);
       accessRevoked = true;
       requests.clear();
       drafts.clear();
@@ -547,6 +550,24 @@
       return true;
     }
 
+    function scheduleOrdinaryNpcInitiative(){
+      root.clearTimeout(npcInitiativeTimer);
+      if(!npcInitiative||disposed||accessRevoked||!ordinaryOwned(state.me))return;
+      npcInitiativeTimer=root.setTimeout(async()=>{
+        try{
+          const active=state.battles.some(b=>!["final","expired"].includes(state.views.get(b.battleId)?.phase||b.phase));
+          if(disposed||accessRevoked||doc.hidden||state.editing||state.creating||active||npcInitiativePending||
+             !root.Game.OrdinaryGameplayEntry?.acceptsSession?.(sessionId))return;
+          npcInitiativePending=true;
+          const result=await api.requestOrdinaryNpcInitiative(uuid());
+          if(disposed||accessRevoked)return;
+          if(result?.kind==="created"&&typeof result.battleId==="string"){
+            state.expanded=result.battleId;await refreshAll();await refreshPlayers();render();
+          }
+        }catch(error){if(error?.status===401||error?.status===403)setError(error);}
+        finally{npcInitiativePending=false;scheduleOrdinaryNpcInitiative();}
+      },25000+Math.floor(Math.random()*30001));
+    }
     async function start() {
       if (disposed || accessRevoked || starting) return;
       starting = true;
@@ -579,6 +600,7 @@
       }
       await refreshAll();
       if (disposed || accessRevoked) return;
+      scheduleOrdinaryNpcInitiative();
       pollTimer = root.setInterval(pollExpanded, POLL_MS);
       listTimer = root.setInterval(async () => {
         if (pollingList || state.editing || doc.hidden) return;
@@ -844,7 +866,7 @@
       // Keep the saved, recognized outcome readable when a result card is collapsed.
       const status = (!expanded && view && recognizedOutcomeLabel(view, view.participantNames || {})) ||
         statusOf(summary);
-      const head = button((expanded ? "▾ " : "▸ ") + "Спор · " + (summary.opponentName || "Соперник") + " · " + status,
+      const head = button((expanded ? "▾ " : "▸ ") + (view?.npcInitiated===true||summary.npcInitiated===true?"Входящий спор · ":"Спор · ") + (summary.opponentName || "Соперник") + " · " + status,
         () => openCard(id, false), "sb-card-head");
       head.setAttribute("aria-expanded", String(expanded));
       card.append(head);
@@ -897,7 +919,7 @@
         }
       }
       const grid = el("div", "sb-dialogue");
-      const slots = [[self, "attack", "left"], [rival, "defense", "right"], [rival, "attack", "right"], [self, "defense", "left"]];
+      const slots = view.npcInitiated===true ? [[rival, "attack", "right"], [self, "defense", "left"], [self, "attack", "left"], [rival, "defense", "right"]] : [[self, "attack", "left"], [rival, "defense", "right"], [rival, "attack", "right"], [self, "defense", "left"]];
       for (const [side, channel, dir] of slots) {
         const who = side === self ? (names.self || "Ты") : (names.opponent || "Соперник");
         grid.append(renderSlot(view, side === self, channel, dir, who, draft, side, !!restore));
@@ -1203,7 +1225,7 @@
       return null;
     }
     const api = root.Game.SocialApi.create({ apiOrigin: config.apiOrigin, sessionId: session.sessionId });
-    const controller = createController({ api, mount, apiOrigin: config.apiOrigin, sessionId: session.sessionId });
+    const controller = createController({ api, mount, apiOrigin: config.apiOrigin, sessionId: session.sessionId, npcInitiative: config.npcInitiative===true });
     active = controller;
     root.Game.SocialBattles.controller = controller;
     await controller.start();
