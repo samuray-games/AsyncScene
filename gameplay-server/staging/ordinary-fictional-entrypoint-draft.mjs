@@ -22,6 +22,9 @@ async function validateV2(db,report=()=>{}){
  if(!['npc_event_a_influence','npc_event_b_influence'].every(name=>scope.some(c=>c.name===name))){report('guard_schema');return false;}
  const ballots=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ordinary_draft_npc_event_ballot'").first();
  if(!ballots){report('guard_schema');return false;}
+ return validateFixedFixture(db,report);
+}
+async function validateFixedFixture(db,report=()=>{}){
  const foreignPersons=await db.prepare('SELECT COUNT(*) AS n FROM gameplay_persons WHERE person_id NOT IN (?,?,?)').bind(...IDs).first();
  const foreignProfiles=await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_profile_admission WHERE person_id NOT IN (?,?,?)').bind(...IDs).first();
  if(foreignPersons?.n!==0||foreignProfiles?.n!==0){report('guard_foreign_fixture');return false;}
@@ -29,15 +32,30 @@ async function validateV2(db,report=()=>{}){
  if(roster?.n!==9){report('guard_roster');return false;}
  return true;
 }
+// Isolated preparation for personal NPC acceptance only, never the old v1/v2
+// dataset or real profiles. No general client capability or new HTTP route.
+async function validatePersonalV3(db,report=()=>{}){
+ if(!await validateFixedFixture(db,report))return false;
+ const unexpectedNpc=await db.prepare("SELECT COUNT(*) AS n FROM ordinary_draft_progress WHERE role='crowd' AND actor_id NOT IN (?,?,?,?,?,?,?,?,?)").bind(...fullOrdinaryRoster.map(p=>p.id)).first();
+ if(unexpectedNpc?.n!==0){report('guard_roster');return false;}
+ const commits=(await db.prepare("PRAGMA table_info('gameplay_battle_text_commits')").all()).results;
+ const ready=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ordinary_draft_npc_ready_effect'").first();
+ const gate=await db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='trg_gameplay_social_vote_gate'").first();
+ if(!ready||!commits.some(c=>c.name==='ordinary_npc_id')||!gate?.sql?.includes('bt.ordinary_npc_id=c.npc_opponent_id')){report('guard_schema');return false;}
+ return true;
+}
 async function compose(env,now,report=()=>{}){
- if(env?.ORDINARY_STAGING_ONLY!=='fictional-ordinary-staging'||!['disposable-fictional-v1','disposable-fictional-npc-v2'].includes(env.ORDINARY_STAGING_DATASET))return null;
+ if(env?.ORDINARY_STAGING_ONLY!=='fictional-ordinary-staging'||!['disposable-fictional-v1','disposable-fictional-npc-v2','disposable-fictional-personal-npc-v3'].includes(env.ORDINARY_STAGING_DATASET))return null;
  const npcV2=env.ORDINARY_STAGING_DATASET==='disposable-fictional-npc-v2';
+ const personalV3=env.ORDINARY_STAGING_DATASET==='disposable-fictional-personal-npc-v3';
  try{
   if(npcV2&&!await validateV2(env.DB,report))return null;
+  if(personalV3&&!await validatePersonalV3(env.DB,report))return null;
   return createOrdinaryStagingCompositionDraft({env,fixturePeople:people,now,checkPair:checkBeginnerPair,
    buildGenesis({createdAt,participants}){const r=lifecycle.createBattle({battleId:crypto.randomUUID(),createdAt,deadlineAt:createdAt+600000,participants});return r.ok?r.state:null;},
-   isOrdinaryPairAvailable:allowedPair,namedJudgeRoster:npcV2?fullOrdinaryRoster:namedJudgeRoster,config:fixture.config,mixed:true,repeatVoter:true,
-   publicChat:true,privateChat:true,revisionChat:true,moveChat:true,npcPublicHistory:npcV2});
+   isOrdinaryPairAvailable:personalV3?()=>false:allowedPair,namedJudgeRoster:npcV2||personalV3?fullOrdinaryRoster:namedJudgeRoster,config:fixture.config,mixed:!personalV3,repeatVoter:!personalV3,
+   publicChat:!personalV3,privateChat:!personalV3,revisionChat:!personalV3,moveChat:!personalV3,npcPublicHistory:npcV2,
+   playerNpcDraft:personalV3,playerNpcReadyDraft:personalV3,playerNpcVoteDraft:personalV3});
  }catch{report('composition_error');return null;}
 }
 // Clock injection is for the disposable local test. Live default remains Date.now.

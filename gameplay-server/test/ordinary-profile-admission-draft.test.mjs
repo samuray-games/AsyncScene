@@ -435,3 +435,86 @@ for(const {authored,configuredRecovery} of [{authored:false,configuredRecovery:f
   console.log('ORDINARY_SIGNED_PLAYER_NPC_'+(authored?(configuredRecovery?'AUTHORED_CONFIGURED_RECOVERY':'AUTHORED'):'DRAW')+(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1'?'_D1_PASS':'_SQLITE_PASS'));
  }finally{await dispose();}
 });
+
+test('fictional entrypoint explicitly composes isolated personal NPC ready and seven-vote flow',async()=>{
+ const {db,dispose}=await openNpcEntryFixture(true,true);
+ try{
+  const {createOrdinaryFictionalEntrypoint}=await import('../staging/ordinary-fictional-entrypoint-draft.mjs');
+  const {npcNames}=await import('../src/ordinary-progress/ordinary-npc-event-fact-draft.mjs');
+  let clock=Date.now()+1000;
+  const app=createOrdinaryFictionalEntrypoint({now:()=>clock});
+  const env={DB:db,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging',ORDINARY_STAGING_DATASET:'disposable-fictional-personal-npc-v3',ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'4096',COMMIT_WINDOW_MS:'600000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
+  const status=async config=>(await app.fetch(new Request(origin+'/v1/me'),config)).status;
+  assert.equal(await status(env),503); // no valid roster yet
+  assert.equal(await status({...env,ORDINARY_STAGING_DATASET:'unknown'}),503);
+  const roster=Object.keys(npcNames);
+  for(const id of roster)await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'crowd',10,0,0,1)").bind(id).run();
+  for(const id of ['worldBank','sink','crowd_pool'])await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'fixture-pool',0,0,0,0)").bind(id).run();
+  const a=await insertFictionalProfileSession(db,{personId:'a2000000-0000-4000-8000-000000000001',tag:'entrypoint_personal_a',now:clock,origin});
+  const b=await insertFictionalProfileSession(db,{personId:'a2000000-0000-4000-8000-000000000002',tag:'entrypoint_personal_b',now:clock,origin});
+  const request=async(person,n,method,path,body,config=env)=>app.fetch(await signedProfileFixtureRequest(person,{n,now:clock,origin,method,path,body}),config);
+  assert.equal(await status({...env,ORDINARY_STAGING_ONLY:'wrong'}),503);
+  await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES ('fixture_foreign_crowd','crowd',10,0,0,1)").run();
+  assert.equal(await status(env),503);
+  await db.prepare("DELETE FROM ordinary_draft_progress WHERE actor_id='fixture_foreign_crowd'").run();
+  for(const [person,n] of [[a,1],[b,2]])assert.equal((await request(person,n,'POST','/v1/ordinary-profile','{"action":"enter"}')).status,200);
+  const v1Directory=await request(a,10,'GET','/v1/players?scope=challengeable',undefined,{...env,ORDINARY_STAGING_DATASET:'disposable-fictional-v1'});assert.equal(v1Directory.status,200);
+  const nativeOpponent=(await v1Directory.json()).players.find(p=>p.actorId===b.personId);assert.ok(nativeOpponent,'existing v1 returns admitted native actor, not its wallet ID');
+  const typedDirectory=await (await request(a,11,'GET','/v1/players?scope=challengeable')).json();
+  assert.ok(typedDirectory.players.some(p=>p.actorId==='npc_weak'));assert.ok(!typedDirectory.players.some(p=>[nativeOpponent.actorId,'ordinary-network-'+b.personId].includes(p.actorId)));
+  const noHuman=await request(a,3,'POST','/v1/battles',JSON.stringify({opponentActorId:nativeOpponent.actorId,clientOperationId:'personal-fixture-no-pair'}));assert.equal(noHuman.status,404);
+  const noWallet=await request(a,12,'POST','/v1/battles',JSON.stringify({opponentActorId:'ordinary-network-'+b.personId,clientOperationId:'personal-fixture-no-wallet-pair'}));assert.equal(noWallet.status,404);
+  const made=await request(a,4,'POST','/v1/battles',JSON.stringify({opponentActorId:'npc_weak',clientOperationId:'entrypoint-personal'}));
+  assert.equal(made.status,201,await made.clone().text());const {battleId}=await made.json(),path='/v1/battles/'+battleId;
+  const row=await db.prepare("SELECT ordinary_npc_id,signed_session_id FROM gameplay_battle_text_commits WHERE battle_id=? AND side='B'").bind(battleId).first();
+  assert.deepEqual({...row},{ordinary_npc_id:'npc_weak',signed_session_id:null});
+  const ownText='Я готов обсудить факты и ответить за свои слова.';
+  const body=JSON.stringify({commandId:'entrypoint-personal-commit',selection:{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'S',role:'citizen'},textIntent:{attack:{offerId:'attack_N',finalText:ownText},defense:{offerId:'defense_S'}}});
+  clock=Date.now()+1000;const committed=await request(a,5,'POST',path+'/commit',body);
+  assert.equal(committed.status,200,await committed.clone().text());
+  const vote=await db.prepare('SELECT v.vote_id,d.deadline_at_ms,d.quorum,d.status FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').bind(battleId).first();
+  assert.equal(vote?.quorum,7);assert.equal(vote.status,'open');
+  assert.equal((await request(b,6,'GET',path)).status,404);
+  assert.equal((await (await request(b,7,'GET',path+'/votes')).json()).eligible,false);
+  clock=vote.deadline_at_ms+1;await app.scheduled({},env);
+  const result=await db.prepare('SELECT status,final_choice,count_a,count_b,human_count,npc_count FROM gameplay_social_vote_deadlines WHERE vote_id=?').bind(vote.vote_id).first();
+  assert.equal(result.status,'closed');assert.equal(result.count_a+result.count_b,7);assert.equal(result.human_count,0);assert.equal(result.npc_count,7);
+  const final=await (await request(a,8,'GET',path)).json();assert.equal(final.phase,'final');assert.equal(final.recognizedOutcome,result.final_choice+'_WIN');assert.equal(final.committedTexts.A.attack.text,ownText);
+  const saved=await readOrdinaryProgressSnapshot(db);assert.equal(saved.snapshot.settled.length,1);await app.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+  const history=await (await request(a,9,'GET','/v1/battles?scope=public')).json();
+  assert.equal(history.ordinaryHistory.length,1);assert.equal(history.ordinaryHistory[0].battleId,battleId);
+  assert.equal((await db.prepare("SELECT COUNT(*) n FROM gameplay_persons WHERE person_id='npc_weak'").first()).n,0);
+  console.log(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1'?'ORDINARY_FICTIONAL_PERSONAL_NPC_ENTRYPOINT_D1_PASS':'ORDINARY_FICTIONAL_PERSONAL_NPC_ENTRYPOINT_SQLITE_PASS');
+ }finally{await dispose();}
+});
+
+test('fictional entrypoint explicitly rejects a complete legacy roster without typed schema',async()=>{
+ const {db,dispose}=await openNpcEntryFixture();
+ try{
+  const {createOrdinaryFictionalEntrypoint}=await import('../staging/ordinary-fictional-entrypoint-draft.mjs');
+  const {npcNames}=await import('../src/ordinary-progress/ordinary-npc-event-fact-draft.mjs');
+  for(const id of Object.keys(npcNames))await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'crowd',10,0,0,1)").bind(id).run();
+  const env={DB:db,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging',ORDINARY_STAGING_DATASET:'disposable-fictional-personal-npc-v3',ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'4096'};
+  const app=createOrdinaryFictionalEntrypoint();
+  assert.equal((await app.fetch(new Request(origin+'/v1/me'),env)).status,503);
+  await app.scheduled({},env);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM gameplay_battles').first()).n,0);
+  console.log(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1'?'ORDINARY_FICTIONAL_PERSONAL_NPC_SCHEMA_GUARD_D1_PASS':'ORDINARY_FICTIONAL_PERSONAL_NPC_SCHEMA_GUARD_SQLITE_PASS');
+ }finally{await dispose();}
+});
+
+test('fictional entrypoint explicitly closes typed fixture containing an unrelated synthetic person',async()=>{
+ const {db,dispose}=await openNpcEntryFixture(true,true);
+ try{
+  const {createOrdinaryFictionalEntrypoint}=await import('../staging/ordinary-fictional-entrypoint-draft.mjs');
+  const {npcNames}=await import('../src/ordinary-progress/ordinary-npc-event-fact-draft.mjs');
+  for(const id of Object.keys(npcNames))await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'crowd',10,0,0,1)").bind(id).run();
+  const env={DB:db,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging',ORDINARY_STAGING_DATASET:'disposable-fictional-personal-npc-v3',ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'4096'};
+  const app=createOrdinaryFictionalEntrypoint(),request=()=>new Request(origin+'/v1/me');
+  assert.notEqual((await app.fetch(request(),env)).status,503);
+  await db.prepare('INSERT INTO gameplay_persons VALUES (?,?)').bind('fixture_unrelated_person',Date.now()).run();
+  assert.equal((await app.fetch(request(),env)).status,503);await app.scheduled({},env);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM gameplay_battles').first()).n,0);
+  console.log(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1'?'ORDINARY_FICTIONAL_PERSONAL_NPC_FOREIGN_GUARD_D1_PASS':'ORDINARY_FICTIONAL_PERSONAL_NPC_FOREIGN_GUARD_SQLITE_PASS');
+ }finally{await dispose();}
+});
