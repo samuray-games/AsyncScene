@@ -110,8 +110,8 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
  // The actual same ordinary exchange, now initiated by the fictional
  // composition instead of a test constructing its native states by hand.
- const fresh=['npc_rin','npc_yuna','npc_queen','npc_sad'];
- for(const [i,id] of fresh.entries())await db.prepare('INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,?,?,?,?,?)').bind(id,'crowd',30,3,0,[0,7,15,0][i]).run();
+ const fresh=['npc_rin','npc_yuna','npc_queen','npc_sad','npc_meme','npc_troll'];
+ for(const [i,id] of fresh.entries())await db.prepare('INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,?,?,?,?,?)').bind(id,'crowd',30,3,0,[0,7,15,0,0,0][i]).run();
  const origin='https://fictional-staging.example';
  const makeApp=()=>createOrdinaryStagingCompositionDraft({env:{DB:db,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging',ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'4096'},
   fixturePeople:[{personId:'fixture-a',role:'citizen',displayName:'Fictional A'},{personId:'fixture-b',role:'citizen',displayName:'Fictional B'}],now:()=>now,checkPair:()=>({ok:false}),buildGenesis:()=>null,isOrdinaryPairAvailable:()=>false,
@@ -155,7 +155,7 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  assert.equal((await app.runOrdinaryNpcDirectRound({battleId:directId,a:'npc_toxic',b:'npc_rin'})).kind,'ordinary_pair_required');
  assert.equal((await app.runOrdinaryNpcDirectRound({battleId:directId,a:'npc_rin',b:'npc_rin'})).kind,'ordinary_pair_required');
  assert.equal((await app.runOrdinaryNpcDirectRound({battleId:directId,a:'npc_hot',b:'npc_rin'})).kind,'npc_busy');
- assert.equal((await app.runOrdinaryNpcDirectRound({battleId:drawId,a:'npc_rin',b:'npc_sad',pick:pick([0,0,0,0])})).kind,'npc_vote_required');
+ assert.equal((await app.runOrdinaryNpcDirectRound({battleId:drawId,a:'npc_rin',b:'npc_sad',pick:()=>5})).kind,'choice_not_in_catalog');
  assert.equal(await db.prepare('SELECT battle_id FROM gameplay_battles WHERE battle_id=?').bind(drawId).first(),null);
  assert.deepEqual(await readOrdinaryProgressSnapshot(db),initial);
  now+=1000;
@@ -186,6 +186,53 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  const equal=await app.runOrdinaryNpcDirectRound({battleId:equalId,a:'npc_rin',b:'npc_sad',pick:pick([0,2,2,0])});
  assert.equal(equal.kind,'saved');assert.equal(equal.state.recognizedOutcome,'B_WIN');
  assert.equal(equal.state.commits.A.selection.attackColor,'y');assert.equal(equal.state.commits.B.selection.attackColor,'y');
+ // Same ordinary encounter now opens its actual NPC-only vote, with no
+ // human person binding, and waits for the original 60-second deadline.
+ now+=1000;
+ const beforeDraw=await readOrdinaryProgressSnapshot(db);
+ const draw=await app.runOrdinaryNpcDirectRound({battleId:drawId,a:'npc_rin',b:'npc_sad',pick:pick([0,0,0,0])});
+ assert.equal(draw.kind,'vote_pending');assert.equal(draw.state.mechanicalOutcome,'DRAW');
+ assert.equal(draw.deadlineAt,now+60000);
+ assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeDraw);
+ assert.equal((await app.closeOrdinaryNpcEvent(drawId)).kind,'vote_not_due');
+ assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_battle_persons WHERE battle_id=?').bind(drawId).first()).n,0);
+ assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_social_votes WHERE battle_id=?').bind(drawId).first()).n,0);
+ if(useD1){await platform.dispose();platform=await openD1();}else{sqlite.close();sqlite=new DatabaseSync(path);}
+ app=makeApp();
+ const pendingVote=await app.runOrdinaryNpcDirectRound({battleId:drawId,a:'npc_rin',b:'npc_sad',pick:()=>{throw Error('no reroll')}});
+ assert.equal(pendingVote.kind,'vote_pending');assert.deepEqual(pendingVote.lines,draw.lines);
+ now=draw.deadlineAt;
+ const closed=await app.closeOrdinaryNpcEvent(drawId,{random:()=>0.1});
+ assert.equal(closed.kind,'saved');assert.equal(closed.votes.length,7);
+ assert.equal(new Set(closed.votes.map(v=>v.npcId)).size,7);
+ assert.ok(closed.votes.every(v=>![draw.state.participants.A.id,draw.state.participants.B.id].includes(v.npcId)&&v.gross===v.tax+v.net));
+ assert.equal(closed.recognizedOutcome,'A_WIN');
+ const afterDraw=await readOrdinaryProgressSnapshot(db);
+ assert.equal(afterDraw.revision,beforeDraw.revision+1);
+ assert.equal(afterDraw.snapshot.settled.filter(id=>id===drawId).length,1);
+ const ledger=afterDraw.snapshot.ledger.filter(e=>e.relatedEvent===drawId);
+ assert.equal(ledger.filter(e=>e.reason==='rep_crowd_vote_participation').length,7);
+ assert.equal(ledger.filter(e=>e.reason==='rep_crowd_vote_majority').length,7);
+ assert.equal(ledger.filter(e=>e.reason==='battle_win_take').length,1);
+ assert.equal(afterDraw.snapshot.players.find(p=>p.actorId==='crowd:'+drawId).points,0);
+ if(useD1){await platform.dispose();platform=await openD1();}else{sqlite.close();sqlite=new DatabaseSync(path);}
+ app=makeApp();
+ const closedAgain=await app.closeOrdinaryNpcEvent(drawId,{random:()=>{throw Error('must not vote twice')}});
+ assert.equal(closedAgain.kind,'already_saved');assert.deepEqual(closedAgain.votes,closed.votes);
+ assert.equal((await app.runOrdinaryNpcDirectRound({battleId:drawId,a:'npc_rin',b:'npc_sad'})).recognizedOutcome,closed.recognizedOutcome);
+ assert.deepEqual(await readOrdinaryProgressSnapshot(db),afterDraw);
+ const incompleteId='b1000000-0000-4000-8000-000000000005';
+ await db.prepare("UPDATE ordinary_draft_progress SET points=0 WHERE actor_id='npc_meme'").run();
+ now+=1000;
+ const incomplete=await app.runOrdinaryNpcDirectRound({battleId:incompleteId,a:'npc_rin',b:'npc_sad',pick:pick([0,0,0,0])});
+ assert.equal(incomplete.kind,'vote_pending');
+ now=incomplete.deadlineAt;
+ const beforeIncomplete=await readOrdinaryProgressSnapshot(db);
+ assert.equal((await app.closeOrdinaryNpcEvent(incompleteId)).kind,'seven_funded_npcs_required');
+ assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_npc_event_ballot WHERE battle_id=?').bind(incompleteId).first()).n,0);
+ assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeIncomplete);
+ assert.equal((await app.fetch(new Request(origin+'/v1/ordinary/npc-event-close',{method:'POST'}))).status,404);
+ console.log(useD1?'ORDINARY_NPC_EVENT_VOTE_D1_PASS':'ORDINARY_NPC_EVENT_VOTE_SQLITE_PASS');
  assert.equal((await app.fetch(new Request(origin+'/v1/ordinary/npc-direct-round',{method:'POST'}))).status,404);
  console.log(useD1?'ORDINARY_NPC_DIRECT_ROUND_D1_PASS':'ORDINARY_NPC_DIRECT_ROUND_SQLITE_PASS');
  console.log(useD1?'ORDINARY_NPC_OWN_RELATIONSHIP_D1_PASS':'ORDINARY_NPC_OWN_RELATIONSHIP_SQLITE_PASS');

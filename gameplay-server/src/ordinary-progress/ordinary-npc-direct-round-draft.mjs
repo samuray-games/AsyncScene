@@ -8,7 +8,8 @@ import {playerLine} from '../../production/first-battle-existing-lines.mjs';
 import {ordinaryAllowedColorsByInfluence} from './ordinary-network-entry.mjs';
 import {readOrdinaryProgressSnapshot} from './ordinary-progress-store.mjs';
 import {createOrdinaryNpcPairMemoryDraft} from './ordinary-npc-relationship-draft.mjs';
-import {planOrdinaryD1Batch} from './ordinary-d1-batch-plan.mjs';
+import {planNamedFixtureNpcVotes} from './ordinary-npc-style-judges.local.mjs';
+import {planOrdinaryD1Batch,planOrdinaryNpcEventD1Batch} from './ordinary-d1-batch-plan.mjs';
 
 const ordinaryIds=new Set(['npc_weak','npc_sad','npc_meme','npc_rin','npc_troll','npc_hot','npc_yuna','npc_queen','npc_veteran']);
 const attack=['N','P','T'],defense=['S','C','G'];
@@ -68,7 +69,7 @@ export function createOrdinaryNpcOpponentDraft({db,roster}){
 }
 export function createOrdinaryNpcDirectRoundDraft({db,roster,config,now}){
  const ordinary=rosterIds(roster);
- const read=id=>db.prepare(`SELECT b.state_json AS state,r.recognized_outcome AS outcome,s.battle_id AS ordinary
+ const read=id=>db.prepare(`SELECT b.state_json AS state,r.recognized_outcome AS outcome,s.battle_id AS ordinary,s.npc_event_a_influence AS infA,s.npc_event_b_influence AS infB
   FROM gameplay_battles b LEFT JOIN ordinary_draft_result r ON r.battle_id=b.battle_id AND r.battle_version=b.version
   LEFT JOIN ordinary_draft_battle_scope s ON s.battle_id=b.battle_id WHERE b.battle_id=?`).bind(id).first();
  // A repeated invocation is read-only, even after process/fixture reopen.
@@ -77,8 +78,14 @@ export function createOrdinaryNpcDirectRoundDraft({db,roster,config,now}){
   if(!row)return null;
   const state=JSON.parse(row.state);
   if(!row.ordinary||state.participants.A.id!==a||state.participants.B.id!==b||
-    state.participants.A.role!=='crowd'||state.participants.B.role!=='crowd'||
-    state.phase!=='final'||state.socialVoteTrigger!=='NONE'||!['A_WIN','B_WIN'].includes(row.outcome)||
+    state.participants.A.role!=='crowd'||state.participants.B.role!=='crowd')return {kind:'battle_id_unavailable'};
+  if(state.phase==='revealed'&&state.socialVoteTrigger==='DRAW'&&row.infA!==null&&row.infB!==null){
+   if(row.outcome===null)return {kind:'vote_pending',state,lines:lines(state),deadlineAt:state.createdAt+60000};
+   const vote=await readNpcEventVotes(db,id);
+   if(vote.length===7&&voteOutcome(vote)===row.outcome)return {kind:'already_saved',state,lines:lines(state),recognizedOutcome:row.outcome,votes:vote};
+   return {kind:'battle_id_unavailable'};
+  }
+  if(state.phase!=='final'||state.socialVoteTrigger!=='NONE'||!['A_WIN','B_WIN'].includes(row.outcome)||
     state.recognizedOutcome!==row.outcome)return {kind:'battle_id_unavailable'};
   return {kind:'already_saved',state,lines:lines(state)};
  }
@@ -97,7 +104,7 @@ export function createOrdinaryNpcDirectRoundDraft({db,roster,config,now}){
   if(!created.ok)return {kind:'native_rejected'};
   let state=created.state;
   const statements=[db.prepare('INSERT INTO gameplay_create_battle VALUES (?,?,?,?)').bind(battleId,JSON.stringify(state),JSON.stringify(state.events[0]),at),
-   db.prepare('INSERT INTO ordinary_draft_battle_scope(battle_id) VALUES (?)').bind(battleId)];
+   null];
   function advance(type,actor,more={}){
    const cmd={commandId:battleId+':'+type+':'+actor,expectedVersion:state.version,type,actorId:actor,...more};
    const result=lifecycle.execute(state,cmd,at);
@@ -114,7 +121,15 @@ export function createOrdinaryNpcDirectRoundDraft({db,roster,config,now}){
    if(!advance('commit',id,{participantId:id,selection:{attackColor:colors[i],defenseColor:colors[i],attackType:attack[ai],defenseType:defense[di],role:'crowd'}}))return {kind:'native_rejected'};
   }
   if(!advance('reveal','system'))return {kind:'native_rejected'};
-  if(state.socialVoteTrigger!=='NONE')return {kind:'npc_vote_required',mechanicalOutcome:state.mechanicalOutcome};
+  if(state.socialVoteTrigger==='DRAW'){
+   // Revealed NPC event persists once using the existing scope; there is no
+   // person binding and no change to native personal ballot admission.
+   statements[1]=db.prepare('INSERT INTO ordinary_draft_battle_scope(battle_id,npc_event_a_influence,npc_event_b_influence) VALUES (?,?,?)').bind(battleId,actors[0].influence,actors[1].influence);
+   await db.batch(statements);
+   return {kind:'vote_pending',state,lines:lines(state),deadlineAt:at+60000};
+  }
+  if(state.socialVoteTrigger!=='NONE')return {kind:'native_rejected'};
+  statements[1]=db.prepare('INSERT INTO ordinary_draft_battle_scope(battle_id) VALUES (?)').bind(battleId);
   if(!advance('finalize','system',{recognizedOutcome:state.mechanicalOutcome}))return {kind:'native_rejected'};
   // Existing progress revision and accounting plan protect the same snapshot
   // used for colors. All native transitions, scope and settlement are one batch.
@@ -122,5 +137,48 @@ export function createOrdinaryNpcDirectRoundDraft({db,roster,config,now}){
   if(plan.kind!=='planned')return {kind:'accounting_unavailable'};
   await db.batch([...statements,...plan.steps.map(({sql,args})=>db.prepare(sql).bind(...args))]);
   return {kind:'saved',state,lines:lines(state)};
+ };
+}
+
+
+const readNpcEventVotes=async(db,id)=>(await db.prepare(`SELECT slot,npc_id AS npcId,choice,gross,tax,net,counted_at_ms AS countedAt
+ FROM ordinary_draft_npc_event_ballot WHERE battle_id=? ORDER BY slot`).bind(id).all()).results;
+const voteOutcome=rows=>rows.filter(v=>v.choice==='A').length>=4?'A_WIN':'B_WIN';
+// Explicit closure on the *same* fictional event after its normal deadline.
+// No timer, external ballot, human binding, public route, or production entry.
+export function createOrdinaryNpcEventCloseDraft({db,roster,config,now}){
+ const ordinary=rosterIds(roster);
+ return async function close(battleId,{random=Math.random}={}){
+  if(!validId(battleId)||typeof random!=='function')return {kind:'npc_event_unavailable'};
+  const row=await db.prepare(`SELECT b.state_json AS state,s.npc_event_a_influence AS infA,s.npc_event_b_influence AS infB,r.recognized_outcome AS outcome
+   FROM gameplay_battles b JOIN ordinary_draft_battle_scope s ON s.battle_id=b.battle_id
+   LEFT JOIN ordinary_draft_result r ON r.battle_id=b.battle_id AND r.battle_version=b.version
+   WHERE b.battle_id=?`).bind(battleId).first();
+  if(!row||row.infA===null||row.infB===null)return {kind:'npc_event_unavailable'};
+  const state=JSON.parse(row.state),a=state.participants.A,b=state.participants.B;
+  if(state.phase!=='revealed'||state.socialVoteTrigger!=='DRAW'||state.mechanicalOutcome!=='DRAW'||
+    a.role!=='crowd'||b.role!=='crowd'||!ordinary.has(a.id)||!ordinary.has(b.id))return {kind:'npc_event_unavailable'};
+  const old=await readNpcEventVotes(db,battleId);
+  if(row.outcome!==null)return old.length===7&&voteOutcome(old)===row.outcome?
+   {kind:'already_saved',recognizedOutcome:row.outcome,votes:old}: {kind:'npc_event_unavailable'};
+  if(old.length)return {kind:'npc_event_unavailable'};
+  const at=now();
+  if(!Number.isSafeInteger(at)||at<state.createdAt+60000)return {kind:'vote_not_due'};
+  const {snapshot,revision}=await readOrdinaryProgressSnapshot(db);
+  const voters=roster.filter(p=>ordinary.has(p.id)&&snapshot.players.some(x=>x.actorId===p.id&&x.role==='crowd'&&x.points>0));
+  const named=await planNamedFixtureNpcVotes({roster:voters,state,quorum:7,missing:7,usedSlots:new Set(),existingNpcIds:[],
+   fallbackChoice:()=>{const x=random();if(typeof x!=='number'||x<0||x>=1)return null;
+    return row.infA===row.infB?(x<0.5?'A':'B'):row.infA>row.infB?(x<0.55?'A':'B'):(x<0.55?'B':'A');}});
+  if(!named.rows||named.rows.length!==7)return {kind:'seven_funded_npcs_required'};
+  const recognizedOutcome=voteOutcome(named.rows);
+  const plan=planOrdinaryNpcEventD1Batch(state,{battleId,version:state.version,phase:'final',recognizedOutcome},snapshot,revision,{...config,nowMs:at},named.rows);
+  if(plan.kind!=='planned')return {kind:'accounting_unavailable'};
+  const statements=named.rows.map((v,i)=>{
+   const p=plan.receipts[i];
+   return db.prepare('INSERT INTO ordinary_draft_npc_event_ballot(battle_id,slot,npc_id,choice,gross,tax,net,counted_at_ms) VALUES (?,?,?,?,?,?,?,?)').bind(battleId,v.slot,v.npcId,v.choice,p.gross,p.tax,p.net,at);
+  });
+  await db.batch([...statements,...plan.steps.map(({sql,args})=>db.prepare(sql).bind(...args))]);
+  const votes=await readNpcEventVotes(db,battleId);
+  return {kind:'saved',recognizedOutcome,votes};
  };
 }

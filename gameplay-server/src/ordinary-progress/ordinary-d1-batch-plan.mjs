@@ -1,12 +1,22 @@
 // Draft only: portable product data statements for a disposable D1-like test.
 // No registered Worker route, credentials, database discovery, or migration.
 import { planOrdinaryFinishedProgress,planOrdinaryClosedVoteProgress,isOrdinaryRepEmitter } from './ordinary-progress-plan.mjs';
+import {planOrdinaryNpcEventPaidResult} from './ordinary-npc-event-paid-result-draft.mjs';
 import {planOrdinaryPersonalPaidVote} from './ordinary-personal-paid-vote.local.mjs';
 
 // The caller supplies a single already-read ordinary product snapshot and its
 // fixture revision. The result is a prepared statement list for ONE D1 batch.
 export function planOrdinaryD1Batch(state,recorded,previous,revision,config,paidPersonalRows=null){
  const plan=paidPersonalRows!==null?planOrdinaryPersonalPaidVote(state,recorded,previous,config,paidPersonalRows):recorded==null?planOrdinaryFinishedProgress(state,previous,config):planOrdinaryClosedVoteProgress(state,recorded,previous,config);
+ return buildOrdinaryD1ResultBatch(state,recorded,plan,revision);
+}
+// Separate NPC event payment composition; the personal vote path above stays unchanged.
+export function planOrdinaryNpcEventD1Batch(state,recorded,previous,revision,config,named){
+ const plan=planOrdinaryNpcEventPaidResult(state,recorded,previous,config,named);
+ const batch=buildOrdinaryD1ResultBatch(state,recorded,plan,revision);
+ return batch.kind==='planned'?{...batch,receipts:plan.receipts}:batch;
+}
+function buildOrdinaryD1ResultBatch(state,recorded,plan,revision){
  if(plan.kind!=='planned')return {kind:plan.kind};
  if(!Number.isSafeInteger(revision)||revision<0)throw Error("ordinary fixture revision unavailable");
  const r=plan.result,outcome=recorded?.recognizedOutcome??state.recognizedOutcome;

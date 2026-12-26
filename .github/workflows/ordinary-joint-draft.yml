@@ -56,6 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           node --test gameplay-server/test/ordinary-npc-style-judges.local.test.mjs
+          node gameplay-server/test/ordinary-npc-event-paid-result-draft.local.test.mjs
           node gameplay-server/test/ordinary-npc-relationship-draft.local.test.mjs
           for tree in docs AsyncScene/Web; do
             POLEMIA_TEST_TREE="$tree" node --test tools/test_ordinary_style_judges.mjs
@@ -169,6 +170,7 @@ jobs:
           grep -Fxq 'ORDINARY_NPC_OWN_RELATIONSHIP_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_NPC_DIRECT_ROUND_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_NPC_MEMORY_TARGET_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_EVENT_VOTE_D1_PASS' "$log"
       - name: Existing public text contract and ordinary shared signed chat
         env:
           WRANGLER_SEND_METRICS: 'false'

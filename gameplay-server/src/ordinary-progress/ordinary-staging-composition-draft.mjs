@@ -18,7 +18,7 @@ import {createOrdinaryMessageMoveDraft} from './ordinary-message-move-draft.mjs'
 import {createOrdinaryEventHistoryDraft} from './ordinary-event-history-draft.mjs';
 import {createOrdinaryNpcWitnessFactDraft} from './ordinary-npc-memory-draft.mjs';
 import {createOrdinaryNpcPairMemoryDraft,createOrdinaryNpcRelationshipDraft} from './ordinary-npc-relationship-draft.mjs';
-import {createOrdinaryNpcDirectRoundDraft,createOrdinaryNpcOpponentDraft} from './ordinary-npc-direct-round-draft.mjs';
+import {createOrdinaryNpcDirectRoundDraft,createOrdinaryNpcOpponentDraft,createOrdinaryNpcEventCloseDraft} from './ordinary-npc-direct-round-draft.mjs';
 import {createOrdinaryRepeatViewerEffect} from './ordinary-repeat-viewer-effect-draft.mjs';
 
 export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,checkPair,buildGenesis,isOrdinaryPairAvailable,
@@ -51,6 +51,7 @@ export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,che
   // One explicit fictional NPC encounter, no HTTP route or scheduler.
   selectOrdinaryNpcOpponent:createOrdinaryNpcOpponentDraft({db,roster:namedJudgeRoster}),
   runOrdinaryNpcDirectRound:createOrdinaryNpcDirectRoundDraft({db,roster:namedJudgeRoster,config,now}),
+  closeOrdinaryNpcEvent:createOrdinaryNpcEventCloseDraft({db,roster:namedJudgeRoster,config,now}),
   // Internal projections only; no HTTP route, posting or relationship effect.
   readOwnNpcWitnessFact:createOrdinaryNpcWitnessFactDraft(db),
   readOwnNpcPairMemory:createOrdinaryNpcPairMemoryDraft(db),
