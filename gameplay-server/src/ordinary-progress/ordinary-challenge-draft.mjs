@@ -6,10 +6,11 @@ import {createK1RequestVerifier} from '../../production/k1-request-auth.mjs';
 import {createChatBattleRoute} from '../../production/create-chat-battle-route.mjs';
 import {ordinaryEqualTerritoryPair,ordinaryEqualTerritoryNpc} from './ordinary-equal-territory-draft.mjs';
 import {npcNames} from './ordinary-npc-event-fact-draft.mjs';
+import {ordinaryHumanPairCoolingDown} from './ordinary-human-pair-cooldown-draft.mjs';
 
 export function createOrdinaryChallengeDraft({
  db,expectedDestinationOrigin,approvedSettings,now=Date.now,
- resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair,buildGenesis,ensureCatalog=()=>true,ordinaryNpcRoster=null,prepareNpcTurn=null,allowAdjacentNpcOutgoing=false
+ resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair,buildGenesis,ensureCatalog=()=>true,ordinaryNpcRoster=null,prepareNpcTurn=null,allowAdjacentNpcOutgoing=false,humanPairCooldown=false
 }){
  if([resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair,buildGenesis].some(x=>typeof x!=='function'))
    throw TypeError('Existing ordinary owner and game rules required');
@@ -34,6 +35,7 @@ export function createOrdinaryChallengeDraft({
   if(prior&&Boolean(prior.npc_opponent_id)!==npc)return {error:'IDEMPOTENCY_CONFLICT'};
   let genesis,pair;
   if(!prior){
+   if(!npc&&humanPairCooldown&&await ordinaryHumanPairCoolingDown(db,a,b,now()))return {error:'NOT_FOUND'};
    const busy=await db.prepare(`SELECT 1 AS busy FROM ordinary_draft_battle_scope s
      JOIN gameplay_battles g ON g.battle_id=s.battle_id
      JOIN gameplay_battle_persons p ON p.battle_id=s.battle_id

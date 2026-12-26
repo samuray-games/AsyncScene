@@ -25,7 +25,7 @@ import {createOrdinaryPlayerNpcReadyDraft} from './ordinary-player-npc-ready-dra
 import {createOrdinaryRepeatViewerEffect} from './ordinary-repeat-viewer-effect-draft.mjs';
 
 export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,checkPair,buildGenesis,isOrdinaryPairAvailable,
- namedJudgeRoster,config,mixed=false,repeatVoter=false,publicChat=false,privateChat=false,revisionChat=false,moveChat=false,typedTrophies=false,npcPublicHistory=false,playerNpcDraft=false,playerNpcReadyDraft=false,playerNpcVoteDraft=false,allowAdjacentNpcOutgoing=false,playerNpcIncomingDraft=false,pickNpcReady=null}={}){
+ namedJudgeRoster,config,mixed=false,repeatVoter=false,publicChat=false,privateChat=false,revisionChat=false,moveChat=false,typedTrophies=false,npcPublicHistory=false,playerNpcDraft=false,playerNpcReadyDraft=false,playerNpcVoteDraft=false,allowAdjacentNpcOutgoing=false,playerNpcIncomingDraft=false,pickNpcReady=null,humanPairCooldown=false}={}){
  if(env?.ORDINARY_STAGING_ONLY!=='fictional-ordinary-staging'||!env.DB||!Array.isArray(fixturePeople)||fixturePeople.length<2||
   !fixturePeople.every(x=>x?.role==='citizen'&&typeof x.personId==='string'&&typeof x.displayName==='string'&&x.displayName.startsWith('Fictional '))||
   new Set(fixturePeople.map(x=>x.personId)).size!==fixturePeople.length||
@@ -39,7 +39,7 @@ export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,che
  if(typeof origin!=='string'||new URL(origin).origin!==origin||env.SIGNED_VOTE_API_ORIGIN!==origin)throw TypeError('Exact staging origin required');
  const people=new Map(fixturePeople.map(x=>[x.personId,Object.freeze({...x})]));
  const ordinaryNpcRoster=playerNpcDraft===true?namedJudgeRoster:null;
- const args={db,expectedDestinationOrigin:origin,approvedSettings,now,resolveOrdinaryAdmission:id=>people.get(id),isOrdinaryPairAvailable,checkPair,ordinaryNpcRoster,allowAdjacentNpcOutgoing};
+ const args={db,expectedDestinationOrigin:origin,approvedSettings,now,resolveOrdinaryAdmission:id=>people.get(id),isOrdinaryPairAvailable,checkPair,ordinaryNpcRoster,allowAdjacentNpcOutgoing,humanPairCooldown};
  const profile=createOrdinaryProfileAdmissionDraft({...args,readOrdinaryStartup:createOrdinarySignedStartupDraft(args).read});
  const prepareNpcTurn=playerNpcReadyDraft===true?createOrdinaryPlayerNpcReadyDraft({db,now,...(pickNpcReady?{pick:pickNpcReady}:{})}):null;
  const challenge=createOrdinaryChallengeDraft({...args,prepareNpcTurn,ensureCatalog:prepareNativeChatCatalogForWorker(env,playerLine,{allowTypedOrdinaryNpc:playerNpcDraft===true}),buildGenesis});

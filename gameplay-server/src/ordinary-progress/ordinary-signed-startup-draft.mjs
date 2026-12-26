@@ -4,7 +4,8 @@
 // supply names and progress, not the local browser wallet.
 import {ordinaryEqualTerritoryPair,ordinaryEqualTerritoryNpc} from './ordinary-equal-territory-draft.mjs';
 import {npcNames} from './ordinary-npc-event-fact-draft.mjs';
-export function createOrdinarySignedStartupDraft({db,now=Date.now,resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair,ordinaryNpcRoster=null,allowAdjacentNpcOutgoing=false}){
+import {ordinaryHumanPairCoolingDown} from './ordinary-human-pair-cooldown-draft.mjs';
+export function createOrdinarySignedStartupDraft({db,now=Date.now,resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair,ordinaryNpcRoster=null,allowAdjacentNpcOutgoing=false,humanPairCooldown=false}){
  if([resolveOrdinaryAdmission,isOrdinaryPairAvailable,checkPair].some(f=>typeof f!=='function'))throw TypeError('Existing ordinary owner required');
  const allowed=id=>{const a=resolveOrdinaryAdmission(id);return a?.personId===id&&a.role==='citizen';};
  const npcIds=new Set((ordinaryNpcRoster||[]).filter(x=>x?.npc===true&&x.role==='crowd'&&Object.hasOwn(npcNames,x.id)).map(x=>x.id));
@@ -28,7 +29,8 @@ export function createOrdinarySignedStartupDraft({db,now=Date.now,resolveOrdinar
    const players=[];
    for(const row of rows){
     if(!allowed(row.person_id)||isOrdinaryPairAvailable(actor,row.person_id)!==true||
-       !ordinaryEqualTerritoryPair(own,row,checkPair)||await busy(row.person_id))continue;
+       !ordinaryEqualTerritoryPair(own,row,checkPair)||await busy(row.person_id)||
+       (humanPairCooldown&&await ordinaryHumanPairCoolingDown(db,actor,row.person_id,now())))continue;
     players.push({actorId:row.person_id,displayName:row.display_name});
    }
    if(npcIds.size){

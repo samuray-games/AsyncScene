@@ -327,6 +327,17 @@ jobs:
           grep -Fq 'ORDINARY_ENTRY_PRICING_EXPIRY_D1_PASS' "$log"
           grep -Fq 'ORDINARY_ENTRY_PRICING_TERMINAL_D1_PASS' "$log"
 
+      - name: Ordinary human repeat-pair cooldown (SQLite and disposable D1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test gameplay-server/test/ordinary-human-pair-cooldown.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_HUMAN_PAIR_COOLDOWN_SQLITE_PASS' "$log"
+          ORDINARY_HUMAN_PAIR_COOLDOWN_D1=1 node --test gameplay-server/test/ordinary-human-pair-cooldown.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_HUMAN_PAIR_COOLDOWN_D1_PASS' "$log"
+
       - name: Confirmed public trophy summary in ordinary chat (SQLite and disposable D1)
         shell: bash
         run: |
