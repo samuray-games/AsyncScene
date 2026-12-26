@@ -7,6 +7,29 @@ CREATE TABLE ordinary_draft_battle_scope (
   npc_event_b_influence INTEGER CHECK(npc_event_b_influence IS NULL OR npc_event_b_influence>=0),
   CHECK((npc_event_a_influence IS NULL)=(npc_event_b_influence IS NULL))
 );
+-- The scope insertion is in the native creation transaction. An ordinary
+-- actor may not appear in another unfinished ordinary encounter, regardless
+-- of citizen/crowd role or which side it occupies. No new lock table and
+-- no change to nonordinary battles. Confirmed accounting or native terminal
+-- expiry/finalization releases the existing ordinary occupancy.
+CREATE TRIGGER ordinary_draft_scope_participant_occupancy
+BEFORE INSERT ON ordinary_draft_battle_scope
+WHEN EXISTS (
+ SELECT 1 FROM gameplay_battles incoming
+ JOIN ordinary_draft_battle_scope existing ON existing.battle_id<>incoming.battle_id
+ JOIN gameplay_battles b ON b.battle_id=existing.battle_id
+ WHERE incoming.battle_id=NEW.battle_id
+   AND incoming.phase NOT IN ('final','expired')
+   AND b.phase NOT IN ('final','expired')
+   AND NOT EXISTS (SELECT 1 FROM ordinary_draft_result r
+      WHERE r.battle_id=b.battle_id AND r.battle_version=b.version)
+   AND (json_extract(incoming.state_json,'$.participants.A.id') IN
+       (json_extract(b.state_json,'$.participants.A.id'),json_extract(b.state_json,'$.participants.B.id'))
+     OR json_extract(incoming.state_json,'$.participants.B.id') IN
+       (json_extract(b.state_json,'$.participants.A.id'),json_extract(b.state_json,'$.participants.B.id')))
+)
+BEGIN SELECT RAISE(ABORT,'ORDINARY_PARTICIPANT_BUSY'); END;
+
 CREATE TRIGGER ordinary_draft_scope_territory_immutable
 BEFORE UPDATE ON ordinary_draft_battle_scope
 WHEN NEW.battle_id<>OLD.battle_id OR NEW.territory_id IS NOT OLD.territory_id

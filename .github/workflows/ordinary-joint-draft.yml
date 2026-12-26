@@ -89,6 +89,7 @@ jobs:
           grep -Fxq 'ORDINARY_FICTIONAL_ENTRYPOINT_FAIL_CLOSED_PASS' "$log"
           node gameplay-server/test/ordinary-fictional-npc-rehearsal.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_FICTIONAL_NPC_REHEARSAL_SQLITE_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_OCCUPANCY_ATOMIC_SQLITE_PASS' "$log"
           npx --no-install wrangler deploy --dry-run --config gameplay-server/staging/wrangler.fictional-dry-run.jsonc --outdir "$out"
           test -n "$(find "$out" -maxdepth 1 -type f -name '*.js' -size +0c -print -quit)"
       - name: Named ordinary NPC judges on disposable local workerd D1
@@ -179,6 +180,7 @@ jobs:
           grep -Fxq 'ORDINARY_NPC_EVENT_CARD_D1_PASS' "$log"
           ORDINARY_NPC_REHEARSAL_D1=1 node gameplay-server/test/ordinary-fictional-npc-rehearsal.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_FICTIONAL_NPC_REHEARSAL_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_NPC_OCCUPANCY_ATOMIC_D1_PASS' "$log"
       - name: Existing public text contract and ordinary shared signed chat
         env:
           WRANGLER_SEND_METRICS: 'false'

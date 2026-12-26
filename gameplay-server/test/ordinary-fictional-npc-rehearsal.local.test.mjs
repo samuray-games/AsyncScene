@@ -104,5 +104,33 @@ print(json.dumps(out))`],{input:sql,encoding:'utf8'}));
  assert.equal(await app.scheduled({scheduledTime:closeAt},env),undefined);
  assert.deepEqual(diagnostics.splice(0),['scheduled_received','guard_foreign_fixture','composition_rejected']);
  assert.equal((await q()).n,2);
+ // A native creation and its ordinary scope are one transaction. Two
+ // simultaneous admissions sharing one ordinary NPC cannot both persist;
+ // native expiry releases the actor, without rewriting a lock or balance.
+ const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
+ const startAt=now+1000,deadlineAt=startAt+60000;
+ const makePending=(battleId,a,b)=>{
+  const created=lc.createBattle({battleId,createdAt:startAt,deadlineAt,participants:{A:{id:a,role:'crowd'},B:{id:b,role:'crowd'}}});
+  assert.ok(created.ok);return created.state;
+ };
+ const first=makePending('b2000000-0000-4000-8000-000000000003','npc_hot','npc_meme');
+ const second=makePending('b2000000-0000-4000-8000-000000000004','npc_sad','npc_hot');
+ const insert=state=>db.batch([db.prepare('INSERT INTO gameplay_create_battle VALUES (?,?,?,?)').bind(state.battleId,JSON.stringify(state),JSON.stringify(state.events[0]),startAt),
+  db.prepare('INSERT INTO ordinary_draft_battle_scope(battle_id) VALUES (?)').bind(state.battleId)]);
+ const concurrent=await Promise.allSettled([insert(first),insert(second)]);
+ assert.equal(concurrent.filter(x=>x.status==='fulfilled').length,1);
+ assert.equal(concurrent.filter(x=>x.status==='rejected').length,1);
+ assert.match(String(concurrent.find(x=>x.status==='rejected').reason),/ORDINARY_PARTICIPANT_BUSY/);
+ const winner=concurrent[0].status==='fulfilled'?first:second,loser=winner===first?second:first;
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM gameplay_battles WHERE battle_id=?').bind(loser.battleId).first()).n,0);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_battle_scope WHERE battle_id=?').bind(loser.battleId).first()).n,0);
+ const expireAt=deadlineAt+1,cmd={commandId:winner.battleId+':expire',expectedVersion:winner.version,type:'expire',actorId:'system'};
+ const expired=lc.execute(winner,cmd,expireAt);assert.ok(expired.ok);assert.equal(expired.state.phase,'expired');
+ const ev=expired.state.events.filter(e=>expired.eventIds.includes(e.eventId));
+ await db.prepare('INSERT INTO gameplay_apply_transition VALUES (?,?,?,?,?,?,?,?,?)').bind(winner.battleId,winner.version,cmd.commandId,expired.state.commandReceipts[cmd.commandId].fingerprint,expired.code,JSON.stringify(expired.eventIds),JSON.stringify(expired.state),JSON.stringify(ev),expireAt).run();
+ await insert(loser);
+ assert.equal((await db.prepare("SELECT COUNT(*) n FROM gameplay_battles WHERE battle_id=? AND phase='created'").bind(loser.battleId).first()).n,1);
+ assert.deepEqual(await readOrdinaryProgressSnapshot(db),after);
+ console.log(useD1?'ORDINARY_NPC_OCCUPANCY_ATOMIC_D1_PASS':'ORDINARY_NPC_OCCUPANCY_ATOMIC_SQLITE_PASS');
  console.log(useD1?'ORDINARY_FICTIONAL_NPC_REHEARSAL_D1_PASS':'ORDINARY_FICTIONAL_NPC_REHEARSAL_SQLITE_PASS');
 }finally{if(platform)await platform.dispose();if(sqlite)sqlite.close();rmSync(dir,{recursive:true,force:true});}
