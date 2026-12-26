@@ -548,6 +548,40 @@ async function run(browser,tree,tls){
     assert.equal(await chat(C).locator('article[data-message-id="'+publishedId+'"]').count(),1);assert.equal(publishedCount(),1);
     console.log(tree+' ORDINARY_NETWORK_PUBLIC_TROPHY_BROWSER_PASS');
    }
+   // Integrated normal product privacy: the viewer's public history is not an
+   // own dispute or private trophy. Leave and re-enter with a freshly issued
+   // legitimate session for the same fictional citizen on the same device.
+   if(await tab(C,'battles').getAttribute('aria-pressed')!=='true')await tab(C,'battles').click();await state(C,'battles');
+   assert.equal(await C.locator('#ordinaryNetworkOwnBattles [data-battle-id="'+id+'"]').count(),0);
+   if(await tab(A,'dm').getAttribute('aria-pressed')!=='true')await tab(A,'dm').click();await state(A,'dm');
+   await dm(A).getByRole('button',{name:'Fictional Bravo',exact:true}).click();
+   await dm(A).locator('article[data-message-id="'+privateId+'"]').getByText('Личка после правки',{exact:true}).waitFor({state:'visible',timeout:15000});
+   const scopedCounts=()=>({public:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_public_messages').get().n,private:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_messages').get().n,result:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result').get().n});
+   const privacyCheckpoint=scopedCounts();browserPhase.set(A,'panels-clear-own-session');await A.evaluate(()=>Game.SocialSession.clearSession());
+   await A.waitForFunction(()=>document.getElementById('ordinaryNetworkPrivateChatLog')?.children.length===0&&document.getElementById('ordinaryNetworkPrivatePreview')?.hidden===true&&document.querySelector('#ordinaryNetworkPrivateChat input')?.disabled===true,null,{timeout:15000});
+   assert.equal(await A.locator('article[data-message-id="'+privateId+'"],article[data-message-id="'+dmSticker+'"],article[data-message-id="'+movedId+'"]').count(),0);
+   assert.equal(await A.locator('.ordinaryTrophy[data-trophy-id="'+id+'"]').count(),0);
+   await navigatePhase(A,'panels-signout-to-local',()=>A.getByRole('button',{name:'Вернуться в локальную игру'}).click());
+   await A.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});await A.evaluate(()=>Game.UI.stopLoops());
+   assert.equal(await A.locator('[data-network-tab]').count(),0);
+   const renewedSession='ordinary-browser-renewed-alpha';
+   sqlite.prepare('INSERT INTO gameplay_identity_sessions VALUES (?,?,?,?,1,1,1,?,?,NULL)').run(renewedSession,a,'ordinary-browser-device-0',origin,clock,clock+900000);
+   await A.evaluate(async ({renewedSession,origin})=>{await Game.SocialSession.setSession(renewedSession,origin);},{renewedSession,origin});
+   await A.locator('#btnMenu').click();await navigatePhase(A,'panels-reenter-network',()=>A.getByRole('button',{name:'Сетевой режим',exact:true}).click());
+   await tab(A,'square').waitFor({state:'visible',timeout:15000});await state(A,'square');
+   await tab(A,'dm').click();await state(A,'dm');await dm(A).getByRole('button',{name:'Fictional Bravo',exact:true}).click();
+   await dm(A).locator('article[data-message-id="'+privateId+'"]').getByText('Личка после правки',{exact:true}).waitFor({state:'visible',timeout:15000});
+   assert.equal(await dm(A).locator('article[data-message-id="'+privateId+'"]').getAttribute('data-revision'),'2');
+   await dm(A).locator('article[data-message-id="'+dmSticker+'"]').getByAltText(privateAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
+   await dm(A).locator('article[data-message-id="'+movedId+'"]').getByText(moved,{exact:true}).waitFor({state:'visible',timeout:15000});
+   await dm(A).getByRole('button',{name:'🏆 Трофеи',exact:true}).click();
+   const restoredTrophy=dm(A).locator('.ordinaryTrophy[data-trophy-id="'+id+'"]');await restoredTrophy.waitFor({state:'visible',timeout:15000});assert.equal(await restoredTrophy.count(),1);
+   await tab(A,'battles').click();await state(A,'battles');await A.locator('#ordinaryNetworkOwnBattles [data-battle-id="'+id+'"]').waitFor({state:'visible',timeout:15000});
+   await reloadPhase(C,'panels-post-reentry-viewer');await C.waitForFunction(()=>document.getElementById('ordinaryNetworkPrivateChat')?.dataset.historyReady==='true',null,{timeout:15000});
+   assert.equal(await C.locator('article[data-message-id="'+privateId+'"],article[data-message-id="'+dmSticker+'"],article[data-message-id="'+movedId+'"]').count(),0);
+   assert.equal(await C.getByText('Личка после правки',{exact:true}).count(),0);
+   assert.deepEqual(scopedCounts(),privacyCheckpoint);
+   console.log(tree+' ORDINARY_NETWORK_PRIVACY_SESSION_UI_BROWSER_PASS');
    for(const [i,p] of pages.entries()){
     const local=localSaves[i];assert.equal(await p.evaluate(()=>document.getElementById('app').inert),true);
     const checkpoint=await p.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,local.key);

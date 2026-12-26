@@ -697,6 +697,7 @@ jobs:
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_NETWORK_PANELS_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_NETWORK_FULL_PANELS_CYCLE_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NETWORK_PRIVACY_SESSION_UI_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_NETWORK_PUBLIC_TROPHY_BROWSER_PASS" "$log"
           done
 
@@ -872,6 +873,7 @@ jobs:
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_NETWORK_PANELS_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_NETWORK_FULL_PANELS_CYCLE_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NETWORK_PRIVACY_SESSION_UI_BROWSER_PASS" "$log"
           done
 
       - name: Actual WebKit isolated signed ordinary player NPC entry and ready card
@@ -962,4 +964,5 @@ jobs:
           node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_DESKTOP_FULL_PANELS_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_NETWORK_PRIVACY_SESSION_UI_BROWSER_PASS" "$log"
           done
