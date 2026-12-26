@@ -310,6 +310,22 @@ jobs:
           ORDINARY_INCOMING_NPC_D1=1 node --test gameplay-server/test/ordinary-incoming-npc-native.local.test.mjs | tee "$log"
           grep -Fq 'ORDINARY_INCOMING_NPC_SIGNED_D1_PASS' "$log"
 
+      - name: Ordinary personal entry pricing, native expiry and one ledger (SQLite and disposable D1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test gameplay-server/test/ordinary-entry-pricing-native.local.test.mjs gameplay-server/test/ordinary-entry-pricing-expiry.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_ENTRY_PRICING_SIGNED_SQLITE_PASS' "$log"
+          grep -Fq 'ORDINARY_ENTRY_PRICING_EXPIRY_SQLITE_PASS' "$log"
+          grep -Fq 'ORDINARY_ENTRY_PRICING_TERMINAL_SQLITE_PASS' "$log"
+          ORDINARY_INCOMING_NPC_D1=1 node --test gameplay-server/test/ordinary-entry-pricing-native.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_ENTRY_PRICING_SIGNED_D1_PASS' "$log"
+          ORDINARY_PLAYER_NPC_ENTRY_D1=1 node --test gameplay-server/test/ordinary-entry-pricing-expiry.local.test.mjs | tee "$log"
+          grep -Fq 'ORDINARY_ENTRY_PRICING_EXPIRY_D1_PASS' "$log"
+          grep -Fq 'ORDINARY_ENTRY_PRICING_TERMINAL_D1_PASS' "$log"
+
       - name: Render saved ordinary result in both fictional player views
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
