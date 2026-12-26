@@ -38,6 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node --test tools/test_social_contract.mjs
           node --test gameplay-server/test/dot-combined-outcome-regression.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-candidate.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-valid-session.probe.mjs gameplay-server/test/ordinary-progress-plan.test.mjs gameplay-server/test/ordinary-storage-draft.local.test.mjs gameplay-server/test/ordinary-d1-batch-plan.local.test.mjs gameplay-server/test/ordinary-first-fictional-battle.test.mjs gameplay-server/test/ordinary-incremental-fictional-citizen.test.mjs gameplay-server/test/ordinary-progress-view.local.test.mjs gameplay-server/test/ordinary-progress-store.local.test.mjs gameplay-server/test/ordinary-profile-admission-draft.test.mjs gameplay-server/test/rankless-first-battle.test.mjs
       - name: Explicit ordinary mode and actual native NPC-only scheduler (local fixtures)
         shell: bash
@@ -526,6 +527,8 @@ jobs:
           grep -Fxq 'AsyncScene/Web ORDINARY_MESSAGE_REVISION_BROWSER_PASS' "$log"
           grep -Fxq 'docs ORDINARY_MESSAGE_MOVE_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_MESSAGE_MOVE_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_CHAT_PAGEHIDE_RELOAD_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_CHAT_PAGEHIDE_RELOAD_BROWSER_PASS' "$log"
           grep -Fxq 'docs ORDINARY_NETWORK_STICKERS_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_NETWORK_STICKERS_BROWSER_PASS' "$log"
 
@@ -599,6 +602,7 @@ jobs:
             grep -Fxq "$tree ORDINARY_PRIVATE_CHAT_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_MESSAGE_REVISION_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_MESSAGE_MOVE_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_CHAT_PAGEHIDE_RELOAD_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_NETWORK_STICKERS_BROWSER_PASS" "$log"
           done
 

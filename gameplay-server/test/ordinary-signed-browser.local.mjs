@@ -79,6 +79,13 @@ async function run(browser,tree,tls){
  const {db,sqlite}=open(),contexts=[];
  if(repeatVoter){assert.ok(mixed);await installOrdinaryRepeatViewerEffect(db);}
  let clock=Date.now(),origin,profileOwner,publicChat,privateChat,revisionOwner,moveOwner,worker,env,staging;
+ let holdNextPublicRead=null;
+ function holdOnePublicRead(){
+  let arrived,release;
+  const started=new Promise(r=>{arrived=r;}),hold=new Promise(r=>{release=r;});
+  holdNextPublicRead={arrived,hold};
+  return {started,release:()=>{holdNextPublicRead=null;release();}};
+ }
  const staticRoot=resolve(root,tree);
  const server=https.createServer({key:tls.key,cert:tls.cert},async(req,res)=>{
   try{
@@ -86,6 +93,12 @@ async function run(browser,tree,tls){
    if(url.pathname.startsWith('/v1/')){
     const chunks=[];for await(const chunk of req)chunks.push(chunk);
     const body=Buffer.concat(chunks);
+    // Hold one actual synthetic sender's public GET across a real reload.
+    // The request stays authenticated as before and no browser error is ignored.
+    if(holdNextPublicRead&&req.method==='GET'&&url.pathname==='/v1/ordinary/public-messages'&&req.headers['session-id']==='ordinary-browser-session-0'){
+     const pending=holdNextPublicRead;holdNextPublicRead=null;pending.arrived();await pending.hold;
+     if(res.destroyed)return;
+    }
     const request=new Request(url,{method:req.method,headers:req.headers,...(!['GET','HEAD'].includes(req.method)?{body}: {})});
     const response=staging?await staging.fetch(request):url.pathname==='/v1/ordinary-profile'?await profileOwner.enter(request):url.pathname==='/v1/ordinary/public-messages'&&publicChat?await publicChat(request):url.pathname==='/v1/ordinary/private-messages'&&privateChat?await privateChat(request):url.pathname.endsWith('/move-to-dm')&&moveOwner?await moveOwner(request):url.pathname.startsWith('/v1/ordinary/messages/')&&revisionOwner?await revisionOwner(request):await worker.fetch(request,env);
     res.writeHead(response.status,Object.fromEntries(response.headers));return res.end(Buffer.from(await response.arrayBuffer()));
@@ -334,7 +347,13 @@ async function run(browser,tree,tls){
       assert.equal(await C.locator('article[data-message-id="'+movedId+'"]').count(),0);
       assert.equal(await C.getByText(movedText,{exact:true}).count(),0);
       for(const [page,peer] of [[A,'Fictional Bravo'],[B,'Fictional Alpha']]){
-       await page.reload({waitUntil:'domcontentloaded'});
+       if(page===A){
+        const held=holdOnePublicRead();let timeout;
+        try{
+         await Promise.race([held.started,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('ordinary public reload poll was not observed')),10000);})]);
+         await page.reload({waitUntil:'domcontentloaded'});
+        }finally{clearTimeout(timeout);held.release();}
+       }else await page.reload({waitUntil:'domcontentloaded'});
        await row(page,preview,movedId).getByText(movedText,{exact:true}).waitFor({state:'visible',timeout:15000});
        await dm(page).locator('#ordinaryNetworkPrivateContacts').getByRole('button',{name:peer,exact:true}).click();
        await row(page,dm,movedId).getByText(movedText,{exact:true}).waitFor({state:'visible',timeout:15000});
@@ -346,6 +365,7 @@ async function run(browser,tree,tls){
       assert.equal(await C.getByText(movedText,{exact:true}).count(),0);
       assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_message_move').get().n,1);
       console.log(tree+' ORDINARY_MESSAGE_MOVE_BROWSER_PASS');
+      console.log(tree+' ORDINARY_CHAT_PAGEHIDE_RELOAD_BROWSER_PASS');
       if(stickerEnabled){
        async function sendSticker(page,area,title){
         await area(page).getByRole('button',{name:'Стикеры',exact:true}).click();

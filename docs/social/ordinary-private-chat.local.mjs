@@ -42,8 +42,8 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
   while(publicUI.privatePreview.children.length>200)publicUI.privatePreview.firstElementChild.remove();
   return true;
  }
- function dispose(){
-  if(disposed)return;disposed=true;stickers?.dispose();if(timer)clearTimeout(timer);api.dispose();messages.clear();people.clear();pending=null;selected=null;delete panel.dataset.historyReady;contacts.replaceChildren();log.replaceChildren();input.value="";input.disabled=true;button.disabled=true;publicUI.privatePreview.replaceChildren();publicUI.privatePreview.hidden=true;status.textContent="Сессия изменилась. Обнови страницу.";window.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);
+ function dispose(event){
+  if(disposed)return;disposed=true;stickers?.dispose();if(timer)clearTimeout(timer);api.dispose({abortReads:event?.type!=="pagehide"});messages.clear();people.clear();pending=null;selected=null;delete panel.dataset.historyReady;contacts.replaceChildren();log.replaceChildren();input.value="";input.disabled=true;button.disabled=true;publicUI.privatePreview.replaceChildren();publicUI.privatePreview.hidden=true;status.textContent="Сессия изменилась. Обнови страницу.";window.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);
  }
  window.addEventListener(G.SocialSession.SESSION_EVENT,dispose);window.addEventListener("pagehide",dispose,{once:true});
  async function poll(){

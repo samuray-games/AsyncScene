@@ -11,7 +11,8 @@
   }
 
   function create({ apiOrigin, sessionId, session = root.Game.SocialSession, fetchImpl = root.fetch.bind(root) }) {
-    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const readCtrl = typeof AbortController === "function" ? new AbortController() : null;
+    const writeCtrl = typeof AbortController === "function" ? new AbortController() : null;
     let disposed = false;
 
     async function request(method, path, body, {
@@ -19,6 +20,7 @@
       postDispatchDisposeErrorCode = null,
     } = {}) {
       if (disposed) throw new SocialApiError("DISPOSED", 0);
+      const ctrl = method === "GET" ? readCtrl : writeCtrl;
       const bodyText = body === undefined ? "" : JSON.stringify(body);
       const headers = await session.signRequest({ method, path, bodyText, sessionId });
       if (disposed) throw new SocialApiError("DISPOSED", 0);
@@ -45,8 +47,8 @@
         }
         payload = null;
       }
-      if (disposed && postDispatchDisposeErrorCode) {
-        throw new SocialApiError(postDispatchDisposeErrorCode, 0);
+      if (disposed) {
+        throw new SocialApiError(postDispatchDisposeErrorCode || "DISPOSED", 0);
       }
       if (!response.ok) {
         const code = payload && typeof payload.error === "string" ? payload.error : "HTTP_" + response.status;
@@ -156,7 +158,14 @@
         withRetry(() => request("POST", "/v1/battles", { opponentActorId, clientOperationId })),
       commit: (battleId, commandId, selection, textIntent) =>
         withRetry(() => request("POST", "/v1/battles/" + enc(battleId) + "/commit", { commandId, selection, textIntent })),
-      dispose() { disposed = true; if (ctrl) ctrl.abort(); }
+      // A departing document owns transport cancellation of its already
+      // dispatched reads. Explicit session disposal still aborts both kinds;
+      // pagehide can avoid racing WebKit's navigation cancellation for GETs.
+      dispose({abortReads=true}={}) {
+        disposed=true;
+        if(abortReads && readCtrl)readCtrl.abort();
+        if(writeCtrl)writeCtrl.abort();
+      }
     });
   }
 

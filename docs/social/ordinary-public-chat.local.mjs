@@ -48,8 +48,8 @@ export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null
   if(!old)log.scrollTop=log.scrollHeight;
  }
  const stickers=config.stickerChat===true?mountNetworkStickerPicker(form,{api,channel:"public",current,refresh:poll,status}):null;
- function dispose(){
-  if(disposed)return;disposed=true;stickers?.dispose();if(timer)clearTimeout(timer);api.dispose();log.replaceChildren();privatePreview.replaceChildren();privatePreview.hidden=true;seen.clear();recipients.clear();pending=null;input.value="";input.disabled=true;button.disabled=true;status.textContent="Сессия изменилась. Обнови страницу.";
+ function dispose(event){
+  if(disposed)return;disposed=true;stickers?.dispose();if(timer)clearTimeout(timer);api.dispose({abortReads:event?.type!=="pagehide"});log.replaceChildren();privatePreview.replaceChildren();privatePreview.hidden=true;seen.clear();recipients.clear();pending=null;input.value="";input.disabled=true;button.disabled=true;status.textContent="Сессия изменилась. Обнови страницу.";
   window.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);
  }
  window.addEventListener(G.SocialSession.SESSION_EVENT,dispose);
