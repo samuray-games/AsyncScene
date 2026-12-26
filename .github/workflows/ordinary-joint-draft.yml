@@ -195,6 +195,7 @@ jobs:
           grep -Fxq 'ORDINARY_FICTIONAL_PERSONAL_NPC_FOREIGN_GUARD_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_FICTIONAL_PERSONAL_NPC_EXPIRY_RELEASE_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_FICTIONAL_PERSONAL_NPC_TERMINAL_RELEASE_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_CROSS_MODE_OCCUPANCY_D1_PASS' "$log"
       - name: Existing public text contract and ordinary shared signed chat
         env:
           WRANGLER_SEND_METRICS: 'false'

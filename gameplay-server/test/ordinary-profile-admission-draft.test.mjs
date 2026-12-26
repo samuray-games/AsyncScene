@@ -576,3 +576,66 @@ test('fictional entrypoint explicitly releases a typed personal NPC after the ex
   console.log(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1'?'ORDINARY_FICTIONAL_PERSONAL_NPC_TERMINAL_RELEASE_D1_PASS':'ORDINARY_FICTIONAL_PERSONAL_NPC_TERMINAL_RELEASE_SQLITE_PASS');
  }finally{Date.now=realNow;await dispose();}
 });
+
+test('fictional entrypoint explicitly shares ordinary occupancy across personal and NPC event modes',async()=>{
+ const {db,dispose}=await openNpcEntryFixture(true,true);
+ const realNow=Date.now;
+ try{
+  const {createOrdinaryStagingCompositionDraft}=await import('../src/ordinary-progress/ordinary-staging-composition-draft.mjs');
+  const {npcNames}=await import('../src/ordinary-progress/ordinary-npc-event-fact-draft.mjs');
+  const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
+  const box={Game:{}};box.window=box;vm.runInNewContext(readFileSync(new URL('../../docs/ordinary-territory.js',import.meta.url),'utf8'),box);
+  let clock=realNow();const ids=['fictional_cross_a','fictional_cross_b','fictional_cross_c'];
+  const people=[];for(const personId of ids)people.push(await insertFictionalProfileSession(db,{personId,tag:personId,now:clock,origin}));
+  const [a,b,c]=people,roster=Object.keys(npcNames).map(id=>({id,role:'crowd',npc:true}));
+  for(const npc of roster)await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'crowd',10,0,0,1)").bind(npc.id).run();
+  for(const id of ['worldBank','sink','crowd_pool'])await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'fixture-pool',0,0,0,0)").bind(id).run();
+  const config=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8')).config;
+  const env={DB:db,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging',ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'4096',COMMIT_WINDOW_MS:'600000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
+  const make=()=>createOrdinaryStagingCompositionDraft({env,fixturePeople:people.map((p,i)=>({personId:p.personId,displayName:'Fictional '+i,role:'citizen'})),now:()=>clock,
+   checkPair:box.Game.OrdinaryTerritory.checkPair,isOrdinaryPairAvailable:(x,y)=>ids.includes(x)&&ids.includes(y)&&x!==y,namedJudgeRoster:roster,config,playerNpcDraft:true,playerNpcReadyDraft:true,playerNpcVoteDraft:true,
+   pickNpcReady:values=>values.includes('N')?'N':'C',buildGenesis({participants,createdAt}){const r=lc.createBattle({battleId:crypto.randomUUID(),participants,createdAt,deadlineAt:createdAt+60000});return r.ok?r.state:null;}});
+  const app=make();
+  const req=async(person,n,method,path,body)=>app.fetch(await signedProfileFixtureRequest(person,{n,now:clock,origin,method,path,body}));
+  const challenge=(person,n,opponent,operation)=>req(person,n,'POST','/v1/battles',JSON.stringify({opponentActorId:opponent,clientOperationId:operation}));
+  const list=async(person,n)=>(await (await req(person,n,'GET','/v1/players?scope=challengeable')).json()).players.map(p=>p.actorId);
+  for(const [i,p] of people.entries())assert.equal((await req(p,i+1,'POST','/v1/ordinary-profile','{"action":"enter"}')).status,200);
+  const before=await readOrdinaryProgressSnapshot(db);
+  const personal=await challenge(a,4,'npc_weak','cross-personal');assert.equal(personal.status,201);const {battleId:personalId}=await personal.json();
+  const personalState=JSON.parse((await db.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').bind(personalId).first()).state_json);
+  assert.ok(personalState.commits.B);
+  assert.ok(!(await list(b,5)).includes('npc_weak'));assert.ok(!(await list(b,6)).includes(a.personId));
+  assert.equal((await challenge(b,7,'npc_weak','cross-busy-npc')).status,409);
+  assert.equal((await challenge(b,8,a.personId,'cross-busy-citizen')).status,409);
+  assert.equal(await app.selectOrdinaryNpcOpponent('npc_sad','npc_weak'),null);
+  const refused=await app.runOrdinaryNpcDirectRound({battleId:crypto.randomUUID(),a:'npc_sad',b:'npc_weak',pick:()=>0});assert.equal(refused.kind,'npc_busy');
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
+  clock+=1000;
+  const human=await challenge(b,9,c.personId,'cross-human-pair');assert.equal(human.status,201);const {battleId:humanId}=await human.json();
+  const crowdId=crypto.randomUUID(),crowd=await app.runOrdinaryNpcDirectRound({battleId:crowdId,a:'npc_meme',b:'npc_rin',pick:()=>0});assert.equal(crowd.kind,'vote_pending');
+  assert.equal((await db.prepare("SELECT COUNT(*) n FROM gameplay_battles WHERE phase NOT IN ('final','expired')").first()).n,3);
+  clock=personalState.deadlineAt+1;Date.now=()=>clock;await app.scheduled({});
+  assert.equal((await db.prepare('SELECT phase FROM gameplay_battles WHERE battle_id=?').bind(personalId).first()).phase,'expired');
+  assert.equal((await db.prepare('SELECT phase FROM gameplay_battles WHERE battle_id=?').bind(humanId).first()).phase,'created');
+  const available=await list(a,10);assert.ok(available.includes('npc_weak'));for(const id of ['npc_meme','npc_rin',b.personId,c.personId])assert.ok(!available.includes(id));
+  assert.equal((await challenge(a,11,'npc_meme','cross-event-busy')).status,409);
+  assert.equal((await challenge(a,12,b.personId,'cross-human-busy')).status,409);
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
+  clock=crowd.deadlineAt+1;const closed=await app.closeOrdinaryNpcEvent(crowdId,{random:()=>.25});assert.equal(closed.kind,'saved');assert.equal(closed.votes.length,7);
+  const settled=await readOrdinaryProgressSnapshot(db);assert.deepEqual(settled.snapshot.settled,[crowdId]);
+  assert.ok((await list(a,13)).includes('npc_meme'));
+  // Competing signed creation and ordinary NPC event share one database guard.
+  // At most one native row + scope may survive; losing creation adds no result.
+  const raceId=crypto.randomUUID();const concurrent=await Promise.allSettled([challenge(a,14,'npc_meme','cross-race-personal'),app.runOrdinaryNpcDirectRound({battleId:raceId,a:'npc_meme',b:'npc_sad',pick:()=>0})]);
+  const personalWon=concurrent[0].status==='fulfilled'&&concurrent[0].value.status===201;
+  const crowdWon=concurrent[1].status==='fulfilled'&&concurrent[1].value.kind==='vote_pending';
+  assert.notEqual(personalWon,crowdWon);
+  const owned=await db.prepare(`SELECT COUNT(*) n FROM gameplay_battles g JOIN ordinary_draft_battle_scope sc ON sc.battle_id=g.battle_id
+   WHERE g.phase NOT IN ('final','expired') AND (json_extract(g.state_json,'$.participants.A.id')='npc_meme' OR json_extract(g.state_json,'$.participants.B.id')='npc_meme')
+   AND NOT EXISTS(SELECT 1 FROM ordinary_draft_result r WHERE r.battle_id=g.battle_id AND r.battle_version=g.version)`).first();assert.equal(owned.n,1);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM gameplay_battles').first()).n,4);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_battle_scope').first()).n,4);
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),settled);
+  console.log(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1'?'ORDINARY_CROSS_MODE_OCCUPANCY_D1_PASS':'ORDINARY_CROSS_MODE_OCCUPANCY_SQLITE_PASS');
+ }finally{Date.now=realNow;await dispose();}
+});
