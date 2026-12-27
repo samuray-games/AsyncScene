@@ -53,20 +53,32 @@ function showUnavailable(UI){
  const info=d.createElement("p");info.textContent="Локальная игра не запущена. Серверные показатели появятся только после подключения отдельного сетевого профиля.";
  const status=d.createElement("p");status.setAttribute("role","status");
  const b=d.createElement("button");b.type="button";b.className="btn";b.textContent="Вернуться в локальную игру";b.addEventListener("click",()=>returnLocal(status));
- panel.append(title,info,b,status);d.body.appendChild(panel);b.focus();
+ const retry=d.createElement("button");retry.type="button";retry.className="btn";retry.id="ordinaryNetworkRetry";
+ retry.textContent="Повторить подключение";retry.hidden=true;retry.addEventListener("click",()=>root.location.reload());
+ const unavailable=text=>{if(!boundSessionId){status.textContent=text;retry.hidden=false;}};
+ panel.append(title,info,b,retry,status);d.body.appendChild(panel);b.focus();
  // Existing session and native own-profile read are mandatory. No signup,
  // key allocation, admission, local-wallet import, or production requests.
  const connect=()=>void (async()=>{
   const cfg=G.SocialConfig?.ordinaryDraftConfig?.();
   if(!cfg?.enabled)return;
+  status.textContent="Подключаем сетевой профиль…";
   const session=await G.SocialSession?.getSession(cfg.apiOrigin);
-  if(!session?.sessionId)return;
+  if(!session?.sessionId){unavailable("Сетевой вход не подтверждён. Войди штатным способом.");return;}
   const api=G.SocialApi?.create({apiOrigin:cfg.apiOrigin,sessionId:session.sessionId});
-  const me=await api?.me();
+  let me;
+  try{me=await api?.me();}catch(error){
+   unavailable(error?.code==="NETWORK_ERROR"||error?.status>=500
+     ?"Нет связи с сервером. Попробуй подключиться снова."
+     :error?.status===401||error?.status===403
+      ?"Сетевой вход не подтверждён. Войди штатным способом."
+      :"Не удалось подтвердить сетевой профиль. Попробуй подключиться снова.");return;
+  }
   if(me?.role!=="citizen"||me?.ranklessFirstBattle===true||me?.ordinaryProgressMode!=="server-owned"||
-     me?.ordinaryProgress?.kind!=="available")return;
+     me?.ordinaryProgress?.kind!=="available"){unavailable("Сетевой профиль пока не подтверждён.");return;}
   const current=await G.SocialSession.getSession(cfg.apiOrigin);
-  if(current?.sessionId!==session.sessionId)return;
+  if(current?.sessionId!==session.sessionId){unavailable("Сетевой вход изменился. Повтори подключение.");return;}
+  status.textContent="";retry.hidden=true;
   boundSessionId=session.sessionId;target=d.createElement("div");
   target.id="ordinaryNetworkBattleMount";
   panel.classList.add("ordinary-network-connected");title.textContent="Сетевой режим";
@@ -117,7 +129,7 @@ function showUnavailable(UI){
     if(privateModule&&publicUI)privateUI=privateModule.mountOrdinaryPrivateChat(target,cfg,session.sessionId,ownActorId,publicUI);
    }
   }
- })().catch(()=>{});
+ })().catch(()=>unavailable("Не удалось подтвердить сетевой профиль. Попробуй подключиться снова."));
  // ui-boot is deferred before the social session/API/renderer scripts.
  // At readyState "interactive" they may not have executed yet.
  if(G.SocialSession&&G.SocialApi&&G.SocialBattles&&G.SocialSpectator)connect();

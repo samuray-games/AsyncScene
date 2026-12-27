@@ -45,12 +45,66 @@ async function blocked(page,key){
  assert.equal(info.inert,true);assert.ok(info.raw);assert.equal(JSON.parse(info.raw).dirty,false);
  return info.raw;
 }
+
+ // Actual browser DOM, isolated startup component and simulated own-profile reads;
+ // this is not a real identity/admission or live-server test.
+ async function startupRecoveryComponent(tree, origin){
+   const fixtureURL=origin+'/recovery-component';
+   for(const [scenario,expected] of [['offline_then_good','Нет связи с сервером'],['503','Нет связи с сервером'],['401','Сетевой вход не подтверждён'],['disabled',null],['good',null]]){
+     const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
+     let loads=0;
+     try{
+       await ctx.route('**/*',route=>{
+         const url=route.request().url();
+         if(url===fixtureURL){
+           loads++;
+           const state=scenario==='offline_then_good'?(loads===1?'offline':'good'):scenario;
+           return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:`<!doctype html><meta charset="utf-8"><body>
+           <div id="app">Локальная игра</div><div id="balance"><span id="mePoints">—</span><span id="meRep">—</span><span id="meWins">—</span><span id="meInfluence">—</span></div>
+           <script>
+             if(!localStorage.getItem(${JSON.stringify(pref)}))localStorage.setItem(${JSON.stringify(pref)},'server-owned');
+             if(!localStorage.getItem('fixture-local-world'))localStorage.setItem('fixture-local-world','unchanged');
+             const state=${JSON.stringify(state)};window.fixtureReads=0;window.fixtureBoot=0;
+             window.Game={SocialConfig:{ordinaryDraftConfig:()=>({enabled:state!=='disabled',apiOrigin:location.origin})},
+               SocialSession:{getSession:async()=>({sessionId:'fixture-local-session'})},
+               SocialApi:{create:()=>({me:async()=>{window.fixtureReads++;if(state==='offline')throw Object.assign(Error('fixture disconnected'),{code:'NETWORK_ERROR',status:0});if(state==='503')throw Object.assign(Error('fixture unavailable'),{status:503});if(state==='401')throw Object.assign(Error('fixture rejected'),{status:401});return {role:'citizen',ordinaryProgressMode:'server-owned',ordinaryProgress:{kind:'available'}};}})},
+               SocialBattles:{boot:async()=>window.fixtureBoot++},SocialSpectator:{boot:async()=>{}}};
+           </script><script src="/AsyncScene/ui/ordinary-gameplay-entry.local.js"></script><script>Game.OrdinaryGameplayEntry.showUnavailable();</script></body>`});
+         }
+         return new URL(url).origin===origin?route.continue():route.abort();
+       });
+       const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+       await page.goto(fixtureURL,{waitUntil:'domcontentloaded'});
+       const retry=page.getByRole('button',{name:'Повторить подключение'});
+       if(expected){
+         await page.getByText(expected,{exact:false}).waitFor({state:'visible'});
+         assert.equal(await retry.isVisible(),true);assert.equal(await page.locator('#ordinaryNetworkBattleMount').count(),0);
+         assert.equal(await page.evaluate(()=>window.fixtureBoot),0);
+         if(scenario==='offline_then_good'){
+           await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),retry.click()]);
+           await page.locator('#ordinaryNetworkBattleMount').waitFor({state:'attached'});
+           assert.equal(await retry.isVisible(),false);assert.equal(await page.locator('#ordinaryNetworkTitle').innerText(),'Сетевой режим');
+           assert.equal(await page.evaluate(()=>window.fixtureBoot),1);assert.equal(loads,2);
+         }
+       }else{
+         await page.locator('#ordinaryNetworkUnavailable').waitFor({state:'visible'});
+         if(scenario==='good')await page.locator('#ordinaryNetworkBattleMount').waitFor({state:'attached'});
+         assert.equal(await retry.isVisible(),false);
+       }
+       assert.deepEqual(await page.evaluate(k=>[localStorage.getItem(k),localStorage.getItem('fixture-local-world')],pref),['server-owned','unchanged']);
+       assert.deepEqual(errors,[]);
+     }finally{await ctx.close();}
+   }
+   console.log(tree+' ORDINARY_STARTUP_RETRY_COMPONENT_BROWSER_PASS');
+ }
+
 try{
  for(const tree of ['docs','AsyncScene/Web']){
   const server=serve(tree);await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
   const origin='http://127.0.0.1:'+server.address().port,context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   try{
+   await startupRecoveryComponent(tree,origin);
    const page=await context.newPage();await page.goto(origin+'/AsyncScene/',{waitUntil:'domcontentloaded'});await normal(page);
    await page.evaluate(()=>Game.UI.stopLoops()); // existing test isolation only
    const local=await readLocal(page);
