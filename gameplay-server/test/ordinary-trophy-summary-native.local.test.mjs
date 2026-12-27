@@ -129,7 +129,7 @@ test('actual native own completed trophy summary excludes private lines and outs
   const allowed=new Set([a.personId,b.personId]);
   const chatArgs={db,expectedDestinationOrigin:origin,approvedSettings:{maxClockSkewMs:60000,maxBodyBytes:4096},now:()=>clock,resolveOrdinaryAdmission:id=>allowed.has(id)?{personId:id,role:'citizen'}:null,revisionReads:true};
   assert.equal(await createOwnOrdinaryTrophySummaryReader(db)(b.personId,second),null);
-  const chat=createOrdinaryPublicChatDraft({...chatArgs,typedTrophies:true,includeTypedPlayerNpc:true});
+  const chat=createOrdinaryPublicChatDraft({...chatArgs,typedTrophies:true,includeTypedPlayerNpc:true,npcPrivateReplyCapture:true});
   const p='/v1/ordinary/public-messages',op={type:'message.create',clientOperationId:'trophy-'+second,content:{trophyBattleId:second}};
   const messageRequest=(person,n,method='GET',path=p+'?after=0&revisionAfter=0',body)=>signedProfileFixtureRequest(person,{n,now:clock,origin,method,path,body});
   const post=(person,n,v,handler=chat)=>messageRequest(person,n,'POST',p,JSON.stringify(v)).then(handler);

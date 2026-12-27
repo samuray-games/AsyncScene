@@ -2,6 +2,13 @@
 -- live schedule, new identity, or public response fields.
 -- The already confirmed ordinary text insert atomically carries its
 -- immutable private decision inputs. Completion is the separate decision row.
+-- Explicit capture intent on a newly accepted ordinary text. Default OFF
+-- even when this disposable schema is installed; old public paths unchanged.
+ALTER TABLE ordinary_draft_public_messages ADD COLUMN npc_reply_capture INTEGER NOT NULL DEFAULT 0 CHECK(npc_reply_capture IN (0,1));
+CREATE TRIGGER ordinary_draft_private_npc_capture_intent_immutable
+BEFORE UPDATE OF npc_reply_capture ON ordinary_draft_public_messages
+WHEN NEW.npc_reply_capture<>OLD.npc_reply_capture
+BEGIN SELECT RAISE(ABORT,'ORDINARY_PRIVATE_NPC_CAPTURE_INTENT_IMMUTABLE'); END;
 CREATE TABLE ordinary_draft_private_npc_pending (
  owner_actor_id TEXT NOT NULL REFERENCES ordinary_draft_profile_admission(actor_id),
  source_message_id TEXT NOT NULL REFERENCES ordinary_draft_public_messages(message_id),
@@ -15,7 +22,7 @@ CREATE TABLE ordinary_draft_private_npc_pending (
 );
 CREATE TRIGGER ordinary_draft_private_npc_pending_capture
 AFTER INSERT ON ordinary_draft_public_messages
-WHEN NEW.text IS NOT NULL AND NEW.sticker_id IS NULL AND NEW.trophy_battle_id IS NULL
+WHEN NEW.npc_reply_capture=1 AND NEW.text IS NOT NULL AND NEW.sticker_id IS NULL AND NEW.trophy_battle_id IS NULL
 BEGIN
  INSERT INTO ordinary_draft_private_npc_pending
  (owner_actor_id,source_message_id,source_created_at_server,roster_snapshot_json,choice_sample,phrase_sample,choice_version,phrase_version)

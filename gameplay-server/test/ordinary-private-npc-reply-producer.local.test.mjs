@@ -41,7 +41,7 @@ function create(file,roll,{unknown=false}={}){
  terminal(db,'prior-fight','A_WIN',1000,1);
  const samples=[Math.floor(roll*DENOM),Math.floor(0.75*DENOM)];
  db.function('random',()=>{assert.ok(samples.length);return samples.shift()});
- ins(db,'ordinary_draft_public_messages',[source,owner,new Date(2000).toISOString(),'ФИКСТУРА ТЕКСТА',null,null]);
+ ins(db,'ordinary_draft_public_messages',[source,owner,new Date(2000).toISOString(),'ФИКСТУРА ТЕКСТА',null,null,1]);
  assert.equal(samples.length,0);
  // Later producer must never use the mutable RNG again.
  db.function('random',()=>{throw Error('unexpected reroll')});

@@ -52,7 +52,7 @@ try{
  const a=await identity('alpha'),b=await identity('bravo'),c=await identity('charlie'),pilot=await identity('pilot');
  const owners=new Map([a,b,c].map((i,n)=>[i.personId,{personId:i.personId,role:'citizen',displayName:['Альфа','Браво','Чарли'][n]}]));
  const args={db,expectedDestinationOrigin:origin,approvedSettings:settings,now:()=>now,resolveOrdinaryAdmission:id=>owners.get(id)};
- const admission=createOrdinaryProfileAdmissionDraft(args),make=()=>createOrdinaryPrivateChatDraft(args),chat=make(),publicChat=createOrdinaryPublicChatDraft(args);
+ const admission=createOrdinaryProfileAdmissionDraft(args),make=()=>createOrdinaryPrivateChatDraft(args),chat=make(),publicChat=createOrdinaryPublicChatDraft({...args,npcPrivateReplyCapture:true});
  for(const [i,n] of [[a,1],[b,2],[c,3]])assert.equal((await admission.enter(await signedProfileFixtureRequest(i,{n,now,origin}))).status,200);
  const roster=[['npc_weak',1],['npc_sad',2],['npc_meme',3],['npc_rin',4],['npc_troll',5],['npc_hot',7],['npc_yuna',9],['npc_queen',12],['npc_veteran',15]];
  await db.batch(roster.map(([id,influence])=>db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'crowd',10,0,0,?)").bind(id,influence)));
@@ -258,6 +258,23 @@ try{
  assert.deepEqual((await db.prepare('SELECT actor_id,points,rep,wins,influence FROM ordinary_draft_progress ORDER BY actor_id').all()).results,progressBefore);
  console.log(useD1?'ORDINARY_PRIVATE_NPC_POST_ACK_ADAPTER_D1_PASS':'ORDINARY_PRIVATE_NPC_POST_ACK_ADAPTER_SQLITE_PASS');
  console.log(useD1?'ORDINARY_PRIVATE_NPC_POST_ACK_FOLLOWUP_D1_PASS':'ORDINARY_PRIVATE_NPC_POST_ACK_FOLLOWUP_SQLITE_PASS');
+ // Capture schema can be present while private NPC replies remain disabled.
+ // Old signed ordinary text and its ACK do not gain an internal pending row.
+ const nBeforeOff=await pendingCount();
+ const offBody=JSON.stringify({type:'message.create',clientOperationId:'ordinary_capture_off_fixture_1',content:{text:'Обычная реплика при выключенном ответе NPC'}});
+ const offRequest=n=>signedProfileFixtureRequest(a,{n,now,origin,path:'/v1/ordinary/public-messages',body:offBody});
+ const offHandler=createOrdinaryPublicChatDraft(args);
+ const offResponse=await offHandler(await offRequest(70));assert.equal(offResponse.status,200);const offAck=await offResponse.json();
+ assert.equal(await pendingCount(),nBeforeOff);
+ assert.equal((await db.prepare('SELECT npc_reply_capture FROM ordinary_draft_public_messages WHERE message_id=?').bind(offAck.message.messageId).first()).npc_reply_capture,0);
+ assert.equal(await readPending(offAck.message.messageId),null);
+ const offRetry=await publicWithNpc(await offRequest(71));assert.equal(offRetry.status,200);assert.deepEqual(await offRetry.json(),offAck);assert.equal(await pendingCount(),nBeforeOff);
+ const wrong=createOrdinaryPublicChatDraft({...args,npcPrivateReplies:'true'});
+ const wrongBody=JSON.stringify({type:'message.create',clientOperationId:'ordinary_capture_off_fixture_2',content:{text:'Включить может только точный внутренний параметр'}});
+ const wrongResponse=await wrong(await signedProfileFixtureRequest(a,{n:72,now,origin,path:'/v1/ordinary/public-messages',body:wrongBody}));assert.equal(wrongResponse.status,200);assert.equal(await pendingCount(),nBeforeOff);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_npc_reply WHERE source_message_id=?').bind(offAck.message.messageId).first()).n,0);
+ assert.deepEqual((await db.prepare('SELECT actor_id,points,rep,wins,influence FROM ordinary_draft_progress ORDER BY actor_id').all()).results,progressBefore);
+ console.log(useD1?'ORDINARY_PRIVATE_NPC_CAPTURE_OFF_D1_PASS':'ORDINARY_PRIVATE_NPC_CAPTURE_OFF_SQLITE_PASS');
  console.log(useD1?'ORDINARY_PRIVATE_NPC_PRODUCER_ACK_RECOVERY_D1_PASS':'ORDINARY_PRIVATE_NPC_PRODUCER_ACK_RECOVERY_SQLITE_PASS');
  console.log(useD1?'ORDINARY_PRIVATE_NPC_PRODUCER_CONFIRMED_TEXT_D1_PASS':'ORDINARY_PRIVATE_NPC_PRODUCER_CONFIRMED_TEXT_SQLITE_PASS');
  console.log(useD1?'ORDINARY_PRIVATE_NPC_PENDING_CAPTURE_D1_PASS':'ORDINARY_PRIVATE_NPC_PENDING_CAPTURE_SQLITE_PASS');

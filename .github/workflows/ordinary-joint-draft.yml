@@ -228,6 +228,7 @@ jobs:
           grep -Fxq 'ORDINARY_PRIVATE_NPC_PRODUCER_ACK_RECOVERY_SQLITE_PASS' "$log"
           grep -Fxq 'ORDINARY_PRIVATE_NPC_POST_ACK_FOLLOWUP_SQLITE_PASS' "$log"
           grep -Fxq 'ORDINARY_PRIVATE_NPC_POST_ACK_ADAPTER_SQLITE_PASS' "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_CAPTURE_OFF_SQLITE_PASS' "$log"
           ORDINARY_PRIVATE_CHAT_WORKERD=1 node gameplay-server/test/ordinary-private-chat-draft.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_PRIVATE_CHAT_SIGNED_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_PRIVATE_NPC_REPLY_OWN_D1_PASS' "$log"
@@ -236,6 +237,7 @@ jobs:
           grep -Fxq 'ORDINARY_PRIVATE_NPC_PRODUCER_ACK_RECOVERY_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_PRIVATE_NPC_POST_ACK_FOLLOWUP_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_PRIVATE_NPC_POST_ACK_ADAPTER_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_CAPTURE_OFF_D1_PASS' "$log"
           node gameplay-server/test/ordinary-private-npc-reaction-fact.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_PRIVATE_NPC_FACT_SQLITE_PASS' "$log"
           node gameplay-server/test/ordinary-private-npc-reply-producer.local.test.mjs | tee "$log"
@@ -383,8 +385,10 @@ jobs:
           grep -Fq 'ORDINARY_COMBINED_EQUAL_VOTES_D1_PASS' "$log"
           ORDINARY_COMBINED_ENTRYPOINT=1 node --test gameplay-server/test/ordinary-combined-equal-votes.local.test.mjs | tee "$log"
           grep -Fq 'ORDINARY_COMBINED_ENTRYPOINT_SQLITE_PASS' "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_ENTRYPOINT_OPT_IN_SQLITE_PASS' "$log"
           ORDINARY_COMBINED_ENTRYPOINT=1 ORDINARY_COMBINED_EQUAL_VOTES_D1=1 node --test gameplay-server/test/ordinary-combined-equal-votes.local.test.mjs | tee "$log"
           grep -Fq 'ORDINARY_COMBINED_ENTRYPOINT_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_ENTRYPOINT_OPT_IN_D1_PASS' "$log"
 
       - name: Confirmed public trophy summary in ordinary chat (SQLite and disposable D1)
         shell: bash

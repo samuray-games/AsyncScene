@@ -8,6 +8,16 @@ import {readOrdinaryProgressSnapshot} from '../src/ordinary-progress/ordinary-pr
 import {createOrdinaryStagingCompositionDraft} from '../src/ordinary-progress/ordinary-staging-composition-draft.mjs';
 
 const origin='https://ordinary-admission.example';
+const entrypointFixture=process.env.ORDINARY_COMBINED_ENTRYPOINT==='1';
+const chatFixtureFiles=['ordinary-message-operation-draft.sql','ordinary-public-chat-draft.sql','ordinary-private-chat-draft.sql','ordinary-message-revision-draft.sql','ordinary-message-move-draft.sql','ordinary-private-npc-reply-draft.sql','ordinary-private-npc-pending-draft.sql'];
+function fixtureScript(file){
+ const source=readFileSync(file,'utf8');
+ if(!String(file).endsWith('/ordinary-private-npc-pending-draft.sql'))return source;
+ // Controlled fixture seed, original random capture separately tested.
+ const token='(random() & 9007199254740991)';assert.equal(source.split(token).length-1,2);
+ return source.replace(token,'4503599627370496').replace(token,'0');
+}
+
 function open(){
  const sql=new DatabaseSync(':memory:');
  sql.exec('PRAGMA foreign_keys=ON');
@@ -23,6 +33,7 @@ async function openCombinedFixture(){
  if(process.env.ORDINARY_COMBINED_EQUAL_VOTES_D1!=='1'){
   const {db,sql}=open();
   for(const f of ['../production/owner-battle-pair-schema.sql','../production/chat-battle-create-effect.sql','../production/chat-battle-commit-effect.sql','./fixtures/ordinary-progress/ordinary-signed-move-draft.sql','./fixtures/ordinary-progress/ordinary-player-npc-ready-draft.sql','./fixtures/ordinary-progress/ordinary-player-npc-vote-draft.sql'])sql.exec(readFileSync(new URL(f,import.meta.url),'utf8'));
+  if(entrypointFixture)for(const f of chatFixtureFiles)sql.exec(fixtureScript(new URL('./fixtures/ordinary-progress/'+f,import.meta.url)));
   return {db,dispose:()=>sql.close()};
  }
  const {getPlatformProxy}=await import('wrangler');
@@ -38,9 +49,10 @@ async function openCombinedFixture(){
   const files=[...readdirSync(new URL('../migrations/',import.meta.url)).sort().map(f=>new URL('../migrations/'+f,import.meta.url)),
    new URL('../production/identity-session-schema.sql',import.meta.url),
    ...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-challenge-draft.sql','ordinary-human-pair-cooldown-draft.sql','ordinary-entry-pricing-draft.sql','ordinary-viewer-vote-charge-draft.sql','ordinary-named-judge-fixture.sql','ordinary-authored-draw-recognition-draft.sql'].map(f=>new URL('./fixtures/ordinary-progress/'+f,import.meta.url)),
+   ...(entrypointFixture?chatFixtureFiles.map(f=>new URL('./fixtures/ordinary-progress/'+f,import.meta.url)):[]),
    ...['../production/owner-battle-pair-schema.sql','../production/chat-battle-create-effect.sql','../production/chat-battle-commit-effect.sql','./fixtures/ordinary-progress/ordinary-signed-move-draft.sql','./fixtures/ordinary-progress/ordinary-player-npc-ready-draft.sql','./fixtures/ordinary-progress/ordinary-player-npc-vote-draft.sql'].map(f=>new URL(f,import.meta.url))];
   for(const file of files){
-   const script=readFileSync(file,'utf8');
+   const script=fixtureScript(file);
    const statements=JSON.parse(execFileSync('python3',['-c',`import sys,sqlite3,json
 buffer='';out=[]
 for char in sys.stdin.read():
@@ -160,6 +172,97 @@ test('same equal-rank fictional world: mixed human vote then seven NPC personal 
   assert.equal((await row('SELECT COUNT(*) n FROM ordinary_draft_viewer_vote_charge WHERE vote_id=?',thirdVote.vote_id)).n,0);
   assert.deepEqual((await read(viewer,'/v1/me')).ordinaryProgress.progress,savedV.ordinaryProgress.progress);
   const thirdSaved=await readOrdinaryProgressSnapshot(db);assert.deepEqual(new Set(thirdSaved.snapshot.settled),new Set([first,second,third]));await app.scheduled({},stageEnv);assert.deepEqual(await readOrdinaryProgressSnapshot(db),thirdSaved);
+  if(entrypoint){
+   // Existing strictly fictional equal-v4 native entrypoint, unchanged default.
+   // This flag is exercised only by the locally disposable fixture.
+   const field='ORDINARY_STAGING_PRIVATE_NPC_REPLIES',exact='fictional-private-npc-replies-v1';
+   const postPath='/v1/ordinary/public-messages',dmPath='/v1/ordinary/private-messages?after=0';
+   const textRequest=(p,key,text)=>signedProfileFixtureRequest(p,{n:n++,now:clock,origin,method:'POST',path:postPath,body:JSON.stringify({type:'message.create',clientOperationId:key,content:{text}})});
+   const mailbox=async(p,envOverride)=>{const response=await app.fetch(await signedProfileFixtureRequest(p,{n:n++,now:clock,origin,method:'GET',path:dmPath}),envOverride);assert.equal(response.status,200);return response.json();};
+   const count=async table=>(await row('SELECT COUNT(*) n FROM '+table)).n;
+   const exactEnv={...stageEnv,[field]:exact};
+   const hooks=[];const context={waitUntil(task){assert.equal(typeof task.then,'function');hooks.push(task);}};
+   const plain=await mailbox(a,stageEnv);assert.equal(Object.hasOwn(plain,'npcReplies'),false);
+   for(const [i,variant] of [stageEnv,{...stageEnv,[field]:false},{...stageEnv,[field]:true},{...stageEnv,[field]:'fictional-private-npc-replies-vl'}].entries()){
+    const rr=await app.fetch(await textRequest(a,'cycle-feature-off-'+i,'Обычный текст при выключенной личке '+i),variant,context);
+    assert.equal(rr.status,200,await rr.clone().text());const ack=await rr.json();
+    assert.equal((await row('SELECT npc_reply_capture FROM ordinary_draft_public_messages WHERE message_id=?',ack.message.messageId)).npc_reply_capture,0);
+   }
+   assert.equal(await count('ordinary_draft_private_npc_pending'),0);assert.equal(await count('ordinary_draft_private_npc_reply'),0);assert.equal(hooks.length,0);
+   const wrongDataset={...stageEnv,ORDINARY_STAGING_DATASET:'disposable-fictional-personal-npc-v3',[field]:exact};
+   const wrong=await app.fetch(await textRequest(a,'cycle-feature-wrong-dataset','Не тот вымышленный набор'),wrongDataset,context);
+   assert.equal(wrong.status,404);assert.equal(await count('ordinary_draft_private_npc_pending'),0);assert.equal(hooks.length,0);
+   // A disposable test changes one required trigger, then restores its exact SQL.
+   const guard=await row("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='ordinary_draft_private_npc_followup_immutable'");
+   assert.ok(guard?.sql);await db.prepare('DROP TRIGGER ordinary_draft_private_npc_followup_immutable').run();
+   try{
+    const incomplete=await app.fetch(await textRequest(a,'cycle-feature-incomplete-schema','Обычный текст, схема неполна'),exactEnv,context);
+    assert.equal(incomplete.status,200,await incomplete.clone().text());
+    assert.equal(await count('ordinary_draft_private_npc_pending'),0);assert.equal(hooks.length,0);
+   }finally{await db.prepare(guard.sql).run();}
+   assert.equal(incoming.npc_opponent_id,'npc_hot');
+   clock++;
+   // Force only the existing decision write to fail after signed ordinary
+   // commit. No live credentials, access or storage overrides.
+   let failed=0;
+   const failDb={prepare(statement){
+     if(!failed&&/^INSERT INTO ordinary_draft_private_npc_reply\b/.test(statement.trim())){failed++;throw Error('fixture: decision interrupted');}
+     return db.prepare(statement);
+    },batch(statements){return db.batch(statements);}};
+   const oldEnv={...exactEnv,DB:failDb};
+   const oldRes=await app.fetch(await textRequest(a,'cycle-private-pending-old','Старая подтверждённая реплика'),oldEnv);
+   assert.equal(oldRes.status,200,await oldRes.clone().text());const oldAck=await oldRes.json(),oldSource=oldAck.message.messageId;
+   assert.equal(failed,1);assert.equal(await count('ordinary_draft_private_npc_pending'),1);assert.equal(await count('ordinary_draft_private_npc_reply'),0);
+   // Correct flag without execution context: current response exists, prior
+   // remains pending, and no guarantee of deferred execution is claimed.
+   clock++;
+   const noCtx=await app.fetch(await textRequest(a,'cycle-private-no-context','Новая реплика без контекста'),exactEnv);
+   assert.equal(noCtx.status,200,await noCtx.clone().text());const noCtxAck=await noCtx.json();
+   assert.equal(await count('ordinary_draft_private_npc_pending'),2);
+   assert.equal(await count('ordinary_draft_private_npc_reply'),1);
+   assert.equal(await row('SELECT reply_id FROM ordinary_draft_private_npc_reply WHERE source_message_id=?',oldSource),null);
+   assert.equal(await count('ordinary_draft_private_npc_followup'),0);
+   clock++;
+   let rejectedContextCalls=0;
+   const rejectedContext={waitUntil(){rejectedContextCalls++;throw Error('fixture: no continuation lease');}};
+   const rejectedContinuation=await app.fetch(await textRequest(a,'cycle-private-rejected-context','Новая реплика, контекст отклонён'),exactEnv,rejectedContext);
+   assert.equal(rejectedContinuation.status,200);assert.equal(rejectedContextCalls,1);
+   // Do not start untracked old work merely because the context rejected it.
+   await rejectedContinuation.json();
+   assert.equal(await count('ordinary_draft_private_npc_pending'),3);
+   assert.equal(await count('ordinary_draft_private_npc_reply'),2);
+   assert.equal(await count('ordinary_draft_private_npc_followup'),0);
+   // Hold only the older-work receipt in the supplied context. The new ACK
+   // returns while the old operation is still unresolved.
+   let release,arrive;const held=new Promise(r=>{release=r;}),arrived=new Promise(r=>{arrive=r;});
+   const heldDb={prepare(statement){
+    if(/^INSERT INTO ordinary_draft_private_npc_followup\b/.test(statement.trim()))return {bind(...args){const original=db.prepare(statement).bind(...args);return {async run(){arrive();await held;return original.run();}}}};
+    return db.prepare(statement);
+   },batch(statements){return db.batch(statements);}};
+   const bgEnv={...exactEnv,DB:heldDb};
+   clock++;
+   let response;
+   try{
+    response=await app.fetch(await textRequest(a,'cycle-private-enabled-new','Новая реплика с контекстом'),bgEnv,context);
+    assert.equal(response.status,200,await response.clone().text());assert.equal(hooks.length,1);
+    await arrived;
+    const ack=await response.json();assert.equal((await row('SELECT npc_reply_capture FROM ordinary_draft_public_messages WHERE message_id=?',ack.message.messageId)).npc_reply_capture,1);
+    assert.equal(await count('ordinary_draft_private_npc_pending'),4);
+    assert.equal(await count('ordinary_draft_private_npc_reply'),3);
+    assert.equal(await row('SELECT reply_id FROM ordinary_draft_private_npc_reply WHERE source_message_id=?',oldSource),null);
+   }finally{release();}
+   await Promise.all(hooks);
+   const own=await mailbox(a,exactEnv);assert.equal(own.npcReplies.length,4);assert.ok(own.npcReplies.every(m=>m.npcId===incoming.npc_opponent_id));
+   assert.equal(new Set(own.npcReplies.map(m=>m.messageId)).size,4);
+   assert.equal(Object.hasOwn(await mailbox(b,exactEnv),'npcReplies'),false);assert.equal(Object.hasOwn(await mailbox(viewer,exactEnv),'npcReplies'),false);
+   assert.equal(Object.hasOwn(await mailbox(a,stageEnv),'npcReplies'),false);
+   assert.equal(await count('ordinary_draft_private_npc_followup'),1);
+   const duplicate=await app.fetch(await textRequest(a,'cycle-private-enabled-new','Новая реплика с контекстом'),exactEnv,context);
+   assert.equal(duplicate.status,200);assert.equal(hooks.length,1);
+   assert.equal(await count('ordinary_draft_private_npc_reply'),4);
+   assert.deepEqual(await readOrdinaryProgressSnapshot(db),thirdSaved);
+   console.log(process.env.ORDINARY_COMBINED_EQUAL_VOTES_D1==='1'?'ORDINARY_PRIVATE_NPC_ENTRYPOINT_OPT_IN_D1_PASS':'ORDINARY_PRIVATE_NPC_ENTRYPOINT_OPT_IN_SQLITE_PASS');
+  }
   if(entrypoint)console.log(process.env.ORDINARY_COMBINED_EQUAL_VOTES_D1==='1'?'ORDINARY_COMBINED_ENTRYPOINT_D1_PASS':'ORDINARY_COMBINED_ENTRYPOINT_SQLITE_PASS');
   else console.log(process.env.ORDINARY_COMBINED_EQUAL_VOTES_D1==='1'?'ORDINARY_COMBINED_EQUAL_VOTES_D1_PASS':'ORDINARY_COMBINED_EQUAL_VOTES_SQLITE_PASS');
  }finally{Date.now=realNow;Math.random=realRandom;await dispose();}

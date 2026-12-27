@@ -27,12 +27,13 @@ function wire(row){
  if(!shaped.ok)throw Error('ordinary saved message invalid');
  return shaped.message;
 }
-export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission,revisionReads=false,typedTrophies=false,includeTypedPlayerNpc=false,npcPrivateReplies=false}){
+export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission,revisionReads=false,typedTrophies=false,includeTypedPlayerNpc=false,npcPrivateReplies=false,npcPrivateReplyCapture=false}){
  if(typeof resolveOrdinaryAdmission!=='function')throw TypeError('existing ordinary owner required');
  const seam={db,expectedDestinationOrigin,approvedSettings,now,createK1Verifier:createK1RequestVerifier};
  const ownerAllows=id=>{const p=resolveOrdinaryAdmission(id);return p?.personId===id&&p.role==='citizen';};
  const effects=createSessionEffectStore({...seam,expectedMethod:'POST',expectedPath:path});
- const processPrivateNpcReply=npcPrivateReplies?createOrdinaryPrivateNpcReplyProducerDraft({db,resolveOrdinaryAdmission}):null;
+ const capturePrivateNpc=npcPrivateReplies===true||npcPrivateReplyCapture===true;
+ const processPrivateNpcReply=npcPrivateReplies===true?createOrdinaryPrivateNpcReplyProducerDraft({db,resolveOrdinaryAdmission}):null;
  const processPriorNpcReply=processPrivateNpcReply?createOrdinaryPrivateNpcFollowupDraft({db,resolveOrdinaryAdmission,processConfirmedMessage:processPrivateNpcReply}):null;
  const readOwnTrophy=typedTrophies?createOwnOrdinaryTrophySummaryReader(db,{includeTypedPlayerNpc}):null;
  async function write(request,lifecycle){
@@ -60,10 +61,10 @@ export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,appr
   const result=await effects.applySignedRequest({request,composeTrustedEffect({personId:verified}){
    if(!ownerAllows(verified)||trophyCanonical&&trophyPerson!==verified)return null;
    personId=verified;
-   return db.prepare(`INSERT INTO ordinary_draft_public_messages(message_id,author_actor_id,author_display_name,client_operation_id,canonical_operation,text,sticker_id,trophy_battle_id,trophy_summary_json,created_at_server)
-     SELECT ?,a.actor_id,a.display_name,?,?,?,?,?,?,? FROM ordinary_draft_profile_admission a WHERE a.person_id=?
+   return db.prepare(`INSERT INTO ordinary_draft_public_messages(message_id,author_actor_id,author_display_name,client_operation_id,canonical_operation,text,sticker_id,trophy_battle_id,trophy_summary_json,created_at_server${capturePrivateNpc?",npc_reply_capture":""})
+     SELECT ?,a.actor_id,a.display_name,?,?,?,?,?,?,?${capturePrivateNpc?",?":""} FROM ordinary_draft_profile_admission a WHERE a.person_id=?
      ON CONFLICT(author_actor_id,client_operation_id) DO UPDATE SET client_operation_id=excluded.client_operation_id
-     WHERE canonical_operation=excluded.canonical_operation`).bind(id,value.clientOperationId,canonical,stickerCanonical||trophyCanonical?null:value.content.text,stickerCanonical?value.content.stickerId:null,trophyCanonical?value.content.trophyBattleId:null,trophyCanonical?JSON.stringify(trophySummary):null,timestamp,verified);
+     WHERE canonical_operation=excluded.canonical_operation`).bind(id,value.clientOperationId,canonical,stickerCanonical||trophyCanonical?null:value.content.text,stickerCanonical?value.content.stickerId:null,trophyCanonical?value.content.trophyBattleId:null,trophyCanonical?JSON.stringify(trophySummary):null,timestamp,...(capturePrivateNpc?[stickerCanonical||trophyCanonical?0:1]:[]),verified);
   }});
   if(result?.ok!==true||!personId)return send({error:'MESSAGE_REJECTED'},403);
   const saved=await db.prepare(`SELECT m.* FROM ordinary_draft_public_messages m JOIN ordinary_draft_profile_admission a ON a.actor_id=m.author_actor_id

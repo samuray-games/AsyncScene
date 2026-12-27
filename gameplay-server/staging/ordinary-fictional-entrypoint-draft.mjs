@@ -63,6 +63,24 @@ export async function validateEqualV4(db,report=()=>{}){
  }
  return true;
 }
+// This optional closure exists only for the fixed fictional equal-cycle
+// fixture. Absence, wrong value, or missing prepared schema leaves the old
+// ordinary chat path unchanged. No schema writes or new deployment.
+async function validatePrivateNpcReplyFixture(db){
+ const required={table:['ordinary_draft_public_messages','ordinary_draft_private_messages','ordinary_draft_private_npc_reply','ordinary_draft_private_npc_pending','ordinary_draft_private_npc_followup'],trigger:[
+  'ordinary_draft_private_npc_reply_source','ordinary_draft_private_npc_reply_immutable','ordinary_draft_private_npc_reply_no_delete',
+  'ordinary_draft_private_npc_capture_intent_immutable','ordinary_draft_private_npc_pending_capture','ordinary_draft_private_npc_pending_immutable','ordinary_draft_private_npc_pending_no_delete',
+  'ordinary_draft_private_npc_followup_immutable','ordinary_draft_private_npc_followup_no_delete']};
+ try{
+  for(const [type,names] of Object.entries(required)){
+   const present=(await db.prepare('SELECT name FROM sqlite_master WHERE type=?').bind(type).all()).results;
+   if(!names.every(name=>present.some(row=>row.name===name)))return false;
+  }
+  const capture=(await db.prepare("PRAGMA table_info('ordinary_draft_public_messages')").all()).results.find(c=>c.name==='npc_reply_capture');
+  const trigger=await db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='ordinary_draft_private_npc_pending_capture'").first();
+  return capture?.notnull===1&&String(capture.dflt_value)==='0'&&typeof trigger?.sql==='string'&&trigger.sql.includes('NEW.npc_reply_capture=1');
+ }catch{return false;}
+}
 async function compose(env,now,report=()=>{}){
  if(env?.ORDINARY_STAGING_ONLY!=='fictional-ordinary-staging'||!['disposable-fictional-v1','disposable-fictional-npc-v2','disposable-fictional-personal-npc-v3','disposable-fictional-equal-cycle-v4'].includes(env.ORDINARY_STAGING_DATASET))return null;
  const npcV2=env.ORDINARY_STAGING_DATASET==='disposable-fictional-npc-v2';
@@ -72,12 +90,13 @@ async function compose(env,now,report=()=>{}){
   if(npcV2&&!await validateV2(env.DB,report))return null;
   if(personalV3&&!await validatePersonalV3(env.DB,report))return null;
   if(equalV4&&!await validateEqualV4(env.DB,report))return null;
+  const npcPrivateReplies=equalV4&&env.ORDINARY_STAGING_PRIVATE_NPC_REPLIES==='fictional-private-npc-replies-v1'&&await validatePrivateNpcReplyFixture(env.DB);
   return createOrdinaryStagingCompositionDraft({env,fixturePeople:people,now,checkPair:equalV4?checkEqualCyclePair:checkBeginnerPair,
    buildGenesis({createdAt,participants}){const r=lifecycle.createBattle({battleId:crypto.randomUUID(),createdAt,deadlineAt:createdAt+600000,participants});return r.ok?r.state:null;},
    isOrdinaryPairAvailable:personalV3?()=>false:allowedPair,namedJudgeRoster:npcV2||personalV3||equalV4?fullOrdinaryRoster:namedJudgeRoster,config:fixture.config,mixed:!personalV3,repeatVoter:!personalV3,
    publicChat:!personalV3,privateChat:!personalV3,revisionChat:!personalV3,moveChat:!personalV3,npcPublicHistory:npcV2,
    playerNpcDraft:personalV3||equalV4,playerNpcReadyDraft:personalV3||equalV4,playerNpcVoteDraft:personalV3||equalV4,
-   combinedPaidVotes:equalV4,playerNpcIncomingDraft:equalV4,humanPairCooldown:equalV4});
+   combinedPaidVotes:equalV4,playerNpcIncomingDraft:equalV4,humanPairCooldown:equalV4,npcPrivateReplies});
  }catch{report('composition_error');return null;}
 }
 // Clock injection is for the disposable local test. Live default remains Date.now.
@@ -88,10 +107,20 @@ export function createOrdinaryFictionalEntrypoint({now=Date.now,diagnostic=code=
   env.ORDINARY_STAGING_NPC_REHEARSAL==='fictional-one-rehearsal-v2'&&env.ORDINARY_STAGING_NPC_DIAGNOSTICS==='fictional-npc-diagnostics-v1'
   ? code=>{try{diagnostic(code);}catch{}} : ()=>{};
  return Object.freeze({
-  async fetch(request,env){
+  async fetch(request,env,context){
    const worker=await compose(env,now);if(!worker)return reject();
-   // Existing signed API only, no new route and no public data access change.
-   return worker.fetch(request);
+   // Existing signed API only, no new route or public data change. An optional
+   // request-local deferred closure is never awaited in the ordinary ACK path.
+   // Register only with the supplied execution context; if registration fails,
+   // the initial gate releases false and no untracked work is started.
+   const tasks=[],lifecycle=typeof context?.waitUntil==='function'?{afterAck:task=>tasks.push(task)}:undefined;
+   const response=await worker.fetch(request,lifecycle);
+   if(response.ok&&tasks.length===1&&lifecycle){
+    let release;const gate=new Promise(resolve=>{release=resolve;});
+    const work=gate.then(run=>run?tasks[0]():undefined).catch(()=>{});
+    try{context.waitUntil(work);release(true);}catch{release(false);}
+   }
+   return response;
   },
   async scheduled(event,env){
    const report=reporter(env);report('scheduled_received');
