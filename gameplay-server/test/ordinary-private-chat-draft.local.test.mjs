@@ -203,6 +203,61 @@ try{
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_npc_reply WHERE source_message_id=?').bind(interruptedId).first()).n,1);
  assert.deepEqual((await (await list(a,58,null,0,privateNpc)).json()).npcReplies,[expected]);
  assert.deepEqual((await db.prepare('SELECT actor_id,points,rep,wins,influence FROM ordinary_draft_progress ORDER BY actor_id').all()).results,progressBefore);
+ // Post-ACK recovery helper is called explicitly in this disposable test.
+ // No live timer and no read-side generation; old work uses its old snapshot.
+ const {createOrdinaryPrivateNpcFollowupDraft}=await import('../src/ordinary-progress/ordinary-private-npc-followup-draft.mjs');
+ const {createOrdinaryPrivateNpcReplyProducerDraft}=await import('../src/ordinary-progress/ordinary-private-npc-reply-producer-draft.mjs');
+ const actualProducer=createOrdinaryPrivateNpcReplyProducerDraft(args);
+ const acceptedOld=async(person,n,key,text)=>{const r=await sendPublic(person,n,key,text);assert.equal(r.status,200);return (await r.json()).message.messageId;};
+ const stuckA=await acceptedOld(a,61,'ordinary_followup_old_1','Старый ожидающий один');
+ const readyA=await acceptedOld(a,62,'ordinary_followup_old_2','Старый ожидающий два');
+ const foreignB=await acceptedOld(b,61,'ordinary_followup_foreign_1','Другая личность — ожидает');
+ const oldSnapshots=[await readPending(stuckA),await readPending(readyA),await readPending(foreignB)];
+ assert.ok(oldSnapshots.every(Boolean));
+ let failOld=true,attempts=[];
+ const followup=createOrdinaryPrivateNpcFollowupDraft({...args,processConfirmedMessage:async sourceId=>{
+  attempts.push(sourceId);if(sourceId===stuckA&&failOld)throw Error('fixture: old producer failure');return actualProducer(sourceId);
+ }});
+ const newAck=async(n,key)=>{const body=JSON.stringify({type:'message.create',clientOperationId:key,content:{text:'Новая обычная фраза '+n}});
+ const r=await publicWithNpc(await signedProfileFixtureRequest(a,{n,now,origin,path:'/v1/ordinary/public-messages',body}));assert.equal(r.status,200);return r.json();};
+ const newOne=await newAck(63,'ordinary_followup_new_1');
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_npc_reply WHERE source_message_id=?').bind(newOne.message.messageId).first()).n,1);
+ assert.deepEqual(await followup(a.personId,newOne.message.messageId),{kind:'deferred'});
+ assert.deepEqual(attempts,[stuckA]);assert.deepEqual(await readPending(stuckA),oldSnapshots[0]);
+ assert.deepEqual(await followup(a.personId,newOne.message.messageId),{kind:'no-new-prior'});assert.equal(attempts.length,1);
+ const newTwo=await newAck(64,'ordinary_followup_new_2');
+ assert.deepEqual(await followup(a.personId,newTwo.message.messageId),{kind:'attempted',result:{kind:'committed'}});
+ assert.deepEqual(attempts,[stuckA,readyA]);assert.equal(await readPending(readyA),null);
+ assert.deepEqual(await readPending(stuckA),oldSnapshots[0]);assert.deepEqual(await readPending(foreignB),oldSnapshots[2]);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_npc_reply WHERE source_message_id=?').bind(newTwo.message.messageId).first()).n,1);
+ failOld=false;
+ const newThree=await newAck(65,'ordinary_followup_new_3');
+ assert.deepEqual(await followup(a.personId,newThree.message.messageId),{kind:'attempted',result:{kind:'committed'}});
+ assert.deepEqual(attempts,[stuckA,readyA,stuckA]);assert.equal(await readPending(stuckA),null);
+ assert.deepEqual(await readPending(foreignB),oldSnapshots[2]);
+ for(const id of [stuckA,readyA,newOne.message.messageId,newTwo.message.messageId,newThree.message.messageId])assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_npc_reply WHERE source_message_id=?').bind(id).first()).n,1);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_npc_followup').first()).n,3);
+ assert.deepEqual((await (await list(a,66,null,0,privateNpc)).json()).npcReplies,[expected]);
+ assert.deepEqual((await db.prepare('SELECT actor_id,points,rep,wins,influence FROM ordinary_draft_progress ORDER BY actor_id').all()).results,progressBefore);
+ // Explicit request-bound closure registration: never start old work in the
+ // ordinary ACK path. Test adapter runs exactly the returned closure after ACK.
+ const hookOld=await acceptedOld(a,67,'ordinary_followup_hook_old_1','Старый pending для адаптера');
+ const hookBody=JSON.stringify({type:'message.create',clientOperationId:'ordinary_followup_hook_new_1',content:{text:'Новый текст для адаптера'}});
+ const hookRequest=n=>signedProfileFixtureRequest(a,{n,now,origin,path:'/v1/ordinary/public-messages',body:hookBody});
+ let deferred=[];
+ const hookResponse=await publicWithNpc(await hookRequest(68),{afterAck:task=>deferred.push(task)});
+ assert.equal(hookResponse.status,200);const hookAck=await hookResponse.json();
+ assert.equal(deferred.length,1);assert.ok(await readPending(hookOld));
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_npc_reply WHERE source_message_id=?').bind(hookAck.message.messageId).first()).n,1);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_npc_followup WHERE trigger_source_message_id=?').bind(hookAck.message.messageId).first()).n,0);
+ assert.deepEqual(await deferred[0](),{kind:'attempted',result:{kind:'committed'}});
+ assert.equal(await readPending(hookOld),null);
+ const repeatHook=await publicWithNpc(await hookRequest(69),{afterAck:task=>deferred.push(task)});
+ assert.equal(repeatHook.status,200);assert.deepEqual(await repeatHook.json(),hookAck);assert.equal(deferred.length,1);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_npc_followup WHERE trigger_source_message_id=?').bind(hookAck.message.messageId).first()).n,1);
+ assert.deepEqual((await db.prepare('SELECT actor_id,points,rep,wins,influence FROM ordinary_draft_progress ORDER BY actor_id').all()).results,progressBefore);
+ console.log(useD1?'ORDINARY_PRIVATE_NPC_POST_ACK_ADAPTER_D1_PASS':'ORDINARY_PRIVATE_NPC_POST_ACK_ADAPTER_SQLITE_PASS');
+ console.log(useD1?'ORDINARY_PRIVATE_NPC_POST_ACK_FOLLOWUP_D1_PASS':'ORDINARY_PRIVATE_NPC_POST_ACK_FOLLOWUP_SQLITE_PASS');
  console.log(useD1?'ORDINARY_PRIVATE_NPC_PRODUCER_ACK_RECOVERY_D1_PASS':'ORDINARY_PRIVATE_NPC_PRODUCER_ACK_RECOVERY_SQLITE_PASS');
  console.log(useD1?'ORDINARY_PRIVATE_NPC_PRODUCER_CONFIRMED_TEXT_D1_PASS':'ORDINARY_PRIVATE_NPC_PRODUCER_CONFIRMED_TEXT_SQLITE_PASS');
  console.log(useD1?'ORDINARY_PRIVATE_NPC_PENDING_CAPTURE_D1_PASS':'ORDINARY_PRIVATE_NPC_PENDING_CAPTURE_SQLITE_PASS');

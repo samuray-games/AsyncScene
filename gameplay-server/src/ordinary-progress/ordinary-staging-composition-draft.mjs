@@ -77,14 +77,14 @@ export function createOrdinaryStagingCompositionDraft({env,fixturePeople,now,che
   readOwnNpcWitnessFact:createOrdinaryNpcWitnessFactDraft(db,{includeTypedPlayerNpc:playerNpcVoteDraft===true}),
   readOwnNpcPairMemory:createOrdinaryNpcPairMemoryDraft(db),
   readOwnNpcRelationship:createOrdinaryNpcRelationshipDraft(db),
-  async fetch(request){
+  async fetch(request,lifecycle){
    const url=new URL(request.url);
    if(url.origin!==origin)return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}});
    const path=url.pathname;
    if(request.headers.has("authorization")||request.headers.has("cookie"))return new Response(null,{status:401,headers:{"Cache-Control":"no-store"}});
    if(path==='/v1/ordinary-profile')return profile.enter(request);
    if(path==='/v1/ordinary/npc-initiative'&&incoming)return incoming(request);
-   if(path==='/v1/ordinary/public-messages'&&pub)return pub(request);
+   if(path==='/v1/ordinary/public-messages'&&pub)return pub(request,npcPrivateReplies===true?lifecycle:undefined);
    if(path==='/v1/ordinary/private-messages'&&dm)return dm(request);
    if(path.startsWith('/v1/ordinary/messages/')&&path.endsWith('/move-to-dm')&&move)return move(request);
    if(path.startsWith('/v1/ordinary/messages/')&&revisions)return revisions(request);

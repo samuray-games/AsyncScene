@@ -31,3 +31,22 @@ BEGIN SELECT RAISE(ABORT,'ORDINARY_PRIVATE_NPC_PENDING_IMMUTABLE'); END;
 CREATE TRIGGER ordinary_draft_private_npc_pending_no_delete
 BEFORE DELETE ON ordinary_draft_private_npc_pending
 BEGIN SELECT RAISE(ABORT,'ORDINARY_PRIVATE_NPC_PENDING_IMMUTABLE'); END;
+
+-- Disposable post-ACK recovery receipt. One older source chosen for a new
+-- confirmed ordinary text. No new reply decision, RNG, route or live timer.
+CREATE TABLE ordinary_draft_private_npc_followup (
+ owner_actor_id TEXT NOT NULL,
+ trigger_source_message_id TEXT NOT NULL,
+ older_source_message_id TEXT NOT NULL,
+ PRIMARY KEY(owner_actor_id,trigger_source_message_id),
+ FOREIGN KEY(owner_actor_id,trigger_source_message_id) REFERENCES ordinary_draft_private_npc_pending(owner_actor_id,source_message_id),
+ FOREIGN KEY(owner_actor_id,older_source_message_id) REFERENCES ordinary_draft_private_npc_pending(owner_actor_id,source_message_id),
+ CHECK(trigger_source_message_id<>older_source_message_id)
+);
+CREATE INDEX ordinary_draft_private_npc_followup_older_idx ON ordinary_draft_private_npc_followup(owner_actor_id,older_source_message_id);
+CREATE TRIGGER ordinary_draft_private_npc_followup_immutable
+BEFORE UPDATE ON ordinary_draft_private_npc_followup
+BEGIN SELECT RAISE(ABORT,'ORDINARY_PRIVATE_NPC_FOLLOWUP_IMMUTABLE'); END;
+CREATE TRIGGER ordinary_draft_private_npc_followup_no_delete
+BEFORE DELETE ON ordinary_draft_private_npc_followup
+BEGIN SELECT RAISE(ABORT,'ORDINARY_PRIVATE_NPC_FOLLOWUP_IMMUTABLE'); END;

@@ -199,6 +199,34 @@ test('actual native own completed trophy summary excludes private lines and outs
   assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeShare);
   console.log(process.env.ORDINARY_PUBLIC_TROPHY_D1==='1'?'ORDINARY_PRIVATE_NPC_NATIVE_RECOGNIZED_D1_PASS':'ORDINARY_PRIVATE_NPC_NATIVE_RECOGNIZED_SQLITE_PASS',final.recognizedOutcome,expected);
   console.log(process.env.ORDINARY_PUBLIC_TROPHY_D1==='1'?'ORDINARY_PRIVATE_NPC_COMPOSED_D1_PASS':'ORDINARY_PRIVATE_NPC_COMPOSED_SQLITE_PASS');
+  // Actual composed signed route registers the deferred older reaction but
+  // does not run it until this disposable adapter has received the new ACK.
+  clock++;
+  const oldOp={type:'message.create',clientOperationId:'native_post_ack_old_1',content:{text:'Старая реплика: обработчик ещё не работал.'}};
+  const pendingResponse=await post(b,126,oldOp,chat);
+  assert.equal(pendingResponse.status,200);const oldAck=await pendingResponse.json(),oldSource=oldAck.message.messageId;
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_npc_reply WHERE source_message_id=?').bind(oldSource).first()).n,0);
+  clock++;
+  const newOp={type:'message.create',clientOperationId:'native_post_ack_new_1',content:{text:'Новая обычная реплика.'}};
+  const requestAfterAck=n=>messageRequest(b,n,'POST',p,JSON.stringify(newOp));
+  const tasks=[];
+  const newResponse=await reactionApp.fetch(await requestAfterAck(127),{afterAck:task=>tasks.push(task)});
+  assert.equal(newResponse.status,200);const newAck=await newResponse.json(),newSource=newAck.message.messageId;
+  assert.equal(tasks.length,1);
+  const rowFor=source=>db.prepare('SELECT reply_id,reply_text,npc_id FROM ordinary_draft_private_npc_reply WHERE source_message_id=?').bind(source).first();
+  const freshBefore=await rowFor(newSource);assert.equal(freshBefore.reply_text,expected);
+  assert.equal(await rowFor(oldSource),null);
+  assert.deepEqual(await tasks[0](),{kind:'attempted',result:{kind:'committed'}});
+  const recoveredOld=await rowFor(oldSource);assert.equal(recoveredOld.reply_text,expected);assert.notEqual(recoveredOld.reply_id,freshBefore.reply_id);
+  const recoveredMail=await (await readPrivate(b,128)).json();
+  assert.equal(recoveredMail.npcReplies.length,3);
+  assert.deepEqual(new Set(recoveredMail.npcReplies.map(m=>m.messageId)),new Set([npcReply.messageId,recoveredOld.reply_id,freshBefore.reply_id]));
+  assert.deepEqual(await (await readPrivate(a,128)).json(),beforeA);
+  const retry=await reactionApp.fetch(await requestAfterAck(129),{afterAck:task=>tasks.push(task)});
+  assert.equal(retry.status,200);assert.deepEqual(await retry.json(),newAck);assert.equal(tasks.length,1);
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeShare);
+  console.log(process.env.ORDINARY_PUBLIC_TROPHY_D1==='1'?'ORDINARY_PRIVATE_NPC_COMPOSED_POST_ACK_D1_PASS':'ORDINARY_PRIVATE_NPC_COMPOSED_POST_ACK_SQLITE_PASS');
+
   console.log(process.env.ORDINARY_PUBLIC_TROPHY_D1==='1'?'ORDINARY_PUBLIC_TROPHY_TYPED_D1_PASS':'ORDINARY_PUBLIC_TROPHY_TYPED_SQLITE_PASS');
  }finally{Date.now=realNow;await dispose();}
 });

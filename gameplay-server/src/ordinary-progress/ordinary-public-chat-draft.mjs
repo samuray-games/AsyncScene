@@ -3,6 +3,7 @@
 import {canonicalizePublicMessageOperation,createPublicMessage} from '../../../messaging-server/src/message-contract.mjs';
 import {createK1RequestVerifier} from '../../production/k1-request-auth.mjs';
 import {createSessionEffectStore} from '../../production/session-effect-store.mjs';
+import {createOrdinaryPrivateNpcFollowupDraft} from './ordinary-private-npc-followup-draft.mjs';
 import {createOrdinaryPrivateNpcReplyProducerDraft} from './ordinary-private-npc-reply-producer-draft.mjs';
 import {isOrdinaryStickerId,parseStickerOperation} from './ordinary-sticker-message-draft.mjs';
 import {createOwnOrdinaryTrophySummaryReader,parseTrophyOperation,validateTrophySummary} from './ordinary-trophy-summary.local.mjs';
@@ -32,8 +33,9 @@ export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,appr
  const ownerAllows=id=>{const p=resolveOrdinaryAdmission(id);return p?.personId===id&&p.role==='citizen';};
  const effects=createSessionEffectStore({...seam,expectedMethod:'POST',expectedPath:path});
  const processPrivateNpcReply=npcPrivateReplies?createOrdinaryPrivateNpcReplyProducerDraft({db,resolveOrdinaryAdmission}):null;
+ const processPriorNpcReply=processPrivateNpcReply?createOrdinaryPrivateNpcFollowupDraft({db,resolveOrdinaryAdmission,processConfirmedMessage:processPrivateNpcReply}):null;
  const readOwnTrophy=typedTrophies?createOwnOrdinaryTrophySummaryReader(db,{includeTypedPlayerNpc}):null;
- async function write(request){
+ async function write(request,lifecycle){
   let value;
   try{value=await readBody(request,approvedSettings.maxBodyBytes);}catch{return send({error:'INVALID_MESSAGE'},400);}
   const parsed=canonicalizePublicMessageOperation(value),stickerCanonical=parseStickerOperation(value);
@@ -73,6 +75,13 @@ export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,appr
   // On a transient failure the durable pending row remains for the same retry.
   if(processPrivateNpcReply&&saved.text!=null&&saved.sticker_id==null&&saved.trophy_battle_id==null){
    try{await processPrivateNpcReply(saved.message_id);}catch{/* pending stays for retry */}
+   // Register only a deferred closure, never await older work in the public
+   // response path. The trusted disposable reply adapter runs it after ACK.
+   // The same operation retry may recover its own result but never queues
+   // another older source. Absent the explicit seam, no background work.
+   if(id===saved.message_id&&typeof lifecycle?.afterAck==='function'){
+    try{lifecycle.afterAck(()=>processPriorNpcReply(personId,saved.message_id));}catch{/* durable pending remains */}
+   }
   }
   return send(ack);
  }
@@ -101,10 +110,10 @@ export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,appr
   }
   return send(response);
  }
- return async function handle(request){
+ return async function handle(request,lifecycle){
   const url=new URL(request.url);
   if(url.origin!==expectedDestinationOrigin||url.pathname!==path||request.headers.has('authorization')||request.headers.has('cookie'))return send({error:'UNAUTHORIZED'},401);
-  if(request.method==='POST'&&!url.search)return write(request);
+  if(request.method==='POST'&&!url.search)return write(request,lifecycle);
   if(request.method==='GET')return list(request,url);
   return send({error:'NOT_FOUND'},404);
  };
