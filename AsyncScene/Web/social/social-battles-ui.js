@@ -802,7 +802,8 @@
           }
         }
       }
-      if (moveToEnd && mount.chat && state.battles.length) mount.chat.append(mount.block);
+      if (moveToEnd && mount.chat && state.battles.length &&
+          !(mount.ordinaryCounter && mount.block.closest("#ordinaryNetworkPublicChat"))) mount.chat.append(mount.block);
       root.Game.UI?.updateMobileCounters?.();
       root.Game.SocialSpectator?.syncResult?.();
       if (followResult) chat.scrollTop = chat.scrollHeight;

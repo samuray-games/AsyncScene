@@ -16,6 +16,10 @@ export function mountOrdinaryPublicChat(target,config,sessionId,{ownActorId=null
  const button=el("button","btn","Заслать");button.type="submit";const status=el("p");status.setAttribute("role","status");form.append(input,button);
  const privatePreview=el("div");privatePreview.id="ordinaryNetworkPrivatePreview";privatePreview.hidden=true;
  panel.append(heading,log,privatePreview,form,status);target.prepend(panel);
+ // The signed battle controller owns this one existing block. Place it inside
+ // the square above the composer; do not duplicate its cards or handlers.
+ const battleBlock=target.querySelector(":scope > #socialBattlesBlock");
+ if(battleBlock)panel.insertBefore(battleBlock,form);
  let disposed=false,after=0,revisionAfter=0,sending=false,polling=false,timer=null,pending=null;
  const seen=new Map(), recipients=new Map();
  const current=()=>!disposed&&entry.acceptsSession(sessionId)&&entry.networkMount()===target;

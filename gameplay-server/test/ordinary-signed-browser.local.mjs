@@ -473,6 +473,19 @@ async function run(browser,tree,tls){
    await A.getByRole('button',{name:'Вызвать',exact:true}).click();
    const cardA=A.locator('.sb-card').first();await cardA.locator('.sb-commit').waitFor({state:'visible',timeout:15000});
    const id=await cardA.getAttribute('data-battle-id');assert.ok(id);
+    await A.waitForFunction(id=>{
+     const panel=document.getElementById('ordinaryNetworkPublicChat');
+     const block=document.getElementById('socialBattlesBlock');
+     const form=panel?.querySelector('form.chatInputRow');
+     const card=block?.querySelector('.sb-card[data-battle-id="'+id+'"]');
+     const head=card?.querySelector('.sb-card-head');
+     if(!panel||!block||!form||!head||block.parentElement!==panel||block.nextElementSibling!==form)return false;
+     const r=head.getBoundingClientRect(),mount=document.getElementById('ordinaryNetworkBattleMount').getBoundingClientRect();
+     const x=r.left+r.width/2,y=r.top+r.height/2;
+     return y>=mount.top&&y<=mount.bottom&&head.contains(document.elementFromPoint(x,y));
+    },id,{timeout:15000});
+    assert.equal(await A.locator('#socialBattlesBlock').count(),1);
+    console.log(tree+' ORDINARY_CARD_ABOVE_COMPOSER_BROWSER_PASS');
    await cardA.getByLabel('Тип атаки',{exact:true}).selectOption('N');await cardA.getByLabel('Тип защиты',{exact:true}).selectOption('C');
    await cardA.getByRole('button',{name:'Готово',exact:true}).click();
    await A.waitForFunction(id=>Game.SocialBattles.controller.state.views.get(id)?.selfCommitted===true,id,{timeout:15000});
