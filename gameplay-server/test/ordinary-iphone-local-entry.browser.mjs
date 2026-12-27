@@ -17,10 +17,18 @@ const tmp=mkdtempSync(join(tmpdir(),'ordinary-iphone-local-'));
 execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-sha256','-nodes','-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost','-keyout',join(tmp,'key.pem'),'-out',join(tmp,'cert.pem')],{stdio:'ignore'});
 const staticRoot=resolve(new URL('../../docs/',import.meta.url).pathname);
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.json':'application/json','.jpg':'image/jpeg','.webp':'image/webp','.mp3':'audio/mpeg'};
-let env,app,origin,browser;
+let env,app,origin,browser,issuedByButton;
+let startRequests=0;
 const server=https.createServer({key:readFileSync(join(tmp,'key.pem')),cert:readFileSync(join(tmp,'cert.pem'))},async(req,res)=>{
  try{
-  const url=new URL(req.url,origin);if(url.pathname.startsWith('/v1/')){
+  const url=new URL(req.url,origin);
+  if(url.pathname==='/start-test'){
+   if(req.method!=='POST'||req.headers.origin!==origin||url.search)return res.writeHead(403,{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}).end();
+   startRequests++;const invite=await app.issueOwnerInvite({expiresInMs:600000});
+   if(invite.outcome!=='issued')return res.writeHead(409,{'Cache-Control':'no-store'}).end();
+   issuedByButton=invite;return res.writeHead(303,{Location:invite.href,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}).end();
+  }
+  if(url.pathname.startsWith('/v1/')){
    const chunks=[];for await(const chunk of req)chunks.push(chunk);const request=new Request(url,{method:req.method,headers:req.headers,...(!['GET','HEAD'].includes(req.method)?{body:Buffer.concat(chunks)}:{})});
    const response=await app.fetch(request,env);res.writeHead(response.status,Object.fromEntries(response.headers));return res.end(Buffer.from(await response.arrayBuffer()));
   }
@@ -29,7 +37,7 @@ const server=https.createServer({key:readFileSync(join(tmp,'key.pem')),cert:read
   else if(url.pathname==='/ordinary-iphone-local-invited-entry.js')file=new URL('../staging/ordinary-iphone-local-invited-entry.js',import.meta.url);
   else if(url.pathname.startsWith('/AsyncScene/')){file=resolve(staticRoot,url.pathname==='/AsyncScene/'?'index.html':url.pathname.slice('/AsyncScene/'.length));if(!file.startsWith(staticRoot+sep))return res.writeHead(404).end();}
   else return res.writeHead(404).end();
-  try{const bytes=readFileSync(file);res.writeHead(200,{'Content-Type':mime[extname(file instanceof URL?file.pathname:file)]||'application/octet-stream','Cache-Control':'no-store'});return res.end(bytes);}catch{return res.writeHead(404).end();}
+  try{let bytes=readFileSync(file);if(url.pathname==='/'){bytes=Buffer.from(bytes.toString('utf8').replace('<div id="chatHeader">','<form id="startTest" method="POST" action="/start-test"><button type="submit">Подготовить тестовую базу и начать один закрытый тест</button></form><script>if(location.hash)document.getElementById("startTest").hidden=true;</script><div id="chatHeader">'));}res.writeHead(200,{'Content-Type':mime[extname(file instanceof URL?file.pathname:file)]||'application/octet-stream','Cache-Control':'no-store','Referrer-Policy':url.pathname==='/'?'same-origin':'no-referrer'});return res.end(bytes);}catch{return res.writeHead(404).end();}
  }catch(e){console.error('local fixture error',e.message);return res.writeHead(500).end();}
 });
 try{
@@ -45,13 +53,21 @@ try{
  assert.equal(row('SELECT COUNT(*) AS n FROM ordinary_draft_profile_admission').n,0);
  assert.equal(row('SELECT COUNT(*) AS n FROM gameplay_identity_sessions').n,0);
  assert.equal((await app.fetch(new Request(origin+'/v1/owner/invite'),env)).status,404);
- const invite=await app.issueOwnerInvite({expiresInMs:600000});assert.equal(invite.outcome,'issued');
- assert.equal((await app.issueOwnerInvite({expiresInMs:600000})).outcome,'rejected');
+ assert.equal(row('SELECT COUNT(*) AS n FROM gameplay_identity_registration_invites').n,0);
  browser=await chromium.launch({...(process.env.ORDINARY_CHROMIUM_EXECUTABLE?{executablePath:process.env.ORDINARY_CHROMIUM_EXECUTABLE}:{}),headless:true});
  const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:430,height:932},isMobile:true,hasTouch:true});
  const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  const cdp=await context.newCDPSession(page);await cdp.send('WebAuthn.enable');await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
- await page.goto(invite.href);await page.getByRole('button',{name:'Начать вход'}).click();
+ await page.goto(origin+'/');
+ const startResponse=page.waitForResponse(r=>r.url()===origin+'/start-test'&&r.request().method()==='POST');
+ await page.getByRole('button',{name:'Подготовить тестовую базу и начать один закрытый тест'}).click();
+ assert.equal((await startResponse).status(),303);
+ assert.equal(startRequests,1);assert.equal(issuedByButton?.outcome,'issued');
+ await page.waitForURL(issuedByButton.href);
+ assert.equal(row('SELECT COUNT(*) AS n FROM gameplay_identity_registration_invites').n,1);
+ assert.equal((await app.issueOwnerInvite({expiresInMs:600000})).outcome,'rejected');
+ console.log('ORDINARY_IPHONE_LOCAL_START_BUTTON_NATIVE_PASS');
+ await page.getByRole('button',{name:'Начать вход'}).click();
  await page.getByRole('button',{name:'Создать ключ входа'}).click({timeout:15000});
  await page.getByRole('button',{name:'Подтвердить вход'}).click({timeout:15000});
  await page.getByText('Устройство подтверждено.').waitFor({timeout:15000});
