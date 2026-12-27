@@ -1,0 +1,98 @@
+// Real DOM component proof with synthetic owner-mailbox replies. The signed
+// server response is separately covered in ordinary-private-chat-draft.local.test.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createServer} from 'node:http';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+import {chromium,webkit} from 'playwright';
+
+const root=process.env.POLEMIA_REPO||fileURLToPath(new URL('../',import.meta.url));
+const npcText='ЛИЧНАЯ NPC ФИКСТУРА';
+const reply={messageId:'11111111-1111-4111-8111-111111111111',kind:'npc-private-reaction',npcId:'npc_rin',npcDisplayName:'Рин',text:npcText,createdAtServer:'2026-12-27T00:00:00.000Z'};
+const human={messageId:'human-1',channel:'private',kind:'text',state:'active',authorActorId:'ordinary-network-A',recipientActorId:'ordinary-network-C',authorDisplayName:'Альфа',recipientDisplayName:'Чарли',content:{text:'Человеческая личка'},revision:1};
+function serve(tree){
+ const base=path.resolve(root,tree);
+ return createServer((req,res)=>{
+  const url=new URL(req.url,'http://127.0.0.1');
+  if(url.pathname==='/'){
+   const late=url.searchParams.get('case')==='late';
+   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
+   return res.end(`<!doctype html><meta charset="utf-8"><body><div id="mount"><section id="public"><div id="preview" hidden></div></section></div>
+   <script type="module">
+   import {mountOrdinaryPrivateChat} from "/social/ordinary-private-chat.local.mjs";
+   const root=document.getElementById("mount"),publicPanel=document.getElementById("public"),preview=document.getElementById("preview");
+   let active="A",releaseLate=null,withdrawn=false;const queues={A:[],B:[]};
+   const row=${JSON.stringify(reply)},human=${JSON.stringify(human)};
+   const full={messages:[human],nextAfter:1,hasMore:false,npcReplies:[row]};
+   const empty={messages:[],nextAfter:0,hasMore:false};
+   const state=window.fixture={reads:{A:0,B:0},sends:0,lateReady:false,lateDelivered:false,enqueue:(id,value)=>queues[id].push(value),withdraw:()=>{withdrawn=true;}};
+   const apiFor=sessionId=>({
+    listOrdinaryPrivateMessages(after){
+     state.reads[sessionId]++;
+     if(sessionId==="A"&&${JSON.stringify(late)}&&!state.lateReady){state.lateReady=true;return new Promise(resolve=>{releaseLate=()=>{state.lateDelivered=true;resolve(full);};});}
+     return Promise.resolve(queues[sessionId].shift()||(sessionId==="A"&&!withdrawn?{...full,messages:after?[]:[human],nextAfter:Math.max(1,after)}:{...empty,nextAfter:after}));
+    },
+    dispose(){},sendOrdinaryPrivateMessage(){state.sends++;throw Error("unexpected write");}
+   });
+   window.Game={NPC:{PLAYERS:[{id:"npc_rin",name:"Рин",role:"crowd"}]},OrdinaryGameplayEntry:{networkMount:()=>root,acceptsSession:id=>id===active},
+   SocialConfig:{ordinaryDraftConfig:()=>({privateChat:true})},SocialSession:{SESSION_EVENT:"fixture-session-change"},SocialApi:{create:({sessionId})=>apiFor(sessionId)}};
+   const mount=id=>mountOrdinaryPrivateChat(root,{apiOrigin:location.origin,revisionChat:false},id,"ordinary-network-"+id,{panel:publicPanel,privatePreview:preview});
+   mount("A");
+   state.switchToB=()=>{active="B";window.dispatchEvent(new Event("fixture-session-change"));mount("B");};
+   state.releaseLate=()=>releaseLate?.();
+   document.body.dataset.fixtureReady="true";
+   </script></body>`);
+  }
+  let decoded;try{decoded=decodeURIComponent(url.pathname);}catch{return res.writeHead(400).end();}
+  const file=path.resolve(base,'.'+decoded);
+  if(!file.startsWith(base+path.sep))return res.writeHead(404).end();
+  try{res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'no-store'});res.end(readFileSync(file));}
+  catch{if(!res.headersSent)res.writeHead(404);res.end();}
+ });
+}
+const engine=process.env.BROWSER_ENGINE==='webkit'?'webkit':'chromium';
+const binary=process.env.CHROMIUM;
+if(engine==='chromium')assert.ok(binary);
+const browser=engine==='webkit'?await webkit.launch({headless:true}):await chromium.launch({executablePath:binary,headless:true});
+try{
+ for(const tree of ['docs','AsyncScene/Web']){
+  const server=serve(tree);await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
+  const origin='http://127.0.0.1:'+server.address().port;
+  const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
+  try{
+   await ctx.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+   const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+   const contact=()=>page.getByRole('button',{name:'Рин · NPC',exact:true});
+   await page.goto(origin+'/',{waitUntil:'domcontentloaded'});await contact().waitFor({state:'visible'});
+   await contact().click();const log=page.locator('#ordinaryNetworkPrivateChatLog');
+   assert.equal(await log.getByText(npcText,{exact:true}).count(),1);
+   assert.equal(await page.locator('#ordinaryNetworkPrivateChat form').isVisible(),false);
+   assert.equal(await page.locator('#public').getByText(npcText,{exact:true}).count(),0);
+   assert.equal(await page.evaluate(()=>window.fixture.sends),0);
+   await page.getByRole('button',{name:'Чарли',exact:true}).click();
+   assert.equal(await log.getByText(human.content.text,{exact:true}).count(),1);
+   assert.equal(await page.locator('#ordinaryNetworkPrivateChat form').isVisible(),true);
+   await page.reload({waitUntil:'domcontentloaded'});await contact().waitFor({state:'visible'});await contact().click();
+   assert.equal(await log.getByText(npcText,{exact:true}).count(),1);
+   // A validated page withdraws the sidecar; a following malformed page must
+   // not leave stale content from the earlier visible selection.
+   await page.evaluate(()=>{window.fixture.withdraw();window.fixture.enqueue("A",{messages:[],nextAfter:2,hasMore:true});window.fixture.enqueue("A",{messages:null,nextAfter:2,hasMore:false});window.fixture.enqueue("A",{messages:[],nextAfter:2,hasMore:false});});
+   await page.getByText('История лички пока недоступна.',{exact:true}).waitFor({state:'visible'});
+   assert.equal(await contact().count(),0);assert.equal(await log.getByText(npcText,{exact:true}).count(),0);
+   await page.getByText('История лички пока недоступна.',{exact:true}).waitFor({state:'hidden'});
+   assert.equal(await contact().count(),0);assert.equal(await log.getByText(npcText,{exact:true}).count(),0);
+   await page.goto(origin+'/?case=late',{waitUntil:'domcontentloaded'});
+   await page.waitForFunction(()=>window.fixture.lateReady);
+   await page.evaluate(()=>window.fixture.switchToB());
+   await page.waitForFunction(()=>window.fixture.reads.B>0);
+   await page.evaluate(()=>window.fixture.releaseLate());
+   await page.waitForFunction(()=>window.fixture.lateDelivered);
+   assert.equal(await contact().count(),0);
+   assert.equal(await page.getByText(npcText,{exact:true}).count(),0);
+   assert.equal(await page.evaluate(()=>window.fixture.sends),0);
+   assert.deepEqual(errors,[]);
+   console.log(tree+' ORDINARY_PRIVATE_NPC_CONTACT_COMPONENT_BROWSER_PASS');
+  }finally{await ctx.close();await new Promise(resolve=>server.close(resolve));}
+ }
+}finally{await browser.close();}

@@ -221,8 +221,12 @@ jobs:
           trap 'rm -f "$log"' EXIT
           node gameplay-server/test/ordinary-private-chat-draft.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_PRIVATE_CHAT_SIGNED_SQLITE_PASS' "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_REPLY_OWN_SQLITE_PASS' "$log"
           ORDINARY_PRIVATE_CHAT_WORKERD=1 node gameplay-server/test/ordinary-private-chat-draft.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_PRIVATE_CHAT_SIGNED_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_REPLY_OWN_D1_PASS' "$log"
+          node gameplay-server/test/ordinary-private-npc-reaction-fact.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_FACT_SQLITE_PASS' "$log"
       - name: Ordinary author revisions and tombstone on disposable D1
         env:
           WRANGLER_SEND_METRICS: 'false'
@@ -503,6 +507,9 @@ jobs:
           grep -Fxq 'AsyncScene/Web RETURN_EXISTING_ORDINARY_LOCAL_WORLD PASS' "$log"
           grep -Fxq 'docs ORDINARY_STARTUP_RETRY_COMPONENT_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_STARTUP_RETRY_COMPONENT_BROWSER_PASS' "$log"
+          node tests/ordinary-private-npc-ui.browser.test.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_PRIVATE_NPC_CONTACT_COMPONENT_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_PRIVATE_NPC_CONTACT_COMPONENT_BROWSER_PASS' "$log"
 
 
       - name: Actual ordinary signed browser cycle in both game copies
@@ -805,6 +812,17 @@ jobs:
           test "$(node -p "require('playwright/package.json').version")" = "1.58.2"
           openssl version
           node --input-type=module -e "import {webkit} from 'playwright'; import {accessSync,constants} from 'node:fs'; accessSync(webkit.executablePath(),constants.X_OK); console.log('LOCKED_WEBKIT_PREINSTALLED',webkit.executablePath());"
+      - name: Actual WebKit private NPC contact component
+        env:
+          BROWSER_ENGINE: webkit
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tests/ordinary-private-npc-ui.browser.test.mjs | tee "$log"
+          grep -Fxq 'docs ORDINARY_PRIVATE_NPC_CONTACT_COMPONENT_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_PRIVATE_NPC_CONTACT_COMPONENT_BROWSER_PASS' "$log"
       - name: Actual WebKit loopback start form origin
         env:
           BROWSER_ENGINE: webkit

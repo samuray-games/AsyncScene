@@ -44,6 +44,20 @@ export function createOrdinaryPlayerNpcHistoryDraft(db){
   return (rows.results||[]).filter(valid).map(r=>{const {sequence,...fact}=project(r);return fact;});
  };
 }
+// Internal candidate only: the caller is the verified participant's own
+// ordinary private reply owner, never public chat, another mailbox or an NPC
+// pretending to be an admitted citizen. No write, new identity or route.
+export function createOrdinaryPlayerNpcPrivateReactionFactDraft(db){
+ return async function readOwnPrivateNpcReactionFact(personId,npcId){
+  if(typeof personId!=='string'||!personId||personId.length>64||!Object.hasOwn(npcNames,npcId))return null;
+  const rows=await db.prepare(terminal+conditions+' AND a.person_id=? AND npc.actor_id=? ORDER BY r.sequence DESC LIMIT 1').bind(personId,npcId).all();
+  const row=rows.results?.[0];
+  if(!row||row.npcId!==npcId||!valid(row))return null;
+  // Canonical recognition is from the citizen's A side, as in local play.
+  const block={A_WIN:'defeat',B_WIN:'victory',DRAW:'neutral'}[row.recognizedOutcome];
+  return Object.freeze({npcId:row.npcId,block,battleId:row.battleId,completedAt:row.completedAt});
+ };
+}
 export function createOrdinaryPlayerNpcWitnessDraft(db){
  return async function readActualNpcWitness(npcId){
   if(!Object.hasOwn(npcNames,npcId))return [];

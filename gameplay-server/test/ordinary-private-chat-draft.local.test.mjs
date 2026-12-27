@@ -15,7 +15,7 @@ const useD1=process.env.ORDINARY_PRIVATE_CHAT_WORKERD==='1';
 const sql=useD1?null:new DatabaseSync(':memory:');
 let platform=null,tmp=null,db;
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
-const files=[...readdirSync(new URL('../migrations/',import.meta.url)).sort().map(name=>'../migrations/'+name),'../production/identity-session-schema.sql',...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-message-operation-draft.sql','ordinary-public-chat-draft.sql','ordinary-private-chat-draft.sql'].map(name=>'./fixtures/ordinary-progress/'+name)];
+const files=[...readdirSync(new URL('../migrations/',import.meta.url)).sort().map(name=>'../migrations/'+name),'../production/identity-session-schema.sql',...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-message-operation-draft.sql','ordinary-public-chat-draft.sql','ordinary-private-chat-draft.sql','ordinary-private-npc-reply-draft.sql'].map(name=>'./fixtures/ordinary-progress/'+name)];
 if(useD1){
  const {getPlatformProxy}=await import('wrangler');
  tmp=mkdtempSync(join(tmpdir(),'ordinary-private-chat-d1-'));
@@ -105,7 +105,46 @@ try{
  assert.equal(await count(),3);
  const receipts=(await db.prepare('SELECT kind,entity_id FROM ordinary_draft_message_operation ORDER BY kind,entity_id').all()).results;
  assert.equal(receipts.length,4);assert.equal(new Set(receipts.map(r=>r.entity_id)).size,4);
- owners.delete(a.personId);assert.equal((await list(a,27)).status,401);assert.equal((await send(a,28,content(c,'Отозван','ordinary_dm_revoked_0001'))).status,403);
+ // Own-only NPC system fact fixture: no selection, speech generator or NPC identity.
+ const makeNpc=()=>createOrdinaryPrivateChatDraft({...args,npcPrivateReplies:true});
+ let privateNpc=makeNpc();
+ const beforeNpcA=await (await list(a,40,null,0,privateNpc)).json();
+ const beforeNpcB=await (await list(b,41,null,0,privateNpc)).json();
+ const beforeNpcC=await (await list(c,42,null,0,privateNpc)).json();
+ assert.equal(Object.hasOwn(beforeNpcA,'npcReplies'),false);
+ const noneAck=await sendPublic(a,43,'ordinary_npc_no_reply_fixture_1','Обычная реплика без реакции');
+ assert.equal(noneAck.status,200);const noneSource=(await noneAck.json()).message.messageId;
+ const publicBefore=await (await publicChat(await signedProfileFixtureRequest(c,{n:44,now,origin,method:'GET',path:'/v1/ordinary/public-messages?after=0'}))).json();
+ const progressBefore=(await db.prepare('SELECT actor_id,points,rep,wins,influence FROM ordinary_draft_progress ORDER BY actor_id').all()).results;
+ const reactionId=crypto.randomUUID(),created=new Date(now).toISOString(),replyText='ФИКСТУРА: ЛИЧНАЯ РЕАКЦИЯ NPC';
+ const source=publicAck.message.messageId;
+ const insertNpc=(owner,sourceId,decision,id,npc,text)=>db.prepare('INSERT INTO ordinary_draft_private_npc_reply VALUES (?,?,?,?,?,?,?)').bind(owner,sourceId,decision,id,npc,text,created).run();
+ await insertNpc(actor(a),source,'reply',reactionId,'npc_rin',replyText);
+ await insertNpc(actor(a),noneSource,'none',null,null,null);
+ for(const sourceId of [source,noneSource])await assert.rejects(async()=>db.prepare('DELETE FROM ordinary_draft_private_npc_reply WHERE owner_actor_id=? AND source_message_id=?').bind(actor(a),sourceId).run());
+ // Duplicate and source ownership are relational invariants, not a new NPC session.
+ await assert.rejects(async()=>insertNpc(actor(a),source,'reply',crypto.randomUUID(),'npc_hot','Другая реплика'));
+ await assert.rejects(async()=>insertNpc(actor(b),source,'reply',crypto.randomUUID(),'npc_hot','Не своя реплика'));
+ const expected={messageId:reactionId,kind:'npc-private-reaction',npcId:'npc_rin',npcDisplayName:'Рин',text:replyText,createdAtServer:created};
+ const afterNpcA=await (await list(a,45,null,0,privateNpc)).json();
+ assert.deepEqual(afterNpcA,{...beforeNpcA,npcReplies:[expected]});
+ privateNpc=makeNpc();
+ assert.deepEqual(await (await list(a,46,null,0,privateNpc)).json(),afterNpcA);
+ assert.deepEqual(await (await list(b,47,null,0,privateNpc)).json(),beforeNpcB);
+ assert.deepEqual(await (await list(c,48,null,0,privateNpc)).json(),beforeNpcC);
+ const humanThread=await (await list(a,49,m.conversationId,0,privateNpc)).json();
+ assert.equal(Object.hasOwn(humanThread,'npcReplies'),false);
+ assert.deepEqual(humanThread.messages,[m,other]);
+ assert.deepEqual(await (await list(a,50,null,0,make())).json(),beforeNpcA);
+ const withoutSession=await privateNpc(new Request(origin+path+'?after=0'));
+ assert.equal(withoutSession.status,401);
+ assert.equal((await withoutSession.text()).includes(replyText),false);
+ const publicAfter=await (await publicChat(await signedProfileFixtureRequest(c,{n:51,now,origin,method:'GET',path:'/v1/ordinary/public-messages?after=0'}))).json();
+ assert.deepEqual(publicAfter,publicBefore);
+ assert.deepEqual((await db.prepare('SELECT actor_id,points,rep,wins,influence FROM ordinary_draft_progress ORDER BY actor_id').all()).results,progressBefore);
+ assert.equal(await count(),3);
+ console.log(useD1?'ORDINARY_PRIVATE_NPC_REPLY_OWN_D1_PASS':'ORDINARY_PRIVATE_NPC_REPLY_OWN_SQLITE_PASS');
+ owners.delete(a.personId);assert.equal((await list(a,27)).status,401);assert.equal((await list(a,52,null,0,privateNpc)).status,401);assert.equal((await send(a,28,content(c,'Отозван','ordinary_dm_revoked_0001'))).status,403);
  assert.equal(await count(),3);
  console.log(useD1?'ORDINARY_PRIVATE_CHAT_SIGNED_D1_PASS':'ORDINARY_PRIVATE_CHAT_SIGNED_SQLITE_PASS');
 }finally{try{if(platform)await platform.dispose();}finally{if(tmp)rmSync(tmp,{recursive:true,force:true});if(sql)sql.close();}}
