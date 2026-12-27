@@ -18,4 +18,12 @@ assert.equal((await app.fetch(new Request(origin+'/v1/me',{headers:{Authorizatio
 assert.equal((await app.fetch(new Request(origin+'/v1/me',{headers:{Cookie:'legacy=old'}}))).status,401);
 assert.equal((await app.fetch(new Request(origin+'/v1/invited/login'))).status,404);
 assert.equal((await app.fetch(new Request(origin+'/v1/ordinary/public-messages?after=0'))).status,404);
+// The private producer and mailbox are connected only as an explicit paired
+// extension of the complete fictional personal-battle scenario.
+assert.throws(()=>createOrdinaryStagingCompositionDraft({...opts,env,npcPrivateReplies:true}),/Complete typed fictional private NPC reply fixture/);
+assert.throws(()=>createOrdinaryStagingCompositionDraft({...opts,env,publicChat:true,privateChat:true,npcPrivateReplies:true}),/Complete typed fictional private NPC reply fixture/);
+const complete={...opts,env,publicChat:true,privateChat:true,playerNpcDraft:true,playerNpcReadyDraft:true,playerNpcVoteDraft:true,npcPrivateReplies:true};
+const npcPrivateApp=createOrdinaryStagingCompositionDraft(complete);
+assert.equal(typeof npcPrivateApp.fetch,'function');
+console.log('ORDINARY_PRIVATE_NPC_COMPOSITION_OPT_IN_PASS');
 console.log('ORDINARY_STAGING_COMPOSITION_BOUNDARY_PASS');

@@ -67,6 +67,8 @@ if(entryPricing)assert.ok(playerNpcEntry);
 const playerNpcDirect=process.env.ORDINARY_BROWSER_PLAYER_NPC_DIRECT==='1';
 const playerNpcDraw=process.env.ORDINARY_BROWSER_PLAYER_NPC_DRAW==='1';
 const playerNpcAuthored=process.env.ORDINARY_BROWSER_PLAYER_NPC_AUTHORED==='1';
+const privateNpcReplyEnabled=process.env.ORDINARY_BROWSER_PRIVATE_NPC_REPLY==='1';
+if(privateNpcReplyEnabled)assert.ok(publicChatEnabled&&privateChatEnabled&&playerNpcDraw&&playerNpcDirect&&playerNpcEntry&&!playerNpcIncoming&&!continuousBrowser&&process.env.ORDINARY_EXPLICIT_MODE==='1');
 if(playerNpcAuthored)assert.ok(playerNpcDraw);
 if(playerNpcDraw)assert.ok(playerNpcDirect);
 if(playerNpcDirect)assert.ok(playerNpcEntry);
@@ -90,6 +92,7 @@ function open(){
   sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-public-chat-draft.sql',import.meta.url),'utf8'));
  }
  if(privateChatEnabled)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-private-chat-draft.sql',import.meta.url),'utf8'));
+ if(privateNpcReplyEnabled)for(const f of ['ordinary-private-npc-reply-draft.sql','ordinary-private-npc-pending-draft.sql'])sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/'+f,import.meta.url),'utf8'));
  if(revisionEnabled)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-message-revision-draft.sql',import.meta.url),'utf8'));
  if(moveEnabled)sqlite.exec(readFileSync(new URL('./fixtures/ordinary-progress/ordinary-message-move-draft.sql',import.meta.url),'utf8'));
  const bind=(s,args=[])=>({s,args,bind(...v){return bind(s,v)},run(){const r=sqlite.prepare(s).run(...args);return {success:true,meta:{changes:Number(r.changes)}}},first(){return sqlite.prepare(s).get(...args)??null},all(){return {success:true,results:sqlite.prepare(s).all(...args)}}});
@@ -168,7 +171,7 @@ async function run(browser,tree,tls){
    env.ORDINARY_STAGING_ONLY='fictional-ordinary-staging';
    staging=createOrdinaryStagingCompositionDraft({env,fixturePeople:[...eligible.values()],now:()=>clock,
     checkPair:args.checkPair,isOrdinaryPairAvailable:args.isOrdinaryPairAvailable,namedJudgeRoster:roster,config,mixed,repeatVoter,
-    publicChat:publicChatEnabled,privateChat:privateChatEnabled,revisionChat:revisionEnabled,moveChat:moveEnabled,typedTrophies:trophyShareEnabled,npcPublicHistory,playerNpcDraft:playerNpcEntry,playerNpcReadyDraft:playerNpcDirect,playerNpcVoteDraft:playerNpcDraw,playerNpcIncomingDraft:playerNpcIncoming,humanPairCooldown:continuousBrowser||pairCooldownBrowser,combinedPaidVotes:continuousBrowser,pickNpcReady:values=>values.includes('N')?'N':'C',
+    publicChat:publicChatEnabled,privateChat:privateChatEnabled,revisionChat:revisionEnabled,moveChat:moveEnabled,typedTrophies:trophyShareEnabled,npcPublicHistory,playerNpcDraft:playerNpcEntry,playerNpcReadyDraft:playerNpcDirect,playerNpcVoteDraft:playerNpcDraw,playerNpcIncomingDraft:playerNpcIncoming,humanPairCooldown:continuousBrowser||pairCooldownBrowser,combinedPaidVotes:continuousBrowser,npcPrivateReplies:privateNpcReplyEnabled,pickNpcReady:values=>values.includes('N')?'N':'C',
     buildGenesis({createdAt,participants}){const r=lc.createBattle({battleId:crypto.randomUUID(),createdAt,deadlineAt:createdAt+600000,participants});return r.ok?r.state:null}});
    worker=staging;
   }else{
@@ -382,6 +385,51 @@ async function run(browser,tree,tls){
      const api=Game.SocialApi.create({apiOrigin:cfg.apiOrigin,sessionId:session.sessionId});
      try{return (await api.listPublicBattles()).ordinaryHistory;}finally{api.dispose();}
     });assert.deepEqual(otherHistory,[]);
+    if(privateNpcReplyEnabled){
+     // Test-only deterministic captured samples; actual pending trigger,
+     // signed ordinary post and private mailbox route remain unchanged.
+     const fact=sqlite.prepare('SELECT closed_at_ms FROM gameplay_social_vote_deadlines WHERE status=\'closed\' AND vote_id=(SELECT vote_id FROM gameplay_social_votes WHERE battle_id=?)').get(id);
+     assert.ok(fact);clock=Math.max(clock,fact.closed_at_ms)+1;
+     const before=await readOrdinaryProgressSnapshot(db);
+     const samples=[0,0];sqlite.function('random',()=>samples.shift()??0);
+     const text='Поговорим после спора.',publicPanel=A.locator('#ordinaryNetworkPublicChat');
+     const field=publicPanel.getByRole('textbox',{name:'Сообщение в общий сетевой чат'});
+     await field.waitFor({state:'visible',timeout:15000});await field.fill(text);
+     await publicPanel.getByRole('button',{name:'Заслать',exact:true}).click();
+     await publicPanel.getByText(text,{exact:true}).waitFor({state:'visible',timeout:15000});
+     const captured=sqlite.prepare('SELECT p.source_message_id,p.choice_sample,p.phrase_sample,p.roster_snapshot_json FROM ordinary_draft_private_npc_pending p JOIN ordinary_draft_public_messages m ON m.message_id=p.source_message_id WHERE m.text=?').get(text);
+     assert.ok(captured);assert.equal(captured.choice_sample,0);assert.equal(captured.phrase_sample,0);
+     const influence=JSON.parse(captured.roster_snapshot_json)[target];
+     const prefix=influence>=12?'ответ':influence>=8?'ход':influence>=4?'спор':'раунд';
+     const expected=prefix+': '+{A_WIN:'народ притих',B_WIN:'зал поднялся',DRAW:'народ ждет'}[recognized];
+     const privatePanel=A.locator('#ordinaryNetworkPrivateChat');
+     const contact=privatePanel.getByRole('button',{name:targetName+' · NPC',exact:true});
+     await contact.waitFor({state:'visible',timeout:15000});await contact.click();
+     await privatePanel.getByText(expected,{exact:true}).waitFor({state:'visible',timeout:15000});
+     const row=sqlite.prepare('SELECT reply_id,reply_text,npc_id FROM ordinary_draft_private_npc_reply WHERE source_message_id=?').get(captured.source_message_id);
+     assert.equal(row.reply_text,expected);assert.equal(row.npc_id,target);
+     assert.equal(await privatePanel.locator('[data-npc-reaction-id="'+row.reply_id+'"]').count(),1);
+     assert.equal(await privatePanel.locator('form').isVisible(),false);
+     assert.equal(await publicPanel.getByText(expected,{exact:true}).count(),0);
+     for(const outsider of [B,C]){
+      const panel=outsider.locator('#ordinaryNetworkPrivateChat');
+      await panel.waitFor({state:'visible',timeout:15000});
+      const own=await outsider.evaluate(async ()=>{
+       const cfg=Game.SocialConfig.ordinaryDraftConfig(),session=await Game.SocialSession.getSession(cfg.apiOrigin);
+       const api=Game.SocialApi.create({apiOrigin:cfg.apiOrigin,sessionId:session.sessionId});
+       try{return await api.listOrdinaryPrivateMessages(0);}finally{api.dispose();}
+      });
+      assert.equal(Object.hasOwn(own,'npcReplies'),false);
+      assert.equal(await panel.getByRole('button',{name:targetName+' · NPC',exact:true}).count(),0);
+     }
+     await reloadPhase(A,'npc-private-native-reaction-restored');
+     await contact.waitFor({state:'visible',timeout:15000});await contact.click();
+     await privatePanel.getByText(expected,{exact:true}).waitFor({state:'visible',timeout:15000});
+     assert.equal(await privatePanel.locator('[data-npc-reaction-id="'+row.reply_id+'"]').count(),1);
+     assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_npc_reply WHERE source_message_id=?').get(captured.source_message_id).n,1);
+     assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
+     console.log(tree+' ORDINARY_PRIVATE_NPC_NATIVE_CONTACT_BROWSER_PASS');
+    }
     if(entryPricing){assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_ledger WHERE entry_id=?').get(id+':entry-debit:fee').n,1);console.log(tree+(playerNpcIncoming?' ORDINARY_INCOMING_PRICE_BROWSER_PASS':' ORDINARY_OUTGOING_PRICE_BROWSER_PASS'));}
     if(heldOwn)console.log(tree+' ORDINARY_PLAYER_NPC_RELOAD_DURING_READ_BROWSER_PASS');
     console.log(tree+' ORDINARY_PLAYER_NPC_HISTORY_BROWSER_PASS');

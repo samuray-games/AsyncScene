@@ -31,6 +31,7 @@ jobs:
           trap 'rm -f "$log"' EXIT
           node gameplay-server/test/ordinary-staging-composition-draft.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_STAGING_COMPOSITION_BOUNDARY_PASS' "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_COMPOSITION_OPT_IN_PASS' "$log"
       - name: Existing ordinary local product checks on the combined exact head
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
@@ -391,9 +392,11 @@ jobs:
           node --test gameplay-server/test/ordinary-trophy-summary-native.local.test.mjs | tee "$log"
           grep -Fq 'ORDINARY_PUBLIC_TROPHY_TYPED_SQLITE_PASS' "$log"
           grep -Fq 'ORDINARY_PRIVATE_NPC_NATIVE_RECOGNIZED_SQLITE_PASS' "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_COMPOSED_SQLITE_PASS' "$log"
           ORDINARY_PUBLIC_TROPHY_D1=1 node --test gameplay-server/test/ordinary-trophy-summary-native.local.test.mjs | tee "$log"
           grep -Fq 'ORDINARY_PUBLIC_TROPHY_TYPED_D1_PASS' "$log"
           grep -Fq 'ORDINARY_PRIVATE_NPC_NATIVE_RECOGNIZED_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_COMPOSED_D1_PASS' "$log"
 
       - name: Render saved ordinary result in both fictional player views
         env:
@@ -742,6 +745,28 @@ jobs:
             grep -Fxq "$tree ORDINARY_NETWORK_PUBLIC_TROPHY_BROWSER_PASS" "$log"
           done
 
+      - name: Actual native private NPC response contact
+        env:
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_ENTRY: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DIRECT: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW: '1'
+          ORDINARY_BROWSER_PUBLIC_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_NPC_REPLY: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_PRIVATE_NPC_NATIVE_CONTACT_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_ENTRY_BROWSER_PASS" "$log"
+          done
+
       - name: Actual isolated signed ordinary player NPC entry and ready card
         env:
           ORDINARY_EXPLICIT_MODE: '1'
@@ -837,6 +862,27 @@ jobs:
           node tests/ordinary-private-npc-ui.browser.test.mjs | tee "$log"
           grep -Fxq 'docs ORDINARY_PRIVATE_NPC_CONTACT_COMPONENT_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_PRIVATE_NPC_CONTACT_COMPONENT_BROWSER_PASS' "$log"
+      - name: Actual WebKit native private NPC response contact
+        env:
+          BROWSER_ENGINE: webkit
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_ENTRY: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DIRECT: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW: '1'
+          ORDINARY_BROWSER_PUBLIC_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_NPC_REPLY: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_PRIVATE_NPC_NATIVE_CONTACT_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_ENTRY_BROWSER_PASS" "$log"
+          done
+
       - name: Actual WebKit loopback start form origin
         env:
           BROWSER_ENGINE: webkit
