@@ -409,6 +409,8 @@ jobs:
           test -n "$ORDINARY_CHROMIUM_EXECUTABLE"
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-start-form-origin.browser.mjs | tee "$log"
+          grep -Fxq 'chromium ORDINARY_START_FORM_ORIGIN_BROWSER_PASS' "$log"
           node gameplay-server/test/ordinary-iphone-local-entry.native.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_IPHONE_LOCAL_NATIVE_REGISTRATION_PROFILE_PASS' "$log"
           node gameplay-server/test/ordinary-iphone-local-entry.browser.mjs | tee "$log"
@@ -800,6 +802,16 @@ jobs:
           test "$(node -p "require('playwright/package.json').version")" = "1.58.2"
           openssl version
           node --input-type=module -e "import {webkit} from 'playwright'; import {accessSync,constants} from 'node:fs'; accessSync(webkit.executablePath(),constants.X_OK); console.log('LOCKED_WEBKIT_PREINSTALLED',webkit.executablePath());"
+      - name: Actual WebKit loopback start form origin
+        env:
+          BROWSER_ENGINE: webkit
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-start-form-origin.browser.mjs | tee "$log"
+          grep -Fxq 'webkit ORDINARY_START_FORM_ORIGIN_BROWSER_PASS' "$log"
       - name: Actual WebKit ordinary entry, battle, repeated spectator votes and history
         env:
           BROWSER_ENGINE: webkit
