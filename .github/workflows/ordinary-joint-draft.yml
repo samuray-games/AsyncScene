@@ -222,11 +222,23 @@ jobs:
           node gameplay-server/test/ordinary-private-chat-draft.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_PRIVATE_CHAT_SIGNED_SQLITE_PASS' "$log"
           grep -Fxq 'ORDINARY_PRIVATE_NPC_REPLY_OWN_SQLITE_PASS' "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_PENDING_CAPTURE_SQLITE_PASS' "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_PRODUCER_CONFIRMED_TEXT_SQLITE_PASS' "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_PRODUCER_ACK_RECOVERY_SQLITE_PASS' "$log"
           ORDINARY_PRIVATE_CHAT_WORKERD=1 node gameplay-server/test/ordinary-private-chat-draft.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_PRIVATE_CHAT_SIGNED_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_PRIVATE_NPC_REPLY_OWN_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_PENDING_CAPTURE_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_PRODUCER_CONFIRMED_TEXT_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_PRODUCER_ACK_RECOVERY_D1_PASS' "$log"
           node gameplay-server/test/ordinary-private-npc-reaction-fact.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_PRIVATE_NPC_FACT_SQLITE_PASS' "$log"
+          node gameplay-server/test/ordinary-private-npc-reply-producer.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_PRIVATE_NPC_PRODUCER_RESTART_SQLITE_PASS' "$log"
+          node gameplay-server/test/ordinary-private-npc-reaction-choice.local.test.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do grep -Fxq "$tree ORDINARY_PRIVATE_NPC_DEFAULT_CHOICE_EXACT_PARITY_PASS 21 midpoints + boundaries" "$log"; done
+          node gameplay-server/test/ordinary-private-npc-reaction-phrase.local.test.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do grep -Fxq "$tree ORDINARY_PRIVATE_NPC_PHRASE_EXACT_POOL_PASS 96 cases" "$log"; done
       - name: Ordinary author revisions and tombstone on disposable D1
         env:
           WRANGLER_SEND_METRICS: 'false'
@@ -378,8 +390,10 @@ jobs:
           node --test tools/test_ordinary_trophy_summary.cjs
           node --test gameplay-server/test/ordinary-trophy-summary-native.local.test.mjs | tee "$log"
           grep -Fq 'ORDINARY_PUBLIC_TROPHY_TYPED_SQLITE_PASS' "$log"
+          grep -Fq 'ORDINARY_PRIVATE_NPC_NATIVE_RECOGNIZED_SQLITE_PASS' "$log"
           ORDINARY_PUBLIC_TROPHY_D1=1 node --test gameplay-server/test/ordinary-trophy-summary-native.local.test.mjs | tee "$log"
           grep -Fq 'ORDINARY_PUBLIC_TROPHY_TYPED_D1_PASS' "$log"
+          grep -Fq 'ORDINARY_PRIVATE_NPC_NATIVE_RECOGNIZED_D1_PASS' "$log"
 
       - name: Render saved ordinary result in both fictional player views
         env:

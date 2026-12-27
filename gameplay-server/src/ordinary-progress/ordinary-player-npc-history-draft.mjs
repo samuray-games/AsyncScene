@@ -48,9 +48,12 @@ export function createOrdinaryPlayerNpcHistoryDraft(db){
 // ordinary private reply owner, never public chat, another mailbox or an NPC
 // pretending to be an admitted citizen. No write, new identity or route.
 export function createOrdinaryPlayerNpcPrivateReactionFactDraft(db){
- return async function readOwnPrivateNpcReactionFact(personId,npcId){
-  if(typeof personId!=='string'||!personId||personId.length>64||!Object.hasOwn(npcNames,npcId))return null;
-  const rows=await db.prepare(terminal+conditions+' AND a.person_id=? AND npc.actor_id=? ORDER BY r.sequence DESC LIMIT 1').bind(personId,npcId).all();
+ return async function readOwnPrivateNpcReactionFact(personId,npcId,beforeMs=null){
+  if(typeof personId!=='string'||!personId||personId.length>64||!Object.hasOwn(npcNames,npcId)||
+    (beforeMs!==null&&(!Number.isSafeInteger(beforeMs)||beforeMs<0)))return null;
+  const boundary=beforeMs===null?'':' AND COALESCE(deadline.closed_at_ms,final.created_at_ms) < ?';
+  const args=beforeMs===null?[personId,npcId]:[personId,npcId,beforeMs];
+  const rows=await db.prepare(terminal+conditions+' AND a.person_id=? AND npc.actor_id=?'+boundary+' ORDER BY r.sequence DESC LIMIT 1').bind(...args).all();
   const row=rows.results?.[0];
   if(!row||row.npcId!==npcId||!valid(row))return null;
   // Canonical recognition is from the citizen's A side, as in local play.

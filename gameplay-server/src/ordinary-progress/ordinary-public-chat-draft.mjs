@@ -3,6 +3,7 @@
 import {canonicalizePublicMessageOperation,createPublicMessage} from '../../../messaging-server/src/message-contract.mjs';
 import {createK1RequestVerifier} from '../../production/k1-request-auth.mjs';
 import {createSessionEffectStore} from '../../production/session-effect-store.mjs';
+import {createOrdinaryPrivateNpcReplyProducerDraft} from './ordinary-private-npc-reply-producer-draft.mjs';
 import {isOrdinaryStickerId,parseStickerOperation} from './ordinary-sticker-message-draft.mjs';
 import {createOwnOrdinaryTrophySummaryReader,parseTrophyOperation,validateTrophySummary} from './ordinary-trophy-summary.local.mjs';
 const path='/v1/ordinary/public-messages';
@@ -25,11 +26,12 @@ function wire(row){
  if(!shaped.ok)throw Error('ordinary saved message invalid');
  return shaped.message;
 }
-export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission,revisionReads=false,typedTrophies=false,includeTypedPlayerNpc=false}){
+export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission,revisionReads=false,typedTrophies=false,includeTypedPlayerNpc=false,npcPrivateReplies=false}){
  if(typeof resolveOrdinaryAdmission!=='function')throw TypeError('existing ordinary owner required');
  const seam={db,expectedDestinationOrigin,approvedSettings,now,createK1Verifier:createK1RequestVerifier};
  const ownerAllows=id=>{const p=resolveOrdinaryAdmission(id);return p?.personId===id&&p.role==='citizen';};
  const effects=createSessionEffectStore({...seam,expectedMethod:'POST',expectedPath:path});
+ const processPrivateNpcReply=npcPrivateReplies?createOrdinaryPrivateNpcReplyProducerDraft({db,resolveOrdinaryAdmission}):null;
  const readOwnTrophy=typedTrophies?createOwnOrdinaryTrophySummaryReader(db,{includeTypedPlayerNpc}):null;
  async function write(request){
   let value;
@@ -65,7 +67,14 @@ export function createOrdinaryPublicChatDraft({db,expectedDestinationOrigin,appr
   const saved=await db.prepare(`SELECT m.* FROM ordinary_draft_public_messages m JOIN ordinary_draft_profile_admission a ON a.actor_id=m.author_actor_id
     WHERE a.person_id=? AND m.client_operation_id=? AND m.canonical_operation=?`).bind(personId,value.clientOperationId,canonical).first();
   if(!saved)return send({error:'MESSAGE_UNAVAILABLE'},503);
-  return send({ok:true,clientOperationId:value.clientOperationId,message:wire(saved)});
+  const ack={ok:true,clientOperationId:value.clientOperationId,message:wire(saved)};
+  // The ordinary text is already committed. Draft-only reply processing must
+  // neither alter the public acknowledgement nor roll back the accepted text.
+  // On a transient failure the durable pending row remains for the same retry.
+  if(processPrivateNpcReply&&saved.text!=null&&saved.sticker_id==null&&saved.trophy_battle_id==null){
+   try{await processPrivateNpcReply(saved.message_id);}catch{/* pending stays for retry */}
+  }
+  return send(ack);
  }
  async function list(request,url){
   const cursor=/^\?after=(0|[1-9]\d{0,14})(?:&revisionAfter=(0|[1-9]\d{0,14}))?$/.exec(url.search);
