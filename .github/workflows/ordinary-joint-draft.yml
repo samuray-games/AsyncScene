@@ -14,7 +14,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -398,6 +398,21 @@ jobs:
           grep -Fxq 'A NATIVE_SAVED_RESULT_RENDER_RELOAD PASS' "$log"
           grep -Fxq 'B NATIVE_SAVED_RESULT_RENDER_RELOAD PASS' "$log"
           grep -Fxq 'BOTH_PERSPECTIVES_RENDERED_FROM_UNCHANGED_SQLITE PASS' "$log"
+      - name: Local fictional iPhone entry, existing passkey and ordinary profile (not physical device)
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --prefix gameplay-server/production --ignore-scripts --no-audit --no-fund
+          export ORDINARY_CHROMIUM_EXECUTABLE="$(command -v chromium || command -v google-chrome)"
+          test -n "$ORDINARY_CHROMIUM_EXECUTABLE"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-iphone-local-entry.native.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_IPHONE_LOCAL_NATIVE_REGISTRATION_PROFILE_PASS' "$log"
+          node gameplay-server/test/ordinary-iphone-local-entry.browser.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_IPHONE_LOCAL_VIRTUAL_PASSKEY_PROFILE_BROWSER_PASS' "$log"
       - name: Render complete saved draw-vote participant views (fictional capture)
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'

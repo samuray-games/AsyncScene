@@ -48,7 +48,7 @@ async function validatePersonalV3(db,report=()=>{}){
 }
 // The combined fixture must have the existing economy, cooldown and repeat
 // viewer overlays before any ordinary profile or battle can be created.
-async function validateEqualV4(db,report=()=>{}){
+export async function validateEqualV4(db,report=()=>{}){
  if(!await validatePersonalV3(db,report))return false;
  const required={table:['ordinary_draft_npc_initiative_receipt','ordinary_draft_viewer_vote_charge'],trigger:[
   'ordinary_draft_npc_initiative_receipt_create','ordinary_draft_npc_initiative_receipt_skip','ordinary_draft_npc_initiative_clock_monotonic',
