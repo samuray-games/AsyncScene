@@ -390,6 +390,21 @@ jobs:
           grep -Fq 'ORDINARY_COMBINED_ENTRYPOINT_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_PRIVATE_NPC_ENTRYPOINT_OPT_IN_D1_PASS' "$log"
 
+      - name: Actual ordinary UTC daily REP (SQLite and disposable D1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node --test --test-reporter=tap gameplay-server/test/ordinary-daily-rep-utc.local.test.mjs | tee "$log"
+          test "$(grep -Fc 'DAILY_UTC_NATIVE_DIRECT' "$log")" -eq 2
+          ORDINARY_DAILY_REP_UTC=1 node --test gameplay-server/test/ordinary-combined-equal-votes.local.test.mjs | tee "$log"
+          grep -Fq 'DAILY_REP_NATIVE_VOTE_UTC' "$log"
+          grep -Fq 'ORDINARY_COMBINED_EQUAL_VOTES_SQLITE_PASS' "$log"
+          ORDINARY_DAILY_REP_UTC=1 ORDINARY_COMBINED_EQUAL_VOTES_D1=1 node --test gameplay-server/test/ordinary-combined-equal-votes.local.test.mjs | tee "$log"
+          grep -Fq 'DAILY_REP_NATIVE_VOTE_UTC' "$log"
+          grep -Fq 'ORDINARY_COMBINED_EQUAL_VOTES_D1_PASS' "$log"
+
       - name: Confirmed public trophy summary in ordinary chat (SQLite and disposable D1)
         shell: bash
         run: |
