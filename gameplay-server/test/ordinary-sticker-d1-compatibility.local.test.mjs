@@ -53,11 +53,37 @@ const newTables=['ordinary_draft_private_npc_reply','ordinary_draft_private_npc_
 // Transient fixture-only proof. Compare original typed row multisets in the
 // SAME batch; no external SQL or caller-provided values/identifiers.
 const guardRows='ordinary_draft_fixture_preservation_rows',guardCheck='ordinary_draft_fixture_preservation_check';
-const guardTables=[guardRows,guardCheck];
+const preflightRows='ordinary_draft_fixture_preflight_rows',preflightCheck='ordinary_draft_fixture_preflight_check';
+const guardTables=[guardRows,guardCheck,preflightRows,preflightCheck];
 function fixtureRowMultiset(name,columns){
  assert.ok(columns.length>0&&columns.length<=63);
  const encoded=columns.flatMap(column=>{const c=qid(column);return ['typeof('+c+')',"CASE WHEN typeof("+c+")='real' THEN printf('%!.26g',"+c+") ELSE hex(CAST("+c+" AS BLOB)) END"];});
  return 'SELECT canonical_row,COUNT(*) multiplicity FROM (SELECT json_array('+encoded.join(',')+') canonical_row FROM '+qid(name)+') GROUP BY canonical_row';
+}
+// Read only self-generated fixture projections before the candidate batch.
+// Keep canonical values private in process; no row logging or caller SQL.
+async function readFixturePreflight(db,columns){
+ const expected={};
+ for(const [name,originalColumns] of Object.entries(columns)){
+  const rows=(await db.prepare(fixtureRowMultiset(name,originalColumns)).all()).results;
+  assert.ok(rows.every(r=>typeof r.canonical_row==='string'&&Number.isSafeInteger(r.multiplicity)&&r.multiplicity>0));
+  expected[name]=Object.freeze(rows.map(r=>Object.freeze({canonical_row:r.canonical_row,multiplicity:r.multiplicity})));
+ }
+ return Object.freeze(expected);
+}
+function requireFixturePreflight(db,work,columns,expected){
+ assert.deepEqual(Object.keys(expected).sort(),Object.keys(columns).sort());
+ work.push(db.prepare('CREATE TABLE '+preflightRows+'(object_name TEXT NOT NULL,canonical_row TEXT NOT NULL,multiplicity INTEGER NOT NULL,PRIMARY KEY(object_name,canonical_row))'));
+ work.push(db.prepare('CREATE TABLE '+preflightCheck+'(ok INTEGER NOT NULL CONSTRAINT fixture_preflight_equal CHECK(ok=1))'));
+ for(const [name,originalColumns] of Object.entries(columns)){
+  // Bound typed canonical multiset data only, one JSON array per fixture
+  // object. Expected values never become SQL and no actual rows are logged.
+  work.push(db.prepare("INSERT INTO "+preflightRows+"(object_name,canonical_row,multiplicity) SELECT ?,json_extract(value,'$.canonical_row'),json_extract(value,'$.multiplicity') FROM json_each(?)").bind(name,JSON.stringify(expected[name])));
+  const current=fixtureRowMultiset(name,originalColumns);
+  const saved='SELECT canonical_row,multiplicity FROM '+preflightRows+' WHERE object_name=?';
+  work.push(db.prepare('INSERT INTO '+preflightCheck+'(ok) SELECT CASE WHEN NOT EXISTS('+saved+' EXCEPT '+current+') AND NOT EXISTS('+current+' EXCEPT '+saved+') THEN 1 ELSE 0 END').bind(name,name));
+ }
+ work.push(db.prepare('DROP TABLE '+preflightCheck),db.prepare('DROP TABLE '+preflightRows));
 }
 function openPreservationGuard(db,work,columns){
  work.push(db.prepare('CREATE TABLE '+guardRows+'(object_name TEXT NOT NULL,canonical_row TEXT NOT NULL,multiplicity INTEGER NOT NULL,PRIMARY KEY(object_name,canonical_row))'));
@@ -82,11 +108,12 @@ function closePreservationGuard(db,work,columns,{wrongExpected=false}={}){
 // Not exported, hard-scoped to the disposable D1 fixture created below.
 // Only existing ordinary receipt definitions in the separate synthetic copy
 // are reconstructed; does not change auth, access or deployed configuration.
-async function compatibleLocalFixture(db,{rollbackProof=false,preservationColumns=null,wrongExpected=false}={}){
+async function compatibleLocalFixture(db,{rollbackProof=false,preservationColumns=null,wrongExpected=false,preflightExpected=null}={}){
  const affected=(await db.prepare("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND sql LIKE '%ordinary_draft_message_operation%'").all()).results;
  const previous=(await db.prepare('SELECT * FROM ordinary_draft_message_operation').all()).results;
  assert.ok(affected.length&&affected.every(r=>r.name.startsWith('ordinary_draft_')));
  const work=[];
+ if(preflightExpected){assert.ok(preservationColumns);requireFixturePreflight(db,work,preservationColumns,preflightExpected);}
  if(preservationColumns)openPreservationGuard(db,work,preservationColumns);
  work.push(...affected.map(r=>db.prepare('DROP TRIGGER '+qid(r.name))));
  work.push(db.prepare('DROP TABLE ordinary_draft_message_operation'),...statements(receipt).map(st=>db.prepare(st)));
@@ -119,7 +146,7 @@ test('one disposable old native D1 world: preserve all logical history and a new
  writeFileSync(join(folder,'fixture.mjs'),'export default {fetch(){return new Response("fixture")}};');
  writeFileSync(cfg,JSON.stringify({name:'ordinary-sticker-d1-compatibility-local',main:'fixture.mjs',compatibility_date:'2026-12-24',workers_dev:false,d1_databases:[{binding:'DB',database_name:'fictional-sticker-compatibility',database_id:'00000000-0000-4000-8000-000000000001',remote:false}]}));
  const local=path=>getPlatformProxy({configPath:cfg,persist:{path},remoteBindings:false});
- const oldPath=join(folder,'old'),newPath=join(folder,'new'),recoveryPath=join(folder,'old-recovered'),rollbackPath=join(folder,'old-rollback-proof'),invariantPath=join(folder,'old-invariant-proof');
+ const oldPath=join(folder,'old'),newPath=join(folder,'new'),recoveryPath=join(folder,'old-recovered'),rollbackPath=join(folder,'old-rollback-proof'),invariantPath=join(folder,'old-invariant-proof'),stalePath=join(folder,'old-stale-preflight-proof');
  let proxy=await local(oldPath),db=proxy.env.DB;
  const realNow=Date.now,realRandom=Math.random;
  try{
@@ -158,11 +185,12 @@ test('one disposable old native D1 world: preserve all logical history and a new
   const oldProgress=await readOrdinaryProgressSnapshot(db);
   const oldWitness=Object.fromEntries(await Promise.all(Object.keys(npcNames).map(async id=>[id,await app.readOwnNpcWitnessFact(id)])));
   const cols=await logicalSnapshotColumns(db),oldState=await image(db,cols),oldSchema=await schema(db),oldDefs=await sqls(db);
+  const preflightExpected=await readFixturePreflight(db,cols);
   assert.ok(newTables.every(t=>!oldSchema.some(x=>x.name===t)));
   assert.ok(!cols.ordinary_draft_public_messages.includes('npc_reply_capture'));
   assert.ok(oldState.ordinary_draft_message_operation.some(r=>r.entity_id===oldAck.message.messageId&&r.kind==='public.create'));
   console.log('ORDINARY_STICKER_D1_OLD_NATIVE_GENERATED');
-  await proxy.dispose();proxy=null;cpSync(oldPath,newPath,{recursive:true});cpSync(oldPath,recoveryPath,{recursive:true});cpSync(oldPath,rollbackPath,{recursive:true});cpSync(oldPath,invariantPath,{recursive:true});
+  await proxy.dispose();proxy=null;cpSync(oldPath,newPath,{recursive:true});cpSync(oldPath,recoveryPath,{recursive:true});cpSync(oldPath,rollbackPath,{recursive:true});cpSync(oldPath,invariantPath,{recursive:true});cpSync(oldPath,stalePath,{recursive:true});
   proxy=await local(recoveryPath);db=proxy.env.DB;
   assert.deepEqual(await image(db,cols),oldState);assert.deepEqual(await schema(db),oldSchema);assert.deepEqual(await sqls(db),oldDefs);
   assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()).results,[]);
@@ -188,7 +216,35 @@ test('one disposable old native D1 world: preserve all logical history and a new
   await verifyRollback();
   await proxy.dispose();proxy=null;proxy=await local(invariantPath);db=proxy.env.DB;await verifyRollback();
   console.log('ORDINARY_STICKER_D1_IN_BATCH_INVARIANT_ROLLBACK_PASS');
-  await compatibleLocalFixture(db,{preservationColumns:cols});
+  // Independent stale-preflight copy: one generated old logical value changes
+  // between preflight and attempted transition; row counts remain unchanged.
+  await proxy.dispose();proxy=null;proxy=await local(stalePath);db=proxy.env.DB;
+  await verifyRollback();
+  const beforeStale=await db.prepare('SELECT points FROM ordinary_draft_progress WHERE actor_id=?').bind('npc_weak').first();
+  assert.ok(beforeStale);
+  const changed=await db.prepare('UPDATE ordinary_draft_progress SET points=points+1 WHERE actor_id=?').bind('npc_weak').run();
+  assert.equal(changed.meta.changes,1);
+  const afterStale=await db.prepare('SELECT points FROM ordinary_draft_progress WHERE actor_id=?').bind('npc_weak').first();
+  assert.equal(afterStale.points,beforeStale.points+1);
+  const staleState=await image(db,cols);
+  assert.notDeepEqual(staleState,oldState);
+  assert.deepEqual(Object.fromEntries(Object.entries(staleState).map(([n,rows])=>[n,rows.length])),Object.fromEntries(Object.entries(oldState).map(([n,rows])=>[n,rows.length])));
+  await assert.rejects(compatibleLocalFixture(db,{preservationColumns:cols,preflightExpected}),/fixture_preflight_equal/);
+  const verifyStaleRejected=async()=>{
+   // Preserve the now-current state BEFORE the attempted transition, including
+   // the deliberate intervening fixture edit, not the stale expectation.
+   assert.deepEqual(await image(db,cols),staleState);assert.deepEqual(await schema(db),oldSchema);assert.deepEqual(await sqls(db),oldDefs);
+   assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()).results,[]);
+   const rolledBack=await schema(db);
+   assert.ok([...newTables,...guardTables,'ordinary_draft_fixture_rollback_probe'].every(t=>!rolledBack.some(x=>x.name===t)));
+  };
+  await verifyStaleRejected();
+  await proxy.dispose();proxy=null;proxy=await local(stalePath);db=proxy.env.DB;await verifyStaleRejected();
+  console.log('ORDINARY_STICKER_D1_STALE_PREFLIGHT_REJECT_PASS');
+  // Matching preflight: existing unconditioned invariant success path, not a
+  // repeat of old random contact tests.
+  await proxy.dispose();proxy=null;proxy=await local(invariantPath);db=proxy.env.DB;await verifyRollback();
+  await compatibleLocalFixture(db,{preservationColumns:cols,preflightExpected});
   const verifyGuardSuccess=async()=>{
    assert.deepEqual(await image(db,cols),oldState);
    assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()).results,[]);
@@ -205,6 +261,7 @@ test('one disposable old native D1 world: preserve all logical history and a new
   await verifyGuardSuccess();
   await proxy.dispose();proxy=null;proxy=await local(invariantPath);db=proxy.env.DB;await verifyGuardSuccess();
   console.log('ORDINARY_STICKER_D1_IN_BATCH_PRESERVATION_PASS',Object.keys(cols).length);
+  console.log('ORDINARY_STICKER_D1_MATCHING_PREFLIGHT_PRESERVATION_PASS');
   await proxy.dispose();proxy=null;proxy=await local(newPath);db=proxy.env.DB;
   assert.deepEqual(await image(db,cols),oldState);
   await compatibleLocalFixture(db);
