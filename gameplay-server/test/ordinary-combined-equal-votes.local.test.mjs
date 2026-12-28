@@ -9,6 +9,8 @@ import {createOrdinaryStagingCompositionDraft} from '../src/ordinary-progress/or
 
 const origin='https://ordinary-admission.example';
 const entrypointFixture=process.env.ORDINARY_COMBINED_ENTRYPOINT==='1';
+const dailyRepUtcDraft=process.env.ORDINARY_DAILY_REP_UTC==='1';
+if(dailyRepUtcDraft&&entrypointFixture)throw Error('Daily REP local config only');
 const chatFixtureFiles=['ordinary-message-operation-draft.sql','ordinary-public-chat-draft.sql','ordinary-private-chat-draft.sql','ordinary-message-revision-draft.sql','ordinary-message-move-draft.sql','ordinary-private-npc-reply-draft.sql','ordinary-private-npc-pending-draft.sql'];
 function fixtureScript(file){
  const source=readFileSync(file,'utf8');
@@ -24,7 +26,7 @@ function open(){
  const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
  for(const name of readdirSync(new URL('../migrations/',import.meta.url)).sort())sql.exec(read('../migrations/'+name));
  sql.exec(read('../production/identity-session-schema.sql'));
- for(const name of ['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-challenge-draft.sql','ordinary-human-pair-cooldown-draft.sql','ordinary-entry-pricing-draft.sql','ordinary-viewer-vote-charge-draft.sql','ordinary-named-judge-fixture.sql','ordinary-authored-draw-recognition-draft.sql'])sql.exec(read('./fixtures/ordinary-progress/'+name));
+ for(const name of ['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-challenge-draft.sql','ordinary-human-pair-cooldown-draft.sql','ordinary-entry-pricing-draft.sql','ordinary-viewer-vote-charge-draft.sql','ordinary-named-judge-fixture.sql','ordinary-authored-draw-recognition-draft.sql',...(dailyRepUtcDraft?['ordinary-daily-rep-utc-draft.sql']:[])])sql.exec(read('./fixtures/ordinary-progress/'+name));
  const bind=(s,args=[])=>({s,args,bind(...v){return bind(s,v)},run(){const r=sql.prepare(s).run(...args);return {success:true,meta:{changes:Number(r.changes)}}},first(){return sql.prepare(s).get(...args)??null},all(){return {success:true,results:sql.prepare(s).all(...args)}}});
  const db={prepare(s){return bind(s)},async batch(stmts){sql.exec('BEGIN IMMEDIATE');try{const out=stmts.map(s=>/^\s*SELECT\b/i.test(s.s)?s.all():s.run());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}};
  return {db,sql};
@@ -48,7 +50,7 @@ async function openCombinedFixture(){
   proxy=await getPlatformProxy({configPath:cfg,persist:false,remoteBindings:false});const db=proxy.env.DB;
   const files=[...readdirSync(new URL('../migrations/',import.meta.url)).sort().map(f=>new URL('../migrations/'+f,import.meta.url)),
    new URL('../production/identity-session-schema.sql',import.meta.url),
-   ...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-challenge-draft.sql','ordinary-human-pair-cooldown-draft.sql','ordinary-entry-pricing-draft.sql','ordinary-viewer-vote-charge-draft.sql','ordinary-named-judge-fixture.sql','ordinary-authored-draw-recognition-draft.sql'].map(f=>new URL('./fixtures/ordinary-progress/'+f,import.meta.url)),
+   ...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-challenge-draft.sql','ordinary-human-pair-cooldown-draft.sql','ordinary-entry-pricing-draft.sql','ordinary-viewer-vote-charge-draft.sql','ordinary-named-judge-fixture.sql','ordinary-authored-draw-recognition-draft.sql',...(dailyRepUtcDraft?['ordinary-daily-rep-utc-draft.sql']:[])].map(f=>new URL('./fixtures/ordinary-progress/'+f,import.meta.url)),
    ...(entrypointFixture?chatFixtureFiles.map(f=>new URL('./fixtures/ordinary-progress/'+f,import.meta.url)):[]),
    ...['../production/owner-battle-pair-schema.sql','../production/chat-battle-create-effect.sql','../production/chat-battle-commit-effect.sql','./fixtures/ordinary-progress/ordinary-signed-move-draft.sql','./fixtures/ordinary-progress/ordinary-player-npc-ready-draft.sql','./fixtures/ordinary-progress/ordinary-player-npc-vote-draft.sql'].map(f=>new URL(f,import.meta.url))];
   for(const file of files){
@@ -82,9 +84,10 @@ test('same equal-rank fictional world: mixed human vote then seven NPC personal 
   const [a,b,viewer]=people;
   for(const id of Object.keys(npcNames))await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'crowd',10,0,0,1)").bind(id).run();
   for(const id of ['worldBank','sink','crowd_pool'])await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'fixture-pool',0,0,0,0)").bind(id).run();
+  if(dailyRepUtcDraft)await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES ('daily_pool','pool',0,3,0,0)").run();
   const env={DB:db,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging',ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'4096',COMMIT_WINDOW_MS:'600000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
   const {config}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8'));
-  const opts={env,fixturePeople:people.map(p=>({personId:p.personId,role:'citizen',displayName:'Fictional '+p.personId})),now:()=>clock,checkPair:box.Game.OrdinaryTerritory.checkPair,isOrdinaryPairAvailable:()=>true,buildGenesis({participants,createdAt}){const r=lc.createBattle({battleId:crypto.randomUUID(),participants,createdAt,deadlineAt:createdAt+600000});return r.ok?r.state:null;},namedJudgeRoster:Object.keys(npcNames).map(id=>({id,role:'crowd',npc:true})),config,humanPairCooldown:true,mixed:true,combinedPaidVotes:true,playerNpcDraft:true,playerNpcReadyDraft:true,playerNpcVoteDraft:true,playerNpcIncomingDraft:true,pickNpcReady:values=>values.includes('N')?'N':'C'};
+  const opts={env,fixturePeople:people.map(p=>({personId:p.personId,role:'citizen',displayName:'Fictional '+p.personId})),now:()=>clock,checkPair:box.Game.OrdinaryTerritory.checkPair,isOrdinaryPairAvailable:()=>true,buildGenesis({participants,createdAt}){const r=lc.createBattle({battleId:crypto.randomUUID(),participants,createdAt,deadlineAt:createdAt+600000});return r.ok?r.state:null;},namedJudgeRoster:Object.keys(npcNames).map(id=>({id,role:'crowd',npc:true})),config:{...config,dailyRepUtcDraft},humanPairCooldown:true,mixed:true,combinedPaidVotes:true,playerNpcDraft:true,playerNpcReadyDraft:true,playerNpcVoteDraft:true,playerNpcIncomingDraft:true,pickNpcReady:values=>values.includes('N')?'N':'C'};
   const {createOrdinaryFictionalEntrypoint}=await import('../staging/ordinary-fictional-entrypoint-draft.mjs');
   const stageEnv={...env,ORDINARY_STAGING_DATASET:'disposable-fictional-equal-cycle-v4'};
   const createApp=()=>entrypoint?createOrdinaryFictionalEntrypoint({now:()=>clock}):createOrdinaryStagingCompositionDraft(opts);
@@ -143,6 +146,7 @@ test('same equal-rank fictional world: mixed human vote then seven NPC personal 
   const secondA=await read(a,'/v1/battles/'+second);assert.equal(secondA.phase,'final');const tally=await row('SELECT status,final_choice,count_a,count_b,npc_count,human_count FROM gameplay_social_vote_deadlines WHERE vote_id=?',vote.vote_id);
   assert.equal(tally.status,'closed');assert.equal(tally.npc_count,7);assert.equal(tally.human_count,0);assert.equal(tally.count_a+tally.count_b,7);assert.equal(secondA.recognizedOutcome,(tally.count_a>=4?'A':'B')+'_WIN');
   assert.equal((await row('SELECT COUNT(*) n FROM gameplay_social_npc_ballots WHERE vote_id=?',vote.vote_id)).n,7);
+  if(dailyRepUtcDraft){const attempt=await row('SELECT * FROM ordinary_draft_daily_rep_attempt');assert.equal(attempt.actor_id,playerId);assert.equal(attempt.battle_id,second);assert.equal(attempt.completed_at_ms,clock);assert.equal(attempt.day_key,new Date(clock).toISOString().slice(0,10));assert.equal(attempt.gross_rep,1);assert.equal((await row("SELECT rep FROM ordinary_draft_progress WHERE actor_id='daily_pool'")).rep,2);assert.equal((await row("SELECT COUNT(*) n FROM ordinary_draft_ledger WHERE reason='rep_daily_bonus'")).n,1);console.log('DAILY_REP_NATIVE_VOTE_UTC',JSON.stringify(attempt));}
   const finalA=await read(a,'/v1/me'),finalB=await read(b,'/v1/me'),finalV=await read(viewer,'/v1/me');assert.deepEqual(finalB.ordinaryProgress.progress,savedB.ordinaryProgress.progress);assert.deepEqual(finalV.ordinaryProgress.progress,savedV.ordinaryProgress.progress);
   assert.equal((await row('SELECT COUNT(*) n FROM ordinary_draft_viewer_vote_charge WHERE vote_id=?',vote.vote_id)).n,0);
   assert.deepEqual({...await row('SELECT source_id,target_id,amount,reason FROM ordinary_draft_ledger WHERE entry_id=?',second+':entry-debit:fee')},{source_id:incoming.npc_opponent_id,target_id:'sink',amount:1,reason:'battle_entry_npc'});

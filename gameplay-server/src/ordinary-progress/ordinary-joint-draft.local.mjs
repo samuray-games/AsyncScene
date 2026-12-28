@@ -8,15 +8,16 @@ export function registerScopedOrdinaryFixture(db,persistence,now,{namedJudgeRost
  if(paidPersonal&&!Array.isArray(namedJudgeRoster))throw TypeError("paid fixture needs ordinary roster");
  if(paidViewerMixed&&!paidPersonal)throw TypeError("mixed fixture requires paid personal owner");
  if(combinedPaidVotes&&!paidViewerMixed)throw TypeError("combined fixture requires both existing paid game modes");
- fixtures.set(db,{scopedOrdinary:true,runNativeTransition:(stmt,state)=>persistence.runNativeTransition(stmt,state,now()),
- runNativeVoteClose:async(stmts,id,winner,rows)=>{
+ const accountingTime=nativeNow=>persistence.dailyRepUtcDraft===true?nativeNow:now();
+ fixtures.set(db,{scopedOrdinary:true,runNativeTransition:(stmt,state,nativeNow)=>persistence.runNativeTransition(stmt,state,accountingTime(nativeNow)),
+ runNativeVoteClose:async(stmts,id,winner,rows,nativeNow)=>{
    let payment;
    if(combinedPaidVotes){
     const plan=await readCombinedPaidVoteMode(db,id);
     if(!plan||!Array.isArray(rows)||rows.length+plan.viewers.length!==7)throw Error('Combined ordinary paid vote unavailable');
     payment=plan.viewers.length?{namedRows:rows,viewerRows:plan.viewers}:rows;
    }else payment=paidViewerMixed?{namedRows:rows,viewerRows:await readPaidViewers(db,id)}:paidPersonal?rows:null;
-   return persistence.runNativeVoteClose(stmts,id,winner,now(),payment);
+   return persistence.runNativeVoteClose(stmts,id,winner,accountingTime(nativeNow),payment);
  },
  paidPersonal,paidViewerMixed,combinedPaidVotes,
  namedJudgeRoster:Array.isArray(namedJudgeRoster)?Object.freeze(namedJudgeRoster.map(p=>Object.freeze({id:p.id,npc:p.npc,role:p.role}))):undefined});
@@ -67,11 +68,11 @@ export async function planJointFixtureNamedNpcVotes(db,voteId,inputs){
 }
 export function registerOrdinaryJointFixture(db,config){fixtures.set(db,createOrdinaryBattlePersistence(db,config));}
 export function hasScopedOrdinaryFixture(db){return fixtures.get(db)?.scopedOrdinary===true;}
-export async function runJointFixtureTransition(db,statement,state){
+export async function runJointFixtureTransition(db,statement,state,nativeNow){
  const persistence=fixtures.get(db);
- return persistence?persistence.runNativeTransition(statement,state):statement.run();
+ return persistence?persistence.runNativeTransition(statement,state,nativeNow):statement.run();
 }
-export async function runJointFixtureVoteClose(db,nativeStatements,voteId,winner,namedRows=null){
+export async function runJointFixtureVoteClose(db,nativeStatements,voteId,winner,namedRows=null,nativeNow){
  const persistence=fixtures.get(db);
- return persistence?persistence.runNativeVoteClose(nativeStatements,voteId,winner,namedRows):db.batch(nativeStatements);
+ return persistence?persistence.runNativeVoteClose(nativeStatements,voteId,winner,namedRows,nativeNow):db.batch(nativeStatements);
 }

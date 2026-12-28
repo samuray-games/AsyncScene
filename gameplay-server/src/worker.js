@@ -473,7 +473,7 @@ function textTransitionStatement(db, current, result, commandId, fingerprint, no
     textIntent.defense.finalText, textIntent.defense.wordSignature, Number(textIntent.defense.wordsEdited));
 }
 function insertTransition(db, current, result, commandId, fingerprint, now) {
-  return runJointFixtureTransition(db,transitionStatement(db,current,result,commandId,fingerprint,now),result.state);
+  return runJointFixtureTransition(db,transitionStatement(db,current,result,commandId,fingerprint,now),result.state,now);
 }
 
 function insertParticipantTransition(db, current, result, commandId, fingerprint, now, authorized) {
@@ -743,7 +743,7 @@ async function closeSocialVoteIfDue(db, voteId, now, policy) {
        WHERE vote_id=? AND status='open' AND deadline_at_ms<=?`
     ).bind(now, humanCount, priorNpcCount + fixtureRows.length, a, b, winner, voteId, now);
     try {
-      await runJointFixtureVoteClose(db,[...inserts,close],voteId,winner,named?.rows??null);
+      await runJointFixtureVoteClose(db,[...inserts,close],voteId,winner,named?.rows??null,now);
     } catch (_) {
       // Another closer may have committed first; return its immutable result.
       // Otherwise a racing human write or injected failure is retried from a

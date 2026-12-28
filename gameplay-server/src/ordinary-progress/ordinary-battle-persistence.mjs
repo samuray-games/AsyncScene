@@ -3,10 +3,11 @@
 // gameplay rules. Native battle statements and recognized outcomes are
 // produced by the existing native lifecycle / persisted battle owner.
 import { planOrdinaryD1Batch } from './ordinary-d1-batch-plan.mjs';
+import {eligibleDailyRep} from './ordinary-daily-rep-utc-draft.mjs';
 import { readOrdinaryProgressSnapshot } from './ordinary-progress-store.mjs';
 function prepared(db,plan){return plan.steps.map(({sql,args})=>db.prepare(sql).bind(...args));}
 async function plan(db,state,recorded,config,paidPersonalRows=null){
- const {snapshot,revision}=await readOrdinaryProgressSnapshot(db);
+ const {snapshot,revision}=await readOrdinaryProgressSnapshot(db,{dailyRepUtcDraft:eligibleDailyRep(state,config)});
  return planOrdinaryD1Batch(state,recorded,snapshot,revision,config,paidPersonalRows);
 }
 
@@ -16,11 +17,12 @@ export function createOrdinaryBattlePersistence(db,config,projectAccountingState
 async function runNativeTransition(statement,state){
  if(state.phase!=="final")return statement.run();
  const p=await plan(db,await projectAccountingState(state),null,config);
- if(p.kind!=="planned")return statement.run();
+ if(p.kind!=="planned"){if(eligibleDailyRep(state,config)&&p.kind!=="replayed")throw Error("Ordinary daily REP final plan unavailable");return statement.run();}
  const confirmation=db.prepare(`UPDATE ordinary_draft_revision SET revision=CASE WHEN EXISTS(
    SELECT 1 FROM gameplay_battles WHERE battle_id=? AND phase='final' AND json_extract(state_json,'$.recognizedOutcome')=?
  ) THEN revision ELSE NULL END WHERE singleton=1`).bind(state.battleId,state.recognizedOutcome);
- const result=await db.batch([statement,confirmation,...prepared(db,p)]);
+ const timeConfirmation=eligibleDailyRep(state,config)?[db.prepare(`UPDATE ordinary_draft_revision SET revision=CASE WHEN EXISTS(SELECT 1 FROM gameplay_event_outbox WHERE battle_id=? AND event_id=? AND event_type='battle.finalized' AND version=? AND created_at_ms=?) THEN revision ELSE NULL END WHERE singleton=1`).bind(state.battleId,state.battleId+':final',state.version,config.nowMs)]:[];
+ const result=await db.batch([statement,confirmation,...timeConfirmation,...prepared(db,p)]);
  return result[0];
 }
 // Existing closer computes winner; only the actual saved recognized outcome
@@ -32,7 +34,7 @@ async function runNativeVoteClose(nativeStatements,voteId,winner,paidPersonalRow
  const recorded={phase:"final",battleId:state.battleId,version:state.version,recognizedOutcome:outcome};
  const p=await plan(db,await projectAccountingState(state),recorded,config,paidPersonalRows);
  if(p.kind!=="planned"){
-  if(paidPersonalRows!==null) throw Error("Ordinary paid vote plan unavailable");
+  if(paidPersonalRows!==null||eligibleDailyRep(state,config)&&p.kind!=="replayed") throw Error("Ordinary paid vote plan unavailable");
   return db.batch(nativeStatements);
  }
  const confirmation=db.prepare(`UPDATE ordinary_draft_revision SET revision=CASE WHEN EXISTS(
@@ -52,7 +54,8 @@ async function runNativeVoteClose(nativeStatements,voteId,winner,paidPersonalRow
      JOIN json_each(?) r ON c.person_id=json_extract(r.value,'$.personId') AND c.actor_id=json_extract(r.value,'$.viewerId') AND c.choice=json_extract(r.value,'$.choice') AND c.gross=json_extract(r.value,'$.gross') AND c.participation_rep=json_extract(r.value,'$.participationRep') AND COALESCE(c.plan_version,'legacy')=COALESCE(json_extract(r.value,'$.planVersion'),'legacy')
      WHERE c.vote_id=?)=? THEN revision ELSE NULL END WHERE singleton=1`).bind(voteId,viewers.length,JSON.stringify(viewers),voteId,viewers.length));
  }
- return db.batch([...nativeStatements,confirmation,...namedConfirmation,...prepared(db,p)]);
+ const timeConfirmation=eligibleDailyRep(state,config)?[db.prepare(`UPDATE ordinary_draft_revision SET revision=CASE WHEN EXISTS(SELECT 1 FROM gameplay_social_vote_deadlines WHERE vote_id=? AND status='closed' AND closed_at_ms=?) THEN revision ELSE NULL END WHERE singleton=1`).bind(voteId,config.nowMs)]:[];
+ return db.batch([...nativeStatements,confirmation,...namedConfirmation,...timeConfirmation,...prepared(db,p)]);
 }
  return Object.freeze({runNativeTransition,runNativeVoteClose});
 }

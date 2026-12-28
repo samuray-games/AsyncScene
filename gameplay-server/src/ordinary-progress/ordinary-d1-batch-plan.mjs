@@ -2,13 +2,14 @@
 // No registered Worker route, credentials, database discovery, or migration.
 import { planOrdinaryFinishedProgress,planOrdinaryClosedVoteProgress,isOrdinaryRepEmitter } from './ordinary-progress-plan.mjs';
 import {planOrdinaryNpcEventPaidResult} from './ordinary-npc-event-paid-result-draft.mjs';
+import {applyDailyRepToPlan} from './ordinary-daily-rep-utc-draft.mjs';
 import {planOrdinaryPersonalPaidVote} from './ordinary-personal-paid-vote.local.mjs';
 
 // The caller supplies a single already-read ordinary product snapshot and its
 // fixture revision. The result is a prepared statement list for ONE D1 batch.
 export function planOrdinaryD1Batch(state,recorded,previous,revision,config,paidPersonalRows=null){
  const plan=paidPersonalRows!==null?planOrdinaryPersonalPaidVote(state,recorded,previous,config,paidPersonalRows):recorded==null?planOrdinaryFinishedProgress(state,previous,config):planOrdinaryClosedVoteProgress(state,recorded,previous,config);
- return buildOrdinaryD1ResultBatch(state,recorded,plan,revision);
+ return buildOrdinaryD1ResultBatch(state,recorded,applyDailyRepToPlan(state,recorded,previous,config,plan),revision);
 }
 // Separate NPC event payment composition; the personal vote path above stays unchanged.
 export function planOrdinaryNpcEventD1Batch(state,recorded,previous,revision,config,named){
@@ -29,6 +30,7 @@ function buildOrdinaryD1ResultBatch(state,recorded,plan,revision){
  add("UPDATE ordinary_draft_revision SET revision=CASE WHEN revision=? THEN revision+1 ELSE NULL END WHERE singleton=1",revision);
  if(r.newCrowdPool)add("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'fixture-pool',0,0,0,0)",r.newCrowdPool);
  add("INSERT INTO ordinary_draft_result(battle_id,recognized_outcome,winner_id,citizen_winner_id,battle_version,sequence) VALUES (?,?,?,?,?,(SELECT COALESCE(MAX(sequence),0)+1 FROM ordinary_draft_result))",r.battleId,outcome,winner,r.localRecognizedWins[r.battleId]??null,state.version);
+ if(r.dailyRepAttempt){const a=r.dailyRepAttempt;add("INSERT INTO ordinary_draft_daily_rep_attempt(actor_id,day_key,battle_id,completed_at_ms,gross_rep) VALUES (?,?,?,?,?)",a.actorId,a.dayKey,a.battleId,a.completedAt,a.grossRep);}
  for(const [i,e] of r.nativeLog.entries()){
   const sql=e.currency==='rep'?"UPDATE ordinary_draft_progress SET rep=rep+? WHERE actor_id=?":"UPDATE ordinary_draft_progress SET points=points+? WHERE actor_id=?";
   if(!e.alreadyApplied){

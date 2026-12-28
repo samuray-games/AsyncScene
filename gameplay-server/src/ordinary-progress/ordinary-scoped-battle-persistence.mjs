@@ -67,5 +67,5 @@ export function createOrdinaryScopedBattlePersistence(db, config, {incomingDirec
     return configuredAt(nowMs).runNativeVoteClose(nativeStatements, voteId, winner,paidPersonalRows);
   }
 
-  return Object.freeze({runOrdinaryCreation,runNativeTransition,runNativeVoteClose});
+  return Object.freeze({runOrdinaryCreation,runNativeTransition,runNativeVoteClose,dailyRepUtcDraft:config?.dailyRepUtcDraft===true});
 }
