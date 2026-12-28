@@ -756,17 +756,74 @@ async function run(browser,tree,tls){
     if(revisionEnabled){
      const editedPublic="Общий текст изменён",editedPrivate="Личный текст исправлен";
      const row=(page,area,id)=>area(page).locator('article[data-message-id="'+id+'"]');
-     async function editMessage(page,area,id,text){
-      const message=row(page,area,id);await message.click({button:'right'});
-      await message.getByRole('button',{name:'Редактировать',exact:true}).click();
-      await message.getByRole('textbox',{name:'Изменить сообщение',exact:true}).fill(text);
-      await message.getByRole('button',{name:'Сохранить',exact:true}).click();
+     // Native Chromium touch-input protocol, existing isolated mobile browser.
+     // Emulated browser touch only, not a physical iPhone/Safari acceptance.
+     const touchRevision=engine===chromium&&!desktop;
+     async function openByTouch(page,message,original,id){
+      const client=await page.context().newCDPSession(page);
+      const actions=message.locator('.ordinaryMessageActions');
+      const revision=await message.getAttribute('data-revision');
+      await page.evaluate(id=>{
+       const state={down:0,up:0,move:0,cancel:0,contextmenu:0};
+       const observe=e=>{
+        if(!e.isTrusted||e.target?.closest?.('article[data-message-id]')?.getAttribute('data-message-id')!==id)return;
+        if(e.type==='contextmenu'){state.contextmenu++;return;}
+        if(e.pointerType==='touch')state[e.type.slice(7)]++;
+       };
+       for(const type of ['pointerdown','pointerup','pointermove','pointercancel','contextmenu'])document.addEventListener(type,observe,true);
+       window.__ordinaryRevisionTouchProbe={state,observe};
+      },id);
+      let pressed=false;
+      const finish=async(type='touchEnd')=>{await client.send('Input.dispatchTouchEvent',{type,touchPoints:[]});pressed=false;};
+      const press=async()=>{
+       const target=message.getByText(original,{exact:true});await target.scrollIntoViewIfNeeded();
+       const box=await target.boundingBox();assert.ok(box&&box.width>0&&box.height>0);
+       const x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height/2),view=page.viewportSize();
+       assert.ok(view&&x>0&&x<view.width&&y>0&&y<view.height);
+       const hit=await page.evaluate(({x,y,id})=>{const e=document.elementFromPoint(x,y);return e?.closest('article[data-message-id]')?.getAttribute('data-message-id')===id&&!e.closest('button,input,textarea,select,option');},{x,y,id});
+       assert.equal(hit,true,'native touch must hit the own-message text');
+       await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:0}]});pressed=true;return {x,y,view};
+      };
+      try{
+       assert.equal(await actions.count(),0);
+       await press();await finish();await page.waitForTimeout(700);
+       assert.equal(await actions.count(),0,'ordinary tap must not open message actions');
+       const {x,y,view}=await press();const movedY=y+((y+48<view.height)?48:-48);
+       await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:movedY,id:0}]});
+       await page.waitForTimeout(700);assert.equal(await actions.count(),0,'gesture movement must cancel pending hold');
+       await finish();await page.waitForTimeout(100);assert.equal(await actions.count(),0);
+       await press();await page.waitForTimeout(650);
+       await actions.getByRole('button',{name:'Редактировать',exact:true}).waitFor({state:'visible',timeout:2500});
+       const opened=await actions.elementHandle();assert.ok(opened);await finish();await page.waitForTimeout(150);
+       assert.equal(await actions.count(),1,'release must leave exactly one action menu');
+       assert.equal(await opened.evaluate(el=>el.isConnected),true,'release must not replace or close the opened menu');
+       assert.equal(await message.getByRole('textbox',{name:'Изменить сообщение',exact:true}).count(),0,'release must not choose an action');
+       assert.equal(await message.getAttribute('data-revision'),revision,'release must not edit/delete the row');
+       const events=await page.evaluate(()=>({...window.__ordinaryRevisionTouchProbe.state}));
+       assert.ok(events.down>=3&&events.up>=2&&events.move+events.cancel>=1,'trusted touch pointer sequence must be observed');
+      }finally{
+       if(pressed)await finish('touchCancel').catch(()=>{});
+       await client.detach();
+       await page.evaluate(()=>{const p=window.__ordinaryRevisionTouchProbe;if(p){for(const type of ['pointerdown','pointerup','pointermove','pointercancel','contextmenu'])document.removeEventListener(type,p.observe,true);delete window.__ordinaryRevisionTouchProbe;}});
+      }
      }
-     await editMessage(A,chat,ids[0],editedPublic);
+     async function editMessage(page,area,id,text,originalForTouch=null){
+      const message=row(page,area,id),useTouch=touchRevision&&originalForTouch!==null;
+      if(useTouch)await openByTouch(page,message,originalForTouch,id);else await message.click({button:'right'});
+      const edit=message.getByRole('button',{name:'Редактировать',exact:true});
+      if(useTouch)await edit.tap();else await edit.click();
+      const field=message.getByRole('textbox',{name:'Изменить сообщение',exact:true});
+      if(useTouch)assert.equal(await field.inputValue(),originalForTouch);
+      await field.fill(text);
+      const save=message.getByRole('button',{name:'Сохранить',exact:true});
+      if(useTouch)await save.tap();else await save.click();
+     }
+     await editMessage(A,chat,ids[0],editedPublic,textA);
      for(const page of [A,B,C]){
       const message=row(page,chat,ids[0]);await message.getByText(editedPublic,{exact:true}).waitFor({state:'visible',timeout:15000});
       assert.equal(await message.getAttribute('data-revision'),'2');
      }
+     if(touchRevision)console.log(tree+' ORDINARY_OWN_MESSAGE_EMULATED_CHROMIUM_TOUCH_REVISION_PASS');
      await row(B,chat,ids[0]).getByRole('button',{name:'Изменено',exact:true}).click();
      await row(B,chat,ids[0]).getByText('Исходное: '+textA,{exact:true}).waitFor({state:'visible',timeout:15000});
      await row(B,chat,ids[0]).getByRole('button',{name:'Закрыть',exact:true}).click();

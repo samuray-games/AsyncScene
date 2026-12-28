@@ -752,6 +752,8 @@ jobs:
           node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           grep -Fxq 'docs ORDINARY_MESSAGE_REVISION_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_MESSAGE_REVISION_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_OWN_MESSAGE_EMULATED_CHROMIUM_TOUCH_REVISION_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_OWN_MESSAGE_EMULATED_CHROMIUM_TOUCH_REVISION_PASS' "$log"
           grep -Fxq 'docs ORDINARY_MESSAGE_MOVE_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_MESSAGE_MOVE_BROWSER_PASS' "$log"
           grep -Fxq 'docs ORDINARY_CHAT_PAGEHIDE_RELOAD_BROWSER_PASS' "$log"
