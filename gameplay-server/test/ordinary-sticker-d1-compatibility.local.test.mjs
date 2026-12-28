@@ -50,14 +50,45 @@ async function image(db,cols){
  return state;
 }
 const newTables=['ordinary_draft_private_npc_reply','ordinary_draft_private_npc_pending','ordinary_draft_private_npc_followup','ordinary_draft_private_npc_sticker'];
+// Transient fixture-only proof. Compare original typed row multisets in the
+// SAME batch; no external SQL or caller-provided values/identifiers.
+const guardRows='ordinary_draft_fixture_preservation_rows',guardCheck='ordinary_draft_fixture_preservation_check';
+const guardTables=[guardRows,guardCheck];
+function fixtureRowMultiset(name,columns){
+ assert.ok(columns.length>0&&columns.length<=63);
+ const encoded=columns.flatMap(column=>{const c=qid(column);return ['typeof('+c+')',"CASE WHEN typeof("+c+")='real' THEN printf('%!.26g',"+c+") ELSE hex(CAST("+c+" AS BLOB)) END"];});
+ return 'SELECT canonical_row,COUNT(*) multiplicity FROM (SELECT json_array('+encoded.join(',')+') canonical_row FROM '+qid(name)+') GROUP BY canonical_row';
+}
+function openPreservationGuard(db,work,columns){
+ work.push(db.prepare('CREATE TABLE '+guardRows+'(object_name TEXT NOT NULL,canonical_row TEXT NOT NULL,multiplicity INTEGER NOT NULL,PRIMARY KEY(object_name,canonical_row))'));
+ work.push(db.prepare('CREATE TABLE '+guardCheck+'(ok INTEGER NOT NULL CONSTRAINT fixture_preservation_equal CHECK(ok=1))'));
+ for(const [name,originalColumns] of Object.entries(columns)){
+  const rows=fixtureRowMultiset(name,originalColumns);
+  work.push(db.prepare('INSERT INTO '+guardRows+'(object_name,canonical_row,multiplicity) SELECT ?,canonical_row,multiplicity FROM ('+rows+')').bind(name));
+ }
+}
+function closePreservationGuard(db,work,columns,{wrongExpected=false}={}){
+ // Deliberately wrong expectation on a disposable proof copy only. No old
+ // gameplay rows are altered: this changes only the transient expectation.
+ if(wrongExpected)work.push(db.prepare('UPDATE '+guardRows+' SET multiplicity=multiplicity+1 WHERE object_name=?').bind('ordinary_draft_message_operation'));
+ for(const [name,originalColumns] of Object.entries(columns)){
+  const current=fixtureRowMultiset(name,originalColumns);
+  const expected='SELECT canonical_row,multiplicity FROM '+guardRows+' WHERE object_name=?';
+  work.push(db.prepare('INSERT INTO '+guardCheck+'(ok) SELECT CASE WHEN NOT EXISTS('+expected+' EXCEPT '+current+') AND NOT EXISTS('+current+' EXCEPT '+expected+') THEN 1 ELSE 0 END').bind(name,name));
+ }
+ work.push(db.prepare('DROP TABLE '+guardCheck),db.prepare('DROP TABLE '+guardRows));
+}
+
 // Not exported, hard-scoped to the disposable D1 fixture created below.
 // Only existing ordinary receipt definitions in the separate synthetic copy
 // are reconstructed; does not change auth, access or deployed configuration.
-async function compatibleLocalFixture(db,{rollbackProof=false}={}){
+async function compatibleLocalFixture(db,{rollbackProof=false,preservationColumns=null,wrongExpected=false}={}){
  const affected=(await db.prepare("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND sql LIKE '%ordinary_draft_message_operation%'").all()).results;
  const previous=(await db.prepare('SELECT * FROM ordinary_draft_message_operation').all()).results;
  assert.ok(affected.length&&affected.every(r=>r.name.startsWith('ordinary_draft_')));
- const work=affected.map(r=>db.prepare('DROP TRIGGER '+qid(r.name)));
+ const work=[];
+ if(preservationColumns)openPreservationGuard(db,work,preservationColumns);
+ work.push(...affected.map(r=>db.prepare('DROP TRIGGER '+qid(r.name))));
  work.push(db.prepare('DROP TABLE ordinary_draft_message_operation'),...statements(receipt).map(st=>db.prepare(st)));
  for(const r of previous)work.push(db.prepare('INSERT INTO ordinary_draft_message_operation VALUES(?,?,?,?)').bind(r.author_actor_id,r.client_operation_id,r.kind,r.entity_id));
  for(const r of affected.filter(x=>!x.name.startsWith('ordinary_draft_message_operation_')))work.push(db.prepare(r.sql));
@@ -66,13 +97,14 @@ async function compatibleLocalFixture(db,{rollbackProof=false}={}){
  // capture intent; the product trigger and source fixture are not modified.
  for(const f of ['ordinary-private-npc-reply-draft.sql','ordinary-private-npc-pending-draft.sql']){
   let script=fixture(f);
-  if(!rollbackProof&&f==='ordinary-private-npc-pending-draft.sql'){
+  if(!rollbackProof&&!preservationColumns&&f==='ordinary-private-npc-pending-draft.sql'){
    const token='(random() & 9007199254740991)';
    assert.equal(script.split(token).length-1,2);
    script=script.replaceAll(token,'0');
   }
   work.push(...statements(script).map(st=>db.prepare(st)));
  }
+ if(preservationColumns)closePreservationGuard(db,work,preservationColumns,{wrongExpected});
  // A deliberate last-statement invariant failure on the separate rollback
  // copy only. The rollback run uses unconditioned exact pending fixture SQL.
  if(rollbackProof){
@@ -87,7 +119,7 @@ test('one disposable old native D1 world: preserve all logical history and a new
  writeFileSync(join(folder,'fixture.mjs'),'export default {fetch(){return new Response("fixture")}};');
  writeFileSync(cfg,JSON.stringify({name:'ordinary-sticker-d1-compatibility-local',main:'fixture.mjs',compatibility_date:'2026-12-24',workers_dev:false,d1_databases:[{binding:'DB',database_name:'fictional-sticker-compatibility',database_id:'00000000-0000-4000-8000-000000000001',remote:false}]}));
  const local=path=>getPlatformProxy({configPath:cfg,persist:{path},remoteBindings:false});
- const oldPath=join(folder,'old'),newPath=join(folder,'new'),recoveryPath=join(folder,'old-recovered'),rollbackPath=join(folder,'old-rollback-proof');
+ const oldPath=join(folder,'old'),newPath=join(folder,'new'),recoveryPath=join(folder,'old-recovered'),rollbackPath=join(folder,'old-rollback-proof'),invariantPath=join(folder,'old-invariant-proof');
  let proxy=await local(oldPath),db=proxy.env.DB;
  const realNow=Date.now,realRandom=Math.random;
  try{
@@ -130,7 +162,7 @@ test('one disposable old native D1 world: preserve all logical history and a new
   assert.ok(!cols.ordinary_draft_public_messages.includes('npc_reply_capture'));
   assert.ok(oldState.ordinary_draft_message_operation.some(r=>r.entity_id===oldAck.message.messageId&&r.kind==='public.create'));
   console.log('ORDINARY_STICKER_D1_OLD_NATIVE_GENERATED');
-  await proxy.dispose();proxy=null;cpSync(oldPath,newPath,{recursive:true});cpSync(oldPath,recoveryPath,{recursive:true});cpSync(oldPath,rollbackPath,{recursive:true});
+  await proxy.dispose();proxy=null;cpSync(oldPath,newPath,{recursive:true});cpSync(oldPath,recoveryPath,{recursive:true});cpSync(oldPath,rollbackPath,{recursive:true});cpSync(oldPath,invariantPath,{recursive:true});
   proxy=await local(recoveryPath);db=proxy.env.DB;
   assert.deepEqual(await image(db,cols),oldState);assert.deepEqual(await schema(db),oldSchema);assert.deepEqual(await sqls(db),oldDefs);
   assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()).results,[]);
@@ -142,12 +174,37 @@ test('one disposable old native D1 world: preserve all logical history and a new
    assert.deepEqual(await image(db,cols),oldState);assert.deepEqual(await schema(db),oldSchema);assert.deepEqual(await sqls(db),oldDefs);
    assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()).results,[]);
    const rolledBack=await schema(db);
-   assert.ok([...newTables,'ordinary_draft_fixture_rollback_probe'].every(t=>!rolledBack.some(x=>x.name===t)));
+   assert.ok([...newTables,...guardTables,'ordinary_draft_fixture_rollback_probe'].every(t=>!rolledBack.some(x=>x.name===t)));
    assert.deepEqual((await db.prepare('SELECT * FROM ordinary_draft_message_operation').all()).results.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))),oldState.ordinary_draft_message_operation);
   };
   await verifyRollback();
   await proxy.dispose();proxy=null;proxy=await local(rollbackPath);db=proxy.env.DB;await verifyRollback();
   console.log('ORDINARY_STICKER_D1_ATOMIC_ROLLBACK_PASS');
+  // Separate unconditioned transition copy: deliberately wrong temporary
+  // expectation must roll back; then demonstrate a real successful guard.
+  await proxy.dispose();proxy=null;proxy=await local(invariantPath);db=proxy.env.DB;
+  await verifyRollback();
+  await assert.rejects(compatibleLocalFixture(db,{preservationColumns:cols,wrongExpected:true}),/fixture_preservation_equal/);
+  await verifyRollback();
+  await proxy.dispose();proxy=null;proxy=await local(invariantPath);db=proxy.env.DB;await verifyRollback();
+  console.log('ORDINARY_STICKER_D1_IN_BATCH_INVARIANT_ROLLBACK_PASS');
+  await compatibleLocalFixture(db,{preservationColumns:cols});
+  const verifyGuardSuccess=async()=>{
+   assert.deepEqual(await image(db,cols),oldState);
+   assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()).results,[]);
+   const current=await schema(db),defs=await sqls(db);
+   assert.ok(guardTables.every(t=>!current.some(x=>x.name===t)));
+   assert.ok(oldDefs.every(x=>defs.some(y=>x.name===y.name&&x.type===y.type&&x.sql===y.sql)));
+   assert.ok(current.find(x=>x.name==='ordinary_draft_message_operation')?.sql.includes("'npc-private-sticker.create'"));
+   assert.ok(current.find(x=>x.name==='ordinary_draft_message_entity_unique')?.sql.includes("'npc-private-sticker.create'"));
+   const capture=(await db.prepare("PRAGMA table_info('ordinary_draft_public_messages')").all()).results.find(x=>x.name==='npc_reply_capture');
+   assert.equal(capture?.notnull,1);assert.equal(String(capture?.dflt_value),'0');
+   assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_public_messages WHERE npc_reply_capture<>0').first()).n,0);
+   for(const table of newTables){assert.ok(current.some(x=>x.name===table&&x.type==='table'));assert.equal((await db.prepare('SELECT COUNT(*) n FROM '+qid(table)).first()).n,0);}
+  };
+  await verifyGuardSuccess();
+  await proxy.dispose();proxy=null;proxy=await local(invariantPath);db=proxy.env.DB;await verifyGuardSuccess();
+  console.log('ORDINARY_STICKER_D1_IN_BATCH_PRESERVATION_PASS',Object.keys(cols).length);
   await proxy.dispose();proxy=null;proxy=await local(newPath);db=proxy.env.DB;
   assert.deepEqual(await image(db,cols),oldState);
   await compatibleLocalFixture(db);
