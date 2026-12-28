@@ -81,6 +81,19 @@ async function validatePrivateNpcReplyFixture(db){
   return capture?.notnull===1&&String(capture.dflt_value)==='0'&&typeof trigger?.sql==='string'&&trigger.sql.includes('NEW.npc_reply_capture=1');
  }catch{return false;}
 }
+// Optional product readiness on the disposable fictional fixture only.
+async function validatePrivateNpcStickerFixture(db){
+ try{
+  const columns=(await db.prepare("PRAGMA table_info('ordinary_draft_private_npc_sticker')").all()).results;
+  if(!['message_id','owner_actor_id','client_operation_id','npc_id','sticker_id','created_at_server'].every(name=>columns.some(c=>c.name===name&&c.notnull===1)))return false;
+  const operation=await db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='ordinary_draft_message_operation'").first();
+  const entity=await db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='ordinary_draft_message_entity_unique'").first();
+  const receipt=await db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='ordinary_draft_private_npc_sticker_receipt'").first();
+  return typeof operation?.sql==='string'&&operation.sql.includes("'npc-private-sticker.create'")&&
+   typeof entity?.sql==='string'&&entity.sql.includes("'npc-private-sticker.create'")&&
+   typeof receipt?.sql==='string'&&receipt.sql.includes("'npc-private-sticker.create'");
+ }catch{return false;}
+}
 async function compose(env,now,report=()=>{}){
  if(env?.ORDINARY_STAGING_ONLY!=='fictional-ordinary-staging'||!['disposable-fictional-v1','disposable-fictional-npc-v2','disposable-fictional-personal-npc-v3','disposable-fictional-equal-cycle-v4'].includes(env.ORDINARY_STAGING_DATASET))return null;
  const npcV2=env.ORDINARY_STAGING_DATASET==='disposable-fictional-npc-v2';
@@ -91,12 +104,13 @@ async function compose(env,now,report=()=>{}){
   if(personalV3&&!await validatePersonalV3(env.DB,report))return null;
   if(equalV4&&!await validateEqualV4(env.DB,report))return null;
   const npcPrivateReplies=equalV4&&env.ORDINARY_STAGING_PRIVATE_NPC_REPLIES==='fictional-private-npc-replies-v1'&&await validatePrivateNpcReplyFixture(env.DB);
+  const npcPrivateStickers=npcPrivateReplies&&env.ORDINARY_STAGING_PRIVATE_NPC_STICKERS==='fictional-private-npc-stickers-v1'&&await validatePrivateNpcStickerFixture(env.DB);
   return createOrdinaryStagingCompositionDraft({env,fixturePeople:people,now,checkPair:equalV4?checkEqualCyclePair:checkBeginnerPair,
    buildGenesis({createdAt,participants}){const r=lifecycle.createBattle({battleId:crypto.randomUUID(),createdAt,deadlineAt:createdAt+600000,participants});return r.ok?r.state:null;},
    isOrdinaryPairAvailable:personalV3?()=>false:allowedPair,namedJudgeRoster:npcV2||personalV3||equalV4?fullOrdinaryRoster:namedJudgeRoster,config:fixture.config,mixed:!personalV3,repeatVoter:!personalV3,
    publicChat:!personalV3,privateChat:!personalV3,revisionChat:!personalV3,moveChat:!personalV3,npcPublicHistory:npcV2,
    playerNpcDraft:personalV3||equalV4,playerNpcReadyDraft:personalV3||equalV4,playerNpcVoteDraft:personalV3||equalV4,
-   combinedPaidVotes:equalV4,playerNpcIncomingDraft:equalV4,humanPairCooldown:equalV4,npcPrivateReplies});
+   combinedPaidVotes:equalV4,playerNpcIncomingDraft:equalV4,humanPairCooldown:equalV4,npcPrivateReplies,npcPrivateStickers});
  }catch{report('composition_error');return null;}
 }
 // Clock injection is for the disposable local test. Live default remains Date.now.

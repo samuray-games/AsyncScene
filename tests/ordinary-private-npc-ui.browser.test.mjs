@@ -22,18 +22,18 @@ function serve(tree){
    <script type="module">
    import {mountOrdinaryPrivateChat} from "/social/ordinary-private-chat.local.mjs";
    const root=document.getElementById("mount"),publicPanel=document.getElementById("public"),preview=document.getElementById("preview");
-   let active="A",releaseLate=null,releaseStickerAck=null,withdrawn=false;const queues={A:[],B:[]};
+   let active="A",releaseLate=null,releaseStickerAck=null,withdrawn=false,stickerCapability=false;const queues={A:[],B:[]};
    const row=${JSON.stringify(reply)},human=${JSON.stringify(human)};
    const full={messages:[human],nextAfter:1,hasMore:false,npcReplies:[row]};
    const stickerEnabled=${JSON.stringify(sticker)};
    const stored=()=>JSON.parse(localStorage.getItem("fixture-npc-stickers")||"[]");
    const empty={messages:[],nextAfter:0,hasMore:false};
-   const state=window.fixture={reads:{A:0,B:0},sends:0,stickerAckReady:false,lateReady:false,lateDelivered:false,enqueue:(id,value)=>queues[id].push(value),withdraw:()=>{withdrawn=true;}};
+   const state=window.fixture={reads:{A:0,B:0},sends:0,stickerAckReady:false,lateReady:false,lateDelivered:false,enqueue:(id,value)=>queues[id].push(value),withdraw:()=>{withdrawn=true;},enableStickers:()=>{stickerCapability=true;}};
    const apiFor=sessionId=>({
     listOrdinaryPrivateMessages(after){
      state.reads[sessionId]++;
      if(sessionId==="A"&&${JSON.stringify(late)}&&!state.lateReady){state.lateReady=true;return new Promise(resolve=>{releaseLate=()=>{state.lateDelivered=true;resolve(full);};});}
-     return Promise.resolve(queues[sessionId].shift()||(sessionId==="A"&&!withdrawn?{...full,messages:after?[]:[human],nextAfter:Math.max(1,after),...(stickerEnabled?{npcStickers:stored()}:{})}:{...empty,nextAfter:after}));
+     return Promise.resolve(queues[sessionId].shift()||(sessionId==="A"&&!withdrawn?{...full,messages:after?[]:[human],nextAfter:Math.max(1,after),...(stickerEnabled&&stickerCapability?{npcStickers:stored()}:{})}:{...empty,nextAfter:after}));
     },
     dispose(){},sendOrdinaryPrivateMessage(){state.sends++;throw Error("unexpected write");},
     sendOrdinaryNpcPrivateSticker(clientOperationId,npcId,stickerId){
@@ -105,6 +105,9 @@ try{
    await page.goto(origin+'/?case=npc-sticker',{waitUntil:'domcontentloaded'});await contact().waitFor({state:'visible'});await contact().click();
    assert.equal(await log.getByText(npcText,{exact:true}).count(),1);
    assert.equal(await page.locator('#ordinaryNetworkPrivateChat form').isVisible(),false);
+   assert.equal(await page.getByRole('button',{name:'Стикеры',exact:true}).count(),0);
+   await page.evaluate(()=>window.fixture.enableStickers());
+   await page.getByRole('button',{name:'Стикеры',exact:true}).waitFor({state:'visible'});
    await page.getByRole('button',{name:'Стикеры',exact:true}).click();
    await page.locator('.ordinary-network-sticker-picker').locator('article.card').filter({hasText:'О, свои!'}).getByRole('button',{name:'Отправить',exact:true}).click();
    const ownSticker=log.locator('[data-npc-sticker-id="22222222-2222-4222-8222-222222222222"]');
@@ -117,6 +120,7 @@ try{
    assert.equal(await page.evaluate(()=>window.fixture.sends),1);
    assert.equal(await page.locator('#preview img').count(),0);
    await page.reload({waitUntil:'domcontentloaded'});await contact().waitFor({state:'visible'});await contact().click();
+   await page.evaluate(()=>window.fixture.enableStickers());
    await ownSticker.waitFor({state:'visible'});assert.equal(await ownSticker.count(),1);
    assert.equal(await log.getByText(npcText,{exact:true}).count(),1);
    await page.getByRole('button',{name:'Чарли',exact:true}).click();

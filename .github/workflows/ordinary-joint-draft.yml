@@ -461,6 +461,8 @@ jobs:
           grep -Fxq 'ORDINARY_IPHONE_LOCAL_NATIVE_REGISTRATION_PROFILE_PASS' "$log"
           node gameplay-server/test/ordinary-iphone-local-entry.browser.mjs | tee "$log"
           grep -Fxq 'ORDINARY_IPHONE_LOCAL_VIRTUAL_PASSKEY_PROFILE_BROWSER_PASS' "$log"
+          ORDINARY_IPHONE_LOCAL_NPC_STICKERS=1 node gameplay-server/test/ordinary-iphone-local-entry.browser.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_IPHONE_LOCAL_NPC_STICKER_CAPABILITY_BROWSER_PASS' "$log"
       - name: Render complete saved draw-vote participant views (fictional capture)
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'

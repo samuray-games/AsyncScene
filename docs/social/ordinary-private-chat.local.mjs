@@ -22,7 +22,14 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
  function bubble(m){const b=el("article","bubble");b.dataset.messageId=m.messageId;b.dataset.revision=String(m.revision);b.append(el("strong","",m.authorDisplayName+" → "+m.recipientDisplayName),m.kind==="sticker"?renderOrdinarySticker(d,m.content.stickerId):el("div","",m.state==="deleted"?"Сообщение удалено":m.content.text));
   if(config.revisionChat===true&&m.kind==="text")bindOrdinaryMessageActions(b,m,{api,ownActorId,current,refresh:poll,status});return b;}
  const stickers=config.stickerChat===true?mountNetworkStickerPicker(form,{api,channel:"private",current,recipient:()=>selected,refresh:poll,status}):null;
- const npcPicker=config.npcPrivateStickers===true&&typeof api.sendOrdinaryNpcPrivateSticker==="function"?mountNetworkStickerPicker(npcForm,{api,channel:"npc-private",current,recipient:()=>trophyOpen?null:npcSelected,refresh:poll,status}):null;
+ let npcPicker=null;
+ function syncNpcPicker(rows){
+  const enabled=config.npcPrivateStickers===true&&Array.isArray(rows)&&typeof api.sendOrdinaryNpcPrivateSticker==="function";
+  if(enabled===!!npcPicker)return false;
+  if(!enabled){npcPicker?.dispose();npcPicker=null;}
+  else{let mounted=null;mounted=mountNetworkStickerPicker(npcForm,{api,channel:"npc-private",current:()=>current()&&npcPicker===mounted,recipient:()=>trophyOpen?null:npcSelected,refresh:poll,status});npcPicker=mounted;}
+  return true;
+ }
  const npcContacts=()=>new Map([...npcReplies.values(),...npcStickers.values()].map(r=>[r.npcId,r.npcDisplayName]));
  function setNpcReplies(rows){
   const next=new Map(),roster=Array.isArray(G.NPC?.PLAYERS)?G.NPC.PLAYERS:[];
@@ -129,9 +136,9 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
      result.changes.forEach(m=>{changed=put(m,{change:true})||changed;});revisionAfter=result.nextRevisionAfter;
     }
     // Apply a validated page atomically with its display, even if a later page fails.
-    const changedReplies=setNpcReplies(result.npcReplies),changedStickers=setNpcStickers(result.npcStickers);
+    const changedReplies=setNpcReplies(result.npcReplies),changedStickers=setNpcStickers(result.npcStickers),changedPicker=syncNpcPicker(result.npcStickers);
     if(npcSelected&&!npcContacts().has(npcSelected))npcSelected=null;
-    if(changedReplies||changedStickers)render();
+    if(changedReplies||changedStickers||changedPicker)render();
     if(!result.hasMore&&!result.hasMoreChanges)break;
    }
    panel.dataset.historyReady="true";

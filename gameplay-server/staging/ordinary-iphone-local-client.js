@@ -18,7 +18,7 @@
    const response=await fetch(origin+path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:bodyText,credentials:'omit',cache:'no-store',redirect:'error'});
    const data=await response.json(),again=await G.SocialSession.getSession(origin);
    if(!response.ok||data?.role!=='citizen'||data.ranklessFirstBattle===true||data.ordinaryProgressMode!=='server-owned'||data.ordinaryProgress?.kind!=='available'||again?.sessionId!==session.sessionId)throw Error('PROFILE_NOT_CONFIRMED');
-   localStorage.setItem('asynchronia.socialBattles.v1',JSON.stringify({enabled:true,apiOrigin:origin,ordinaryPublicChat:true,ordinaryPrivateChat:true,ordinaryNetworkPanels:true,ordinaryRevisionChat:true,ordinaryMoveChat:true}));
+   localStorage.setItem('asynchronia.socialBattles.v1',JSON.stringify({enabled:true,apiOrigin:origin,ordinaryPublicChat:true,ordinaryPrivateChat:true,ordinaryNetworkPanels:true,ordinaryRevisionChat:true,ordinaryMoveChat:true,...(button.dataset.fixtureNpcStickers==="true"?{ordinaryStickerChat:true,ordinaryNpcPrivateStickers:true}:{})}));
    localStorage.setItem('AsyncScene_ordinary_gameplay_mode_preference_v1','server-owned');
    location.assign(origin+'/AsyncScene/');
   }catch{status.textContent='Сетевой профиль не подтверждён.';button.disabled=false;}finally{busy=false;}
