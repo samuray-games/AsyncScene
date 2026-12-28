@@ -96,3 +96,17 @@ try{
   }finally{await ctx.close();await new Promise(resolve=>server.close(resolve));}
  }
 }finally{await browser.close();}
+
+// Run the separate ordinary private-composer reconnect component only in the
+// existing Chromium product job. Earlier mirror checks and cleanup are complete.
+if(engine==='chromium'){
+ const {spawnSync}=await import('node:child_process');
+ const reconnect=fileURLToPath(new URL('./private-composer-reconnect.test.mjs',import.meta.url));
+ const run=spawnSync(process.execPath,['--test',reconnect],{
+  cwd:path.resolve(root),
+  env:{...process.env,ASYNC_SCENE_625_REPO:path.resolve(root)},
+  stdio:'inherit'
+ });
+ if(run.error)throw run.error;
+ assert.equal(run.status,0,'ordinary private composer reconnect component failed');
+}

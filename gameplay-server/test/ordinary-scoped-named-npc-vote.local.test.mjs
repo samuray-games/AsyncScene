@@ -561,6 +561,20 @@ print(json.dumps(out))
   assert.deepEqual(restoredVote,vote);
   assert.deepEqual(await readOrdinaryProgressSnapshot(db),preClose);
   console.log('ORDINARY_D1_OPEN_VOTE_RESTART_PASS');
+  // Advance past the deadline, then restart the fictional D1 fixture,
+  // without invoking the ordinary scheduler until its existing path below.
+  clock=vote.deadline_at_ms+1;
+  assert.equal((await db.prepare('SELECT status FROM gameplay_social_vote_deadlines WHERE vote_id=?').bind(vote.vote_id).first()).status,'open');
+  await restartOrdinaryFixture();
+  const restoredOverdue=await db.prepare('SELECT v.vote_id,v.status,d.deadline_at_ms,d.quorum FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').bind(battleId).first();
+  assert.deepEqual(restoredOverdue,vote);
+  assert.equal((await db.prepare('SELECT status FROM gameplay_social_vote_deadlines WHERE vote_id=?').bind(vote.vote_id).first()).status,'open');
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_social_ballots WHERE vote_id=?').bind(vote.vote_id).first()).n,0);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_social_npc_ballots WHERE vote_id=?').bind(vote.vote_id).first()).n,0);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_result WHERE battle_id=?').bind(battleId).first()).n,0);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_closed_draw_recognition WHERE battle_id=?').bind(battleId).first()).n,0);
+  assert.deepEqual(await readOrdinaryProgressSnapshot(db),preClose);
+  console.log('ORDINARY_D1_OVERDUE_VOTE_RESTART_PENDING_PASS');
  }
  if(witnessFixture){
   const {createOrdinaryNpcWitnessFactDraft}=await import('../src/ordinary-progress/ordinary-npc-memory-draft.mjs');
@@ -631,6 +645,7 @@ print(json.dumps(out))
   assert.deepEqual(await db.prepare('SELECT status,human_count,npc_count,count_a,count_b,final_choice FROM gameplay_social_vote_deadlines WHERE vote_id=?').bind(vote.vote_id).first(),close);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_result WHERE battle_id=?').bind(battleId).first()).n,1);
   console.log('ORDINARY_D1_FINAL_RESTART_PASS');
+  console.log('ORDINARY_D1_MISSED_VOTE_RESTART_PASS');
   // After the old same-directory restart has passed, restore a separate copy
   // and run the actual native scheduler again. Existing signed reads below
   // also run on this restored instance, with no migrations or reseeding.
