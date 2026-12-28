@@ -425,6 +425,7 @@ jobs:
           node --test gameplay-server/test/ordinary-sticker-d1-compatibility.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_STICKER_D1_OLD_NATIVE_GENERATED' "$log"
           grep -Fxq 'ORDINARY_STICKER_D1_RECOVERY_PASS' "$log"
+          grep -Fxq 'ORDINARY_STICKER_D1_ATOMIC_ROLLBACK_PASS' "$log"
           grep -Fq 'ORDINARY_STICKER_D1_TRANSITION_PRESERVES_OLD_STATE_PASS' "$log"
           grep -Fxq 'ORDINARY_STICKER_D1_DEFAULT_OFF_PASS' "$log"
           grep -Fxq 'ORDINARY_STICKER_D1_NEW_CONTACT_CONTROLLED_SAMPLES' "$log"

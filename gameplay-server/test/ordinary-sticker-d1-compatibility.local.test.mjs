@@ -53,7 +53,7 @@ const newTables=['ordinary_draft_private_npc_reply','ordinary_draft_private_npc_
 // Not exported, hard-scoped to the disposable D1 fixture created below.
 // Only existing ordinary receipt definitions in the separate synthetic copy
 // are reconstructed; does not change auth, access or deployed configuration.
-async function compatibleLocalFixture(db){
+async function compatibleLocalFixture(db,{rollbackProof=false}={}){
  const affected=(await db.prepare("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND sql LIKE '%ordinary_draft_message_operation%'").all()).results;
  const previous=(await db.prepare('SELECT * FROM ordinary_draft_message_operation').all()).results;
  assert.ok(affected.length&&affected.every(r=>r.name.startsWith('ordinary_draft_')));
@@ -66,12 +66,18 @@ async function compatibleLocalFixture(db){
  // capture intent; the product trigger and source fixture are not modified.
  for(const f of ['ordinary-private-npc-reply-draft.sql','ordinary-private-npc-pending-draft.sql']){
   let script=fixture(f);
-  if(f==='ordinary-private-npc-pending-draft.sql'){
+  if(!rollbackProof&&f==='ordinary-private-npc-pending-draft.sql'){
    const token='(random() & 9007199254740991)';
    assert.equal(script.split(token).length-1,2);
    script=script.replaceAll(token,'0');
   }
   work.push(...statements(script).map(st=>db.prepare(st)));
+ }
+ // A deliberate last-statement invariant failure on the separate rollback
+ // copy only. The rollback run uses unconditioned exact pending fixture SQL.
+ if(rollbackProof){
+  work.push(db.prepare('CREATE TABLE ordinary_draft_fixture_rollback_probe(ok INTEGER NOT NULL CONSTRAINT fixture_rollback_only CHECK(ok=1))'));
+  work.push(db.prepare('INSERT INTO ordinary_draft_fixture_rollback_probe(ok) VALUES(0)'));
  }
  await db.batch(work);
 }
@@ -81,7 +87,7 @@ test('one disposable old native D1 world: preserve all logical history and a new
  writeFileSync(join(folder,'fixture.mjs'),'export default {fetch(){return new Response("fixture")}};');
  writeFileSync(cfg,JSON.stringify({name:'ordinary-sticker-d1-compatibility-local',main:'fixture.mjs',compatibility_date:'2026-12-24',workers_dev:false,d1_databases:[{binding:'DB',database_name:'fictional-sticker-compatibility',database_id:'00000000-0000-4000-8000-000000000001',remote:false}]}));
  const local=path=>getPlatformProxy({configPath:cfg,persist:{path},remoteBindings:false});
- const oldPath=join(folder,'old'),newPath=join(folder,'new'),recoveryPath=join(folder,'old-recovered');
+ const oldPath=join(folder,'old'),newPath=join(folder,'new'),recoveryPath=join(folder,'old-recovered'),rollbackPath=join(folder,'old-rollback-proof');
  let proxy=await local(oldPath),db=proxy.env.DB;
  const realNow=Date.now,realRandom=Math.random;
  try{
@@ -124,11 +130,24 @@ test('one disposable old native D1 world: preserve all logical history and a new
   assert.ok(!cols.ordinary_draft_public_messages.includes('npc_reply_capture'));
   assert.ok(oldState.ordinary_draft_message_operation.some(r=>r.entity_id===oldAck.message.messageId&&r.kind==='public.create'));
   console.log('ORDINARY_STICKER_D1_OLD_NATIVE_GENERATED');
-  await proxy.dispose();proxy=null;cpSync(oldPath,newPath,{recursive:true});cpSync(oldPath,recoveryPath,{recursive:true});
+  await proxy.dispose();proxy=null;cpSync(oldPath,newPath,{recursive:true});cpSync(oldPath,recoveryPath,{recursive:true});cpSync(oldPath,rollbackPath,{recursive:true});
   proxy=await local(recoveryPath);db=proxy.env.DB;
   assert.deepEqual(await image(db,cols),oldState);assert.deepEqual(await schema(db),oldSchema);assert.deepEqual(await sqls(db),oldDefs);
   assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()).results,[]);
   console.log('ORDINARY_STICKER_D1_RECOVERY_PASS');
+  await proxy.dispose();proxy=null;proxy=await local(rollbackPath);db=proxy.env.DB;
+  assert.deepEqual(await image(db,cols),oldState);assert.deepEqual(await schema(db),oldSchema);assert.deepEqual(await sqls(db),oldDefs);
+  await assert.rejects(compatibleLocalFixture(db,{rollbackProof:true}),/fixture_rollback_only/);
+  const verifyRollback=async()=>{
+   assert.deepEqual(await image(db,cols),oldState);assert.deepEqual(await schema(db),oldSchema);assert.deepEqual(await sqls(db),oldDefs);
+   assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()).results,[]);
+   const rolledBack=await schema(db);
+   assert.ok([...newTables,'ordinary_draft_fixture_rollback_probe'].every(t=>!rolledBack.some(x=>x.name===t)));
+   assert.deepEqual((await db.prepare('SELECT * FROM ordinary_draft_message_operation').all()).results.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))),oldState.ordinary_draft_message_operation);
+  };
+  await verifyRollback();
+  await proxy.dispose();proxy=null;proxy=await local(rollbackPath);db=proxy.env.DB;await verifyRollback();
+  console.log('ORDINARY_STICKER_D1_ATOMIC_ROLLBACK_PASS');
   await proxy.dispose();proxy=null;proxy=await local(newPath);db=proxy.env.DB;
   assert.deepEqual(await image(db,cols),oldState);
   await compatibleLocalFixture(db);
