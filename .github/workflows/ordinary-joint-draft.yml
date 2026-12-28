@@ -427,6 +427,7 @@ jobs:
           grep -Fxq 'ORDINARY_STICKER_D1_RECOVERY_PASS' "$log"
           grep -Fq 'ORDINARY_STICKER_D1_TRANSITION_PRESERVES_OLD_STATE_PASS' "$log"
           grep -Fxq 'ORDINARY_STICKER_D1_DEFAULT_OFF_PASS' "$log"
+          grep -Fxq 'ORDINARY_STICKER_D1_NEW_CONTACT_CONTROLLED_SAMPLES' "$log"
           grep -Fxq 'ORDINARY_STICKER_D1_TYPED_STICKER_PASS' "$log"
           grep -Fxq 'ORDINARY_STICKER_D1_FULL_COMPATIBILITY_PASS' "$log"
           if grep -Fq 'ORDINARY_STICKER_D1_TYPED_STICKER_HOLD_NO_CONTACT' "$log"; then exit 1; fi

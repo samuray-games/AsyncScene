@@ -61,7 +61,18 @@ async function compatibleLocalFixture(db){
  work.push(db.prepare('DROP TABLE ordinary_draft_message_operation'),...statements(receipt).map(st=>db.prepare(st)));
  for(const r of previous)work.push(db.prepare('INSERT INTO ordinary_draft_message_operation VALUES(?,?,?,?)').bind(r.author_actor_id,r.client_operation_id,r.kind,r.entity_id));
  for(const r of affected.filter(x=>!x.name.startsWith('ordinary_draft_message_operation_')))work.push(db.prepare(r.sql));
- for(const f of ['ordinary-private-npc-reply-draft.sql','ordinary-private-npc-pending-draft.sql'])work.push(...statements(fixture(f)).map(st=>db.prepare(st)));
+ // Reuse the accepted native positive fixture policy only for the newly
+ // installed pending store on this disposable copy. Old messages have no
+ // capture intent; the product trigger and source fixture are not modified.
+ for(const f of ['ordinary-private-npc-reply-draft.sql','ordinary-private-npc-pending-draft.sql']){
+  let script=fixture(f);
+  if(f==='ordinary-private-npc-pending-draft.sql'){
+   const token='(random() & 9007199254740991)';
+   assert.equal(script.split(token).length-1,2);
+   script=script.replaceAll(token,'0');
+  }
+  work.push(...statements(script).map(st=>db.prepare(st)));
+ }
  await db.batch(work);
 }
 test('one disposable old native D1 world: preserve all logical history and a new ordinary contact sticker',async()=>{
@@ -144,6 +155,10 @@ test('one disposable old native D1 world: preserve all logical history and a new
   assert.deepEqual((await read(a,'/v1/ordinary/private-messages?after=0')).npcStickers,[]);
   clock++;
   const newText=await call(a,'POST','/v1/ordinary/public-messages',JSON.stringify({type:'message.create',clientOperationId:'new_ordinary_text_001',content:{text:'Ну что, продолжаем разговор.'}}));assert.equal(newText.status,200,await newText.clone().text());
+  const newAck=await newText.json();
+  const captured=await row('SELECT choice_sample,phrase_sample FROM ordinary_draft_private_npc_pending WHERE source_message_id=?',newAck.message.messageId);
+  assert.ok(captured);assert.equal(captured.choice_sample,0);assert.equal(captured.phrase_sample,0);
+  console.log('ORDINARY_STICKER_D1_NEW_CONTACT_CONTROLLED_SAMPLES');
   const newMail=await read(a,'/v1/ordinary/private-messages?after=0'),contact=(newMail.npcReplies||[]).find(x=>x.npcId==='npc_weak');
   if(!contact)console.log('ORDINARY_STICKER_D1_TYPED_STICKER_HOLD_NO_CONTACT');
   assert.ok(contact,'Required ordinary NPC contact was not produced; typed sticker acceptance is incomplete');
