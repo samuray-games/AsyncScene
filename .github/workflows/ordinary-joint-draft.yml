@@ -422,6 +422,14 @@ jobs:
           grep -Fq 'ORDINARY_PRIVATE_NPC_NATIVE_RECOGNIZED_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_PRIVATE_NPC_COMPOSED_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_PRIVATE_NPC_COMPOSED_POST_ACK_D1_PASS' "$log"
+          node --test gameplay-server/test/ordinary-sticker-d1-compatibility.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_STICKER_D1_OLD_NATIVE_GENERATED' "$log"
+          grep -Fxq 'ORDINARY_STICKER_D1_RECOVERY_PASS' "$log"
+          grep -Fq 'ORDINARY_STICKER_D1_TRANSITION_PRESERVES_OLD_STATE_PASS' "$log"
+          grep -Fxq 'ORDINARY_STICKER_D1_DEFAULT_OFF_PASS' "$log"
+          grep -Fxq 'ORDINARY_STICKER_D1_TYPED_STICKER_PASS' "$log"
+          grep -Fxq 'ORDINARY_STICKER_D1_FULL_COMPATIBILITY_PASS' "$log"
+          if grep -Fq 'ORDINARY_STICKER_D1_TYPED_STICKER_HOLD_NO_CONTACT' "$log"; then exit 1; fi
 
       - name: Render saved ordinary result in both fictional player views
         env:
