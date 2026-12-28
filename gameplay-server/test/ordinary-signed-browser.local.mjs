@@ -422,13 +422,36 @@ async function run(browser,tree,tls){
       assert.equal(Object.hasOwn(own,'npcReplies'),false);
       assert.equal(await panel.getByRole('button',{name:targetName+' · NPC',exact:true}).count(),0);
      }
-     await reloadPhase(A,'npc-private-native-reaction-restored');
+     // One ordinary absence/return on the same browser profile: unload the
+     // game page (no polling while away), then reopen its original URL.
+     // No fixture-clock advance or additional gameplay actions.
+     const returnUrl=A.url();
+     browserPhase.set(A,'npc-private-native-away');
+     await A.goto('about:blank',{waitUntil:'domcontentloaded'});
+     assert.equal(A.url(),'about:blank');
+     browserPhase.set(A,'npc-private-native-return');
+     await A.goto(returnUrl,{waitUntil:'domcontentloaded'});
+     browserPhase.set(A,'npc-private-native-restored');
+     await A.locator('#mePoints').waitFor({state:'visible',timeout:15000});
+     await A.locator('#meRep').waitFor({state:'visible',timeout:15000});
+     await A.waitForFunction(want=>document.getElementById('mePoints')?.textContent===String(want.points)&&document.getElementById('meRep')?.textContent===String(want.rep),progress,{timeout:15000});
+     await finished.waitFor({state:'visible',timeout:15000});
+     if(!await finished.locator('.sb-body').count())await finished.locator('.sb-card-head').click();
+     await finished.locator('.sb-recognized-outcome').waitFor({state:'visible',timeout:15000});
+     assert.ok((await finished.locator('.sb-recognized-outcome').innerText()).includes(recognized==='A_WIN'?'Fictional Alpha':targetName));
+     assert.equal(await finished.locator('.sb-dialogue .sb-plate').count(),4);
+     if(playerNpcAuthored)assert.match(await finished.locator('.sb-dialogue').innerText(),new RegExp(authoredLine));
+     await historyRow.waitFor({state:'visible',timeout:15000});
+     assert.equal(await historyRow.count(),1);
+     assert.ok((await historyRow.innerText()).includes('Fictional Alpha и '+targetName));
      await contact.waitFor({state:'visible',timeout:15000});await contact.click();
      await privatePanel.getByText(expected,{exact:true}).waitFor({state:'visible',timeout:15000});
      assert.equal(await privatePanel.locator('[data-npc-reaction-id="'+row.reply_id+'"]').count(),1);
+     assert.equal(await publicPanel.getByText(expected,{exact:true}).count(),0);
      assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_npc_reply WHERE source_message_id=?').get(captured.source_message_id).n,1);
      assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
      console.log(tree+' ORDINARY_PRIVATE_NPC_NATIVE_CONTACT_BROWSER_PASS');
+     console.log(tree+' ORDINARY_RETURN_BATTLE_AND_NPC_MAILBOX_BROWSER_PASS');
     }
     if(entryPricing){assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_ledger WHERE entry_id=?').get(id+':entry-debit:fee').n,1);console.log(tree+(playerNpcIncoming?' ORDINARY_INCOMING_PRICE_BROWSER_PASS':' ORDINARY_OUTGOING_PRICE_BROWSER_PASS'));}
     if(heldOwn)console.log(tree+' ORDINARY_PLAYER_NPC_RELOAD_DURING_READ_BROWSER_PASS');
