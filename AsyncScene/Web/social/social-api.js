@@ -141,6 +141,8 @@
         withRetry(()=>request("POST","/v1/ordinary/public-messages",{type:"message.create",clientOperationId,content:{stickerId}})),
       sendOrdinaryPrivateSticker: (clientOperationId,recipientActorId,stickerId) =>
         withRetry(()=>request("POST","/v1/ordinary/private-messages",{type:"message.create",clientOperationId,recipientActorId,content:{stickerId}})),
+      sendOrdinaryNpcPrivateSticker: (clientOperationId,npcId,stickerId) =>
+        withRetry(()=>request("POST","/v1/ordinary/private-messages",{type:"npc-private-sticker.create",clientOperationId,npcId,content:{stickerId}})),
       listOrdinaryPrivateMessages: (after,revisionAfter=null) => {
         if(!Number.isSafeInteger(after)||after<0)throw new SocialApiError("INVALID_CURSOR",0);
         if(revisionAfter!==null&&(!Number.isSafeInteger(revisionAfter)||revisionAfter<0))throw new SocialApiError("INVALID_CURSOR",0);

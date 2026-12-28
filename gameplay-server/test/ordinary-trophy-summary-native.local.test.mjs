@@ -158,11 +158,11 @@ test('actual native own completed trophy summary excludes private lines and outs
   // seven-judge resolution, now drives the existing ordinary message handler.
   const {createOrdinaryStagingCompositionDraft}=await import('../src/ordinary-progress/ordinary-staging-composition-draft.mjs');
   const {config}=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8'));
-  const makeReplyApp=()=>createOrdinaryStagingCompositionDraft({
+  const makeReplyApp=(npcPrivateStickers=false)=>createOrdinaryStagingCompositionDraft({
    env,fixturePeople:[{personId:a.personId,role:'citizen',displayName:'Fictional Alpha'},{personId:b.personId,role:'citizen',displayName:'Fictional Bravo'}],
    now:()=>clock,checkPair:()=>({ok:false}),buildGenesis:()=>null,isOrdinaryPairAvailable:()=>false,
    namedJudgeRoster:Object.keys(npcNames).map(id=>({id,role:'crowd',npc:true})),config,
-   publicChat:true,privateChat:true,revisionChat:true,playerNpcDraft:true,playerNpcReadyDraft:true,playerNpcVoteDraft:true,npcPrivateReplies:true
+   publicChat:true,privateChat:true,revisionChat:true,playerNpcDraft:true,playerNpcReadyDraft:true,playerNpcVoteDraft:true,npcPrivateReplies:true,npcPrivateStickers
   });
   const {createOrdinaryPlayerNpcPrivateReactionFactDraft}=await import('../src/ordinary-progress/ordinary-player-npc-history-draft.mjs');
   const reactionFact=await createOrdinaryPlayerNpcPrivateReactionFactDraft(db)(b.personId,'npc_weak');
@@ -228,5 +228,55 @@ test('actual native own completed trophy summary excludes private lines and outs
   console.log(process.env.ORDINARY_PUBLIC_TROPHY_D1==='1'?'ORDINARY_PRIVATE_NPC_COMPOSED_POST_ACK_D1_PASS':'ORDINARY_PRIVATE_NPC_COMPOSED_POST_ACK_SQLITE_PASS');
 
   console.log(process.env.ORDINARY_PUBLIC_TROPHY_D1==='1'?'ORDINARY_PUBLIC_TROPHY_TYPED_D1_PASS':'ORDINARY_PUBLIC_TROPHY_TYPED_SQLITE_PASS');
+  // One explicit outgoing sticker to the already visible ordinary NPC contact.
+  // Preserve the older pending text; this typed operation is not a text trigger.
+  clock++;
+  const stickerPendingOp={type:'message.create',clientOperationId:'native_sticker_pending_text_1',content:{text:'Старая реплика ожидает обычного текста.'}};
+  const stickerPendingResponse=await post(b,130,stickerPendingOp,chat);
+  assert.equal(stickerPendingResponse.status,200);const stickerPendingSource=(await stickerPendingResponse.json()).message.messageId;
+  assert.equal(await rowFor(stickerPendingSource),null);
+  const stickerPendingRow=await db.prepare('SELECT * FROM ordinary_draft_private_npc_pending WHERE source_message_id=?').bind(stickerPendingSource).first();
+  assert.ok(stickerPendingRow);
+  const stickerOff=await (await readPrivate(b,131)).json();
+  assert.equal(Object.hasOwn(stickerOff,'npcStickers'),false);
+  const snapshotTables=['ordinary_draft_private_npc_reply','ordinary_draft_private_npc_pending','ordinary_draft_public_messages','ordinary_draft_private_messages','gameplay_battles','ordinary_draft_result'];
+  const stickerSnapshot=async()=>({progress:await readOrdinaryProgressSnapshot(db),tables:await Promise.all(snapshotTables.map(async name=>(await db.prepare('SELECT * FROM '+name+' ORDER BY rowid').all()).results))});
+  const beforeSticker=await stickerSnapshot();
+  const stickerApp=makeReplyApp(true),stickerHandler=req=>stickerApp.fetch(req);
+  const stickerInitial=await (await readPrivate(b,132,stickerHandler)).json();
+  assert.deepEqual(stickerInitial.npcStickers,[]);assert.deepEqual(stickerInitial.npcReplies,stickerOff.npcReplies);
+  const stickerOp={type:'npc-private-sticker.create',clientOperationId:'native_npc_sticker_positive_1',npcId:'npc_weak',content:{stickerId:'046-0001'}};
+  const sendSticker=(application,n,callbacks)=>messageRequest(b,n,'POST','/v1/ordinary/private-messages',JSON.stringify(stickerOp)).then(req=>application.fetch(req,{afterAck:task=>callbacks.push(task)}));
+  const stickerTasks=[],stickerResponse=await sendSticker(stickerApp,133,stickerTasks);
+  assert.equal(stickerResponse.status,200,await stickerResponse.clone().text());
+  const stickerAck=await stickerResponse.json(),sticker=stickerAck.message;
+  assert.deepEqual(Object.keys(stickerAck).sort(),['clientOperationId','message','ok']);
+  assert.equal(stickerAck.ok,true);assert.equal(stickerAck.clientOperationId,stickerOp.clientOperationId);
+  assert.match(sticker.messageId,/^[0-9a-f-]{36}$/);assert.equal(sticker.kind,'npc-private-sticker');
+  assert.equal(sticker.npcId,npcReply.npcId);assert.equal(sticker.npcDisplayName,npcReply.npcDisplayName);
+  assert.deepEqual(sticker.content,{stickerId:'046-0001'});assert.equal(sticker.createdAtServer,new Date(clock).toISOString());
+  assert.equal(stickerTasks.length,0);
+  assert.deepEqual(await stickerSnapshot(),beforeSticker);
+  const stickerMail=await (await readPrivate(b,134,stickerHandler)).json();
+  assert.deepEqual(stickerMail.npcStickers,[sticker]);assert.deepEqual(stickerMail.npcReplies,stickerOff.npcReplies);
+  assert.deepEqual(stickerMail.messages,stickerOff.messages);
+  // Reconstruct the ordinary composed app on this same disposable database.
+  // This is a fresh native read/re-entry, not a service or database restart.
+  const stickerReentered=makeReplyApp(true),reenteredHandler=req=>stickerReentered.fetch(req);
+  assert.deepEqual(await (await readPrivate(b,135,reenteredHandler)).json(),stickerMail);
+  clock++;
+  const stickerRetry=await sendSticker(stickerReentered,136,stickerTasks);
+  assert.equal(stickerRetry.status,200);assert.deepEqual(await stickerRetry.json(),stickerAck);
+  assert.equal(stickerTasks.length,0);
+  assert.deepEqual(await (await readPrivate(b,137,reenteredHandler)).json(),stickerMail);
+  assert.deepEqual(await (await readPrivate(b,138,req=>makeReplyApp().fetch(req))).json(),stickerOff);
+  assert.deepEqual(await stickerSnapshot(),beforeSticker);
+  assert.deepEqual(await db.prepare('SELECT * FROM ordinary_draft_private_npc_pending WHERE source_message_id=?').bind(stickerPendingSource).first(),stickerPendingRow);
+  assert.equal(await rowFor(stickerPendingSource),null);
+  const stickerReceipt=await db.prepare('SELECT kind,entity_id FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id=?').bind('ordinary-network-'+b.personId,stickerOp.clientOperationId).first();
+  assert.deepEqual({...stickerReceipt},{kind:'npc-private-sticker.create',entity_id:sticker.messageId});
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_npc_sticker').first()).n,1);
+  console.log(process.env.ORDINARY_PUBLIC_TROPHY_D1==='1'?'ORDINARY_PRIVATE_NPC_STICKER_COMPOSED_D1_PASS':'ORDINARY_PRIVATE_NPC_STICKER_COMPOSED_SQLITE_PASS');
+
  }finally{Date.now=realNow;await dispose();}
 });

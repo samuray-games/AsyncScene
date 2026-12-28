@@ -16,38 +16,48 @@ function serve(tree){
  return createServer((req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1');
   if(url.pathname==='/'){
-   const late=url.searchParams.get('case')==='late';
+   const late=url.searchParams.get('case')==='late',sticker=url.searchParams.get('case')==='npc-sticker';
    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
    return res.end(`<!doctype html><meta charset="utf-8"><body><div id="mount"><section id="public"><div id="preview" hidden></div></section></div>
    <script type="module">
    import {mountOrdinaryPrivateChat} from "/social/ordinary-private-chat.local.mjs";
    const root=document.getElementById("mount"),publicPanel=document.getElementById("public"),preview=document.getElementById("preview");
-   let active="A",releaseLate=null,withdrawn=false;const queues={A:[],B:[]};
+   let active="A",releaseLate=null,releaseStickerAck=null,withdrawn=false;const queues={A:[],B:[]};
    const row=${JSON.stringify(reply)},human=${JSON.stringify(human)};
    const full={messages:[human],nextAfter:1,hasMore:false,npcReplies:[row]};
+   const stickerEnabled=${JSON.stringify(sticker)};
+   const stored=()=>JSON.parse(localStorage.getItem("fixture-npc-stickers")||"[]");
    const empty={messages:[],nextAfter:0,hasMore:false};
-   const state=window.fixture={reads:{A:0,B:0},sends:0,lateReady:false,lateDelivered:false,enqueue:(id,value)=>queues[id].push(value),withdraw:()=>{withdrawn=true;}};
+   const state=window.fixture={reads:{A:0,B:0},sends:0,stickerAckReady:false,lateReady:false,lateDelivered:false,enqueue:(id,value)=>queues[id].push(value),withdraw:()=>{withdrawn=true;}};
    const apiFor=sessionId=>({
     listOrdinaryPrivateMessages(after){
      state.reads[sessionId]++;
      if(sessionId==="A"&&${JSON.stringify(late)}&&!state.lateReady){state.lateReady=true;return new Promise(resolve=>{releaseLate=()=>{state.lateDelivered=true;resolve(full);};});}
-     return Promise.resolve(queues[sessionId].shift()||(sessionId==="A"&&!withdrawn?{...full,messages:after?[]:[human],nextAfter:Math.max(1,after)}:{...empty,nextAfter:after}));
+     return Promise.resolve(queues[sessionId].shift()||(sessionId==="A"&&!withdrawn?{...full,messages:after?[]:[human],nextAfter:Math.max(1,after),...(stickerEnabled?{npcStickers:stored()}:{})}:{...empty,nextAfter:after}));
     },
-    dispose(){},sendOrdinaryPrivateMessage(){state.sends++;throw Error("unexpected write");}
+    dispose(){},sendOrdinaryPrivateMessage(){state.sends++;throw Error("unexpected write");},
+    sendOrdinaryNpcPrivateSticker(clientOperationId,npcId,stickerId){
+     if(!stickerEnabled||npcId!=="npc_rin"||stickerId!=="046-0001")throw Error("unexpected sticker");
+     state.sends++;
+     const message={messageId:"22222222-2222-4222-8222-222222222222",kind:"npc-private-sticker",npcId,npcDisplayName:"Рин",content:{stickerId},createdAtServer:"2026-12-27T00:01:00.000Z"};
+     state.stickerAckReady=true;
+     return new Promise(resolve=>{releaseStickerAck=()=>{localStorage.setItem("fixture-npc-stickers",JSON.stringify([message]));resolve({ok:true,clientOperationId,message});};});
+    }
    });
    window.Game={NPC:{PLAYERS:[{id:"npc_rin",name:"Рин",role:"crowd"}]},OrdinaryGameplayEntry:{networkMount:()=>root,acceptsSession:id=>id===active},
    SocialConfig:{ordinaryDraftConfig:()=>({privateChat:true})},SocialSession:{SESSION_EVENT:"fixture-session-change"},SocialApi:{create:({sessionId})=>apiFor(sessionId)}};
-   const mount=id=>mountOrdinaryPrivateChat(root,{apiOrigin:location.origin,revisionChat:false},id,"ordinary-network-"+id,{panel:publicPanel,privatePreview:preview});
+   const mount=id=>mountOrdinaryPrivateChat(root,{apiOrigin:location.origin,revisionChat:false,npcPrivateStickers:stickerEnabled},id,"ordinary-network-"+id,{panel:publicPanel,privatePreview:preview});
    mount("A");
    state.switchToB=()=>{active="B";window.dispatchEvent(new Event("fixture-session-change"));mount("B");};
    state.releaseLate=()=>releaseLate?.();
+   state.releaseStickerAck=()=>releaseStickerAck?.();
    document.body.dataset.fixtureReady="true";
    </script></body>`);
   }
   let decoded;try{decoded=decodeURIComponent(url.pathname);}catch{return res.writeHead(400).end();}
   const file=path.resolve(base,'.'+decoded);
   if(!file.startsWith(base+path.sep))return res.writeHead(404).end();
-  try{res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'no-store'});res.end(readFileSync(file));}
+  try{res.writeHead(200,{'Content-Type':file.endsWith('.png')?'image/png':'text/javascript; charset=utf-8','Cache-Control':'no-store'});res.end(readFileSync(file));}
   catch{if(!res.headersSent)res.writeHead(404);res.end();}
  });
 }
@@ -69,6 +79,7 @@ try{
    assert.equal(await log.getByText(npcText,{exact:true}).count(),1);
    assert.equal(await page.locator('#ordinaryNetworkPrivateChat form').isVisible(),false);
    assert.equal(await page.locator('#public').getByText(npcText,{exact:true}).count(),0);
+   assert.equal(await page.getByRole('button',{name:'Стикеры',exact:true}).count(),0);
    assert.equal(await page.evaluate(()=>window.fixture.sends),0);
    await page.getByRole('button',{name:'Чарли',exact:true}).click();
    assert.equal(await log.getByText(human.content.text,{exact:true}).count(),1);
@@ -91,7 +102,28 @@ try{
    assert.equal(await contact().count(),0);
    assert.equal(await page.getByText(npcText,{exact:true}).count(),0);
    assert.equal(await page.evaluate(()=>window.fixture.sends),0);
+   await page.goto(origin+'/?case=npc-sticker',{waitUntil:'domcontentloaded'});await contact().waitFor({state:'visible'});await contact().click();
+   assert.equal(await log.getByText(npcText,{exact:true}).count(),1);
+   assert.equal(await page.locator('#ordinaryNetworkPrivateChat form').isVisible(),false);
+   await page.getByRole('button',{name:'Стикеры',exact:true}).click();
+   await page.locator('.ordinary-network-sticker-picker').locator('article.card').filter({hasText:'О, свои!'}).getByRole('button',{name:'Отправить',exact:true}).click();
+   const ownSticker=log.locator('[data-npc-sticker-id="22222222-2222-4222-8222-222222222222"]');
+   await page.waitForFunction(()=>window.fixture.stickerAckReady);
+   assert.equal(await ownSticker.count(),0);
+   await page.evaluate(()=>window.fixture.releaseStickerAck());
+   await ownSticker.waitFor({state:'visible'});
+   assert.equal(await ownSticker.count(),1);
+   await ownSticker.locator('img').evaluate(img=>img.decode());
+   assert.equal(await page.evaluate(()=>window.fixture.sends),1);
+   assert.equal(await page.locator('#preview img').count(),0);
+   await page.reload({waitUntil:'domcontentloaded'});await contact().waitFor({state:'visible'});await contact().click();
+   await ownSticker.waitFor({state:'visible'});assert.equal(await ownSticker.count(),1);
+   assert.equal(await log.getByText(npcText,{exact:true}).count(),1);
+   await page.getByRole('button',{name:'Чарли',exact:true}).click();
+   assert.equal(await ownSticker.count(),0);
+   assert.equal(await log.getByText(human.content.text,{exact:true}).count(),1);
    assert.deepEqual(errors,[]);
+   console.log(tree+' ORDINARY_NPC_STICKER_COMPONENT_BROWSER_PASS');
    console.log(tree+' ORDINARY_PRIVATE_NPC_CONTACT_COMPONENT_BROWSER_PASS');
   }finally{await ctx.close();await new Promise(resolve=>server.close(resolve));}
  }

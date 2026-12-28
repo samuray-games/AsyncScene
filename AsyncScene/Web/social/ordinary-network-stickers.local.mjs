@@ -14,21 +14,22 @@ export function mountNetworkStickerPicker(form,{api,channel,current,recipient=()
  button.type="button";button.className="btn";button.textContent="Стикеры";button.setAttribute("aria-expanded","false");
  host.hidden=true;host.style.display="none";host.className="ordinary-network-sticker-picker";form.append(button);form.after(host);
  let target=null,pending=null,inFlight=false;
+ const directed=channel==="private"||channel==="npc-private";
  function close(){host.hidden=true;host.style.display="none";button.setAttribute("aria-expanded","false");target=null;}
- function update(){const allowed=current()&&(channel==="public"||typeof recipient()==="string");button.disabled=!allowed||inFlight;if(!allowed||!host.hidden&&channel==="private"&&target!==recipient())close();}
+ function update(){const allowed=current()&&(channel==="public"||typeof recipient()==="string");button.disabled=!allowed||inFlight;if(!allowed||!host.hidden&&directed&&target!==recipient())close();}
  const picker=createStickerPicker({mount:host,assetBase,canSend:true,onSend:async({stickerId})=>{
-  if(!current()||host.hidden||inFlight||!ordinaryStickerKnown(stickerId)||channel==="private"&&(!target||recipient()!==target))throw Error("STALE_STICKER_TARGET");
+  if(!current()||host.hidden||inFlight||!ordinaryStickerKnown(stickerId)||directed&&(!target||recipient()!==target))throw Error("STALE_STICKER_TARGET");
   const to=target;
   if(!pending||pending.id!==stickerId||pending.to!==to)pending={id:stickerId,to,key:crypto.randomUUID()};
   const operation=pending;inFlight=true;update();
   try{
-   const ack=channel==="public"?await api.sendOrdinaryPublicSticker(operation.key,operation.id):await api.sendOrdinaryPrivateSticker(operation.key,operation.to,operation.id);
-   if(!current()||ack?.ok!==true||ack.clientOperationId!==operation.key||ack.message?.kind!=="sticker"||ack.message.content?.stickerId!==operation.id||channel==="private"&&ack.message.recipientActorId!==operation.to)throw Error("STICKER_ACK");
+   const ack=channel==="public"?await api.sendOrdinaryPublicSticker(operation.key,operation.id):channel==="npc-private"?await api.sendOrdinaryNpcPrivateSticker(operation.key,operation.to,operation.id):await api.sendOrdinaryPrivateSticker(operation.key,operation.to,operation.id);
+   if(!current()||ack?.ok!==true||ack.clientOperationId!==operation.key||ack.message?.kind!==(channel==="npc-private"?"npc-private-sticker":"sticker")||ack.message.content?.stickerId!==operation.id||channel==="private"&&ack.message.recipientActorId!==operation.to||channel==="npc-private"&&(ack.message.npcId!==operation.to||typeof ack.message.messageId!=="string"))throw Error("STICKER_ACK");
    pending=null;status.textContent="";close();refresh();
   }catch(e){if(current())status.textContent="Не удалось подтвердить стикер.";throw e;}
   finally{inFlight=false;update();}
  }});
- button.addEventListener("click",()=>{if(button.disabled||!current())return;if(!host.hidden){close();return;}target=channel==="private"?recipient():null;host.hidden=false;host.style.display="";button.setAttribute("aria-expanded","true");});
+ button.addEventListener("click",()=>{if(button.disabled||!current())return;if(!host.hidden){close();return;}target=directed?recipient():null;host.hidden=false;host.style.display="";button.setAttribute("aria-expanded","true");});
  update();
  return {update,close,dispose(){close();pending=null;picker.destroy();host.remove();button.remove();}};
 }

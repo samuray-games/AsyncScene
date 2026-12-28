@@ -5,6 +5,7 @@ import {createK1RequestVerifier} from '../../production/k1-request-auth.mjs';
 import {createSessionEffectStore} from '../../production/session-effect-store.mjs';
 import {isOrdinaryStickerId,parseStickerOperation} from './ordinary-sticker-message-draft.mjs';
 import {createOwnOrdinaryPrivateNpcRepliesDraft} from './ordinary-private-npc-reply-draft.mjs';
+import {createOrdinaryNpcPrivateStickerDraft} from './ordinary-npc-private-sticker-draft.mjs';
 const path='/v1/ordinary/private-messages', prefix='ordinary-network-';
 const send=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 const opaqueId=x=>typeof x==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(x);
@@ -24,15 +25,28 @@ async function readBody(request,max){
 const wire=r=>({messageId:r.message_id,schemaVersion:1,conversationId:r.conversation_id,channel:'private',
  authorActorId:r.author_actor_id,authorDisplayName:r.author_display_name,recipientActorId:r.recipient_actor_id,
  recipientDisplayName:r.recipient_display_name,kind:isOrdinaryStickerId(r.sticker_id)?'sticker':'text',content:r.state==='deleted'?null:isOrdinaryStickerId(r.sticker_id)?{stickerId:r.sticker_id}:{text:r.text},createdAtServer:r.created_at_server,revision:r.revision??1,state:r.state??'active'});
-export function createOrdinaryPrivateChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission,revisionReads=false,npcPrivateReplies=false}){
+export function createOrdinaryPrivateChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission,revisionReads=false,npcPrivateReplies=false,npcPrivateStickers=false,ordinaryNpcRoster=null}){
  if(typeof resolveOrdinaryAdmission!=='function')throw TypeError('existing ordinary owner required');
  const readNpcReplies=npcPrivateReplies?createOwnOrdinaryPrivateNpcRepliesDraft(db):null;
+ const npcStickers=npcPrivateStickers===true&&npcPrivateReplies===true?createOrdinaryNpcPrivateStickerDraft({db,ordinaryNpcRoster}):null;
  const ownerAllows=id=>{const p=resolveOrdinaryAdmission(id);return p?.personId===id&&p.role==='citizen';};
  const seam={db,expectedDestinationOrigin,approvedSettings,now,createK1Verifier:createK1RequestVerifier};
  const effects=createSessionEffectStore({...seam,expectedMethod:'POST',expectedPath:path});
  async function write(request){
   let value;
   try{value=await readBody(request,approvedSettings.maxBodyBytes);}catch{return send({error:'INVALID_MESSAGE'},400);}
+  const npcOperation=npcStickers?.parse(value);
+  if(npcOperation){
+   let personId=null;
+   const result=await effects.applySignedRequest({request,composeTrustedEffect({personId:verified}){
+    if(!ownerAllows(verified))return null;
+    personId=verified;
+    return npcStickers.prepare(verified,npcOperation,crypto.randomUUID(),new Date(now()).toISOString());
+   }});
+   if(result?.ok!==true||!personId)return send({error:'MESSAGE_REJECTED'},403);
+   const message=await npcStickers.readOne(personId,npcOperation);
+   return message?send({ok:true,clientOperationId:value.clientOperationId,message}):send({error:'MESSAGE_UNAVAILABLE'},503);
+  }
   const canonical=parseOperation(value);if(!canonical)return send({error:'INVALID_MESSAGE'},400);
   const recipient=value.recipientActorId.slice(prefix.length),messageId=crypto.randomUUID(),conversationId=crypto.randomUUID(),created=new Date(now()).toISOString();
   let personId=null;
@@ -83,6 +97,7 @@ export function createOrdinaryPrivateChatDraft({db,expectedDestinationOrigin,app
    const page=changes.slice(0,50);Object.assign(response,{changes:page.map(wire),nextRevisionAfter:page.at(-1)?.revision_pos??revisionAfter,hasMoreChanges:changes.length>50});
   }
   if(!conversation&&readNpcReplies){const replies=await readNpcReplies(personId);if(replies.length)response.npcReplies=replies;}
+  if(!conversation&&npcStickers)response.npcStickers=await npcStickers.readOwn(personId);
   return send(response);
  }
  return async request=>{

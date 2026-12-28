@@ -14,13 +14,16 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
  const log=el("div","chatLog");log.id="ordinaryNetworkPrivateChatLog";log.setAttribute("role","log");log.style.minHeight="80px";log.style.maxHeight="250px";log.style.overflowY="auto";
  const form=el("form","chatInputRow"),input=el("input","input");input.type="text";input.maxLength=2000;input.disabled=true;input.placeholder="Выбери имя в чате";input.setAttribute("aria-label","Личное сетевое сообщение");
  const button=el("button","btn","Заслать");button.type="submit";button.disabled=true;const status=el("p");status.setAttribute("role","status");form.append(input,button);
- panel.append(heading,contacts,log,form,status);publicUI.panel.after(panel);
- const messages=new Map(),people=new Map(),npcReplies=new Map();let selected=null,npcSelected=null,after=0,revisionAfter=0,disposed=false,timer=null,polling=false,sending=false,pending=null,trophyOpen=false,trophyEpoch=0;
+ const npcForm=el("div","chatInputRow");npcForm.hidden=true;
+ panel.append(heading,contacts,log,form,npcForm,status);publicUI.panel.after(panel);
+ const messages=new Map(),people=new Map(),npcReplies=new Map(),npcStickers=new Map();let selected=null,npcSelected=null,after=0,revisionAfter=0,disposed=false,timer=null,polling=false,sending=false,pending=null,trophyOpen=false,trophyEpoch=0;
  const current=()=>!disposed&&entry.acceptsSession(sessionId)&&entry.networkMount()===target;
  function other(m){return m.authorActorId===ownActorId?{id:m.recipientActorId,name:m.recipientDisplayName}:{id:m.authorActorId,name:m.authorDisplayName};}
  function bubble(m){const b=el("article","bubble");b.dataset.messageId=m.messageId;b.dataset.revision=String(m.revision);b.append(el("strong","",m.authorDisplayName+" → "+m.recipientDisplayName),m.kind==="sticker"?renderOrdinarySticker(d,m.content.stickerId):el("div","",m.state==="deleted"?"Сообщение удалено":m.content.text));
   if(config.revisionChat===true&&m.kind==="text")bindOrdinaryMessageActions(b,m,{api,ownActorId,current,refresh:poll,status});return b;}
  const stickers=config.stickerChat===true?mountNetworkStickerPicker(form,{api,channel:"private",current,recipient:()=>selected,refresh:poll,status}):null;
+ const npcPicker=config.npcPrivateStickers===true&&typeof api.sendOrdinaryNpcPrivateSticker==="function"?mountNetworkStickerPicker(npcForm,{api,channel:"npc-private",current,recipient:()=>trophyOpen?null:npcSelected,refresh:poll,status}):null;
+ const npcContacts=()=>new Map([...npcReplies.values(),...npcStickers.values()].map(r=>[r.npcId,r.npcDisplayName]));
  function setNpcReplies(rows){
   const next=new Map(),roster=Array.isArray(G.NPC?.PLAYERS)?G.NPC.PLAYERS:[];
   for(const r of Array.isArray(rows)?rows.slice(0,50):[]){
@@ -31,26 +34,36 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
   }
   if(JSON.stringify([...npcReplies.values()])===JSON.stringify([...next.values()]))return false;
   npcReplies.clear();for(const [id,r] of next)npcReplies.set(id,r);
-  if(npcSelected&&![...npcReplies.values()].some(r=>r.npcId===npcSelected))npcSelected=null;
   return true;
  }
+ function setNpcStickers(rows){
+  const next=new Map(),roster=Array.isArray(G.NPC?.PLAYERS)?G.NPC.PLAYERS:[];
+  for(const r of config.npcPrivateStickers===true&&Array.isArray(rows)?rows.slice(0,50):[]){
+   if(!r||r.kind!=="npc-private-sticker"||typeof r.messageId!=="string"||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(r.messageId)||!roster.some(n=>n.role==="crowd"&&n.id===r.npcId&&n.name===r.npcDisplayName)||!ordinaryStickerKnown(r.content?.stickerId)||typeof r.createdAtServer!=="string"||!Number.isFinite(Date.parse(r.createdAtServer))||next.has(r.messageId))continue;
+   next.set(r.messageId,{messageId:r.messageId,npcId:r.npcId,npcDisplayName:r.npcDisplayName,content:{stickerId:r.content.stickerId},createdAtServer:r.createdAtServer});
+  }
+  if(JSON.stringify([...npcStickers.values()])===JSON.stringify([...next.values()]))return false;
+  npcStickers.clear();for(const [id,r] of next)npcStickers.set(id,r);return true;
+ }
  function selectNpc(npcId){
-  if(!current()||sending||![...npcReplies.values()].some(r=>r.npcId===npcId))return;
-  stickers?.close();selected=null;pending=null;input.value="";trophyOpen=false;trophyEpoch++;npcSelected=npcId;render();
+  if(!current()||sending||!npcContacts().has(npcId))return;
+  stickers?.close();npcPicker?.close();selected=null;pending=null;input.value="";trophyOpen=false;trophyEpoch++;npcSelected=npcId;render();
  }
  function render(){
   contacts.replaceChildren();const trophies=el("button","btn","🏆 Трофеи");trophies.type="button";trophies.setAttribute("aria-pressed",String(trophyOpen));trophies.addEventListener("click",openTrophies);contacts.append(trophies);for(const [id,name] of people){const btn=el("button","btn",name);btn.type="button";btn.setAttribute("aria-pressed",String(!trophyOpen&&id===selected));btn.addEventListener("click",()=>selectRecipient(id,name));contacts.append(btn);}
-  for(const [id,name] of new Map([...npcReplies.values()].map(r=>[r.npcId,r.npcDisplayName]))){
+  for(const [id,name] of npcContacts()){
    const contact=el("button","btn",name+" · NPC");contact.type="button";contact.dataset.npcContact=id;
    contact.setAttribute("aria-pressed",String(npcSelected===id));contact.addEventListener("click",()=>selectNpc(id));contacts.append(contact);
   }
-  form.style.display=trophyOpen||npcSelected?"none":"";
+  form.style.display=trophyOpen||npcSelected?"none":"";npcForm.hidden=!npcPicker||trophyOpen||!npcSelected;npcForm.style.display=npcForm.hidden?"none":"";npcPicker?.update();
   if(trophyOpen){heading.textContent="Личка: Трофеи · Система";return;}
   if(npcSelected){
-   const rows=[...npcReplies.values()].filter(r=>r.npcId===npcSelected);
-   heading.textContent="Личка: "+rows[0].npcDisplayName+" · NPC";log.replaceChildren();
-   for(const r of rows.slice().reverse()){const entry=el("article","bubble");entry.dataset.npcReactionId=r.messageId;
-    entry.append(el("strong","",r.npcDisplayName+" · NPC"),el("div","",r.text));log.append(entry);}
+   const replies=[...npcReplies.values()].filter(r=>r.npcId===npcSelected),outgoing=[...npcStickers.values()].filter(r=>r.npcId===npcSelected);
+   heading.textContent="Личка: "+npcContacts().get(npcSelected)+" · NPC";log.replaceChildren();
+   const rows=outgoing.length?[...replies,...outgoing].sort((a,b)=>Date.parse(a.createdAtServer)-Date.parse(b.createdAtServer)||a.messageId.localeCompare(b.messageId)):replies.slice().reverse();
+   for(const r of rows){const entry=el("article","bubble");
+    if(r.content){entry.dataset.npcStickerId=r.messageId;entry.append(el("strong","","Ты → "+r.npcDisplayName+" · NPC"),renderOrdinarySticker(d,r.content.stickerId));}
+    else{entry.dataset.npcReactionId=r.messageId;entry.append(el("strong","",r.npcDisplayName+" · NPC"),el("div","",r.text));}log.append(entry);}
    log.scrollTop=log.scrollHeight;input.disabled=true;button.disabled=true;return;
   }
   heading.textContent="Личка";
@@ -60,7 +73,7 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
  async function openTrophies(){
   if(!current()||sending)return;
   const T=G.OrdinaryTrophies;if(!T?.fromNetworkView||!T?.renderNetworkCard)return;
-  stickers?.close();npcSelected=null;trophyOpen=true;const epoch=++trophyEpoch;render();log.replaceChildren(el("p","","Загружаем трофеи…"));
+  stickers?.close();npcPicker?.close();npcSelected=null;trophyOpen=true;const epoch=++trophyEpoch;render();log.replaceChildren(el("p","","Загружаем трофеи…"));
   const still=()=>current()&&trophyOpen&&epoch===trophyEpoch;
   try{
    const data=await api.listBattles();if(!still())return;
@@ -84,7 +97,7 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
  }
  function selectRecipient(id,name){
   if(!current()||sending||typeof id!=="string"||!id.startsWith("ordinary-network-")||id===ownActorId||typeof name!=="string")return;
-  npcSelected=null;trophyOpen=false;trophyEpoch++;if(selected!==id){stickers?.close();selected=id;input.value="";pending=null;}people.set(id,name);render();input.focus();
+  npcPicker?.close();npcSelected=null;trophyOpen=false;trophyEpoch++;if(selected!==id){stickers?.close();selected=id;input.value="";pending=null;}people.set(id,name);render();input.focus();
  }
  function put(m,{change=false}={}){
   if(!m||m.channel!=="private"||!(m.kind==="text"||config.stickerChat===true&&m.kind==="sticker"&&m.state==="active"&&ordinaryStickerKnown(m.content?.stickerId))||!["active","deleted"].includes(m.state)||typeof m.messageId!=="string"||
@@ -99,7 +112,7 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
   return true;
  }
  function dispose(event){
-  if(disposed)return;disposed=true;stickers?.dispose();if(timer)clearTimeout(timer);api.dispose({abortReads:event?.type!=="pagehide"});messages.clear();people.clear();npcReplies.clear();pending=null;selected=null;npcSelected=null;trophyOpen=false;trophyEpoch++;form.style.display="";heading.textContent="Личка";delete panel.dataset.historyReady;contacts.replaceChildren();log.replaceChildren();input.value="";input.disabled=true;button.disabled=true;publicUI.privatePreview.replaceChildren();publicUI.privatePreview.hidden=true;status.textContent="Сессия изменилась. Обнови страницу.";window.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);
+  if(disposed)return;disposed=true;stickers?.dispose();npcPicker?.dispose();if(timer)clearTimeout(timer);api.dispose({abortReads:event?.type!=="pagehide"});messages.clear();people.clear();npcReplies.clear();npcStickers.clear();npcForm.hidden=true;npcForm.style.display="none";pending=null;selected=null;npcSelected=null;trophyOpen=false;trophyEpoch++;form.style.display="";heading.textContent="Личка";delete panel.dataset.historyReady;contacts.replaceChildren();log.replaceChildren();input.value="";input.disabled=true;button.disabled=true;publicUI.privatePreview.replaceChildren();publicUI.privatePreview.hidden=true;status.textContent="Сессия изменилась. Обнови страницу.";window.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);
  }
  window.addEventListener(G.SocialSession.SESSION_EVENT,dispose);window.addEventListener("pagehide",dispose,{once:true});
  async function poll(){
@@ -116,7 +129,9 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
      result.changes.forEach(m=>{changed=put(m,{change:true})||changed;});revisionAfter=result.nextRevisionAfter;
     }
     // Apply a validated page atomically with its display, even if a later page fails.
-    if(setNpcReplies(result.npcReplies))render();
+    const changedReplies=setNpcReplies(result.npcReplies),changedStickers=setNpcStickers(result.npcStickers);
+    if(npcSelected&&!npcContacts().has(npcSelected))npcSelected=null;
+    if(changedReplies||changedStickers)render();
     if(!result.hasMore&&!result.hasMoreChanges)break;
    }
    panel.dataset.historyReady="true";
