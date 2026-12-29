@@ -51,9 +51,29 @@ export function createOrdinaryPlayerNpcPrivateReactionFactDraft(db){
  return async function readOwnPrivateNpcReactionFact(personId,npcId,beforeMs=null){
   if(typeof personId!=='string'||!personId||personId.length>64||!Object.hasOwn(npcNames,npcId)||
     (beforeMs!==null&&(!Number.isSafeInteger(beforeMs)||beforeMs<0)))return null;
+  // Choose the latest typed same-pair encounter at the source boundary
+  // before asking whether that exact encounter had a valid terminal fact.
+  // A pending or invalid newer encounter must never expose an older result.
+  const createdBoundary=beforeMs===null?'':' AND c.created_at_ms<=?';
+  const createArgs=beforeMs===null?[personId,npcId]:[personId,npcId,beforeMs];
+  const creates=await db.prepare(`
+   SELECT c.battle_id AS battleId,c.created_at_ms AS createdAt,
+    json_extract(c.genesis_json,'$.battleId') AS genesisBattleId,
+    json_extract(c.genesis_json,'$.participants.A.id') AS genesisPerson,
+    json_extract(c.genesis_json,'$.participants.A.role') AS genesisRoleA,
+    json_extract(c.genesis_json,'$.participants.B.id') AS genesisNpc,
+    json_extract(c.genesis_json,'$.participants.B.role') AS genesisRoleB
+   FROM ordinary_draft_chat_battle_creates c
+   WHERE c.actor_id=? AND c.npc_opponent_id=? AND c.opponent_id IS NULL`+createdBoundary+
+   ' ORDER BY c.created_at_ms DESC LIMIT 2').bind(...createArgs).all();
+  const [latest,other]=creates.results||[];
+  if(!latest||typeof latest.battleId!=='string'||!latest.battleId||
+    !Number.isSafeInteger(latest.createdAt)||latest.createdAt<0||other?.createdAt===latest.createdAt||
+    (beforeMs!==null&&latest.createdAt>=beforeMs)||latest.genesisBattleId!==latest.battleId||
+    latest.genesisPerson!==personId||latest.genesisRoleA!=='citizen'||latest.genesisNpc!==npcId||latest.genesisRoleB!=='crowd')return null;
   const boundary=beforeMs===null?'':' AND COALESCE(deadline.closed_at_ms,final.created_at_ms) < ?';
-  const args=beforeMs===null?[personId,npcId]:[personId,npcId,beforeMs];
-  const rows=await db.prepare(terminal+conditions+' AND a.person_id=? AND npc.actor_id=?'+boundary+' ORDER BY r.sequence DESC LIMIT 1').bind(...args).all();
+  const args=beforeMs===null?[personId,npcId,latest.battleId]:[personId,npcId,latest.battleId,beforeMs];
+  const rows=await db.prepare(terminal+conditions+' AND a.person_id=? AND npc.actor_id=? AND r.battle_id=?'+boundary+' LIMIT 1').bind(...args).all();
   const row=rows.results?.[0];
   if(!row||row.npcId!==npcId||!valid(row))return null;
   // Canonical recognition is from the citizen's A side, as in local play.
