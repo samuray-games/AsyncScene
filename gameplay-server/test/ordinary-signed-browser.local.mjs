@@ -109,7 +109,7 @@ async function run(browser,tree,tls){
  if(repeatVoter){assert.ok(mixed);await installOrdinaryRepeatViewerEffect(db);}
  let clock=Date.now(),origin,profileOwner,publicChat,privateChat,revisionOwner,moveOwner,worker,env,staging;
  let holdNextOwnRead=null,heldControl=null;
- let privateStickerAckLoss=null;
+ let privateStickerAckLoss=null,privateTextAckLoss=null;
  function holdOneOwnRead(){
   let arrived,release;
   const started=new Promise(r=>{arrived=r;}),hold=new Promise(r=>{release=r;});
@@ -151,6 +151,19 @@ async function run(browser,tree,tls){
      const op=JSON.parse(body.toString('utf8')),probe=privateStickerAckLoss;
      if(op.type==='message.create'&&op.recipientActorId===probe.recipient&&op.content?.stickerId===probe.stickerId){
       const ack=await response.clone().json(),saved=sqlite.prepare('SELECT message_id,recipient_actor_id,sticker_id,client_operation_id FROM ordinary_draft_private_messages WHERE client_operation_id=? AND author_actor_id=?').get(op.clientOperationId,probe.sender);
+      const receipt=sqlite.prepare('SELECT kind,entity_id FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id=?').get(probe.sender,op.clientOperationId);
+      const nonce=req.headers['signature-nonce'];
+      const consumed=sqlite.prepare('SELECT COUNT(*) n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').get(probe.sessionId,nonce).n;
+      const envelope={url:url.href,method:req.method,body:body.toString('base64'),session:req.headers['session-id'],nonce,signature:req.headers.signature,timestamp:req.headers['signature-timestamp']};
+      probe.attempts.push({body:body.toString('utf8'),nonce,envelope,signed:typeof req.headers.signature==='string'&&req.headers.signature.length>0,status:response.status,ack,saved:saved?{...saved}:null,receipt:receipt?{...receipt}:null,consumed,drop:false});
+     }
+    }
+    // Separate editable ordinary TEXT operation, native response/receipt/nonce
+    // capture before delivery; the prior sticker probe remains unchanged.
+    if(privateTextAckLoss&&req.method==='POST'&&url.pathname==='/v1/ordinary/private-messages'&&req.headers['session-id']===privateTextAckLoss.sessionId){
+     const op=JSON.parse(body.toString('utf8')),probe=privateTextAckLoss;
+     if(op.type==='message.create'&&op.recipientActorId===probe.recipient&&op.content?.text===probe.text){
+      const ack=await response.clone().json(),saved=sqlite.prepare('SELECT message_id,recipient_actor_id,text,sticker_id,client_operation_id FROM ordinary_draft_private_messages WHERE client_operation_id=? AND author_actor_id=?').get(op.clientOperationId,probe.sender);
       const receipt=sqlite.prepare('SELECT kind,entity_id FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id=?').get(probe.sender,op.clientOperationId);
       const nonce=req.headers['signature-nonce'];
       const consumed=sqlite.prepare('SELECT COUNT(*) n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').get(probe.sessionId,nonce).n;
@@ -666,13 +679,88 @@ async function run(browser,tree,tls){
    await chat(B).getByRole('button',{name:'Заслать',exact:true}).click();
    await chat(A).getByText(pub,{exact:true}).waitFor({state:'visible',timeout:15000});
    await chat(A).getByRole('button',{name:'Личное сообщение: Fictional Bravo',exact:true}).click();await state(A,'dm');
-   await dm(A).getByRole('textbox',{name:'Личное сетевое сообщение'}).fill(secret);
-   await dm(A).getByRole('button',{name:'Заслать',exact:true}).click();
+   const privateComposer=dm(A).getByRole('textbox',{name:'Личное сетевое сообщение'}),privateSend=dm(A).getByRole('button',{name:'Заслать',exact:true});
+   await privateComposer.fill(secret);
+   let recoveredPrivateTextId=null;
+   if(engine===chromium){
+    // The existing first private text (not an extra message). Lose only
+    // genuine upstream ACKs, then retry the same draft with one manual click.
+    const textLoss={sessionId:'ordinary-browser-session-0',sender:'ordinary-network-'+a,recipient:'ordinary-network-'+b,text:secret,attempts:[],intercepted:[],routeError:false};
+    privateTextAckLoss=textLoss;
+    const endpoint=origin+'/v1/ordinary/private-messages';
+    const loseTextAck=async route=>{
+     try{
+      const request=route.request(),headers=await request.allHeaders(),raw=request.postDataBuffer();
+      if(request.method()!=='POST'||request.url()!==endpoint||headers['session-id']!==textLoss.sessionId||!raw){await route.continue();return;}
+      const op=JSON.parse(raw.toString('utf8'));
+      if(op.type!=='message.create'||op.recipientActorId!==textLoss.recipient||op.content?.text!==textLoss.text){await route.continue();return;}
+      const envelope={url:request.url(),method:request.method(),body:raw.toString('base64'),session:headers['session-id'],nonce:headers['signature-nonce'],signature:headers.signature,timestamp:headers['signature-timestamp']};
+      assert.ok(envelope.nonce&&envelope.signature&&envelope.timestamp);
+      const i=textLoss.intercepted.push(envelope)-1;
+      if(i>=3){await route.continue();return;}
+      const upstream=await route.fetch({maxRetries:0,maxRedirects:0});
+      assert.equal(upstream.url(),endpoint);assert.equal(upstream.status(),200);
+      const ack=await upstream.json();assert.equal(textLoss.attempts.length,i+1);
+      const actual=textLoss.attempts[i];
+      assert.ok(JSON.stringify(actual.envelope)===JSON.stringify(envelope));
+      assert.deepEqual(actual.ack,ack);assert.ok(actual.saved&&actual.receipt&&actual.consumed===1);
+      actual.drop=true;await route.abort('failed');
+     }catch{textLoss.routeError=true;await route.abort('failed').catch(()=>{});}
+    };
+    try{
+     await A.route(endpoint,loseTextAck);
+     await privateSend.click();
+     const error=dm(A).getByText('Не удалось подтвердить отправку.',{exact:true});
+     await error.waitFor({state:'visible',timeout:20000});
+     await A.waitForFunction(()=>{const b=document.querySelector('#ordinaryNetworkPrivateChat form.chatInputRow button[type="submit"]');return b&&!b.disabled;},null,{timeout:15000});
+     assert.equal(await privateComposer.getAttribute('type'),'text');
+     assert.equal(await privateComposer.evaluate(el=>el.value),secret);
+     assert.equal(await dm(A).getByRole('button',{name:'Fictional Bravo',exact:true}).getAttribute('aria-pressed'),'true');
+     assert.equal(textLoss.routeError,false);assert.equal(textLoss.intercepted.length,3);assert.equal(textLoss.attempts.length,3);
+     assert.ok(textLoss.attempts.every(x=>x.drop&&x.status===200&&x.signed&&x.consumed===1));
+     assert.equal(new Set(textLoss.attempts.map(x=>x.body)).size,1);assert.equal(new Set(textLoss.attempts.map(x=>x.nonce)).size,3);
+     const first=textLoss.attempts[0],op=JSON.parse(first.body);
+     assert.ok(first.ack.ok&&first.ack.message.messageId);assert.equal(first.ack.clientOperationId,op.clientOperationId);
+     assert.deepEqual(op,{type:'message.create',clientOperationId:op.clientOperationId,recipientActorId:textLoss.recipient,content:{text:secret}});
+     assert.deepEqual(first.saved,{message_id:first.ack.message.messageId,recipient_actor_id:textLoss.recipient,text:secret,sticker_id:null,client_operation_id:op.clientOperationId});
+     assert.deepEqual(first.receipt,{kind:'private.create',entity_id:first.ack.message.messageId});
+     for(const attempt of textLoss.attempts){assert.deepEqual(attempt.ack,first.ack);assert.deepEqual(attempt.saved,first.saved);assert.deepEqual(attempt.receipt,first.receipt);}
+     const rows=()=>sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_messages WHERE author_actor_id=? AND client_operation_id=?').get(textLoss.sender,op.clientOperationId).n;
+     const receipts=()=>sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id=?').get(textLoss.sender,op.clientOperationId).n;
+     assert.equal(rows(),1);assert.equal(receipts(),1);
+     await privateSend.click(); // untouched draft, same recipient
+     await A.waitForFunction(()=>{const el=document.querySelector('#ordinaryNetworkPrivateChat form.chatInputRow input');return el&&el.value==='';},null,{timeout:15000});
+     await error.waitFor({state:'hidden',timeout:15000});
+     assert.equal(textLoss.routeError,false);assert.equal(textLoss.intercepted.length,4);assert.equal(textLoss.attempts.length,4);
+     const recovered=textLoss.attempts[3];assert.ok(JSON.stringify(recovered.envelope)===JSON.stringify(textLoss.intercepted[3]));
+     assert.equal(recovered.drop,false);assert.equal(recovered.status,200);assert.equal(recovered.signed,true);assert.equal(recovered.consumed,1);
+     assert.equal(recovered.body,first.body);assert.equal(new Set(textLoss.attempts.map(x=>x.nonce)).size,4);
+     assert.deepEqual(recovered.ack,first.ack);assert.deepEqual(recovered.saved,first.saved);assert.deepEqual(recovered.receipt,first.receipt);
+     assert.equal(rows(),1);assert.equal(receipts(),1);
+     assert.equal(await dm(A).getByRole('button',{name:'Fictional Bravo',exact:true}).getAttribute('aria-pressed'),'true');
+     recoveredPrivateTextId=first.ack.message.messageId;
+     const recoveredRow=dm(A).locator('article[data-message-id="'+recoveredPrivateTextId+'"]');
+     await recoveredRow.getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});assert.equal(await recoveredRow.count(),1);
+     const outsiderMail=await C.evaluate(async ()=>{
+      const cfg=Game.SocialConfig.ordinaryDraftConfig(),session=await Game.SocialSession.getSession(cfg.apiOrigin);
+      const api=Game.SocialApi.create({apiOrigin:cfg.apiOrigin,sessionId:session.sessionId});
+      try{return await api.listOrdinaryPrivateMessages(0);}finally{api.dispose();}
+     });
+     assert.ok(Array.isArray(outsiderMail.messages));assert.ok(!outsiderMail.messages.some(m=>m.messageId===recoveredPrivateTextId));
+     assert.equal(await C.locator('article[data-message-id="'+recoveredPrivateTextId+'"]').count(),0);
+    }finally{privateTextAckLoss=null;await A.unroute(endpoint,loseTextAck);}
+   }else await privateSend.click();
    await dm(A).getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});
    await tab(B,'dm').click();await state(B,'dm');
    await dm(B).getByRole('button',{name:'Fictional Alpha',exact:true}).click();
    await dm(B).getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});
    const privateId=await dm(A).locator('article').filter({hasText:secret}).getAttribute('data-message-id');
+   if(recoveredPrivateTextId){
+    assert.equal(privateId,recoveredPrivateTextId);
+    const sameB=dm(B).locator('article[data-message-id="'+privateId+'"]');
+    await sameB.getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});assert.equal(await sameB.count(),1);
+    console.log(tree+' ORDINARY_PRIVATE_TEXT_LOST_ACK_RECOVERY_BROWSER_PASS');
+   }
    const ownPrivate=dm(A).locator('article[data-message-id="'+privateId+'"]');
    const editPrivate=async()=>{
     await ownPrivate.click({button:'right'});await ownPrivate.getByRole('button',{name:'Редактировать',exact:true}).click();
