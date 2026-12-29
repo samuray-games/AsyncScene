@@ -184,7 +184,7 @@ test('ordinary equal-rank pairs use existing territories and preserve their orig
  console.log('ORDINARY_EQUAL_TERRITORY_CREATES_6_PASS');
 });
 
-async function openNpcEntryFixture(ready=false,vote=false){
+async function openNpcEntryFixture(ready=false,vote=false,persistForReopen=false){
  if(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1!=='1'){
   const {db,sql}=open();
   if(ready)for(const f of ['../production/owner-battle-pair-schema.sql','../production/chat-battle-create-effect.sql','../production/chat-battle-commit-effect.sql','./fixtures/ordinary-progress/ordinary-signed-move-draft.sql','./fixtures/ordinary-progress/ordinary-player-npc-ready-draft.sql'])sql.exec(readFileSync(new URL(f,import.meta.url),'utf8'));
@@ -200,7 +200,8 @@ async function openNpcEntryFixture(ready=false,vote=false){
  writeFileSync(cfg,JSON.stringify({name:'ordinary-player-npc-entry-local',main:'fixture.mjs',compatibility_date:'2026-12-24',workers_dev:false,d1_databases:[{binding:'DB',database_name:'fictional-npc-entry',database_id:'00000000-0000-4000-8000-000000000001',remote:false}]}));
  let proxy;
  try{
-  proxy=await getPlatformProxy({configPath:cfg,persist:false,remoteBindings:false});const db=proxy.env.DB;
+  const openProxy=()=>getPlatformProxy({configPath:cfg,persist:persistForReopen?{path:join(dir,'d1')}:false,remoteBindings:false});
+  proxy=await openProxy();const db=persistForReopen?{prepare(sql){return proxy.env.DB.prepare(sql)},batch(stmts){return proxy.env.DB.batch(stmts)}}:proxy.env.DB;
   const files=[...readdirSync(new URL('../migrations/',import.meta.url)).sort().map(f=>new URL('../migrations/'+f,import.meta.url)),
    new URL('../production/identity-session-schema.sql',import.meta.url),
    ...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-battle-scope-proposed.sql','ordinary-challenge-draft.sql'].map(f=>new URL('./fixtures/ordinary-progress/'+f,import.meta.url)),
@@ -218,7 +219,7 @@ if buffer.strip() and not all(x.strip().startswith('--') or not x.strip() for x 
 print(json.dumps(out))`],{input:script,encoding:'utf8'}));
    for(const st of statements){const effective=st.replace(/^\s*(?:--[^\n]*\n\s*)*/,'').trim();if(/^PRAGMA foreign_keys\s*=\s*ON\s*;$/i.test(effective))continue;await db.prepare(st).run();}
   }
-  return {db,async dispose(){await proxy.dispose();rmSync(dir,{recursive:true,force:true});}};
+  return {db,async reopen(){assert.equal(persistForReopen,true);await proxy.dispose();proxy=await openProxy();},async dispose(){await proxy.dispose();rmSync(dir,{recursive:true,force:true});}};
  }catch(error){if(proxy)await proxy.dispose();rmSync(dir,{recursive:true,force:true});throw error;}
 }
 
@@ -701,4 +702,71 @@ test('fictional entrypoint explicitly preserves weaker-player outgoing adjacent 
   await app.scheduled({});assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
   console.log(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1'?'ORDINARY_ADJACENT_WEAKER_NPC_OUTGOING_D1_PASS':'ORDINARY_ADJACENT_WEAKER_NPC_OUTGOING_SQLITE_PASS');
  }finally{Date.now=realNow;await dispose();}
+});
+
+test('ordinary own history binds native provenance across territory move and D1 reopen',{skip:process.env.ORDINARY_PLAYER_NPC_ENTRY_D1!=='1'},async()=>{
+ assert.equal(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1,'1','Native local D1 only');
+ const {db,dispose,reopen}=await openNpcEntryFixture(true,true,true);
+ try{
+  const {createOrdinaryStagingCompositionDraft}=await import('../src/ordinary-progress/ordinary-staging-composition-draft.mjs');
+  const {npcNames}=await import('../src/ordinary-progress/ordinary-npc-event-fact-draft.mjs');
+  await import('../../docs/conflict/tactical-resolver.js');await import('../../docs/conflict/tactical-lifecycle.js');
+  const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
+  const box={Game:{}};box.window=box;vm.runInNewContext(readFileSync(new URL('../../docs/ordinary-territory.js',import.meta.url),'utf8'),box);
+  let clock=Date.now()+1000,nonce=300;
+  const a=await insertFictionalProfileSession(db,{personId:'fictional_history_owner',tag:'history_owner',now:clock,origin});
+  const roster=Object.keys(npcNames).map(id=>({id,role:'crowd',npc:true}));
+  for(const npc of roster)await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'crowd',10,0,0,1)").bind(npc.id).run();
+  for(const id of ['worldBank','sink','crowd_pool'])await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'fixture-pool',0,0,0,0)").bind(id).run();
+  const config=JSON.parse(readFileSync(new URL('./ordinary-progress-plan-fictional.json',import.meta.url),'utf8')).config;
+  const env={DB:db,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging',ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'4096',COMMIT_WINDOW_MS:'600000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
+  const make=()=>createOrdinaryStagingCompositionDraft({env,fixturePeople:[{personId:a.personId,displayName:'Fictional History Owner',role:'citizen'},{personId:'fictional_unused_history_peer',displayName:'Fictional Unused Peer',role:'citizen'}],now:()=>clock,
+   checkPair:box.Game.OrdinaryTerritory.checkPair,isOrdinaryPairAvailable:()=>false,namedJudgeRoster:roster,config,playerNpcDraft:true,playerNpcReadyDraft:true,playerNpcVoteDraft:true,
+   pickNpcReady:values=>values.includes('N')?'N':'C',buildGenesis({participants,createdAt}){const r=lc.createBattle({battleId:crypto.randomUUID(),participants,createdAt,deadlineAt:createdAt+60000});return r.ok?r.state:null;}});
+  let app=make();
+  const request=async(method,path,body)=>app.fetch(await signedProfileFixtureRequest(a,{n:nonce++,now:clock,origin,method,path,body}));
+  const send=async(method,path,value,status)=>{const r=await request(method,path,value===undefined?undefined:JSON.stringify(value));assert.equal(r.status,status,await r.clone().text());return r.json();};
+  await send('POST','/v1/ordinary-profile',{action:'enter'},200);
+  const makeBody=(npc,op)=>({opponentActorId:npc,clientOperationId:op});
+  const directCreate=makeBody('npc_weak','history-direct'),drawCreate=makeBody('npc_hot','history-draw');
+  const {battleId:directId}=await send('POST','/v1/battles',directCreate,201),directPath='/v1/battles/'+directId;
+  clock=Date.now()+1000;
+  const directCommit={commandId:'history-direct-commit',selection:{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'S',role:'citizen'},textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_S'}}};
+  await send('POST',directPath+'/commit',directCommit,200);
+  const directFinal=await send('GET',directPath,undefined,200);assert.equal(directFinal.phase,'final');assert.equal(directFinal.recognizedOutcome,'A_WIN');
+  const first=await db.prepare("SELECT r.battle_version,r.recognized_outcome,s.territory_id,f.created_at_ms,f.event_id FROM ordinary_draft_result r JOIN ordinary_draft_battle_scope s ON s.battle_id=r.battle_id JOIN gameplay_event_outbox f ON f.battle_id=r.battle_id AND f.version=r.battle_version AND f.event_type='battle.finalized' WHERE r.battle_id=?").bind(directId).first();
+  assert.equal(first.territory_id,'pond');assert.equal(first.event_id,directId+':final');assert.equal(first.recognized_outcome,'A_WIN');
+  clock+=1000;
+  const moved=await send('POST','/v1/ordinary-profile',{action:'move-territory',territoryId:'yard'},200);assert.equal(moved.ordinaryTerritoryId,'yard');
+  const {battleId:drawId}=await send('POST','/v1/battles',drawCreate,201),drawPath='/v1/battles/'+drawId;assert.notEqual(drawId,directId);
+  clock+=1000;
+  const drawCommit={commandId:'history-draw-commit',selection:{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'C',role:'citizen'},textIntent:{attack:{offerId:'attack_N'},defense:{offerId:'defense_C'}}};
+  await send('POST',drawPath+'/commit',drawCommit,200);
+  const waiting=await db.prepare('SELECT v.vote_id,d.deadline_at_ms,d.quorum,d.status FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').bind(drawId).first();
+  assert.equal(waiting.status,'open');assert.equal(waiting.quorum,7);
+  clock=waiting.deadline_at_ms+1;app=make();await app.scheduled({});
+  const closed=await db.prepare('SELECT status,final_choice,npc_count,human_count,closed_at_ms FROM gameplay_social_vote_deadlines WHERE vote_id=?').bind(waiting.vote_id).first();
+  assert.equal(closed.status,'closed');assert.equal(closed.npc_count,7);assert.equal(closed.human_count,0);
+  assert.equal((await db.prepare('SELECT COUNT(DISTINCT ordinary_npc_id) AS n FROM gameplay_social_npc_ballots WHERE vote_id=?').bind(waiting.vote_id).first()).n,7);
+  const second=await db.prepare("SELECT r.battle_version,r.recognized_outcome,s.territory_id,f.event_id,rec.vote_id FROM ordinary_draft_result r JOIN ordinary_draft_battle_scope s ON s.battle_id=r.battle_id JOIN gameplay_closed_draw_recognition rec ON rec.battle_id=r.battle_id AND rec.battle_version=r.battle_version LEFT JOIN gameplay_event_outbox f ON f.battle_id=r.battle_id AND f.version=r.battle_version AND f.event_type='battle.finalized' WHERE r.battle_id=?").bind(drawId).first();
+  assert.equal(second.territory_id,'yard');assert.equal(second.vote_id,waiting.vote_id);assert.equal(second.recognized_outcome,closed.final_choice+'_WIN');
+  assert.notEqual(first.created_at_ms,closed.closed_at_ms);
+  const expected=new Map([[directId,{eventId:'ordinary-result:'+directId,battleId:directId,battleVersion:first.battle_version,territoryId:'pond',completedAt:first.created_at_ms,provenance:'native-final-event',voteId:null,nativeFinalEventId:first.event_id,recognizedOutcome:first.recognized_outcome}],
+   [drawId,{eventId:'ordinary-result:'+drawId,battleId:drawId,battleVersion:second.battle_version,territoryId:'yard',completedAt:closed.closed_at_ms,provenance:'native-vote-recognition',voteId:waiting.vote_id,nativeFinalEventId:second.event_id??null,recognizedOutcome:second.recognized_outcome}]]);
+  const saved=await readOrdinaryProgressSnapshot(db);assert.equal(saved.snapshot.settled.length,2);
+  async function checkHistory(){
+   const directory=await send('GET','/v1/battles?scope=public',undefined,200);
+   const actual=directory.ordinaryHistory;assert.equal(actual.length,2);assert.equal(new Set(actual.map(x=>x.battleId)).size,2);
+   for(const fact of actual){const want=expected.get(fact.battleId);assert.ok(want);assert.deepEqual(Object.fromEntries(Object.keys(want).map(k=>[k,fact[k]])),want);}
+   assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+   return new Map(actual.map(x=>[x.battleId,x]));
+  }
+  const facts=await checkHistory();
+  await reopen();app=make();
+  assert.deepEqual(await checkHistory(),facts);
+  // Replay original signed commits; same canonical records, no new payout.
+  await send('POST',directPath+'/commit',directCommit,200);await send('POST',drawPath+'/commit',drawCommit,200);
+  await app.scheduled({});assert.deepEqual(await checkHistory(),facts);
+  console.log('ORDINARY_PLAYER_NPC_HISTORY_PROVENANCE_TERRITORY_REOPEN_D1_PASS');
+ }finally{await dispose();}
 });
