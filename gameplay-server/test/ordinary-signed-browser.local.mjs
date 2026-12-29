@@ -1023,9 +1023,6 @@ async function run(browser,tree,tls){
     const secret='Личный секрет Альфы и Браво';
     const dm=page=>page.locator('#ordinaryNetworkPrivateChat'),preview=page=>page.locator('#ordinaryNetworkPrivatePreview');
     await chat(C).getByText(textB,{exact:true}).waitFor({state:'visible',timeout:15000});
-    await chat(A).getByRole('button',{name:'Упомянуть: Fictional Bravo',exact:true}).click();
-    const publicField=chat(A).getByRole('textbox',{name:'Сообщение в общий сетевой чат'});
-    assert.equal(await publicField.inputValue(),'@Fictional Bravo ');await publicField.fill('');
     await chat(A).getByRole('button',{name:'Личное сообщение: Fictional Bravo',exact:true}).click();
     const field=dm(A).getByRole('textbox',{name:'Личное сетевое сообщение'});
     await field.fill(secret);await dm(A).getByRole('button',{name:'Заслать',exact:true}).click();
@@ -1268,6 +1265,46 @@ async function run(browser,tree,tls){
       console.log(tree+' ORDINARY_ADJACENT_OWN_MESSAGE_EMULATED_TOUCH_BROWSER_PASS');
      }
     }
+    // Actual ordinary mention delivery, after all earlier fixed-count
+    // public/private/revision/sticker scenarios. The @ prefix comes from B's
+    // existing row, not from a retyped or replaced composer value.
+    const mentionSource=chat(A).locator('article[data-message-id="'+ids[1]+'"]');
+    await mentionSource.getByText(textB,{exact:true}).waitFor({state:'visible',timeout:15000});
+    const publicField=chat(A).getByRole('textbox',{name:'Сообщение в общий сетевой чат'});
+    assert.equal(await publicField.inputValue(),'');
+    await mentionSource.getByRole('button',{name:'Упомянуть: Fictional Bravo',exact:true}).click();
+    // Existing message contract validates trim() only for empty text and
+    // otherwise preserves raw content, including the inserted trailing space.
+    const prefix='@Fictional Bravo ',mentionText=prefix,mentionShown='@Fictional Bravo';
+    assert.equal(await publicField.inputValue(),prefix);
+    assert.equal(await publicField.evaluate(input=>document.activeElement===input),true);
+    const mentionSend=chat(A).getByRole('button',{name:'Заслать',exact:true});
+    assert.equal(await mentionSend.isEnabled(),true);
+    const publicCount=()=>sqlite.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_public_messages').get().n;
+    const beforeMention=publicCount();
+    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_public_messages WHERE text=?').get(mentionText).n,0);
+    const oldB=sqlite.prepare('SELECT message_id,author_actor_id,text FROM ordinary_draft_public_messages WHERE message_id=?').get(ids[1]);
+    await mentionSend.click(); // no input edit after the native @ click
+    await chat(A).getByText(mentionShown,{exact:true}).waitFor({state:'visible',timeout:15000});
+    await A.waitForFunction(()=>document.querySelector('#ordinaryNetworkPublicChat input')?.value==='',null,{timeout:15000});
+    const storedMention=sqlite.prepare('SELECT message_id,author_actor_id,text FROM ordinary_draft_public_messages WHERE text=?').all(mentionText);
+    assert.equal(storedMention.length,1);assert.equal(storedMention[0].author_actor_id,'ordinary-network-'+a);assert.equal(storedMention[0].text,mentionText);
+    const mentionId=storedMention[0].message_id;assert.ok(mentionId);
+    const visibleMention=async page=>{
+     const message=chat(page).locator('article[data-message-id="'+mentionId+'"]');
+     await message.getByText(mentionShown,{exact:true}).waitFor({state:'visible',timeout:15000});
+     assert.equal(await message.count(),1);
+     assert.equal(await message.locator('.txt').textContent(),mentionText);
+     assert.equal(await message.locator('.meta strong.name').innerText(),'Fictional Alpha');
+     assert.equal(await chat(page).getByText(mentionShown,{exact:true}).count(),1);
+    };
+    for(const page of [A,B,C])await visibleMention(page);
+    for(const page of [A,B,C]){await reloadPhase(page,'ordinary-public-mention-history');await visibleMention(page);}
+    assert.equal(publicCount(),beforeMention+1);
+    assert.deepEqual(sqlite.prepare('SELECT message_id,author_actor_id,text FROM ordinary_draft_public_messages WHERE text=?').all(mentionText),storedMention);
+    assert.deepEqual(sqlite.prepare('SELECT message_id,author_actor_id,text FROM ordinary_draft_public_messages WHERE message_id=?').get(ids[1]),oldB);
+    for(const page of [A,B,C])await chat(page).locator('article[data-message-id="'+ids[1]+'"]').getByText(textB,{exact:true}).waitFor({state:'visible',timeout:15000});
+    console.log(tree+' ORDINARY_PUBLIC_MENTION_DELIVERY_BROWSER_PASS');
    }
   }
   await A.locator('#socialBattlesRoot .sb-opponent').waitFor({state:'visible',timeout:15000});
