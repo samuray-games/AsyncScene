@@ -78,7 +78,7 @@ try{
  assert.equal(m.authorActorId,actor(a));assert.equal(m.recipientActorId,actor(b));assert.equal(m.channel,'private');assert.equal(m.content.text,sentinel);
  const replayNonce=originalEnvelope.headers.get('Signature-Nonce');assert.ok(replayNonce);
  const nonceCount=async()=>(await db.prepare('SELECT COUNT(*) AS n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').bind(a.sessionId,replayNonce).first()).n;
- const operationRows=async()=>(await db.prepare('SELECT kind,entity_id FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id=?').bind(actor(a),operation).all()).results;
+ const operationRows=async()=>(await db.prepare('SELECT kind,entity_id FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id=?').bind(actor(a),operation).all()).results.map(row=>({...row}));
  const envelopeState=async()=>{
   const tables=['ordinary_draft_private_messages','ordinary_draft_message_operation','gameplay_identity_consumed_nonces','gameplay_identity_effect_batch_guards','ordinary_draft_public_messages','ordinary_draft_private_npc_pending','ordinary_draft_private_npc_reply','ordinary_draft_private_npc_sticker','ordinary_draft_progress','ordinary_draft_ledger','ordinary_draft_revision'];
   const image=[];for(const table of tables)image.push((await db.prepare('SELECT * FROM '+table).all()).results.map(row=>JSON.stringify(row)).sort());
