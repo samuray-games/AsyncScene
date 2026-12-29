@@ -508,7 +508,7 @@ async function run(browser,tree,tls){
    await dm(B).getByText('Личка после правки',{exact:true}).waitFor({state:'visible',timeout:15000});
    const sendSticker=async(p,area,title)=>{
     await area(p).getByRole('button',{name:'Стикеры',exact:true}).click();
-    await area(p).locator('.ordinary-network-sticker-picker article').filter({hasText:title}).getByRole('button',{name:'Отправить',exact:true}).click();
+    await area(p).locator('.ordinary-network-sticker-picker article').filter({hasText:title}).getByRole('button',{name:'Отправить: '+title,exact:true}).click();
    };
    const privateAlt='Эхо уютно укрылась в капюшоне рядом с чёрным котом.';
    await sendSticker(A,dm,'Я в домике');await dm(B).locator('#ordinaryNetworkPrivateChatLog').getByAltText(privateAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
@@ -893,7 +893,7 @@ async function run(browser,tree,tls){
        async function sendSticker(page,area,title){
         await area(page).getByRole('button',{name:'Стикеры',exact:true}).click();
         const picker=area(page).locator('.ordinary-network-sticker-picker');
-        await picker.locator('article').filter({hasText:title}).getByRole('button',{name:'Отправить',exact:true}).click();
+        await picker.locator('article').filter({hasText:title}).getByRole('button',{name:'Отправить: '+title,exact:true}).click();
        }
        const publicAlt='Блик широко улыбается и показывает на собеседника, рядом выглядывает чёрный кот.';
        const privateAlt='Эхо уютно укрылась в капюшоне рядом с чёрным котом.';
@@ -927,6 +927,41 @@ async function run(browser,tree,tls){
        assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM ordinary_draft_private_messages WHERE sticker_id IS NOT NULL").get().n,1);
        console.log(tree+' ORDINARY_NETWORK_STICKERS_BROWSER_PASS');
       }
+     }
+     // Separate wrong-row regression: two adjacent messages by the same owner.
+     // Existing Chromium touch input, ordinary composer and revision path only.
+     if(touchRevision){
+      const original='Фикстура: первое соседнее сообщение',neighbor='Фикстура: второе соседнее сообщение',edited='Фикстура: первое сообщение изменено';
+      const log=chat(A).locator('#ordinaryNetworkPublicChatLog');
+      await say(A,original);await log.getByText(original,{exact:true}).waitFor({state:'visible',timeout:15000});
+      await say(A,neighbor);await log.getByText(neighbor,{exact:true}).waitFor({state:'visible',timeout:15000});
+      const selectedBefore=log.locator('article[data-message-id]').filter({has: A.getByText(original,{exact:true})});
+      const neighborBefore=log.locator('article[data-message-id]').filter({has: A.getByText(neighbor,{exact:true})});
+      assert.equal(await selectedBefore.count(),1);assert.equal(await neighborBefore.count(),1);
+      const selectedId=await selectedBefore.getAttribute('data-message-id'),neighborId=await neighborBefore.getAttribute('data-message-id');
+      assert.ok(selectedId&&neighborId&&selectedId!==neighborId);
+      const assertAdjacent=async()=>{
+       const ids=await log.locator('article[data-message-id]').evaluateAll(rows=>rows.map(r=>r.dataset.messageId));
+       assert.equal(ids.filter(id=>id===selectedId).length,1);assert.equal(ids.filter(id=>id===neighborId).length,1);
+       assert.equal(ids.indexOf(neighborId),ids.indexOf(selectedId)+1,'same-owner messages remain adjacent in order');
+      };
+      const assertPair=async(selectedText,selectedRevision)=>{
+       const chosen=row(A,chat,selectedId),other=row(A,chat,neighborId);
+       await chosen.getByText(selectedText,{exact:true}).waitFor({state:'visible',timeout:15000});
+       await other.getByText(neighbor,{exact:true}).waitFor({state:'visible',timeout:15000});
+       assert.equal(await chosen.count(),1);assert.equal(await other.count(),1);
+       assert.equal(await chosen.getByText(selectedText,{exact:true}).count(),1);assert.equal(await other.getByText(neighbor,{exact:true}).count(),1);
+       assert.equal(await chosen.getAttribute('data-revision'),selectedRevision);assert.equal(await other.getAttribute('data-revision'),'1');
+       assert.equal(await other.getByText(edited,{exact:true}).count(),0);
+       await assertAdjacent();
+      };
+      await assertPair(original,'1');
+      await editMessage(A,chat,selectedId,edited,original);
+      await assertPair(edited,'2');
+      assert.equal(await row(A,chat,neighborId).locator('.ordinaryMessageActions').count(),0);
+      await reloadPhase(A,'ordinary-adjacent-own-touch-history');
+      await assertPair(edited,'2');
+      console.log(tree+' ORDINARY_ADJACENT_OWN_MESSAGE_EMULATED_TOUCH_BROWSER_PASS');
      }
     }
    }

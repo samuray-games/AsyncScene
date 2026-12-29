@@ -135,6 +135,7 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
       const actions = element("div", "actions");
       const favorite = element("button", "", favorites.has(sticker.id) ? "Убрать из избранного" : "В избранное");
       favorite.type = "button";
+      favorite.setAttribute("aria-label", (favorites.has(sticker.id) ? "Убрать из избранного" : "В избранное") + ": " + sticker.title);
       favorite.setAttribute("aria-pressed", String(favorites.has(sticker.id)));
       favorite.addEventListener("click", () => {
         if (favorites.has(sticker.id)) favorites.delete(sticker.id);
@@ -144,6 +145,7 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
       actions.append(favorite);
       const send = element("button", "", "Отправить");
       send.type = "button";
+      send.setAttribute("aria-label", "Отправить: " + sticker.title);
       send.disabled = !safeToSend;
       send.title = safeToSend ? "Отправить стикер" : "Отправка пока недоступна";
       send.addEventListener("click", async () => {

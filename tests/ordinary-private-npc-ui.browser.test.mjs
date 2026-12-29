@@ -109,7 +109,24 @@ try{
    await page.evaluate(()=>window.fixture.enableStickers());
    await page.getByRole('button',{name:'Стикеры',exact:true}).waitFor({state:'visible'});
    await page.getByRole('button',{name:'Стикеры',exact:true}).click();
-   await page.locator('.ordinary-network-sticker-picker').locator('article.card').filter({hasText:'О, свои!'}).getByRole('button',{name:'Отправить',exact:true}).click();
+   const stickerPicker=page.locator('.ordinary-network-sticker-picker');
+   const cards=stickerPicker.locator('article.card');
+   await cards.first().waitFor({state:'visible'});
+   const titles=await cards.locator('.name').allTextContents();
+   assert.equal(titles.length,12);assert.equal(new Set(titles).size,12);
+   for(const title of titles){
+    const card=cards.filter({has:page.getByText(title,{exact:true})});
+    assert.equal(await card.getByRole('button',{name:'Отправить: '+title,exact:true}).count(),1);
+    const fav=card.getByRole('button',{name:'В избранное: '+title,exact:true});
+    assert.equal(await fav.count(),1);assert.equal(await fav.getAttribute('aria-pressed'),'false');
+   }
+   const firstSticker=cards.filter({has:page.getByText('О, свои!',{exact:true})});
+   await firstSticker.getByRole('button',{name:'В избранное: О, свои!',exact:true}).click();
+   assert.equal(await firstSticker.getByRole('button',{name:'Убрать из избранного: О, свои!',exact:true}).getAttribute('aria-pressed'),'true');
+   await firstSticker.getByRole('button',{name:'Убрать из избранного: О, свои!',exact:true}).click();
+   assert.equal(await firstSticker.getByRole('button',{name:'В избранное: О, свои!',exact:true}).getAttribute('aria-pressed'),'false');
+   console.log(tree+' ORDINARY_STICKER_CONTROL_ACCESSIBLE_NAMES_BROWSER_PASS');
+   await firstSticker.getByRole('button',{name:'Отправить: О, свои!',exact:true}).click();
    const ownSticker=log.locator('[data-npc-sticker-id="22222222-2222-4222-8222-222222222222"]');
    await page.waitForFunction(()=>window.fixture.stickerAckReady);
    assert.equal(await ownSticker.count(),0);

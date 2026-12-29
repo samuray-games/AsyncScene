@@ -60,7 +60,7 @@ async function picker(page,channel,title,checkAll=false){
   for(let i=0;i<12;i++)await fullImage(images.nth(i));
  }
  const card=cards.filter({has:page.locator('.name',{hasText:title})});assert.equal(await card.count(),1);
- await card.getByRole('button',{name:'Отправить',exact:true}).tap();
+ await card.getByRole('button',{name:'Отправить: '+title,exact:true}).tap();
  await dialog.waitFor({state:'hidden',timeout:5000});
 }
 async function runTree(browser,tree){
@@ -165,7 +165,7 @@ async function runTree(browser,tree){
    await chatButton.tap();
    const temporary=page.locator('#ordinaryStickerDialog');await temporary.waitFor({state:'visible'});
    assert.equal(await temporary.locator(':scope > p[role="status"]').innerText(),'Стикеры появятся в текущей игре. Сохранение после перезагрузки не подтверждено.');
-   const card=temporary.locator('.card').filter({has:page.locator('.name',{hasText:chatTitle})});await card.waitFor({state:'visible'});await card.getByRole('button',{name:'Отправить',exact:true}).tap();
+   const card=temporary.locator('.card').filter({has:page.locator('.name',{hasText:chatTitle})});await card.waitFor({state:'visible'});await card.getByRole('button',{name:'Отправить: '+chatTitle,exact:true}).tap();
    await temporary.waitFor({state:'hidden'});
    await fullImage(page.locator('#chatLog img[data-sticker-id="'+chatId+'"]').last());
    await page.evaluate(peer=>Game.UI.openDM(peer),peer);
