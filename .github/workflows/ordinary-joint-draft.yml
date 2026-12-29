@@ -6,8 +6,8 @@ on:
 permissions:
   contents: read
 jobs:
-  ordinary-joint-draft:
-    name: Ordinary joint draft (isolated product fixtures)
+  ordinary-joint-native:
+    name: Ordinary joint draft (native SQLite and D1 fixtures)
     if: >-
       github.repository == 'samuray-games/AsyncScene' &&
       github.event.pull_request.base.repo.full_name == github.repository &&
@@ -448,6 +448,28 @@ jobs:
           grep -Fxq 'ORDINARY_STICKER_D1_FULL_COMPATIBILITY_PASS' "$log"
           if grep -Fq 'ORDINARY_STICKER_D1_TYPED_STICKER_HOLD_NO_CONTACT' "$log"; then exit 1; fi
 
+  ordinary-joint-mobile:
+    name: Ordinary joint draft (mobile Chromium fixtures)
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify mobile exact checked-out draft
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Render saved ordinary result in both fictional player views
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
@@ -873,6 +895,28 @@ jobs:
             grep -Fxq "$tree ORDINARY_INCOMING_PRICE_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_AUTHORED_BROWSER_PASS" "$log"
           done
+
+  ordinary-joint-draft:
+    name: Ordinary joint draft (isolated product fixtures)
+    needs: [ordinary-joint-native, ordinary-joint-mobile]
+    if: >-
+      always() &&
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require both original product fixture groups
+        env:
+          NATIVE_RESULT: ${{ needs['ordinary-joint-native'].result }}
+          MOBILE_RESULT: ${{ needs['ordinary-joint-mobile'].result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$NATIVE_RESULT" = success
+          test "$MOBILE_RESULT" = success
 
   ordinary-joint-webkit:
     name: Ordinary joint draft (isolated WebKit)
