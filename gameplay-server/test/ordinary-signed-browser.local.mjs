@@ -1591,6 +1591,13 @@ async function run(browser,tree,tls){
    const npcReaction={id:"ordinary-result:"+directNpcId+":relationship:B",speaker:"Слабак",text:"@Ветеран, не хочу снова с тобой спорить"};
    assert.deepEqual(cards.find(x=>x.battleId===directNpcId).npcReaction,npcReaction);
    assert.equal(cards.find(x=>x.battleId===drawNpcId).npcReaction,undefined);
+   const directCard=cards.find(x=>x.battleId===directNpcId),drawCard=cards.find(x=>x.battleId===drawNpcId);
+   assert.equal(directCard.provenance,'ordinary-npc-direct-result');assert.equal(directCard.mechanicalOutcome,directCard.recognizedOutcome);assert.equal(directCard.mechanicalOutcome,'A_WIN');
+   assert.equal(drawCard.provenance,'ordinary-npc-event-ballots');assert.equal(drawCard.mechanicalOutcome,'DRAW');
+   // Both projections keep voteId null. Only verified direct provenance
+   // supports the approved direct sentence; neither projects crowd copy.
+   assert.equal(directCard.voteId,null);assert.equal(drawCard.voteId,null);
+   const expectedNpcCopy=new Map([[directCard.eventId,['Победитель боя: Ветеран.','Итог боя стал официальным итогом.']],[drawCard.eventId,['Бой закончился вничью.']]]);
    for(const page of [A,B]){
     await page.reload({waitUntil:'domcontentloaded'});
     for(const card of cards){
@@ -1611,11 +1618,17 @@ async function run(browser,tree,tls){
      await square.locator('summary').click();
      assert.deepEqual(await square.locator('.sp-npc-dialogue .sp-plate').allTextContents(),card.npcDialogue.map(l=>l.speaker+': '+l.text));
      assert.equal(await square.locator('button,input,textarea,[contenteditable=true]').count(),0);
+     for(const target of [row,square]){
+      const copy=target.locator('.sp-approved-copy');
+      assert.deepEqual(await copy.allTextContents(),expectedNpcCopy.get(card.eventId));
+      for(const line of await copy.all())assert.equal(await line.isVisible(),true);
+     }
     }
     assert.equal(await page.locator('#socialSpectatorRoot [data-npc-event-id]').count(),2);
    }
    console.log(tree+' ORDINARY_NPC_EVENT_CARD_BROWSER_PASS');console.log(tree+' ORDINARY_NPC_SQUARE_CARD_BROWSER_PASS');
    console.log(tree+' ORDINARY_PUBLIC_NPC_REACTION_BROWSER_PASS');
+   console.log(tree+' ORDINARY_COMMON_NPC_APPROVED_RESULT_COPY_BROWSER_PASS');
   }
   if(explicit){
    for(const [i,page] of pages.entries()){

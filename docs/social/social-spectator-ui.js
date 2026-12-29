@@ -226,7 +226,20 @@
       row.append(summaryEl);
       const dialogue=el("div","sp-npc-dialogue");
       for(const line of item.npcDialogue)dialogue.append(el("div","sp-plate",line.speaker+": "+line.text));
-      row.append(dialogue);return row;
+      row.append(dialogue);
+      // Approved V4 short mechanical copy. Common history does not carry
+      // the social outcome/ballot ID, so never infer crowd copy from it.
+      const mech=item.mechanicalOutcome;
+      const decisive=["A_WIN","B_WIN"].includes(mech);
+      const winner=decisive?names[mech[0]]:null;
+      const copy=text=>row.append(el("p","sp-approved-copy",text));
+      if(mech==="DRAW")copy("Бой закончился вничью.");
+      else if(decisive&&typeof winner==="string"&&winner.trim())copy("Победитель боя: "+winner+".");
+      // The reader assigns this provenance only for the verified native
+      // final event with socialVoteTrigger NONE; null voteId alone proves nothing.
+      if(item.provenance==="ordinary-npc-direct-result"&&item.voteId===null&&decisive&&item.recognizedOutcome===mech)
+        copy("Итог боя стал официальным итогом.");
+      return row;
     }
     function updateEvents() {
       const nav = mount.events;
