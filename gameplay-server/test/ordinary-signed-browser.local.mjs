@@ -116,7 +116,7 @@ async function run(browser,tree,tls){
  let privateStickerAckLoss=null,privateTextAckLoss=null;
  let privateNavigationProbe=null;
  // Passive observation of the original NPC-contact outsider C, opt-in only.
- const cTrace=cTraceEnabled?{page:null,server:[],browser:[],epoch:0,t0:performance.now(),overflow:false}:null;
+ const cTrace=cTraceEnabled?{page:null,phase:null,server:[],browser:[],epoch:0,t0:performance.now(),overflow:false}:null;
  const cKind=p=>p==='/v1/ordinary/public-messages'?'public':p==='/v1/ordinary/private-messages'?'private':null;
  const cCursor=(u,k)=>{const v=u.searchParams.get(k);return v===null?null:/^[0-9]{1,15}$/.test(v)?v:'invalid';};
  const cKey=u=>({kind:cKind(u.pathname),after:cCursor(u,'after'),revision:cCursor(u,'revisionAfter')});
@@ -158,10 +158,10 @@ async function run(browser,tree,tls){
      }
     }
     let cRead=null;
-    if(cTrace?.page&&req.method==='GET'&&cKind(url.pathname)&&req.headers['session-id']==='ordinary-browser-session-2'){
+    if(cTrace?.phase&&req.method==='GET'&&cKind(url.pathname)&&req.headers['session-id']==='ordinary-browser-session-2'){
      const nonce=req.headers['signature-nonce'];
      if(typeof nonce==='string'&&nonce&&typeof req.headers.signature==='string'&&req.headers.signature){
-      cRead=cAdd(cTrace.server,{...cKey(url),nonce,arrivalPhase:browserPhase.get(cTrace.page),arrived:cTime()});
+      cRead=cAdd(cTrace.server,{...cKey(url),nonce,arrivalPhase:cTrace.phase(),arrived:cTime()});
       if(cRead)res.once('close',()=>{cRead.closed=cTime();cRead.writableFinished=res.writableFinished;});
      }
     }
@@ -308,7 +308,7 @@ async function run(browser,tree,tls){
    await context.route(url=>url.origin!==origin,r=>r.abort());
    const page=await context.newPage();browserPhase.set(page,'initial');
    if(cTrace&&i===2){
-    cTrace.page=page;const byRequest=new WeakMap();
+    cTrace.page=page;cTrace.phase=()=>browserPhase.get(page);const byRequest=new WeakMap();
     page.on('framenavigated',frame=>{if(frame===page.mainFrame())cTrace.epoch++;});
     page.on('request',r=>{
      const u=new URL(r.url());if(r.method()!=='GET'||u.origin!==origin||!cKind(u.pathname))return;
