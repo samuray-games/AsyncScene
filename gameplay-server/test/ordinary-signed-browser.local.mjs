@@ -743,8 +743,46 @@ async function run(browser,tree,tls){
    await ownPublic.getByRole('button',{name:'Сохранить',exact:true}).click();
    await chat(A).getByText('Площадь после правки',{exact:true}).waitFor({state:'visible',timeout:15000});
    const publicAlt='Блик широко улыбается и показывает на собеседника, рядом выглядывает чёрный кот.';
-   await sendSticker(A,chat,'О, свои!');
+   let focusObservation=null;
+   const publicStickerRows=()=>sqlite.prepare("SELECT message_id FROM ordinary_draft_public_messages WHERE sticker_id='046-0001' ORDER BY message_id").all().map(row=>row.message_id);
+   if(engine===chromium){
+    await A.bringToFront();assert.equal(await A.evaluate(()=>document.hidden),false);
+    const opener=chat(A).getByRole('button',{name:'Стикеры',exact:true});
+    const picker=chat(A).locator('.ordinary-network-sticker-picker');
+    const search=picker.getByRole('searchbox',{name:'Поиск по стикерам'});
+    const card=picker.locator('article').filter({hasText:'О, свои!'});
+    const favorite=card.getByRole('button',{name:'В избранное: О, свои!',exact:true});
+    const send=card.getByRole('button',{name:'Отправить: О, свои!',exact:true});
+    const focused=async target=>assert.equal(await target.evaluate(el=>el.getRootNode().activeElement===el),true);
+    const keyTo=async(key,target)=>{await A.keyboard.press(key);await focused(target);};
+    const before=publicStickerRows();
+    await opener.focus();await focused(opener);
+    await A.keyboard.press('Enter');assert.equal(await opener.getAttribute('aria-expanded'),'true');
+    await keyTo('Tab',search);await A.keyboard.insertText('О, свои!');
+    assert.equal(await picker.locator('article').count(),1);
+    await keyTo('Tab',picker.getByRole('button',{name:'Все',exact:true}));
+    await keyTo('Tab',picker.getByRole('button',{name:'Недавние',exact:true}));
+    await keyTo('Tab',picker.getByRole('button',{name:'Избранные',exact:true}));
+    await keyTo('Tab',favorite);await keyTo('Tab',send);
+    await A.keyboard.press('Enter');
+    await picker.waitFor({state:'hidden',timeout:15000});
+    await A.waitForFunction(()=>{const b=document.querySelector('#ordinaryNetworkPublicChat form.chatInputRow button[aria-expanded]');return b&&!b.disabled&&b.getAttribute('aria-expanded')==='false';},null,{timeout:15000});
+    await state(A,'square');assert.equal(await opener.isVisible(),true);
+    const focus=await opener.evaluate(el=>({opener:el===document.activeElement,body:document.activeElement===document.body,visible:el.getClientRects().length>0}));
+    assert.equal(focus.visible,true);
+    const afterRows=publicStickerRows();assert.equal(afterRows.length,before.length+1);
+    const added=afterRows.filter(id=>!before.includes(id));assert.equal(added.length,1);
+    focusObservation={focus,id:added[0]};
+   }else await sendSticker(A,chat,'О, свои!');
    for(const p of [A,B,C])await chat(p).locator('#ordinaryNetworkPublicChatLog').getByAltText(publicAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
+   if(focusObservation){
+    for(const p of [A,B,C]){
+     const row=chat(p).locator('article[data-message-id="'+focusObservation.id+'"]');
+     await row.getByAltText(publicAlt,{exact:true}).waitFor({state:'visible',timeout:15000});assert.equal(await row.count(),1);
+    }
+    // Observation only: current focus behavior is not a functional PASS or a fix.
+    console.log(tree+' ORDINARY_STICKER_ACK_KEYBOARD_FOCUS_OBSERVED_'+(focusObservation.focus.opener?'OPENER':focusObservation.focus.body?'BODY':'OTHER'));
+   }
    const moved='Через панель в личку';
    await chat(A).getByRole('textbox',{name:'Сообщение в общий сетевой чат'}).fill(moved);
    await chat(A).getByRole('button',{name:'Заслать',exact:true}).click();
