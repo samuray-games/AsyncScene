@@ -56,6 +56,7 @@ const revisionEnabled=process.env.ORDINARY_BROWSER_REVISION==='1';
 const moveEnabled=process.env.ORDINARY_BROWSER_MOVE==='1';
 const stickerEnabled=process.env.ORDINARY_BROWSER_STICKER==='1';
 const panelLayout=process.env.ORDINARY_BROWSER_NETWORK_PANELS==='1';
+const privateNavigationDiagnostic=process.env.ORDINARY_BROWSER_PRIVATE_NAV_DIAGNOSTIC==='1';
 const trophyShareEnabled=process.env.ORDINARY_BROWSER_PUBLIC_TROPHY==='1';
 if(trophyShareEnabled)assert.ok(panelLayout);
 const desktop=process.env.ORDINARY_BROWSER_DESKTOP==='1';
@@ -76,6 +77,7 @@ if(playerNpcIncoming)assert.ok(playerNpcEntry&&playerNpcDirect&&playerNpcDraw&&p
 if(playerNpcEntry)assert.ok(process.env.ORDINARY_EXPLICIT_MODE==='1'&&(!mixed||continuousBrowser)&&!panelLayout&&!noVote);
 if(continuousBrowser)assert.ok(mixed&&playerNpcIncoming&&entryPricing&&!repeatVoter&&!privateChatEnabled&&!npcPublicHistory);
 if(panelLayout)assert.ok(publicChatEnabled&&privateChatEnabled&&revisionEnabled&&moveEnabled&&stickerEnabled&&mixed&&process.env.ORDINARY_EXPLICIT_MODE==='1');
+if(privateNavigationDiagnostic)assert.ok(panelLayout&&!desktop&&!continuousBrowser&&!pairCooldownBrowser&&!noVote&&!playerNpcEntry&&!repeatVoter&&!trophyShareEnabled,'isolated private navigation diagnostic flags');
 function open(){
  const sqlite=new DatabaseSync(':memory:');
  sqlite.exec('PRAGMA foreign_keys=ON');
@@ -110,6 +112,7 @@ async function run(browser,tree,tls){
  let clock=Date.now(),origin,profileOwner,publicChat,privateChat,revisionOwner,moveOwner,worker,env,staging;
  let holdNextOwnRead=null,heldControl=null;
  let privateStickerAckLoss=null,privateTextAckLoss=null;
+ let privateNavigationProbe=null;
  function holdOneOwnRead(){
   let arrived,release;
   const started=new Promise(r=>{arrived=r;}),hold=new Promise(r=>{release=r;});
@@ -131,6 +134,19 @@ async function run(browser,tree,tls){
    if(url.pathname==='/__fixture/navigation-control')return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}).end('<!doctype html><title>Navigation control</title>');
    if(url.pathname==='/__fixture/navigation-control-read'&&heldControl){const pending=heldControl;pending.arrived();await pending.hold;if(!res.destroyed)return res.writeHead(200,{'Content-Type':'text/plain','Cache-Control':'no-store'}).end('ok');return;}
    if(url.pathname.startsWith('/v1/')){
+    // Snapshot the probe and stage at HTTP arrival, before any async work.
+    // A poll that began in the active document must not become an interrupt
+    // solely because its response becomes ready after the stage changes.
+    const navProbe=privateNavigationProbe;
+    let navRecord=null;
+    if(navProbe&&req.method==='GET'&&url.pathname==='/v1/ordinary/private-messages'&&req.headers['session-id']==='ordinary-browser-session-1'){
+     const nonce=req.headers['signature-nonce'];
+     if(typeof nonce==='string'&&nonce&&typeof req.headers.signature==='string'&&req.headers.signature){
+      navRecord={ordinal:navProbe.records.length+1,nonce,stage:navProbe.stage,contains:false,after:url.searchParams.get('after'),arrivedAt:performance.now(),closed:false};
+      navProbe.records.push(navRecord);
+      res.once('close',()=>{if(privateNavigationProbe===navProbe){navRecord.closed=true;navRecord.closedAt=performance.now();navRecord.finished=res.writableFinished;}});
+     }
+    }
     const chunks=[];for await(const chunk of req)chunks.push(chunk);
     const body=Buffer.concat(chunks);
     // Hold one actual synthetic sender's public GET across a real reload.
@@ -170,6 +186,23 @@ async function run(browser,tree,tls){
       const envelope={url:url.href,method:req.method,body:body.toString('base64'),session:req.headers['session-id'],nonce,signature:req.headers.signature,timestamp:req.headers['signature-timestamp']};
       probe.attempts.push({body:body.toString('utf8'),nonce,envelope,signed:typeof req.headers.signature==='string'&&req.headers.signature.length>0,status:response.status,ack,saved:saved?{...saved}:null,receipt:receipt?{...receipt}:null,consumed,drop:false});
      }
+    }
+    // Isolated diagnostic only: observe a genuine signed mailbox result before
+    // delivery. No request interception, identity override or app instrumentation.
+    if(navRecord&&privateNavigationProbe===navProbe){
+     const record=navRecord,probe=navProbe;record.status=response.status;
+     const payload=response.status===200?await response.clone().json():null;
+     if(privateNavigationProbe===probe){
+      record.contains=payload?.messages?.some(m=>m.messageId===probe.messageId)===true;
+      record.ready=true;record.readyAt=performance.now();
+      // Correlate before holding, not just before asserting: a browser request
+      // emitted while active may arrive at TLS after the interrupt is armed.
+      if(record.stage==='interrupt'&&record.status===200&&!record.closed&&!res.destroyed&&!probe.held&&await probe.matchesInterrupt(record)){
+       if(privateNavigationProbe===probe&&probe.stage==='interrupt'&&!probe.held&&!record.closed&&!res.destroyed){probe.held=record;await probe.hold;}
+      }
+      if(privateNavigationProbe===probe){record.released=true;record.releasedAt=performance.now();}
+     }
+     if(res.destroyed)return;
     }
     res.writeHead(response.status,Object.fromEntries(response.headers));return res.end(Buffer.from(await response.arrayBuffer()));
    }
@@ -223,7 +256,7 @@ async function run(browser,tree,tls){
    window.addEventListener('error',event=>console.debug('FIXTURE_JS_EVENT '+(event instanceof ErrorEvent?'window-error':'resource-error')));
    window.addEventListener('unhandledrejection',()=>console.debug('FIXTURE_JS_EVENT unhandled-rejection'));
   });
-  if(process.env.BROWSER_ENGINE==='webkit'&&panelLayout){
+  if(process.env.BROWSER_ENGINE==='webkit'&&panelLayout&&!privateNavigationDiagnostic){
    const control=await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block'});
    const page=await control.newPage();await observeJsErrors(page);
    page.on('console',msg=>{if(msg.text().startsWith('FIXTURE_JS_EVENT '))console.log(tree+' NAV_CONTROL '+msg.text());});
@@ -306,6 +339,77 @@ async function run(browser,tree,tls){
    }
   }
   const [A,B,C]=pages;
+  if(privateNavigationDiagnostic){
+   const tab=(p,id)=>p.locator('button[data-network-tab="'+id+'"]');
+   const chat=p=>p.locator('#ordinaryNetworkPublicChat'),dm=p=>p.locator('#ordinaryNetworkPrivateChat');
+   const inspect=(p,id)=>dm(p).locator('article[data-message-id="'+id+'"]');
+   const publicText='Диагностическая площадь',privateText='Диагностическая личка';
+   await chat(B).getByRole('textbox',{name:'Сообщение в общий сетевой чат'}).fill(publicText);
+   await chat(B).getByRole('button',{name:'Заслать',exact:true}).click();
+   await chat(A).getByText(publicText,{exact:true}).waitFor({state:'visible',timeout:15000});
+   await chat(A).getByRole('button',{name:'Личное сообщение: Fictional Bravo',exact:true}).click();
+   await dm(A).getByRole('textbox',{name:'Личное сетевое сообщение'}).fill(privateText);
+   await dm(A).getByRole('button',{name:'Заслать',exact:true}).click();
+   const sent=dm(A).locator('article').filter({hasText:privateText});
+   await sent.waitFor({state:'visible',timeout:15000});const messageId=await sent.getAttribute('data-message-id');assert.ok(messageId);
+   const saved=()=>sqlite.prepare('SELECT * FROM ordinary_draft_private_messages ORDER BY message_id').all();
+   const before=saved();assert.equal(before.length,1);assert.equal(before[0].message_id,messageId);
+   const countBefore=await readOrdinaryProgressSnapshot(db);
+   const outsider=async()=>{
+    const mail=await C.evaluate(async ()=>{
+     const cfg=Game.SocialConfig.ordinaryDraftConfig(),session=await Game.SocialSession.getSession(cfg.apiOrigin);
+     const api=Game.SocialApi.create({apiOrigin:cfg.apiOrigin,sessionId:session.sessionId});
+     try{return await api.listOrdinaryPrivateMessages(0);}finally{api.dispose();}
+    });
+    assert.ok(Array.isArray(mail.messages));assert.ok(!mail.messages.some(m=>m.messageId===messageId));
+    assert.equal(await C.locator('article[data-message-id="'+messageId+'"]').count(),0);
+   };
+   await outsider();
+   let release;const probe={stage:'active',messageId,records:[],held:null,hold:new Promise(r=>{release=r;})};
+   const browserReads=[],browserByRequest=new WeakMap();let documentEpoch=0;
+   B.on('framenavigated',frame=>{if(frame===B.mainFrame())documentEpoch++;});
+   const tracked=r=>r.method()==='GET'&&new URL(r.url()).origin===origin&&new URL(r.url()).pathname==='/v1/ordinary/private-messages';
+   B.on('request',r=>{if(!tracked(r))return;const record={ordinal:browserReads.length+1,documentEpoch,observedAt:performance.now(),stage:probe.stage,phase:browserPhase.get(B),nonce:null,outcome:null};browserReads.push(record);browserByRequest.set(r,record);void r.allHeaders().then(h=>{record.nonce=h['signature-nonce']||null;}).catch(()=>{});});
+   B.on('requestfinished',r=>{const record=browserByRequest.get(r);if(record){record.outcome='finished';record.outcomeAt=performance.now();}});
+   B.on('requestfailed',r=>{const record=browserByRequest.get(r);if(record){record.outcome='failed';record.outcomeAt=performance.now();}});
+   const paired=r=>browserReads.find(x=>x.nonce===r.nonce);
+   const bounded=async(fn,label)=>{const until=Date.now()+20000;while(Date.now()<until){const out=fn();if(out)return out;await new Promise(r=>setTimeout(r,25));}throw Error('private navigation diagnostic timeout: '+label);};
+   const completed=stage=>probe.records.find(r=>r.stage===stage&&r.ready&&r.status===200&&r.contains&&r.after==='0'&&r.finished&&paired(r)?.stage===stage&&paired(r)?.phase?.startsWith('private-nav-'+stage+':')&&paired(r)?.outcome==='finished');
+   const show=async()=>{await tab(B,'dm').waitFor({state:'visible',timeout:15000});if(await tab(B,'dm').getAttribute('aria-pressed')!=='true')await tab(B,'dm').click();await dm(B).getByRole('button',{name:'Fictional Alpha',exact:true}).click();await inspect(B,messageId).getByText(privateText,{exact:true}).waitFor({state:'visible',timeout:15000});assert.equal(await inspect(B,messageId).count(),1);};
+   const log=(label,r)=>{
+    const observed=paired(r);assert.ok(observed&&r.arrivedAt!==null&&r.readyAt>=r.arrivedAt&&r.releasedAt>=r.readyAt&&r.closedAt>=r.readyAt&&observed.outcomeAt>=observed.observedAt);
+    if(observed.outcome==='finished')assert.ok(r.finished&&r.closedAt>=r.releasedAt);
+    console.log(tree+' PRIVATE_NAV_DIAGNOSTIC '+label+' serverRequest='+r.ordinal+' browserRequest='+observed.ordinal+' documentEpoch='+observed.documentEpoch+' serverStatus='+r.status+' browserOutcome='+observed.outcome+' phase='+observed.phase+' socketClosedBeforeRelease='+(r.closedAt<r.releasedAt));
+   };
+   privateNavigationProbe=probe;
+   try{
+    await B.bringToFront();const oldDocument=await B.evaluate(()=>performance.timeOrigin);await reloadPhase(B,'private-nav-active');const activeDocument=await B.evaluate(()=>performance.timeOrigin);assert.notEqual(activeDocument,oldDocument);await show();
+    const active=await bounded(()=>completed('active'),'active native signed message');log('ACTIVE_READ_RENDER',active);
+    probe.matchesInterrupt=async record=>{
+     const until=performance.now()+5000;
+     while(privateNavigationProbe===probe&&probe.stage==='interrupt'&&!probe.held&&!record.closed&&performance.now()<until){
+      const observed=paired(record);
+      if(observed)return observed.stage==='interrupt'&&observed.documentEpoch===paired(active).documentEpoch&&observed.outcome===null;
+      await new Promise(r=>setTimeout(r,25));
+     }
+     return false;
+    };
+    probe.stage='interrupt';
+    const held=await bounded(()=>probe.held&&paired(probe.held)?probe.held:null,'held authenticated read');assert.equal(held.status,200);assert.equal(paired(held).stage,'interrupt');assert.equal(held.released,undefined);assert.equal(held.closed,false);assert.equal(paired(held).outcome,null);
+    await navigatePhase(B,'private-nav-interrupt',()=>B.getByRole('button',{name:'Вернуться в локальную игру'}).click());
+    await B.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});await B.evaluate(()=>Game.UI.stopLoops());
+    const localDocument=await B.evaluate(()=>performance.timeOrigin);assert.notEqual(localDocument,activeDocument);assert.equal(await B.locator('#ordinaryNetworkBattleMount').count(),0);assert.equal(await B.locator('article[data-message-id="'+messageId+'"]').count(),0);
+    release();
+    await bounded(()=>held.closed&&held.released&&paired(held)?.outcome,'interrupted request settled');assert.equal(paired(held).documentEpoch,paired(active).documentEpoch);log(paired(held).outcome==='failed'?'REQUEST_FAILED':'NO_CANCELLATION_OBSERVED',held);
+    probe.stage='return';
+    await B.locator('#btnMenu').click();await navigatePhase(B,'private-nav-return',()=>B.getByRole('button',{name:'Сетевой режим',exact:true}).click());
+    assert.notEqual(await B.evaluate(()=>performance.timeOrigin),localDocument);await show();const returned=await bounded(()=>completed('return'),'fresh native signed message');assert.notEqual(returned.nonce,active.nonce);assert.notEqual(returned.nonce,held.nonce);assert.ok(paired(returned).documentEpoch>paired(held).documentEpoch);log('FRESH_READ_RENDER',returned);
+    await outsider();assert.deepEqual(saved(),before);assert.deepEqual(await readOrdinaryProgressSnapshot(db),countBefore);
+    // A diagnostic observation is not a pass unless all existing strict page
+    // errors are absent. The raw cancellation outcome is not classified here.
+    assert.deepEqual(errors,[]);console.log(tree+' ORDINARY_PRIVATE_NAV_DIAGNOSTIC_STRICT_PASS');return;
+   }finally{privateNavigationProbe=null;release();}
+  }
   if(repeatVoter)sqlite.prepare('UPDATE ordinary_draft_progress SET rep=15 WHERE actor_id=?').run('ordinary-network-'+c);
   await reloadPhase(A,'initial-network-A');await reloadPhase(B,'initial-network-B');
   if(playerNpcEntry&&!continuousBrowser){

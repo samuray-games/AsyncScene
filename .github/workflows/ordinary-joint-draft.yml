@@ -938,6 +938,7 @@ jobs:
         with:
           node-version: '24'
       - name: Install locked dependencies and verify preinstalled WebKit
+        id: webkit_ready
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
@@ -1108,6 +1109,34 @@ jobs:
           ORDINARY_BROWSER_PLAYER_NPC_DRAW=1 ORDINARY_BROWSER_PLAYER_NPC_AUTHORED=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_AUTHORED_BROWSER_PASS" "$log"
+          done
+
+      # Diagnostic is strict and remains separate from the original checks.
+      # Run even after an earlier WebKit failure, only if setup was successful.
+      - name: Actual WebKit signed private navigation diagnostic
+        if: ${{ !cancelled() && steps.webkit_ready.outcome == 'success' }}
+        timeout-minutes: 3
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          BROWSER_ENGINE: webkit
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_MIXED: '1'
+          ORDINARY_BROWSER_PUBLIC_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+          ORDINARY_BROWSER_REVISION: '1'
+          ORDINARY_BROWSER_MOVE: '1'
+          ORDINARY_BROWSER_STICKER: '1'
+          ORDINARY_BROWSER_NETWORK_PANELS: '1'
+          ORDINARY_BROWSER_PRIVATE_NAV_DIAGNOSTIC: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = "$EXPECTED_SHA"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_PRIVATE_NAV_DIAGNOSTIC_STRICT_PASS" "$log"
           done
 
   ordinary-joint-draft-desktop:
