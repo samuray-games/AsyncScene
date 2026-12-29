@@ -398,6 +398,8 @@ jobs:
           grep -Fxq 'ORDINARY_PRIVATE_NPC_ENTRYPOINT_OPT_IN_D1_PASS' "$log"
           ORDINARY_COMBINED_ENTRYPOINT=1 ORDINARY_COMBINED_EQUAL_VOTES_D1=1 node --test gameplay-server/test/r48-signed-readiness-equivalence.local.test.mjs | tee "$log"
           grep -Fxq 'R48_SIGNED_COMPOSITION_EQUIVALENCE_D1_PASS' "$log"
+          ORDINARY_COMBINED_ENTRYPOINT=1 ORDINARY_COMBINED_EQUAL_VOTES_D1=1 node --test gameplay-server/test/ordinary-paid-viewer-revoke-native.local.test.mjs | tee "$log"
+          grep -Fq '"marker":"R54_PAID_VIEWER_REVOKE_BEFORE_NATIVE_BATCH_D1_PASS"' "$log"
 
       - name: Actual ordinary UTC daily REP (SQLite and disposable D1)
         shell: bash
