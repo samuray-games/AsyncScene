@@ -641,10 +641,34 @@ async function run(browser,tree,tls){
    await dm(A).getByRole('button',{name:'Fictional Bravo',exact:true}).click();
    await dm(A).locator('article[data-message-id="'+privateId+'"]').getByText('Личка после правки',{exact:true}).waitFor({state:'visible',timeout:15000});
    const scopedCounts=()=>({public:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_public_messages').get().n,private:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_messages').get().n,result:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result').get().n});
-   const privacyCheckpoint=scopedCounts();browserPhase.set(A,'panels-clear-own-session');await A.evaluate(()=>Game.SocialSession.clearSession());
+   const privacyCheckpoint=scopedCounts();
+   // Bounded same-document disposal of two unsaved ordinary UI inputs.
+   // A's existing private row is editable; no new message is needed.
+   const unsentDraft='Фикстура R59: неотправленная личка',unsavedEdit='Фикстура R59: несохранённая правка';
+   const revisionCheckpoint=()=>({operations:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_message_operation').get().n,revisions:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_message_revision').get().n});
+   const beforeUnsentRevision=revisionCheckpoint();
+   const draftInput=dm(A).getByRole('textbox',{name:'Личное сетевое сообщение',exact:true});
+   await draftInput.fill(unsentDraft);
+   const draftEditRow=dm(A).locator('article[data-message-id="'+privateId+'"]');
+   await draftEditRow.click({button:'right'});await draftEditRow.getByRole('button',{name:'Редактировать',exact:true}).click();
+   const editInput=draftEditRow.getByRole('textbox',{name:'Изменить сообщение',exact:true});
+   await editInput.fill(unsavedEdit);
+   assert.equal(await draftInput.inputValue(),unsentDraft);assert.equal(await editInput.inputValue(),unsavedEdit);
+   assert.equal(await dm(A).getByRole('button',{name:'Fictional Bravo',exact:true}).getAttribute('aria-pressed'),'true');
+   await tab(A,'square').click();await state(A,'square');
+   await tab(A,'dm').click();await state(A,'dm');
+   assert.equal(await draftInput.inputValue(),unsentDraft);assert.equal(await editInput.inputValue(),unsavedEdit);
+   assert.deepEqual(scopedCounts(),privacyCheckpoint);assert.deepEqual(revisionCheckpoint(),beforeUnsentRevision);
+   browserPhase.set(A,'panels-clear-own-session');await A.evaluate(()=>Game.SocialSession.clearSession());
    await A.waitForFunction(()=>document.getElementById('ordinaryNetworkPrivateChatLog')?.children.length===0&&document.getElementById('ordinaryNetworkPrivatePreview')?.hidden===true&&document.querySelector('#ordinaryNetworkPrivateChat input')?.disabled===true,null,{timeout:15000});
    assert.equal(await A.locator('article[data-message-id="'+privateId+'"],article[data-message-id="'+dmSticker+'"],article[data-message-id="'+movedId+'"]').count(),0);
    assert.equal(await A.locator('.ordinaryTrophy[data-trophy-id="'+id+'"]').count(),0);
+   assert.equal(await draftInput.inputValue(),'');assert.equal(await draftInput.isDisabled(),true);
+   assert.equal(await dm(A).getByRole('button',{name:'Заслать',exact:true}).isDisabled(),true);
+   assert.equal(await dm(A).getByRole('button',{name:'Fictional Bravo',exact:true}).count(),0);
+   assert.equal(await A.locator('#ordinaryNetworkPrivateChat .ordinaryMessageActions').count(),0);
+   assert.equal(await A.getByRole('textbox',{name:'Изменить сообщение',exact:true}).count(),0);
+   assert.deepEqual(revisionCheckpoint(),beforeUnsentRevision);
    await navigatePhase(A,'panels-signout-to-local',()=>A.getByRole('button',{name:'Вернуться в локальную игру'}).click());
    await A.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});await A.evaluate(()=>Game.UI.stopLoops());
    assert.equal(await A.locator('[data-network-tab]').count(),0);
@@ -665,6 +689,13 @@ async function run(browser,tree,tls){
    assert.equal(await C.locator('article[data-message-id="'+privateId+'"],article[data-message-id="'+dmSticker+'"],article[data-message-id="'+movedId+'"]').count(),0);
    assert.equal(await C.getByText('Личка после правки',{exact:true}).count(),0);
    assert.deepEqual(scopedCounts(),privacyCheckpoint);
+   assert.deepEqual(revisionCheckpoint(),beforeUnsentRevision);
+   // C remains its existing independently authenticated outsider. Do not
+   // inject another actor's session into A's device or claim A→B reentry.
+   assert.equal(await C.getByText(unsentDraft,{exact:true}).count(),0);
+   assert.equal(await C.getByText(unsavedEdit,{exact:true}).count(),0);
+   assert.equal(await C.evaluate(texts=>Array.from(document.querySelectorAll('input,textarea')).some(x=>texts.includes(x.value)),[unsentDraft,unsavedEdit]),false);
+   console.log(tree+' ORDINARY_UNSENT_DRAFT_EDITOR_SESSION_DISPOSAL_BROWSER_PASS');
    console.log(tree+' ORDINARY_NETWORK_PRIVACY_SESSION_UI_BROWSER_PASS');
    for(const [i,p] of pages.entries()){
     const local=localSaves[i];assert.equal(await p.evaluate(()=>document.getElementById('app').inert),true);
