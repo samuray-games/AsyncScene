@@ -139,3 +139,83 @@ test('priced personal create: rich payer charged once, expiry retains ledger, ze
   console.log(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1'?'ORDINARY_ENTRY_PRICING_TERMINAL_D1_PASS':'ORDINARY_ENTRY_PRICING_TERMINAL_SQLITE_PASS');
  }finally{Date.now=realNow;await dispose();}
 });
+
+test('paid same-pair expiry preserves prior native personal completion',async()=>{
+ const {db,dispose}=await openNpcEntryFixture(true,true);
+ const realNow=Date.now;
+ try{
+  const {createOrdinaryFictionalEntrypoint}=await import('../staging/ordinary-fictional-entrypoint-draft.mjs');
+  const {npcNames}=await import('../src/ordinary-progress/ordinary-npc-event-fact-draft.mjs');
+  let clock=realNow(),n=1;Date.now=()=>clock;
+  const app=createOrdinaryFictionalEntrypoint({now:()=>clock});
+  const env={DB:db,ORDINARY_STAGING_ONLY:'fictional-ordinary-staging',ORDINARY_STAGING_DATASET:'disposable-fictional-personal-npc-v3',ALLOWED_ORIGIN:origin,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'60000',SIGNED_VOTE_MAX_BODY_BYTES:'4096',COMMIT_WINDOW_MS:'600000',SOCIAL_VOTE_QUORUM:'7',SOCIAL_VOTE_DURATION_MS:'60000'};
+  for(const id of Object.keys(npcNames))await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'crowd',10,0,0,1)").bind(id).run();
+  for(const id of ['worldBank','sink','crowd_pool'])await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'fixture-pool',0,0,0,0)").bind(id).run();
+  // The existing personal-v3 fixture permits this one fictional profile.
+  // No other person, session, admission or human ballot is created.
+  const a=await insertFictionalProfileSession(db,{personId:'a2000000-0000-4000-8000-000000000001',tag:'expiry_preserves_prior',now:clock,origin});
+  const call=async(method,path,body,status=200)=>{const r=await app.fetch(await signedProfileFixtureRequest(a,{n:n++,now:clock,origin,method,path,body}),env);assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const row=(q,...v)=>db.prepare(q).bind(...v).first();
+  const rows=async(q,...v)=>(await db.prepare(q).bind(...v).all()).results.map(x=>({...x}));
+  const actorId='ordinary-network-'+a.personId,npc='npc_weak';
+  const profile=()=>call('GET','/v1/me'),history=async()=>(await call('GET','/v1/battles?scope=public')).ordinaryHistory;
+  const raw=async id=>JSON.parse((await row('SELECT state_json FROM gameplay_battles WHERE battle_id=?',id)).state_json);
+  const create=async key=>{
+   assert.ok((await call('GET','/v1/players?scope=challengeable')).players.some(p=>p.actorId===npc));
+   return (await call('POST','/v1/battles',JSON.stringify({opponentActorId:npc,clientOperationId:key}),201)).battleId;
+  };
+  const receipt=async id=>({...await row('SELECT * FROM ordinary_draft_chat_battle_creates WHERE battle_id=?',id)});
+  const commands=id=>rows('SELECT * FROM gameplay_command_receipts WHERE battle_id=? ORDER BY command_id',id);
+  assert.equal((await call('POST','/v1/ordinary-profile','{"action":"enter"}')).ordinaryProgress.progress.points,10);
+  assert.equal((await row('SELECT COUNT(*) n FROM ordinary_draft_profile_admission')).n,1);
+  const first=await create('expiry-preservation-prior');
+  await call('POST','/v1/battles/'+first+'/commit',JSON.stringify({commandId:'expiry-preservation-prior-commit',selection:{attackColor:'y',defenseColor:'y',attackType:'N',defenseType:'S',role:'citizen'},textIntent:{attack:{offerId:'attack_N',finalText:'Я готов обсудить факты и ответить за свои слова.'},defense:{offerId:'defense_S'}}}));
+  const openVote=await row('SELECT d.vote_id,d.deadline_at_ms FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?',first);assert.ok(openVote);
+  clock=openVote.deadline_at_ms+1;await app.scheduled({},env);
+  const final=await call('GET','/v1/battles/'+first);assert.equal(final.phase,'final');assert.ok(['A_WIN','B_WIN'].includes(final.recognizedOutcome));
+  const vote=await row('SELECT status,npc_count,human_count,count_a,count_b FROM gameplay_social_vote_deadlines WHERE vote_id=?',openVote.vote_id);
+  assert.deepEqual([vote.status,vote.npc_count,vote.human_count,vote.count_a+vote.count_b],['closed',7,0,7]);
+  const priorBallots=await rows('SELECT * FROM gameplay_social_npc_ballots WHERE vote_id=? ORDER BY fixture_slot',openVote.vote_id);
+  assert.equal(priorBallots.length,7);assert.equal(new Set(priorBallots.map(x=>x.ordinary_npc_id)).size,7);
+  assert.ok(priorBallots.every(x=>typeof x.ordinary_npc_id==='string'&&Object.hasOwn(npcNames,x.ordinary_npc_id)&&x.ordinary_npc_id!==npc));
+  const priorState=await raw(first),priorResult=await row('SELECT * FROM ordinary_draft_result WHERE battle_id=?',first);
+  assert.equal(priorResult.recognized_outcome,final.recognizedOutcome);
+  const priorReceipt=await receipt(first),priorCommands=await commands(first),priorHistory=await history();
+  assert.equal(priorHistory.length,1);assert.equal(priorHistory[0].battleId,first);assert.ok(priorCommands.length>0);
+  const priorProgress=await readOrdinaryProgressSnapshot(db),priorOwn=(await profile()).ordinaryProgress.progress;
+  assert.deepEqual(priorProgress.snapshot.settled,[first]);assert.ok(priorOwn.points>0&&priorOwn.points<20);
+  assert.ok(priorProgress.snapshot.ledger.some(e=>e.relatedEvent===first&&e.field==='rep'));
+  // Existing outgoing eligibility, not a new timeout/cooldown policy. The
+  // successful ordinary list and create must admit this same saved pair.
+  clock++;
+  const second=await create('expiry-preservation-next');assert.notEqual(first,second);
+  const waiting=await raw(second);assert.equal(waiting.phase,'waiting');assert.equal(waiting.participants.B.id,npc);assert.ok(waiting.commits.B);assert.equal(waiting.commits.A,undefined);
+  const secondReceipt=await receipt(second),waitingCommands=await commands(second);
+  assert.equal(secondReceipt.actor_id,a.personId);assert.equal(secondReceipt.npc_opponent_id,npc);assert.equal(secondReceipt.entry_price_processed,1);
+  const fee=await row('SELECT source_id,target_id,amount,reason FROM ordinary_draft_ledger WHERE entry_id=?',second+':entry-debit:fee');
+  assert.deepEqual({...fee},{source_id:actorId,target_id:'sink',amount:1,reason:'battle_entry'});
+  const priced=await readOrdinaryProgressSnapshot(db),pricedOwn=(await profile()).ordinaryProgress.progress;
+  assert.deepEqual(pricedOwn,{...priorOwn,points:priorOwn.points-1});assert.deepEqual(priced.snapshot.settled,[first]);
+  assert.deepEqual(priced.snapshot.ledger.filter(e=>e.relatedEvent!==second),priorProgress.snapshot.ledger);
+  assert.equal(priced.snapshot.ledger.filter(e=>e.relatedEvent===second).length,1);
+  const assertPreserved=async()=>{
+   assert.deepEqual(await readOrdinaryProgressSnapshot(db),priced);assert.deepEqual((await profile()).ordinaryProgress.progress,pricedOwn);
+   assert.deepEqual(await history(),priorHistory);assert.deepEqual(await raw(first),priorState);assert.deepEqual(await row('SELECT * FROM ordinary_draft_result WHERE battle_id=?',first),priorResult);
+   assert.deepEqual(await receipt(first),priorReceipt);assert.deepEqual(await receipt(second),secondReceipt);assert.deepEqual(await commands(first),priorCommands);
+   assert.deepEqual(await rows('SELECT * FROM gameplay_social_npc_ballots WHERE vote_id=? ORDER BY fixture_slot',openVote.vote_id),priorBallots);
+   const nowCommands=await commands(second);assert.deepEqual(nowCommands.filter(x=>waitingCommands.some(y=>y.command_id===x.command_id)),waitingCommands);
+   assert.equal((await row('SELECT COUNT(*) n FROM ordinary_draft_result WHERE battle_id=?',second)).n,0);assert.equal((await row('SELECT COUNT(*) n FROM gameplay_social_votes WHERE battle_id=?',second)).n,0);
+   assert.equal((await row("SELECT COUNT(*) n FROM gameplay_battle_text_commits WHERE battle_id=? AND side='A'",second)).n,0);
+  };
+  clock=waiting.deadlineAt-1;await app.scheduled({},env);assert.deepEqual(await raw(second),waiting);await assertPreserved();
+  clock=waiting.deadlineAt+1;await app.scheduled({},env);
+  const expired=await raw(second);assert.equal(expired.phase,'expired');assert.equal(expired.version,waiting.version+1);assert.equal(expired.recognizedOutcome,null);
+  const own=await call('GET','/v1/battles?scope=mine');assert.deepEqual(new Set(own.battles.map(x=>x.battleId)),new Set([first,second]));
+  const expiredSummary=own.battles.find(x=>x.battleId===second);assert.equal(expiredSummary.phase,'expired');assert.equal(expiredSummary.awaitingMyAction,false);
+  assert.equal((await call('GET','/v1/battles/'+second)).phase,'expired');await assertPreserved();
+  const expiredCommands=await commands(second);
+  await app.scheduled({},env);assert.deepEqual(await raw(second),expired);assert.deepEqual(await commands(second),expiredCommands);await assertPreserved();
+  assert.equal((await row('SELECT COUNT(*) n FROM gameplay_battles')).n,2);assert.equal((await row('SELECT COUNT(*) n FROM ordinary_draft_profile_admission')).n,1);
+  console.log(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1'?'ORDINARY_ENTRY_PRICING_PRIOR_COMPLETION_EXPIRY_D1_PASS':'ORDINARY_ENTRY_PRICING_PRIOR_COMPLETION_EXPIRY_SQLITE_PASS');
+ }finally{Date.now=realNow;await dispose();}
+});
