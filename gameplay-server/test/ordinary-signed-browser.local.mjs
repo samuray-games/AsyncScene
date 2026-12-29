@@ -602,12 +602,36 @@ async function run(browser,tree,tls){
     assert.equal(await toggle.getAttribute('aria-expanded'),'false');
     assert.equal(await picker.isVisible(),false);
     await toggle.focus();await focused(toggle); // initial anchor only
-    await C.keyboard.press('Enter');assert.equal(await toggle.getAttribute('aria-expanded'),'true');
-    await search.waitFor({state:'visible'});await keyTo('Tab',search);
-    await C.keyboard.insertText(title);
+    const unavailableTitle='О, свои!',unavailableAlt='Блик широко улыбается и показывает на собеседника, рядом выглядывает чёрный кот.';
+    const targetAsset=url=>{try{return decodeURIComponent(url.pathname).endsWith('/Блик_01_Привет.png');}catch{return false;}};
+    let assetFailures=0;
+    const breakAsset=async route=>{assetFailures++;await route.abort('failed');};
+    await C.route(targetAsset,breakAsset);
+    try{
+     await C.keyboard.press('Enter');assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+     await search.waitFor({state:'visible'});await keyTo('Tab',search);
+     await C.keyboard.insertText(unavailableTitle);
+     const failed=picker.locator('article').filter({hasText:unavailableTitle});
+     assert.equal(await failed.count(),1);
+     await failed.scrollIntoViewIfNeeded();
+     await failed.getByText(unavailableAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
+     assert.ok(assetFailures>=1,'the actual canonical image request failed');
+     assert.equal(await failed.locator('img').count(),0);
+     await focused(search);
+    }finally{await C.unroute(targetAsset,breakAsset);}
+    await C.keyboard.press('Control+A');await C.keyboard.insertText(title);
     assert.equal(await picker.locator('article').count(),1);
     assert.equal(await card.getByAltText(alt,{exact:true}).count(),1);
     assert.ok(decodeURIComponent(await card.getByAltText(alt,{exact:true}).getAttribute('src')).endsWith('/Эхо_03_Уют.png'));
+    const healthyImage=card.getByAltText(alt,{exact:true});
+    assert.equal(await healthyImage.getAttribute('loading'),'lazy');
+    assert.equal(await healthyImage.getAttribute('decoding'),'async');
+    await healthyImage.scrollIntoViewIfNeeded();
+    const healthyHandle=await healthyImage.elementHandle();assert.ok(healthyHandle);
+    await C.waitForFunction(el=>el.isConnected&&el.complete&&el.naturalWidth>0,healthyHandle,{timeout:15000});
+    assert.equal(await card.locator('.art span').isVisible(),false);
+    await focused(search);
+    console.log(tree+' ORDINARY_STICKER_LAZY_ASSET_ALT_FALLBACK_BROWSER_PASS');
     await keyTo('Tab',all);await keyTo('Tab',recent);await keyTo('Tab',favorites);await keyTo('Tab',favorite);
     const oldFavorite=await favorite.elementHandle();assert.ok(oldFavorite);
     await C.keyboard.press('Space');

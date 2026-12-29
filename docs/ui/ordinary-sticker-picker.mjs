@@ -131,7 +131,7 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
     for (const sticker of list) {
       const card = element("article", "card");
       const art = element("div", "art");
-      const placeholder = element("span", "", sticker.title);
+      const placeholder = element("span", "", imagesAvailable ? sticker.title : sticker.alt);
       art.append(placeholder);
       if (imagesAvailable) {
         const image = element("img");
@@ -139,7 +139,7 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
         image.loading = "lazy";
         image.decoding = "async";
         image.addEventListener("load", () => { placeholder.hidden = true; });
-        image.addEventListener("error", () => { image.remove(); placeholder.hidden = false; });
+        image.addEventListener("error", () => { image.remove(); placeholder.textContent = sticker.alt; placeholder.hidden = false; });
         image.src = assetBase.replace(/\/$/, "") + "/" + encodeURIComponent(sticker.filename);
         art.append(image);
       }
