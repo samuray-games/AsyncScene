@@ -674,9 +674,49 @@ async function run(browser,tree,tls){
    await dm(B).getByText(secret,{exact:true}).waitFor({state:'visible',timeout:15000});
    const privateId=await dm(A).locator('article').filter({hasText:secret}).getAttribute('data-message-id');
    const ownPrivate=dm(A).locator('article[data-message-id="'+privateId+'"]');
-   await ownPrivate.click({button:'right'});await ownPrivate.getByRole('button',{name:'Редактировать',exact:true}).click();
-   await ownPrivate.getByRole('textbox',{name:'Изменить сообщение',exact:true}).fill('Личка после правки');
-   await ownPrivate.getByRole('button',{name:'Сохранить',exact:true}).click();
+   const editPrivate=async()=>{
+    await ownPrivate.click({button:'right'});await ownPrivate.getByRole('button',{name:'Редактировать',exact:true}).click();
+    await ownPrivate.getByRole('textbox',{name:'Изменить сообщение',exact:true}).fill('Личка после правки');
+    await ownPrivate.getByRole('button',{name:'Сохранить',exact:true}).click();
+   };
+   if(engine===chromium){
+    // Hold one real B poll before its server dispatch; the existing A edit
+    // completes first, then focused B receives that exact persisted revision.
+    const match=url=>url.origin===origin&&url.pathname==='/v1/ordinary/private-messages';
+    let got,release,held=false,routeError=false,timer;
+    const acquired=new Promise(resolve=>{got=resolve;});
+    const released=new Promise(resolve=>{release=resolve;});
+    const heldRead=async route=>{
+     try{
+      if(held||route.request().method()!=='GET'){await route.continue();return;}
+      held=true;got(true);await released;
+      await route.continue();
+     }catch{routeError=true;got(false);await route.abort('failed').catch(()=>{});}
+    };
+    const rows=()=>sqlite.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_private_messages').get().n;
+    const beforeRows=rows();
+    const contact=dm(B).locator('#ordinaryNetworkPrivateContacts').getByRole('button',{name:'Fictional Alpha',exact:true});
+    await B.route(match,heldRead);
+    try{
+     try{assert.equal(await Promise.race([acquired,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('private poll not held')),10000)})]),true);}finally{clearTimeout(timer);}
+     await editPrivate();
+     await ownPrivate.getByText('Личка после правки',{exact:true}).waitFor({state:'visible',timeout:15000});
+     await B.bringToFront();assert.equal(await B.evaluate(()=>document.hidden||!document.hasFocus()),false);
+     await state(B,'dm');await contact.focus();
+     assert.equal(await contact.evaluate(el=>document.activeElement===el),true);
+     assert.equal(await contact.getAttribute('aria-pressed'),'true');
+     const oldContact=await contact.elementHandle();assert.ok(oldContact);
+     release();
+     const revised=dm(B).locator('article[data-message-id="'+privateId+'"]');
+     await revised.getByText('Личка после правки',{exact:true}).waitFor({state:'visible',timeout:15000});
+     assert.equal(await revised.count(),1);assert.equal(rows(),beforeRows);
+     assert.equal(await oldContact.evaluate(el=>el.isConnected),false);
+     assert.equal(await contact.count(),1);assert.equal(await contact.getAttribute('aria-pressed'),'true');
+     assert.equal(await contact.evaluate(el=>document.activeElement===el),true);
+     assert.equal(routeError,false);
+     console.log(tree+' ORDINARY_PRIVATE_CONTACT_POLL_FOCUS_BROWSER_PASS');
+    }finally{release();await B.unroute(match,heldRead);}
+   }else await editPrivate();
    await dm(B).getByText('Личка после правки',{exact:true}).waitFor({state:'visible',timeout:15000});
    const sendSticker=async(p,area,title)=>{
     await area(p).getByRole('button',{name:'Стикеры',exact:true}).click();

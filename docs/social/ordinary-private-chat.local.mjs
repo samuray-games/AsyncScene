@@ -16,7 +16,7 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
  const button=el("button","btn","Заслать");button.type="submit";button.disabled=true;const status=el("p");status.setAttribute("role","status");form.append(input,button);
  const npcForm=el("div","chatInputRow");npcForm.hidden=true;
  panel.append(heading,contacts,log,form,npcForm,status);publicUI.panel.after(panel);
- const messages=new Map(),people=new Map(),npcReplies=new Map(),npcStickers=new Map();let selected=null,npcSelected=null,after=0,revisionAfter=0,disposed=false,timer=null,polling=false,sending=false,pending=null,trophyOpen=false,trophyEpoch=0;
+ const messages=new Map(),people=new Map(),npcReplies=new Map(),npcStickers=new Map(),contactKeys=new WeakMap();let selected=null,npcSelected=null,after=0,revisionAfter=0,disposed=false,timer=null,polling=false,sending=false,pending=null,trophyOpen=false,trophyEpoch=0;
  const current=()=>!disposed&&entry.acceptsSession(sessionId)&&entry.networkMount()===target;
  function other(m){return m.authorActorId===ownActorId?{id:m.recipientActorId,name:m.recipientDisplayName}:{id:m.authorActorId,name:m.authorDisplayName};}
  function bubble(m){const b=el("article","bubble");b.dataset.messageId=m.messageId;b.dataset.revision=String(m.revision);b.append(el("strong","",m.authorDisplayName+" → "+m.recipientDisplayName),m.kind==="sticker"?renderOrdinarySticker(d,m.content.stickerId):el("div","",m.state==="deleted"?"Сообщение удалено":m.content.text));
@@ -56,12 +56,18 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
   if(!current()||sending||!npcContacts().has(npcId))return;
   stickers?.close();npcPicker?.close();selected=null;pending=null;input.value="";trophyOpen=false;trophyEpoch++;npcSelected=npcId;render();
  }
- function render(){
-  contacts.replaceChildren();const trophies=el("button","btn","🏆 Трофеи");trophies.type="button";trophies.setAttribute("aria-pressed",String(trophyOpen));trophies.addEventListener("click",openTrophies);contacts.append(trophies);for(const [id,name] of people){const btn=el("button","btn",name);btn.type="button";btn.setAttribute("aria-pressed",String(!trophyOpen&&id===selected));btn.addEventListener("click",()=>selectRecipient(id,name));contacts.append(btn);}
+ function render(preserveContactFocus=false){
+  // Polling is not an intentional contact selection. Keep only the exact same
+  // logical contact if its currently focused DOM button is replaced.
+  const prior=preserveContactFocus&&current()&&!d.hidden&&d.hasFocus()&&contacts.contains(d.activeElement)?contactKeys.get(d.activeElement):undefined;
+  let restore=null;
+  const appendContact=(button,key)=>{contactKeys.set(button,key);contacts.append(button);if(prior===key)restore=button;};
+  contacts.replaceChildren();const trophies=el("button","btn","🏆 Трофеи");trophies.type="button";trophies.setAttribute("aria-pressed",String(trophyOpen));trophies.addEventListener("click",openTrophies);appendContact(trophies,"trophy");for(const [id,name] of people){const btn=el("button","btn",name);btn.type="button";btn.setAttribute("aria-pressed",String(!trophyOpen&&id===selected));btn.addEventListener("click",()=>selectRecipient(id,name));appendContact(btn,"human:"+id);}
   for(const [id,name] of npcContacts()){
    const contact=el("button","btn",name+" · NPC");contact.type="button";contact.dataset.npcContact=id;
-   contact.setAttribute("aria-pressed",String(npcSelected===id));contact.addEventListener("click",()=>selectNpc(id));contacts.append(contact);
+   contact.setAttribute("aria-pressed",String(npcSelected===id));contact.addEventListener("click",()=>selectNpc(id));appendContact(contact,"npc:"+id);
   }
+  if(restore&&d.activeElement===d.body&&current()&&!d.hidden&&d.hasFocus()&&restore.isConnected&&!restore.disabled&&restore.getClientRects().length>0&&d.defaultView.getComputedStyle(restore).visibility==="visible")restore.focus({preventScroll:true});
   form.style.display=trophyOpen||npcSelected?"none":"";npcForm.hidden=!npcPicker||trophyOpen||!npcSelected;npcForm.style.display=npcForm.hidden?"none":"";npcPicker?.update();
   if(trophyOpen){heading.textContent="Личка: Трофеи · Система";return;}
   if(npcSelected){
@@ -138,11 +144,11 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
     // Apply a validated page atomically with its display, even if a later page fails.
     const changedReplies=setNpcReplies(result.npcReplies),changedStickers=setNpcStickers(result.npcStickers),changedPicker=syncNpcPicker(result.npcStickers);
     if(npcSelected&&!npcContacts().has(npcSelected))npcSelected=null;
-    if(changedReplies||changedStickers||changedPicker)render();
+    if(changedReplies||changedStickers||changedPicker)render(true);
     if(!result.hasMore&&!result.hasMoreChanges)break;
    }
    panel.dataset.historyReady="true";
-   if(changed)render();
+   if(changed)render(true);
    if(status.textContent==="История лички пока недоступна.")status.textContent="";
   }catch(e){if(e?.status===401||e?.status===403){dispose();return;}if(current())status.textContent="История лички пока недоступна.";}
   finally{polling=false;if(current())timer=setTimeout(poll,2000);}
