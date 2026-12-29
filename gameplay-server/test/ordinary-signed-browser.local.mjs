@@ -678,6 +678,52 @@ async function run(browser,tree,tls){
    await tab(A,'dm').click();await state(A,'dm');
    assert.equal(await draftInput.inputValue(),unsentDraft);assert.equal(await editInput.inputValue(),unsavedEdit);
    assert.deepEqual(scopedCounts(),privacyCheckpoint);assert.deepEqual(revisionCheckpoint(),beforeUnsentRevision);
+   // R68: the same admitted device/session in another actual same-origin page.
+   // No new key, profile, admission, session assignment or synthetic event.
+   const otherTab=await A.context().newPage(),crossTabWrites=[];
+   const observeWrite=r=>{if(new URL(r.url()).origin===origin&&new URL(r.url()).pathname.startsWith('/v1/')&&!['GET','HEAD'].includes(r.method()))crossTabWrites.push(r.method()+' '+new URL(r.url()).pathname);};
+   A.on('request',observeWrite);otherTab.on('request',observeWrite);
+   otherTab.on('pageerror',e=>{errors.push(tree+' cross-tab: '+e.message);});
+   const crossTabMessage='Личка после правки',crossTabDraft='Фикстура R68: другая вкладка, не отправлено',crossTabEdit='Фикстура R68: другая вкладка, не сохранено';
+   await otherTab.goto(A.url(),{waitUntil:'domcontentloaded'});
+   await tab(otherTab,'square').waitFor({state:'visible',timeout:15000});
+   assert.deepEqual(await otherTab.evaluate(origin=>Game.SocialSession.getSession(origin),origin),await A.evaluate(origin=>Game.SocialSession.getSession(origin),origin));
+   assert.deepEqual(await otherTab.evaluate(origin=>Game.SocialSession.getSession(origin),origin),{sessionId:'ordinary-browser-session-0'});
+   if(await tab(otherTab,'dm').getAttribute('aria-pressed')!=='true')await tab(otherTab,'dm').click();await state(otherTab,'dm');
+   await dm(otherTab).locator('#ordinaryNetworkPrivateContacts').getByRole('button',{name:'Fictional Bravo',exact:true}).click();
+   const otherRow=dm(otherTab).locator('article[data-message-id="'+privateId+'"]');
+   await otherRow.getByText(crossTabMessage,{exact:true}).waitFor({state:'visible',timeout:15000});
+   const otherDraft=dm(otherTab).getByRole('textbox',{name:'Личное сетевое сообщение',exact:true});
+   await otherDraft.fill(crossTabDraft);
+   await otherRow.click({button:'right'});await otherRow.getByRole('button',{name:'Редактировать',exact:true}).click();
+   await otherRow.getByRole('textbox',{name:'Изменить сообщение',exact:true}).fill(crossTabEdit);
+   // Observe the real event before and after the already mounted product
+   // listener, synchronously in that event dispatch. Do not hold/fake reads.
+   const otherUrl=otherTab.url(),otherNavigations=[];
+   otherTab.on('framenavigated',frame=>{if(frame===otherTab.mainFrame())otherNavigations.push(frame.url());});
+   await otherTab.evaluate(({privateId,crossTabMessage})=>{
+    const panel=document.getElementById('ordinaryNetworkPrivateChat'),preview=document.getElementById('ordinaryNetworkPrivatePreview'),doc=document,started=performance.timeOrigin;
+    const row=()=>panel.querySelector('article[data-message-id="'+privateId+'"]');
+    const snapshot=()=>({row:row()?.textContent.includes(crossTabMessage)===true,preview:preview.querySelector('article[data-message-id="'+privateId+'"]')?.textContent.includes(crossTabMessage)===true,
+     draft:panel.querySelector('input[aria-label="Личное сетевое сообщение"]')?.value,editor:panel.querySelector('[aria-label="Изменить сообщение"]')?.value??null,
+     selected:panel.querySelector('#ordinaryNetworkPrivateContacts button[aria-pressed="true"]')?.textContent??null,
+     disabled:panel.querySelector('input[aria-label="Личное сетевое сообщение"]')?.disabled===true,
+     sendDisabled:panel.querySelector('button[type="submit"]')?.disabled===true,
+     previewHidden:preview.hidden,previewChildren:preview.children.length,logChildren:panel.querySelector('#ordinaryNetworkPrivateChatLog')?.children.length,
+     contacts:panel.querySelector('#ordinaryNetworkPrivateContacts')?.children.length,actions:panel.querySelectorAll('.ordinaryMessageActions').length});
+    const eventType=Game.SocialSession.SESSION_EVENT;
+    if(eventType!=='asynchronia:social-session-changed')throw Error('unexpected product session event');
+    const record=window.__r68CrossTab={doc,panel,started,initial:snapshot(),before:[],after:[]};
+    window.addEventListener(eventType,()=>record.before.push(snapshot()),true);
+    window.addEventListener(eventType,()=>record.after.push(snapshot()));
+   },{privateId,crossTabMessage});
+   const otherInitial=await otherTab.evaluate(()=>window.__r68CrossTab.initial);
+   assert.equal(otherInitial.row,true);assert.equal(otherInitial.preview,true);assert.equal(otherInitial.draft,crossTabDraft);assert.equal(otherInitial.editor,crossTabEdit);
+   assert.equal(otherInitial.selected,'Fictional Bravo');assert.equal(otherInitial.disabled,false);assert.equal(otherInitial.sendDisabled,false);assert.equal(otherInitial.previewHidden,false);
+   assert.ok(otherInitial.previewChildren>0&&otherInitial.logChildren>0&&otherInitial.contacts>0);
+   const otherSavedRows=()=>sqlite.prepare('SELECT * FROM ordinary_draft_private_messages ORDER BY message_id').all();
+   const otherSavedBefore=otherSavedRows();
+   assert.deepEqual(scopedCounts(),privacyCheckpoint);assert.deepEqual(revisionCheckpoint(),beforeUnsentRevision);assert.deepEqual(crossTabWrites,[]);
    browserPhase.set(A,'panels-clear-own-session');await A.evaluate(()=>Game.SocialSession.clearSession());
    await A.waitForFunction(()=>document.getElementById('ordinaryNetworkPrivateChatLog')?.children.length===0&&document.getElementById('ordinaryNetworkPrivatePreview')?.hidden===true&&document.querySelector('#ordinaryNetworkPrivateChat input')?.disabled===true,null,{timeout:15000});
    assert.equal(await A.locator('article[data-message-id="'+privateId+'"],article[data-message-id="'+dmSticker+'"],article[data-message-id="'+movedId+'"]').count(),0);
@@ -688,6 +734,19 @@ async function run(browser,tree,tls){
    assert.equal(await A.locator('#ordinaryNetworkPrivateChat .ordinaryMessageActions').count(),0);
    assert.equal(await A.getByRole('textbox',{name:'Изменить сообщение',exact:true}).count(),0);
    assert.deepEqual(revisionCheckpoint(),beforeUnsentRevision);
+   await otherTab.waitForFunction(()=>window.__r68CrossTab?.after.length===1,null,{timeout:15000});
+   const crossTab=await otherTab.evaluate(()=>{const r=window.__r68CrossTab;return {before:r.before,after:r.after,sameDocument:r.doc===document&&r.panel===document.getElementById('ordinaryNetworkPrivateChat')&&r.started===performance.timeOrigin};});
+   assert.equal(crossTab.sameDocument,true);assert.equal(otherTab.url(),otherUrl);assert.deepEqual(otherNavigations,[]);
+   assert.deepEqual(crossTab.before,[otherInitial]);
+   assert.deepEqual(crossTab.after,[{row:false,preview:false,draft:'',editor:null,selected:null,disabled:true,sendDisabled:true,previewHidden:true,previewChildren:0,logChildren:0,contacts:0,actions:0}]);
+   assert.equal(await otherTab.evaluate(origin=>Game.SocialSession.getSession(origin),origin),null);
+   assert.equal(await otherTab.locator('article[data-message-id="'+privateId+'"],article[data-message-id="'+dmSticker+'"],article[data-message-id="'+movedId+'"]').count(),0);
+   assert.equal(await otherTab.getByText(crossTabMessage,{exact:true}).count(),0);
+   assert.equal(await otherTab.evaluate(texts=>Array.from(document.querySelectorAll('input,textarea')).some(x=>texts.includes(x.value)),[crossTabDraft,crossTabEdit]),false);
+   assert.deepEqual(otherSavedRows(),otherSavedBefore);assert.deepEqual(crossTabWrites,[]);
+   assert.deepEqual(scopedCounts(),privacyCheckpoint);assert.deepEqual(revisionCheckpoint(),beforeUnsentRevision);
+   A.off('request',observeWrite);await otherTab.close();
+   console.log(tree+' ORDINARY_CROSS_TAB_PRIVATE_SESSION_DISPOSAL_BROWSER_PASS');
    await navigatePhase(A,'panels-signout-to-local',()=>A.getByRole('button',{name:'Вернуться в локальную игру'}).click());
    await A.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});await A.evaluate(()=>Game.UI.stopLoops());
    assert.equal(await A.locator('[data-network-tab]').count(),0);
