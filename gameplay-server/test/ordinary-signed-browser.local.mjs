@@ -568,6 +568,51 @@ async function run(browser,tree,tls){
     await tab(p,'events').click();await state(p,'events');assert.ok(await p.locator('.sp-ordinary-events').isVisible());
     await tab(p,'events').click();await state(p,'square');
    }
+   // Existing keyboard support: use the already-admitted C view, no extra profile
+   // and no message sends. Scope is real Chromium keyboard navigation, not Safari/AT.
+   if(engine===chromium){
+    const picker=chat(C).locator('.ordinary-network-sticker-picker');
+    const toggle=chat(C).getByRole('button',{name:'Стикеры',exact:true});
+    const search=picker.getByRole('searchbox',{name:'Поиск по стикерам'});
+    const all=picker.getByRole('button',{name:'Все',exact:true});
+    const recent=picker.getByRole('button',{name:'Недавние',exact:true});
+    const favorites=picker.getByRole('button',{name:'Избранные',exact:true});
+    const title='Я в домике',alt='Эхо уютно укрылась в капюшоне рядом с чёрным котом.';
+    const card=picker.locator('article').filter({hasText:title});
+    const favorite=card.getByRole('button',{name:'В избранное: '+title,exact:true});
+    const favorited=card.getByRole('button',{name:'Убрать из избранного: '+title,exact:true});
+    const messages=()=>['ordinary_draft_public_messages','ordinary_draft_private_messages','ordinary_draft_message_operation'].map(t=>sqlite.prepare('SELECT * FROM '+t+' ORDER BY rowid').all());
+    const beforeMessages=messages(),beforeProgress=await readOrdinaryProgressSnapshot(db);
+    const focused=async target=>assert.equal(await target.evaluate(el=>el.getRootNode().activeElement===el),true,'native keyboard focus must remain on the intended logical control');
+    const keyTo=async(key,target)=>{await C.keyboard.press(key);await focused(target);};
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+    assert.equal(await picker.isVisible(),false);
+    await toggle.focus();await focused(toggle); // initial anchor only
+    await C.keyboard.press('Enter');assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+    await search.waitFor({state:'visible'});await keyTo('Tab',search);
+    await C.keyboard.insertText(title);
+    assert.equal(await picker.locator('article').count(),1);
+    assert.equal(await card.getByAltText(alt,{exact:true}).count(),1);
+    assert.ok(decodeURIComponent(await card.getByAltText(alt,{exact:true}).getAttribute('src')).endsWith('/Эхо_03_Уют.png'));
+    await keyTo('Tab',all);await keyTo('Tab',recent);await keyTo('Tab',favorites);await keyTo('Tab',favorite);
+    const oldFavorite=await favorite.elementHandle();assert.ok(oldFavorite);
+    await C.keyboard.press('Space');
+    assert.equal(await oldFavorite.evaluate(el=>el.isConnected),false);
+    assert.equal(await favorited.getAttribute('aria-pressed'),'true');await focused(favorited);
+    await keyTo('Shift+Tab',favorites);
+    const oldFilter=await favorites.elementHandle();assert.ok(oldFilter);
+    await C.keyboard.press('Space');
+    assert.equal(await oldFilter.evaluate(el=>el.isConnected),false);
+    assert.equal(await favorites.getAttribute('aria-pressed'),'true');await focused(favorites);
+    assert.equal(await picker.locator('article').count(),1);
+    assert.equal(await card.getByAltText(alt,{exact:true}).count(),1);
+    assert.equal(await favorited.getAttribute('aria-pressed'),'true');
+    await keyTo('Shift+Tab',recent);await keyTo('Shift+Tab',all);await keyTo('Shift+Tab',search);await keyTo('Shift+Tab',toggle);
+    await C.keyboard.press('Enter');
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false');assert.equal(await picker.isVisible(),false);
+    assert.deepEqual(messages(),beforeMessages);assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeProgress);
+    console.log(tree+' ORDINARY_STICKER_PICKER_KEYBOARD_FOCUS_BROWSER_PASS');
+   }
    const pub='Настоящая площадь',secret='Настоящая личка';
    await chat(B).getByRole('textbox',{name:'Сообщение в общий сетевой чат'}).fill(pub);
    await chat(B).getByRole('button',{name:'Заслать',exact:true}).click();

@@ -90,6 +90,7 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
   const favorites = new Set();
   const tabs = [["all", "Все"], ["recent", "Недавние"], ["favorites", "Избранные"]];
   let tab = "all";
+  const focusKeys = new WeakMap();
   const transportReady = canSend === true && typeof onSend === "function";
   const imagesAvailable = assetBase.trim().length > 0;
   const showStatus = (message) => { status.textContent = message; };
@@ -97,12 +98,19 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
   else if (!imagesAvailable) showStatus("Изображения не опубликованы. Отправка пока не выполняется.");
   const safeToSend = transportReady && imagesAvailable;
   function render() {
+    const priorFocus = focusKeys.get(shadow.activeElement);
+    let restoreFocus = null;
+    const trackFocus = (key, button) => {
+      focusKeys.set(button, key);
+      if (key === priorFocus && !button.disabled) restoreFocus = button;
+    };
     filters.replaceChildren();
     for (const [id, label] of tabs) {
       const button = element("button", "", label);
       button.type = "button";
       button.setAttribute("aria-pressed", String(tab === id));
       button.addEventListener("click", () => { tab = id; render(); });
+      trackFocus("filter:" + id, button);
       filters.append(button);
     }
     grid.replaceChildren();
@@ -112,6 +120,7 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
     const list = source.filter(s => [s.character, s.title, s.alt, s.filename].join(" ").toLocaleLowerCase("ru").includes(query));
     if (!list.length) {
       grid.append(element("p", "", "Ничего не найдено."));
+      restoreFocus?.focus();
       return;
     }
     for (const sticker of list) {
@@ -142,6 +151,7 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
         else favorites.add(sticker.id);
         render();
       });
+      trackFocus("favorite:" + sticker.id, favorite);
       actions.append(favorite);
       const send = element("button", "", "Отправить");
       send.type = "button";
@@ -164,10 +174,12 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
           send.disabled = false;
         }
       });
+      trackFocus("send:" + sticker.id, send);
       actions.append(send);
       card.append(actions);
       grid.append(card);
     }
+    restoreFocus?.focus();
   }
   search.addEventListener("input", render);
   render();
