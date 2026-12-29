@@ -69,10 +69,31 @@ try{
  assert.equal((await send(a,5,content(pilot,'Не допущен'))).status,403);
  assert.equal((await send(a,6,{...content(b,sentinel),authorActorId:actor(b)})).status,400);
  assert.equal(await count(),0);
- const first=await send(a,7,content(b,sentinel));assert.equal(first.status,200,await first.clone().text());
+ // Preserve the original signed envelope. A byte-identical transport replay
+ // is distinct from the fresh-signature operation retry below.
+ const originalEnvelope=await signedProfileFixtureRequest(a,{n:7,now,origin,path,body:JSON.stringify(content(b,sentinel))});
+ const first=await chat(originalEnvelope.clone());assert.equal(first.status,200,await first.clone().text());
  const ack=await first.json(),m=ack.message;
+ assert.equal(ack.ok,true);assert.equal(ack.clientOperationId,operation);assert.ok(typeof m.messageId==='string'&&m.messageId);
  assert.equal(m.authorActorId,actor(a));assert.equal(m.recipientActorId,actor(b));assert.equal(m.channel,'private');assert.equal(m.content.text,sentinel);
+ const replayNonce=originalEnvelope.headers.get('Signature-Nonce');assert.ok(replayNonce);
+ const nonceCount=async()=>(await db.prepare('SELECT COUNT(*) AS n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').bind(a.sessionId,replayNonce).first()).n;
+ const operationRows=async()=>(await db.prepare('SELECT kind,entity_id FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id=?').bind(actor(a),operation).all()).results;
+ const envelopeState=async()=>{
+  const tables=['ordinary_draft_private_messages','ordinary_draft_message_operation','gameplay_identity_consumed_nonces','gameplay_identity_effect_batch_guards','ordinary_draft_public_messages','ordinary_draft_private_npc_pending','ordinary_draft_private_npc_reply','ordinary_draft_private_npc_sticker','ordinary_draft_progress','ordinary_draft_ledger','ordinary_draft_revision'];
+  const image=[];for(const table of tables)image.push((await db.prepare('SELECT * FROM '+table).all()).results.map(row=>JSON.stringify(row)).sort());
+  return image;
+ };
+ assert.equal(await count(),1);assert.equal(await nonceCount(),1);
+ assert.deepEqual(await operationRows(),[{kind:'private.create',entity_id:m.messageId}]);
+ const beforeEnvelopeReplay=await envelopeState();
+ const envelopeReplay=await chat(originalEnvelope.clone());assert.equal(envelopeReplay.status,403);
+ assert.deepEqual(await envelopeReplay.json(),{error:'MESSAGE_REJECTED'});
+ assert.equal(await count(),1);assert.equal(await nonceCount(),1);
+ assert.deepEqual(await operationRows(),[{kind:'private.create',entity_id:m.messageId}]);
+ assert.deepEqual(await envelopeState(),beforeEnvelopeReplay);
  for(const [i,n] of [[a,8],[b,9]]){const r=await list(i,n);assert.equal(r.status,200);assert.deepEqual((await r.json()).messages,[m]);}
+ console.log(useD1?'ORDINARY_PRIVATE_CHAT_SAME_ENVELOPE_D1_PASS':'ORDINARY_PRIVATE_CHAT_SAME_ENVELOPE_SQLITE_PASS');
  const outsider=await list(c,10);assert.equal(outsider.status,200);assert.deepEqual((await outsider.json()).messages,[]);
  const probe=await list(c,11,m.conversationId),missing=await list(c,12,crypto.randomUUID());
  assert.equal(probe.status,404);assert.equal(missing.status,404);assert.deepEqual(await probe.json(),await missing.json());
