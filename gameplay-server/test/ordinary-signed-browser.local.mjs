@@ -804,8 +804,8 @@ async function run(browser,tree,tls){
      const row=chat(p).locator('article[data-message-id="'+focusObservation.id+'"]');
      await row.getByAltText(publicAlt,{exact:true}).waitFor({state:'visible',timeout:15000});assert.equal(await row.count(),1);
     }
-    // Observation only: current focus behavior is not a functional PASS or a fix.
-    console.log(tree+' ORDINARY_STICKER_ACK_KEYBOARD_FOCUS_OBSERVED_'+(focusObservation.focus.opener?'OPENER':focusObservation.focus.body?'BODY':'OTHER'));
+    assert.equal(focusObservation.focus.opener,true,'keyboard ACK must restore the same visible sticker opener');
+    console.log(tree+' ORDINARY_STICKER_ACK_KEYBOARD_FOCUS_RESTORED_BROWSER_PASS');
    }
    const moved='Через панель в личку';
    await chat(A).getByRole('textbox',{name:'Сообщение в общий сетевой чат'}).fill(moved);
@@ -1356,10 +1356,66 @@ async function run(browser,tree,tls){
        }
        const publicAlt='Блик широко улыбается и показывает на собеседника, рядом выглядывает чёрный кот.';
        const privateAlt='Эхо уютно укрылась в капюшоне рядом с чёрным котом.';
-       await sendSticker(A,chat,'О, свои!');
+       let heldPublicAck=null;
+       if(engine===chromium){
+        // Existing one public send, but hold the genuine successful ACK while
+        // the player puts focus in the visible ordinary message composer.
+        const endpoint=origin+'/v1/ordinary/public-messages';
+        let resolveHeld,releaseHeld,routeError=false,interceptions=0;
+        const acquired=new Promise(resolve=>{resolveHeld=resolve;});
+        const release=new Promise(resolve=>{releaseHeld=resolve;});
+        const routeFn=async route=>{
+         try{
+          const req=route.request();
+          if(req.method()!=='POST'||req.url()!==endpoint){await route.continue();return;}
+          const body=req.postDataJSON();
+          if(body?.type!=='message.create'||body.content?.stickerId!=='046-0001'){await route.continue();return;}
+          interceptions++;assert.equal(interceptions,1);
+          const response=await route.fetch({maxRetries:0,maxRedirects:0});
+          assert.equal(response.status(),200);assert.equal(response.url(),endpoint);
+          const ack=await response.json();
+          assert.equal(ack.ok,true);assert.equal(ack.clientOperationId,body.clientOperationId);
+          assert.equal(ack.message?.content?.stickerId,'046-0001');
+          const id=ack.message.messageId;
+          assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_public_messages WHERE message_id=?').get(id).n,1);
+          resolveHeld(id);await release;
+          await route.fulfill({response});
+         }catch{routeError=true;resolveHeld(null);await route.abort('failed').catch(()=>{});}
+        };
+        const opener=chat(A).getByRole('button',{name:'Стикеры',exact:true});
+        const picker=chat(A).locator('.ordinary-network-sticker-picker');
+        const search=picker.getByRole('searchbox',{name:'Поиск по стикерам'});
+        const card=picker.locator('article').filter({hasText:'О, свои!'});
+        const focus=async target=>assert.equal(await target.evaluate(el=>el.getRootNode().activeElement===el),true);
+        const keyTo=async(key,target)=>{await A.keyboard.press(key);await focus(target);};
+        const composer=chat(A).getByRole('textbox',{name:'Сообщение в общий сетевой чат'});
+        let timer;
+        await A.route(endpoint,routeFn);
+        try{
+         await A.bringToFront();assert.equal(await A.evaluate(()=>document.hidden),false);
+         await opener.focus();await focus(opener);
+         await A.keyboard.press('Enter');await keyTo('Tab',search);await A.keyboard.insertText('О, свои!');
+         assert.equal(await picker.locator('article').count(),1);
+         await keyTo('Tab',picker.getByRole('button',{name:'Все',exact:true}));
+         await keyTo('Tab',picker.getByRole('button',{name:'Недавние',exact:true}));
+         await keyTo('Tab',picker.getByRole('button',{name:'Избранные',exact:true}));
+         await keyTo('Tab',card.getByRole('button',{name:'В избранное: О, свои!',exact:true}));
+         await keyTo('Tab',card.getByRole('button',{name:'Отправить: О, свои!',exact:true}));
+         await A.keyboard.press('Enter');
+         try{heldPublicAck=await Promise.race([acquired,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('held sticker ACK unavailable')),10000)})]);}finally{clearTimeout(timer);}
+         assert.ok(heldPublicAck);assert.equal(await opener.isEnabled(),false);
+         await composer.click();await focus(composer);
+         releaseHeld();
+         await picker.waitFor({state:'hidden',timeout:15000});
+         await A.waitForFunction(()=>{const b=document.querySelector('#ordinaryNetworkPublicChat form.chatInputRow button[aria-expanded]');return b&&!b.disabled&&b.getAttribute('aria-expanded')==='false';},null,{timeout:15000});
+         await focus(composer);
+         assert.equal(routeError,false);assert.equal(interceptions,1);
+        }finally{releaseHeld();await A.unroute(endpoint,routeFn);}
+       }else await sendSticker(A,chat,'О, свои!');
        for(const page of [A,B,C])await chat(page).locator("#ordinaryNetworkPublicChatLog").getByAltText(publicAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
        const pubSticker=sqlite.prepare("SELECT message_id FROM ordinary_draft_public_messages WHERE sticker_id='046-0001'").get().message_id;
        for(const page of [A,B,C])assert.equal(await row(page,chat,pubSticker).getByAltText(publicAlt,{exact:true}).count(),1);
+       if(heldPublicAck){assert.equal(pubSticker,heldPublicAck);console.log(tree+' ORDINARY_STICKER_ACK_KEYBOARD_FOCUS_NOT_STOLEN_BROWSER_PASS');}
        const publicImage=row(B,chat,pubSticker).getByAltText(publicAlt,{exact:true});
        await publicImage.scrollIntoViewIfNeeded();
        await B.waitForFunction(id=>{const image=document.querySelector('#ordinaryNetworkPublicChat article[data-message-id="'+id+'"] img');return image?.complete&&image.naturalWidth>0;},pubSticker,{timeout:15000});

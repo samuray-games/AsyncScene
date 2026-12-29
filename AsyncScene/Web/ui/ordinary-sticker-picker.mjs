@@ -163,11 +163,13 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
       send.setAttribute("aria-label", "Отправить: " + sticker.title);
       send.disabled = !safeToSend;
       send.title = safeToSend ? "Отправить стикер" : "Отправка пока недоступна";
-      send.addEventListener("click", async () => {
+      send.addEventListener("click", async event => {
         if (!safeToSend || send.disabled) return;
+        // Read native keyboard activation before disabling the focused control.
+        const keyboardActivation = event.isTrusted && event.detail === 0 && shadow.activeElement === send;
         send.disabled = true;
         try {
-          await onSend(stickerPayload(sticker.id));
+          await onSend(stickerPayload(sticker.id), { keyboardActivation });
           const previous = recent.indexOf(sticker.id);
           if (previous !== -1) recent.splice(previous, 1);
           recent.unshift(sticker.id);
