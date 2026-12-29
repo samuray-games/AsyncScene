@@ -478,6 +478,66 @@ async function run(browser,tree,tls){
     if(playerNpcIncoming)console.log(tree+' ORDINARY_INCOMING_NPC_BROWSER_PASS');
     console.log(tree+(playerNpcAuthored?' ORDINARY_PLAYER_NPC_AUTHORED_BROWSER_PASS':playerNpcDraw?' ORDINARY_PLAYER_NPC_DRAW_BROWSER_PASS':' ORDINARY_PLAYER_NPC_DIRECT_BROWSER_PASS'));
    }
+   if(playerNpcDirect&&!playerNpcIncoming&&!playerNpcDraw){
+    // Existing outgoing personal path, a distinct eligible NPC. The only
+    // additional gameplay action is the ordinary challenge; never submit a turn.
+    const expiryNpc='npc_sad',expiryText='Время на ход вышло. Бой завершён без победителя.';
+    await A.bringToFront();assert.equal(await A.evaluate(()=>document.hidden),false);
+    await A.locator('.sb-opponent option[value="'+expiryNpc+'"]').waitFor({state:'attached',timeout:15000});
+    const oldIds=sqlite.prepare('SELECT battle_id FROM gameplay_battles ORDER BY battle_id').all().map(x=>x.battle_id);
+    await A.locator('.sb-opponent').selectOption(expiryNpc);
+    await A.getByRole('button',{name:'Вызвать',exact:true}).click();
+    await A.waitForFunction(old=>Array.from(document.querySelectorAll('.sb-card[data-battle-id]')).some(c=>!old.includes(c.dataset.battleId)&&c.querySelector('.sb-commit')),oldIds,{timeout:15000});
+    const newIds=sqlite.prepare('SELECT battle_id FROM gameplay_battles ORDER BY battle_id').all().map(x=>x.battle_id).filter(x=>!oldIds.includes(x));
+    assert.equal(newIds.length,1);const expiryId=newIds[0],expiryCard=A.locator('.sb-card[data-battle-id="'+expiryId+'"]');
+    assert.equal(await expiryCard.count(),1);await expiryCard.locator('.sb-commit').waitFor({state:'visible',timeout:15000});
+    const expiryState=()=>JSON.parse(sqlite.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(expiryId).state_json);
+    const waiting=expiryState();assert.equal(waiting.phase,'waiting');assert.equal(waiting.participants.B.id,expiryNpc);assert.ok(waiting.commits.B);assert.equal(waiting.commits.A,undefined);
+    const ownExpiry=()=>A.evaluate(async id=>{
+     const cfg=Game.SocialConfig.ordinaryDraftConfig(),session=await Game.SocialSession.getSession(cfg.apiOrigin);
+     const api=Game.SocialApi.create({apiOrigin:cfg.apiOrigin,sessionId:session.sessionId});
+     try{return {view:await api.getBattle(id),own:await api.listBattles()};}finally{api.dispose();}
+    },expiryId);
+    const active=await ownExpiry();assert.equal(active.view.battleId,expiryId);assert.equal(active.view.phase,'waiting');assert.equal(active.own.battles.find(x=>x.battleId===expiryId)?.awaitingMyAction,true);
+    if(entryPricing)assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_ledger WHERE entry_id=?').get(expiryId+':entry-debit:fee').n,1);
+    const afterCreate=await readOrdinaryProgressSnapshot(db);
+    const counts=()=>({result:sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result WHERE battle_id=?').get(expiryId).n,vote:sqlite.prepare('SELECT COUNT(*) n FROM gameplay_social_votes WHERE battle_id=?').get(expiryId).n,ownCommit:sqlite.prepare("SELECT COUNT(*) n FROM gameplay_battle_text_commits WHERE battle_id=? AND side='A'").get(expiryId).n});
+    assert.deepEqual(counts(),{result:0,vote:0,ownCommit:0});
+    // The fixture's existing ten-minute native deadline exceeds its five-minute
+    // signing skew. Playwright fixed Date (not timer control), in bounded
+    // increments, preserves valid signed reads while aligning fixture clocks.
+    // The existing scheduler uses process Date.now for native expiry.
+    const end=waiting.deadlineAt+1;assert.ok(end>clock);
+    for(const p of pages)assert.ok(Math.abs(await p.evaluate(()=>Date.now())-clock)<120000);
+    while(clock<end){
+     const step=Math.min(clock+120000,end);
+     for(const p of pages){await p.clock.setFixedTime(new Date(step));assert.equal(await p.evaluate(()=>Date.now()),step);}
+     clock=step;
+    }
+    assert.equal(clock,waiting.deadlineAt+1);
+    const realNow=Date.now;
+    try{Date.now=()=>clock;assert.equal(Date.now(),end);await worker.scheduled({});}finally{Date.now=realNow;}
+    const expired=expiryState();assert.equal(expired.phase,'expired');assert.equal(expired.version,waiting.version+1);
+    assert.deepEqual(counts(),{result:0,vote:0,ownCommit:0});assert.deepEqual(await readOrdinaryProgressSnapshot(db),afterCreate);
+    const assertExpiredOwn=async()=>{
+     const saved=await ownExpiry();assert.equal(saved.view.battleId,expiryId);assert.equal(saved.view.phase,'expired');
+     const rows=saved.own.battles.filter(x=>x.battleId===expiryId);assert.equal(rows.length,1);assert.equal(rows[0].phase,'expired');assert.equal(rows[0].awaitingMyAction,false);
+    };
+    const assertExpiredCard=async()=>{
+     await expiryCard.waitFor({state:'visible',timeout:15000});assert.equal(await expiryCard.count(),1);
+     if(!await expiryCard.locator('.sb-body').count())await expiryCard.locator('.sb-card-head').click();
+     await expiryCard.getByText(expiryText,{exact:true}).waitFor({state:'visible',timeout:15000});assert.equal(await expiryCard.locator('.sb-body .sb-status').innerText(),expiryText);
+     assert.equal(await expiryCard.locator('.sb-commit,.sb-recognized-outcome,.sb-approved-copy').count(),0);
+     assert.equal(await expiryCard.getByRole('button',{name:'Готово',exact:true}).count(),0);
+    };
+    await assertExpiredOwn();await assertExpiredCard();
+    await reloadPhase(A,'npc-personal-expired-reopen');
+    assert.equal(await A.evaluate(()=>Date.now()),end);
+    await assertExpiredOwn();await assertExpiredCard();
+    assert.deepEqual(expiryState(),expired);assert.deepEqual(counts(),{result:0,vote:0,ownCommit:0});assert.deepEqual(await readOrdinaryProgressSnapshot(db),afterCreate);
+    assert.deepEqual(sqlite.prepare('SELECT battle_id FROM gameplay_battles ORDER BY battle_id').all().map(x=>x.battle_id),[...oldIds,expiryId].sort());
+    console.log(tree+' ORDINARY_PLAYER_NPC_NATIVE_EXPIRY_BROWSER_PASS');
+   }
    for(const [i,p] of pages.entries()){
     const local=localSaves[i],checkpoint=await p.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,local.key);
     assert.deepEqual(checkpoint.state,local.checkpoint.state);assert.deepEqual(checkpoint.economy,local.checkpoint.economy);
