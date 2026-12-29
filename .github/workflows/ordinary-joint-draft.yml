@@ -971,6 +971,7 @@ jobs:
           ORDINARY_BROWSER_PUBLIC_CHAT: '1'
           ORDINARY_BROWSER_PRIVATE_CHAT: '1'
           ORDINARY_BROWSER_PRIVATE_NPC_REPLY: '1'
+          ORDINARY_BROWSER_PRIVATE_NPC_C_TRACE: '1'
         shell: bash
         run: |
           set -euo pipefail

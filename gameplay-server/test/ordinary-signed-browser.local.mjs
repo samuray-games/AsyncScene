@@ -69,6 +69,8 @@ const playerNpcDirect=process.env.ORDINARY_BROWSER_PLAYER_NPC_DIRECT==='1';
 const playerNpcDraw=process.env.ORDINARY_BROWSER_PLAYER_NPC_DRAW==='1';
 const playerNpcAuthored=process.env.ORDINARY_BROWSER_PLAYER_NPC_AUTHORED==='1';
 const privateNpcReplyEnabled=process.env.ORDINARY_BROWSER_PRIVATE_NPC_REPLY==='1';
+const cTraceEnabled=process.env.ORDINARY_BROWSER_PRIVATE_NPC_C_TRACE==='1';
+if(cTraceEnabled)assert.ok(privateNpcReplyEnabled&&process.env.BROWSER_ENGINE==='webkit'&&!privateNavigationDiagnostic);
 if(privateNpcReplyEnabled)assert.ok(publicChatEnabled&&privateChatEnabled&&playerNpcDraw&&playerNpcDirect&&playerNpcEntry&&!playerNpcIncoming&&!continuousBrowser&&process.env.ORDINARY_EXPLICIT_MODE==='1');
 if(playerNpcAuthored)assert.ok(playerNpcDraw);
 if(playerNpcDraw)assert.ok(playerNpcDirect);
@@ -113,6 +115,14 @@ async function run(browser,tree,tls){
  let holdNextOwnRead=null,heldControl=null;
  let privateStickerAckLoss=null,privateTextAckLoss=null;
  let privateNavigationProbe=null;
+ // Passive observation of the original NPC-contact outsider C, opt-in only.
+ const cTrace=cTraceEnabled?{page:null,server:[],browser:[],epoch:0,t0:performance.now(),overflow:false}:null;
+ const cKind=p=>p==='/v1/ordinary/public-messages'?'public':p==='/v1/ordinary/private-messages'?'private':null;
+ const cCursor=(u,k)=>{const v=u.searchParams.get(k);return v===null?null:/^[0-9]{1,15}$/.test(v)?v:'invalid';};
+ const cKey=u=>({kind:cKind(u.pathname),after:cCursor(u,'after'),revision:cCursor(u,'revisionAfter')});
+ const cTime=()=>Math.round((performance.now()-cTrace.t0)*10)/10;
+ const cAdd=(list,row)=>{if(list.length>=128){cTrace.overflow=true;return null;}row.id=list.length+1;list.push(row);return row;};
+ const cSame=(a,b)=>typeof a.nonce==='string'&&a.nonce.length>0&&a.nonce===b.nonce&&a.kind===b.kind&&a.after!=='invalid'&&a.revision!=='invalid'&&a.after===b.after&&a.revision===b.revision;
  function holdOneOwnRead(){
   let arrived,release;
   const started=new Promise(r=>{arrived=r;}),hold=new Promise(r=>{release=r;});
@@ -145,6 +155,14 @@ async function run(browser,tree,tls){
       navRecord={ordinal:navProbe.records.length+1,nonce,stage:navProbe.stage,contains:false,after:url.searchParams.get('after'),arrivedAt:performance.now(),closed:false};
       navProbe.records.push(navRecord);
       res.once('close',()=>{if(privateNavigationProbe===navProbe){navRecord.closed=true;navRecord.closedAt=performance.now();navRecord.finished=res.writableFinished;}});
+     }
+    }
+    let cRead=null;
+    if(cTrace?.page&&req.method==='GET'&&cKind(url.pathname)&&req.headers['session-id']==='ordinary-browser-session-2'){
+     const nonce=req.headers['signature-nonce'];
+     if(typeof nonce==='string'&&nonce&&typeof req.headers.signature==='string'&&req.headers.signature){
+      cRead=cAdd(cTrace.server,{...cKey(url),nonce,arrivalPhase:browserPhase.get(cTrace.page),arrived:cTime()});
+      if(cRead)res.once('close',()=>{cRead.closed=cTime();cRead.writableFinished=res.writableFinished;});
      }
     }
     const chunks=[];for await(const chunk of req)chunks.push(chunk);
@@ -204,6 +222,7 @@ async function run(browser,tree,tls){
      }
      if(res.destroyed)return;
     }
+    if(cRead){cRead.headersReady=cTime();cRead.status=response.status;}
     res.writeHead(response.status,Object.fromEntries(response.headers));return res.end(Buffer.from(await response.arrayBuffer()));
    }
    const pathname=decodeURIComponent(url.pathname);
@@ -252,10 +271,12 @@ async function run(browser,tree,tls){
    signedVote:createSignedSpectatorVoteHandler({...args,requireVoteWindow:true,...(process.env.ORDINARY_EXPLICIT_MODE==='1'?{ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db,{includeVoteId:true}),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db),readOrdinaryViewerDialogue:createOrdinarySpectatorDialogueDraft(db),readOrdinaryEventHistory:createOrdinaryEventHistoryDraft(db),...(repeatVoter?{prepareOrdinaryViewerEffect:createOrdinaryRepeatViewerEffect(db,config)}:{})}:{})})});
   }
   const pages=[];const errors=[];const localSaves=[];const browserPhase=new Map();
-  const observeJsErrors=page=>page.addInitScript(()=>{
-   window.addEventListener('error',event=>console.debug('FIXTURE_JS_EVENT '+(event instanceof ErrorEvent?'window-error':'resource-error')));
-   window.addEventListener('unhandledrejection',()=>console.debug('FIXTURE_JS_EVENT unhandled-rejection'));
-  });
+  const observeJsErrors=(page,trace=false)=>page.addInitScript(trace=>{
+   const show=type=>console.debug('FIXTURE_JS_EVENT '+type+(trace?' epoch='+performance.timeOrigin:''));
+   window.addEventListener('error',event=>show(event instanceof ErrorEvent?'window-error':'resource-error'));
+   window.addEventListener('unhandledrejection',()=>show('unhandled-rejection'));
+   if(trace)window.addEventListener('pagehide',()=>show('pagehide'));
+  },trace);
   if(process.env.BROWSER_ENGINE==='webkit'&&panelLayout&&!privateNavigationDiagnostic){
    const control=await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block'});
    const page=await control.newPage();await observeJsErrors(page);
@@ -286,9 +307,23 @@ async function run(browser,tree,tls){
    // same-origin transport: WebKit navigation manages that request lifetime.
    await context.route(url=>url.origin!==origin,r=>r.abort());
    const page=await context.newPage();browserPhase.set(page,'initial');
+   if(cTrace&&i===2){
+    cTrace.page=page;const byRequest=new WeakMap();
+    page.on('framenavigated',frame=>{if(frame===page.mainFrame())cTrace.epoch++;});
+    page.on('request',r=>{
+     const u=new URL(r.url());if(r.method()!=='GET'||u.origin!==origin||!cKind(u.pathname))return;
+     const row=cAdd(cTrace.browser,{...cKey(u),nonce:null,issuedPhase:browserPhase.get(page),epoch:cTrace.epoch,issued:cTime()});
+     if(!row)return;byRequest.set(r,row);
+     void r.allHeaders().then(h=>{if(h['session-id']==='ordinary-browser-session-2')row.nonce=h['signature-nonce']||null;}).catch(()=>{});
+    });
+    page.on('response',r=>{const row=byRequest.get(r.request());if(row){row.headers=cTime();row.status=r.status();}});
+    for(const event of ['requestfinished','requestfailed'])page.on(event,r=>{
+     const row=byRequest.get(r);if(row){row.outcome=event==='requestfailed'?'FAILED':'FINISHED';row.settled=cTime();row.settledPhase=browserPhase.get(page);row.settledEpoch=cTrace.epoch;}
+    });
+   }
    if(desktop)assert.deepEqual(page.viewportSize(),{width:1440,height:900});
    if(process.env.BROWSER_ENGINE==='webkit'&&(privateChatEnabled||playerNpcEntry)){
-    await observeJsErrors(page);page.on('console',msg=>{if(msg.text().startsWith('FIXTURE_JS_EVENT '))console.log(tree+' '+i+' '+browserPhase.get(page)+' '+msg.text());});
+    await observeJsErrors(page,!!cTrace&&i===2);page.on('console',msg=>{if(msg.text().startsWith('FIXTURE_JS_EVENT '))console.log(tree+' '+i+' '+browserPhase.get(page)+' '+msg.text());});
    }
    page.on('pageerror',e=>{errors.push(tree+' '+i+': '+e.message);console.log(tree+' PAGE_ERROR_PHASE '+i+' '+browserPhase.get(page)+' '+e.message);});
    if(process.env.BROWSER_ENGINE==='webkit'&&(privateChatEnabled||playerNpcEntry)){
@@ -675,6 +710,22 @@ async function run(browser,tree,tls){
     await navigatePhase(p,'return-local',()=>p.getByRole('button',{name:'Вернуться в локальную игру'}).click());
     await p.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});await p.evaluate(()=>Game.UI.stopLoops());
     assert.equal(await p.evaluate(()=>Game.__S.me.name),local.name);
+   }
+   if(cTrace){
+    // Read-only snapshot. Unmatched, ambiguous or capped evidence stays
+    // inconclusive. Pageerror events are NEVER attributed by path/time alone.
+    const serverFields=r=>({id:r.id,kind:r.kind,arrivalPhase:r.arrivalPhase,arrived:r.arrived,headersReady:r.headersReady??null,status:r.status??null,closed:r.closed??null,writableFinished:r.writableFinished??null});
+    const browserFields=r=>({id:r.id,kind:r.kind,issuedPhase:r.issuedPhase,epoch:r.epoch,issued:r.issued,headers:r.headers??null,status:r.status??null,outcome:r.outcome??null,settled:r.settled??null,settledPhase:r.settledPhase??null,settledEpoch:r.settledEpoch??null});
+    const matchedServers=new Set();
+    console.log(tree+' PRIVATE_NPC_C_TRACE_SNAPSHOT '+JSON.stringify({overflow:cTrace.overflow,browserCount:cTrace.browser.length,serverCount:cTrace.server.length,strictErrorCount:errors.length}));
+    for(const r of cTrace.browser){
+     const matches=cTrace.server.filter(s=>cSame(r,s)),peers=cTrace.browser.filter(b=>cSame(r,b));
+     const paired=!cTrace.overflow&&matches.length===1&&peers.length===1?matches[0]:null;
+     if(paired)matchedServers.add(paired);
+     const correlation=cTrace.overflow?'OVERFLOW_INCONCLUSIVE':paired?'MATCHED':matches.length>1||peers.length>1?'AMBIGUOUS':'UNMATCHED';
+     console.log(tree+' PRIVATE_NPC_C_TRACE '+JSON.stringify({correlation,browser:browserFields(r),server:paired?serverFields(paired):null}));
+    }
+    for(const r of cTrace.server)if(!matchedServers.has(r))console.log(tree+' PRIVATE_NPC_C_SERVER_UNMATCHED '+JSON.stringify({correlation:cTrace.overflow?'OVERFLOW_INCONCLUSIVE':'UNMATCHED_SERVER',server:serverFields(r)}));
    }
    assert.deepEqual(errors,[]);console.log(tree+' ORDINARY_PLAYER_NPC_ENTRY_BROWSER_PASS');return;
   }
