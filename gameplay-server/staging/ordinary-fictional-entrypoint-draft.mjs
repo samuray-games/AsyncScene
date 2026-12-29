@@ -26,11 +26,32 @@ async function validateV2(db,report=()=>{}){
  if(!ballots){report('guard_schema');return false;}
  return validateFixedFixture(db,report);
 }
+
+// Closed fictional readiness reads only. A native batch is one consistent read
+// snapshot; if any statement cannot execute (including a missing table), use
+// original ordered per-statement reads so early negative decisions/diagnostics
+// are neither hidden nor replaced by the later statement's exception.
+async function readGuardGroup(db,queries){
+ const prep=([mode,sql,args])=>args?db.prepare(sql).bind(...args):db.prepare(sql);
+ let result;
+ try{
+  const rows=await db.batch(queries.map(prep));
+  if(!Array.isArray(rows)||rows.length!==queries.length||rows.some(r=>!r||r.success===false||!Array.isArray(r.results)))throw Error('Incomplete readiness batch');
+  result=rows;
+ }catch{/* Original lazy reads preserve failure order. */}
+ return async i=>result?(queries[i][0]==='first'?(result[i].results[0]??null):result[i]):prep(queries[i])[queries[i][0]]();
+}
+
 async function validateFixedFixture(db,report=()=>{}){
- const foreignPersons=await db.prepare('SELECT COUNT(*) AS n FROM gameplay_persons WHERE person_id NOT IN (?,?,?)').bind(...IDs).first();
- const foreignProfiles=await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_profile_admission WHERE person_id NOT IN (?,?,?)').bind(...IDs).first();
+ const read=await readGuardGroup(db,[
+  ['first','SELECT COUNT(*) AS n FROM gameplay_persons WHERE person_id NOT IN (?,?,?)',IDs],
+  ['first','SELECT COUNT(*) AS n FROM ordinary_draft_profile_admission WHERE person_id NOT IN (?,?,?)',IDs],
+  ['first',"SELECT COUNT(*) AS n FROM ordinary_draft_progress WHERE role='crowd' AND actor_id IN (?,?,?,?,?,?,?,?,?)",fullOrdinaryRoster.map(p=>p.id)]
+ ]);
+ const foreignPersons=await read(0);
+ const foreignProfiles=await read(1);
  if(foreignPersons?.n!==0||foreignProfiles?.n!==0){report('guard_foreign_fixture');return false;}
- const roster=await db.prepare("SELECT COUNT(*) AS n FROM ordinary_draft_progress WHERE role='crowd' AND actor_id IN (?,?,?,?,?,?,?,?,?)").bind(...fullOrdinaryRoster.map(p=>p.id)).first();
+ const roster=await read(2);
  if(roster?.n!==9){report('guard_roster');return false;}
  return true;
 }
@@ -38,11 +59,17 @@ async function validateFixedFixture(db,report=()=>{}){
 // dataset or real profiles. No general client capability or new HTTP route.
 async function validatePersonalV3(db,report=()=>{}){
  if(!await validateFixedFixture(db,report))return false;
- const unexpectedNpc=await db.prepare("SELECT COUNT(*) AS n FROM ordinary_draft_progress WHERE role='crowd' AND actor_id NOT IN (?,?,?,?,?,?,?,?,?)").bind(...fullOrdinaryRoster.map(p=>p.id)).first();
+ const read=await readGuardGroup(db,[
+  ['first',"SELECT COUNT(*) AS n FROM ordinary_draft_progress WHERE role='crowd' AND actor_id NOT IN (?,?,?,?,?,?,?,?,?)",fullOrdinaryRoster.map(p=>p.id)],
+  ['all',"PRAGMA table_info('gameplay_battle_text_commits')"],
+  ['first',"SELECT name FROM sqlite_master WHERE type='table' AND name='ordinary_draft_npc_ready_effect'"],
+  ['first',"SELECT sql FROM sqlite_master WHERE type='trigger' AND name='trg_gameplay_social_vote_gate'"]
+ ]);
+ const unexpectedNpc=await read(0);
  if(unexpectedNpc?.n!==0){report('guard_roster');return false;}
- const commits=(await db.prepare("PRAGMA table_info('gameplay_battle_text_commits')").all()).results;
- const ready=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ordinary_draft_npc_ready_effect'").first();
- const gate=await db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='trg_gameplay_social_vote_gate'").first();
+ const commits=(await read(1)).results;
+ const ready=await read(2);
+ const gate=await read(3);
  if(!ready||!commits.some(c=>c.name==='ordinary_npc_id')||!gate?.sql?.includes('bt.ordinary_npc_id=c.npc_opponent_id')){report('guard_schema');return false;}
  return true;
 }
@@ -53,12 +80,18 @@ export async function validateEqualV4(db,report=()=>{}){
  const required={table:['ordinary_draft_npc_initiative_receipt','ordinary_draft_viewer_vote_charge'],trigger:[
   'ordinary_draft_npc_initiative_receipt_create','ordinary_draft_npc_initiative_receipt_skip','ordinary_draft_npc_initiative_clock_monotonic',
   'ordinary_draft_human_pair_cooldown','ordinary_draft_price_personal_create','ordinary_draft_entry_price_processed_once','ordinary_draft_apply_planned_viewer_charge']};
+ const requiredColumns=[['ordinary_draft_profile_admission',['last_npc_initiative_check_at_ms']],['ordinary_draft_chat_battle_creates',['npc_incoming','entry_price_processed']],['ordinary_draft_viewer_vote_charge',['plan_version','before_weekly','after_weekly']]];
+ const read=await readGuardGroup(db,[
+  ...Object.entries(required).map(([type])=>['all','SELECT name FROM sqlite_master WHERE type=?',[type]]),
+  ...requiredColumns.map(([table])=>['all',`PRAGMA table_info('${table}')`])
+ ]);
+ let i=0;
  for(const [type,names] of Object.entries(required)){
-  const present=(await db.prepare('SELECT name FROM sqlite_master WHERE type=?').bind(type).all()).results;
+  const present=(await read(i++)).results;
   if(!names.every(name=>present.some(x=>x.name===name))){report('guard_schema');return false;}
  }
- for(const [table,columns] of [['ordinary_draft_profile_admission',['last_npc_initiative_check_at_ms']],['ordinary_draft_chat_battle_creates',['npc_incoming','entry_price_processed']],['ordinary_draft_viewer_vote_charge',['plan_version','before_weekly','after_weekly']]]){
-  const present=(await db.prepare(`PRAGMA table_info('${table}')`).all()).results;
+ for(const [table,columns] of requiredColumns){
+  const present=(await read(i++)).results;
   if(!columns.every(name=>present.some(x=>x.name===name))){report('guard_schema');return false;}
  }
  return true;
@@ -72,23 +105,35 @@ async function validatePrivateNpcReplyFixture(db){
   'ordinary_draft_private_npc_capture_intent_immutable','ordinary_draft_private_npc_pending_capture','ordinary_draft_private_npc_pending_immutable','ordinary_draft_private_npc_pending_no_delete',
   'ordinary_draft_private_npc_followup_immutable','ordinary_draft_private_npc_followup_no_delete']};
  try{
+  const read=await readGuardGroup(db,[
+   ...Object.entries(required).map(([type])=>['all','SELECT name FROM sqlite_master WHERE type=?',[type]]),
+   ['all',"PRAGMA table_info('ordinary_draft_public_messages')"],
+   ['first',"SELECT sql FROM sqlite_master WHERE type='trigger' AND name='ordinary_draft_private_npc_pending_capture'"]
+  ]);
+  let i=0;
   for(const [type,names] of Object.entries(required)){
-   const present=(await db.prepare('SELECT name FROM sqlite_master WHERE type=?').bind(type).all()).results;
+   const present=(await read(i++)).results;
    if(!names.every(name=>present.some(row=>row.name===name)))return false;
   }
-  const capture=(await db.prepare("PRAGMA table_info('ordinary_draft_public_messages')").all()).results.find(c=>c.name==='npc_reply_capture');
-  const trigger=await db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='ordinary_draft_private_npc_pending_capture'").first();
+  const capture=(await read(i++)).results.find(c=>c.name==='npc_reply_capture');
+  const trigger=await read(i++);
   return capture?.notnull===1&&String(capture.dflt_value)==='0'&&typeof trigger?.sql==='string'&&trigger.sql.includes('NEW.npc_reply_capture=1');
  }catch{return false;}
 }
 // Optional product readiness on the disposable fictional fixture only.
 async function validatePrivateNpcStickerFixture(db){
  try{
-  const columns=(await db.prepare("PRAGMA table_info('ordinary_draft_private_npc_sticker')").all()).results;
+  const read=await readGuardGroup(db,[
+   ['all',"PRAGMA table_info('ordinary_draft_private_npc_sticker')"],
+   ['first',"SELECT sql FROM sqlite_master WHERE type='table' AND name='ordinary_draft_message_operation'"],
+   ['first',"SELECT sql FROM sqlite_master WHERE type='index' AND name='ordinary_draft_message_entity_unique'"],
+   ['first',"SELECT sql FROM sqlite_master WHERE type='trigger' AND name='ordinary_draft_private_npc_sticker_receipt'"]
+  ]);
+  const columns=(await read(0)).results;
   if(!['message_id','owner_actor_id','client_operation_id','npc_id','sticker_id','created_at_server'].every(name=>columns.some(c=>c.name===name&&c.notnull===1)))return false;
-  const operation=await db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='ordinary_draft_message_operation'").first();
-  const entity=await db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='ordinary_draft_message_entity_unique'").first();
-  const receipt=await db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='ordinary_draft_private_npc_sticker_receipt'").first();
+  const operation=await read(1);
+  const entity=await read(2);
+  const receipt=await read(3);
   return typeof operation?.sql==='string'&&operation.sql.includes("'npc-private-sticker.create'")&&
    typeof entity?.sql==='string'&&entity.sql.includes("'npc-private-sticker.create'")&&
    typeof receipt?.sql==='string'&&receipt.sql.includes("'npc-private-sticker.create'");
