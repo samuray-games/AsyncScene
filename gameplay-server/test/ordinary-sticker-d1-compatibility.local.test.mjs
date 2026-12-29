@@ -299,8 +299,28 @@ test('one disposable old native D1 world: preserve all logical history and a new
   const stickerOp={type:'npc-private-sticker.create',clientOperationId:'native_preservation_sticker_001',npcId:contact.npcId,content:{stickerId:'046-0001'}};
   const sent=await call(a,'POST','/v1/ordinary/private-messages',JSON.stringify(stickerOp));assert.equal(sent.status,200,await sent.clone().text());const ack=await sent.json();
   assert.deepEqual((await (await call(a,'POST','/v1/ordinary/private-messages',JSON.stringify(stickerOp))).json()),ack);
+  // Distinct valid catalogue B cannot reuse A's typed operation identity.
+  // A fresh native signature is intentional, not a request-envelope replay.
+  const stickerCols=await logicalSnapshotColumns(db),stickerImage=await image(db,stickerCols);
+  assert.deepEqual(stickerImage.ordinary_draft_private_npc_sticker.map(x=>[x.message_id,x.npc_id,x.sticker_id,x.client_operation_id]),[[ack.message.messageId,contact.npcId,'046-0001',stickerOp.clientOperationId]]);
+  const rejectedRequest=await signedProfileFixtureRequest(a,{n:n++,now:clock,origin,method:'POST',path:'/v1/ordinary/private-messages',body:JSON.stringify({...stickerOp,content:{stickerId:'046-0002'}})});
+  const rejectedNonce=rejectedRequest.headers.get('Signature-Nonce');assert.ok(rejectedNonce);
+  const rejectedSession=rejectedRequest.headers.get('Session-Id');assert.ok(rejectedSession);
+  const consumed=()=>row('SELECT COUNT(*) n FROM gameplay_identity_consumed_nonces');
+  const beforeConflictNonces=await consumed();
+  const rejected=await app.fetch(rejectedRequest);assert.equal(rejected.status,403,await rejected.clone().text());assert.deepEqual(await rejected.json(),{error:'MESSAGE_REJECTED'});
+  assert.equal((await row('SELECT COUNT(*) n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?',rejectedSession,rejectedNonce)).n,0);
+  assert.equal((await row('SELECT COUNT(*) n FROM gameplay_identity_effect_batch_guards WHERE session_id=? AND nonce=?',rejectedSession,rejectedNonce)).n,0);
+  assert.deepEqual(await consumed(),beforeConflictNonces);assert.deepEqual(await image(db,stickerCols),stickerImage);
+  const retryA=await call(a,'POST','/v1/ordinary/private-messages',JSON.stringify(stickerOp));assert.equal(retryA.status,200,await retryA.clone().text());assert.deepEqual(await retryA.json(),ack);
+  assert.deepEqual(await image(db,stickerCols),stickerImage);
   await proxy.dispose();proxy=null;proxy=await local(newPath);db=proxy.env.DB;app=createOrdinaryStagingCompositionDraft({...enabled,env:{...env,DB:db}});
   assert.deepEqual((await read(a,'/v1/ordinary/private-messages?after=0')).npcStickers,[ack.message]);
+  const reopenedA=await call(a,'POST','/v1/ordinary/private-messages',JSON.stringify(stickerOp));assert.equal(reopenedA.status,200,await reopenedA.clone().text());assert.deepEqual(await reopenedA.json(),ack);
+  assert.deepEqual(await image(db,stickerCols),stickerImage);
+  assert.equal((await row('SELECT COUNT(*) n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?',rejectedSession,rejectedNonce)).n,0);
+  assert.equal((await row('SELECT COUNT(*) n FROM gameplay_identity_effect_batch_guards WHERE session_id=? AND nonce=?',rejectedSession,rejectedNonce)).n,0);
+  console.log('ORDINARY_STICKER_D1_TYPED_PAYLOAD_CONFLICT_REOPEN_PASS');
   const after=await image(db,cols),newReceipt=after.ordinary_draft_message_operation.filter(x=>x.kind==='npc-private-sticker.create');
   assert.equal(newReceipt.length,1);assert.equal(newReceipt[0].entity_id,ack.message.messageId);after.ordinary_draft_message_operation=after.ordinary_draft_message_operation.filter(x=>x.kind!=='npc-private-sticker.create');
   assert.deepEqual(after,before);assert.deepEqual(await readOrdinaryProgressSnapshot(db),oldProgress);
