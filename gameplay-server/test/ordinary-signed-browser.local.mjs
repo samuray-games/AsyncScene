@@ -371,6 +371,25 @@ async function run(browser,tree,tls){
     assert.ok((await finished.locator('.sb-recognized-outcome').innerText()).includes(recognized==='A_WIN'?'Fictional Alpha':targetName));
     assert.equal(await finished.locator('.sb-dialogue .sb-plate').count(),4);
     if(playerNpcAuthored)assert.match(await finished.locator('.sb-dialogue').innerText(),new RegExp(authoredLine));
+    // Exact V4 text, derived only from this actual native result.
+    const copyMech=closed.mechanicalOutcome;assert.ok(['A_WIN','B_WIN','DRAW'].includes(copyMech));
+    const copyName=side=>side==='A'?'Fictional Alpha':targetName;
+    const expectedCopy=[copyMech==='DRAW'?'Бой закончился вничью.':'Победитель боя: '+copyName(copyMech[0])+'.'];
+    let copyCase=copyMech==='DRAW'?'DRAW':'MECHANICAL_ONLY';
+    if(!playerNpcDraw){
+     assert.equal(closed.socialVoteTrigger,'NONE');assert.equal(closed.socialOutcome,'NONE');assert.equal(closed.recognizedOutcome,copyMech);
+     expectedCopy.push('Итог боя стал официальным итогом.');copyCase='DIRECT';
+    }else if(playerNpcAuthored&&copyMech!=='DRAW'){
+     const copySaved=sqlite.prepare('SELECT social_outcome,recognized_outcome FROM gameplay_closed_draw_recognition WHERE battle_id=?').get(id);
+     assert.ok(copySaved);assert.equal(copySaved.recognized_outcome,recognized);assert.ok(['A_SUPPORT','B_SUPPORT'].includes(copySaved.social_outcome));
+     const side=copySaved.social_outcome[0];assert.equal(copySaved.recognized_outcome,side+'_WIN');
+     if(side===copyMech[0]){expectedCopy.push('Зрители поддержали победителя боя.');copyCase='ALIGNED';}
+     else{expectedCopy.push('Зрители поддержали '+copyName(side)+'. Официальная победа за ним.');copyCase='FLIP';}
+    }else if(!playerNpcAuthored){assert.equal(copyMech,'DRAW');}
+    const copyLines=finished.locator('.sb-approved-copy');assert.deepEqual(await copyLines.allTextContents(),expectedCopy);
+    for(const node of await copyLines.all())assert.equal(await node.isVisible(),true);
+    console.log(tree+' ORDINARY_APPROVED_RESULT_COPY_BROWSER_PASS '+copyCase);
+
     const progress=sqlite.prepare('SELECT points,rep FROM ordinary_draft_progress WHERE actor_id=?').get('ordinary-network-'+a);
     if(!playerNpcDraw)assert.deepEqual({...progress},{points:entryPricing&&!playerNpcIncoming?11:12,rep:1});
     await A.waitForFunction(want=>document.getElementById('mePoints')?.textContent===String(want.points)&&document.getElementById('meRep')?.textContent===String(want.rep),progress,{timeout:15000});
@@ -1049,6 +1068,7 @@ async function run(browser,tree,tls){
    clock=Math.max(clock+1000,Date.now()+1);await worker.scheduled({},env);await worker.scheduled({},env);
    const stored=JSON.parse(sqlite.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(id).state_json);
    assert.equal(stored.phase,'final');assert.equal(stored.recognizedOutcome,'A_WIN');assert.equal(stored.socialVoteTrigger,'NONE');
+   assert.equal(stored.mechanicalOutcome,'A_WIN');assert.equal(stored.socialOutcome,'NONE');
    assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM gameplay_social_votes WHERE battle_id=?').get(id).n,0);
    assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_result WHERE battle_id=?').get(id).n,1);
    const saved=await readOrdinaryProgressSnapshot(db),history=createOrdinaryEventHistoryDraft(db);
@@ -1062,11 +1082,14 @@ async function run(browser,tree,tls){
     await card.locator('.sb-recognized-outcome').waitFor({state:'visible',timeout:15000});
     assert.match(await card.locator('.sb-recognized-outcome').innerText(),/Fictional Alpha/);
     assert.equal(await card.locator('.sb-dialogue .sb-plate').count(),4);
+    const copy=card.locator('.sb-approved-copy');assert.deepEqual(await copy.allTextContents(),['Победитель боя: Fictional Alpha.','Итог боя стал официальным итогом.']);
+    for(const node of await copy.all())assert.equal(await node.isVisible(),true);
     await page.waitForFunction(want=>window.Game?.SocialBattles?.controller?.state?.me?.ordinaryProgress?.progress?.points===want,expected,{timeout:15000});
     await page.waitForFunction(want=>document.getElementById('mePoints')?.textContent===String(want),expected,{timeout:15000});
    }
    await worker.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
    console.log(tree+' ORDINARY_NO_VOTE_FINAL_BROWSER_PASS');
+   console.log(tree+' ORDINARY_APPROVED_RESULT_COPY_BROWSER_PASS DIRECT_BOTH_PARTICIPANTS');
    if(pairCooldownBrowser){
     const receipt=sqlite.prepare('SELECT created_at_ms FROM ordinary_draft_chat_battle_creates WHERE battle_id=?').get(id);assert.ok(receipt);
     const boundary=receipt.created_at_ms+180000;assert.ok(clock<boundary);
@@ -1111,6 +1134,9 @@ async function run(browser,tree,tls){
    assert.equal(four.length,2);
    assert.deepEqual(await viewer.locator('.sp-dialogue .sp-plate').allTextContents(),[four[0].attack_text,four[1].defense_text,four[1].attack_text,four[0].defense_text]);
    assert.equal(await viewer.locator('input,textarea,[contenteditable=true]').count(),0);
+   // Current signed open-view projection supplies dialogue but no mechanical outcome.
+   assert.equal(await viewer.locator('.sp-approved-copy').count(),0);
+   console.log(tree+' ORDINARY_APPROVED_RESULT_COPY_BROWSER_PASS SPECTATOR_NO_UNCONFIRMED_COPY');
    console.log(tree+' ORDINARY_REVEALED_SPECTATOR_DIALOGUE_BROWSER_PASS');
    assert.match(await viewer.locator('.sp-names').innerText(),/Fictional Alpha и Fictional Bravo/);
    const voteButton=viewer.locator('.sp-vote-button[data-vote-choice="B"]');

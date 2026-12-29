@@ -170,6 +170,31 @@
       if (proj.narrative) card.append(el("p", "sp-narrative", proj.narrative));
     }
 
+    // Approved V4 short copy, only for the existing ordinary card.
+    if (voteUi.ordinary === true) {
+      const mech = proj.mechanicalOutcome, recognized = proj.recognizedOutcome, social = proj.socialOutcome;
+      const name = side => {
+        const value = proj.participantNames?.[side];
+        return typeof value === "string" && value.trim() ? value : null;
+      };
+      const copy = text => card.append(el("p", "sp-approved-copy", text));
+      if (mech === "DRAW") copy("Бой закончился вничью.");
+      else if (["A_WIN", "B_WIN"].includes(mech) && name(mech[0])) copy("Победитель боя: " + name(mech[0]) + ".");
+      if (proj.phase === "revealed" && v?.status === "open" && ["A_WIN", "B_WIN", "DRAW"].includes(mech) &&
+          recognized == null && social == null) copy("Итог боя уже известен. Голосование продолжается.");
+      if (proj.phase === "final" && v?.status === "none" && social === "NONE" &&
+          ["A_WIN", "B_WIN"].includes(mech) && recognized === mech) {
+        copy("Итог боя стал официальным итогом.");
+      } else if (proj.phase === "final" && v?.status === "closed" &&
+                 ["A_SUPPORT", "B_SUPPORT"].includes(social) && ["A_WIN", "B_WIN"].includes(mech) &&
+                 ["A_WIN", "B_WIN"].includes(recognized)) {
+        const supported = social[0];
+        if (supported === mech[0] && recognized === mech) copy("Зрители поддержали победителя боя.");
+        else if (supported !== mech[0] && recognized[0] === supported && name(supported)) copy("Зрители поддержали " + name(supported) + ". Официальная победа за ним.");
+        else if (supported !== mech[0] && recognized === mech && name(supported)) copy("Зрители поддержали " + name(supported) + ", но официальный итог не изменился.");
+      }
+    }
+
     return card;
   }
 
@@ -292,6 +317,7 @@
       if (disposed || !slot.isConnected) return;
       shownCards.set(battleId, { proj, slot });
       slot.replaceChildren(renderCard(proj, {
+        ordinary: mount.ordinary === true,
         pendingChoice: pendingVotes.get(battleId) || null,
         receipt: confirmedVotes.get(battleId) || null,
         unknown: unknownVotes.has(battleId),

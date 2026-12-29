@@ -1095,6 +1095,28 @@
       } else if (view.socialOutcome === "PENDING" || ["DRAW", "AUTHORED_TEXT", "BOTH"].includes(view.socialVoteTrigger)) {
         box.append(el("p", "sb-social", "Толпа решает. Признанный итог появится после голосования."));
       }
+      // Approved V4 short copy, only after an authorized ordinary reveal.
+      if (ownsOrdinaryProgress && view.revealed === true) {
+        const mech = view.mechanicalOutcome, recognized = view.recognizedOutcome, social = view.socialOutcome;
+        const name = side => {
+          const value = side === view.selfSide ? names.self : names.opponent;
+          return typeof value === "string" && value.trim() ? value : null;
+        };
+        const copy = text => box.append(el("p", "sb-approved-copy", text));
+        if (mech === "DRAW") copy("Бой закончился вничью.");
+        else if (["A_WIN", "B_WIN"].includes(mech) && name(mech[0])) copy("Победитель боя: " + name(mech[0]) + ".");
+        if (view.phase === "final" && view.socialVoteTrigger === "NONE" && social === "NONE" &&
+            ["A_WIN", "B_WIN"].includes(mech) && recognized === mech) {
+          copy("Итог боя стал официальным итогом.");
+        } else if (view.phase === "final" && ["DRAW", "AUTHORED_TEXT", "BOTH"].includes(view.socialVoteTrigger) &&
+                   ["A_SUPPORT", "B_SUPPORT"].includes(social) && ["A_WIN", "B_WIN"].includes(mech) &&
+                   ["A_WIN", "B_WIN"].includes(recognized)) {
+          const supported = social[0];
+          if (supported === mech[0] && recognized === mech) copy("Зрители поддержали победителя боя.");
+          else if (supported !== mech[0] && recognized[0] === supported && name(supported)) copy("Зрители поддержали " + name(supported) + ". Официальная победа за ним.");
+          else if (supported !== mech[0] && recognized === mech && name(supported)) copy("Зрители поддержали " + name(supported) + ", но официальный итог не изменился.");
+        }
+      }
       box.append(why, details);
       return box;
     }
