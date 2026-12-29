@@ -109,6 +109,7 @@ async function run(browser,tree,tls){
  if(repeatVoter){assert.ok(mixed);await installOrdinaryRepeatViewerEffect(db);}
  let clock=Date.now(),origin,profileOwner,publicChat,privateChat,revisionOwner,moveOwner,worker,env,staging;
  let holdNextOwnRead=null,heldControl=null;
+ let privateStickerAckLoss=null;
  function holdOneOwnRead(){
   let arrived,release;
   const started=new Promise(r=>{arrived=r;}),hold=new Promise(r=>{release=r;});
@@ -144,6 +145,20 @@ async function run(browser,tree,tls){
     }
     const request=new Request(url,{method:req.method,headers:req.headers,...(!['GET','HEAD'].includes(req.method)?{body}: {})});
     const response=staging?await staging.fetch(request):url.pathname==='/v1/ordinary-profile'?await profileOwner.enter(request):url.pathname==='/v1/ordinary/public-messages'&&publicChat?await publicChat(request):url.pathname==='/v1/ordinary/private-messages'&&privateChat?await privateChat(request):url.pathname.endsWith('/move-to-dm')&&moveOwner?await moveOwner(request):url.pathname.startsWith('/v1/ordinary/messages/')&&revisionOwner?await revisionOwner(request):await worker.fetch(request,env);
+    // R83: only the explicitly armed fictional private sticker send. Run
+    // the unmodified signed owner first; lose its genuine ACK on the wire.
+    if(privateStickerAckLoss&&req.method==='POST'&&url.pathname==='/v1/ordinary/private-messages'&&req.headers['session-id']===privateStickerAckLoss.sessionId){
+     const op=JSON.parse(body.toString('utf8')),probe=privateStickerAckLoss;
+     if(op.type==='message.create'&&op.recipientActorId===probe.recipient&&op.content?.stickerId===probe.stickerId){
+      const ack=await response.clone().json(),saved=sqlite.prepare('SELECT message_id,recipient_actor_id,sticker_id,client_operation_id FROM ordinary_draft_private_messages WHERE client_operation_id=? AND author_actor_id=?').get(op.clientOperationId,probe.sender);
+      const receipt=sqlite.prepare('SELECT kind,entity_id FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id=?').get(probe.sender,op.clientOperationId);
+      const nonce=req.headers['signature-nonce'];
+      const consumed=sqlite.prepare('SELECT COUNT(*) n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').get(probe.sessionId,nonce).n;
+      const drop=response.status===200&&probe.attempts.length<3;
+      probe.attempts.push({body:body.toString('utf8'),nonce,signed:typeof req.headers.signature==='string'&&req.headers.signature.length>0,status:response.status,ack,saved:saved?{...saved}:null,receipt:receipt?{...receipt}:null,consumed,drop});
+      if(drop){res.destroy();return;}
+     }
+    }
     res.writeHead(response.status,Object.fromEntries(response.headers));return res.end(Buffer.from(await response.arrayBuffer()));
    }
    const pathname=decodeURIComponent(url.pathname);
@@ -635,7 +650,51 @@ async function run(browser,tree,tls){
     await area(p).locator('.ordinary-network-sticker-picker article').filter({hasText:title}).getByRole('button',{name:'Отправить: '+title,exact:true}).click();
    };
    const privateAlt='Эхо уютно укрылась в капюшоне рядом с чёрным котом.';
-   await sendSticker(A,dm,'Я в домике');await dm(B).locator('#ordinaryNetworkPrivateChatLog').getByAltText(privateAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
+   // The existing private send, with its first three genuine ACKs lost
+   // after persistence. The fourth attempt is only the ordinary picker UI.
+   const loss={sessionId:'ordinary-browser-session-0',sender:'ordinary-network-'+a,recipient:'ordinary-network-'+b,stickerId:'046-0012',attempts:[]};
+   privateStickerAckLoss=loss;
+   const pickerA=dm(A).locator('.ordinary-network-sticker-picker'),retrySticker=pickerA.getByRole('button',{name:'Отправить: Я в домике',exact:true});
+   try{
+    await sendSticker(A,dm,'Я в домике');
+    await pickerA.getByText('Не удалось отправить. Проверьте соединение.',{exact:true}).waitFor({state:'visible',timeout:20000});
+    await dm(A).getByText('Не удалось подтвердить стикер.',{exact:true}).waitFor({state:'visible',timeout:15000});
+    assert.equal(await pickerA.isVisible(),true);assert.equal(await retrySticker.isEnabled(),true);
+    assert.equal(await dm(A).getByRole('button',{name:'Fictional Bravo',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(loss.attempts.length,3);assert.ok(loss.attempts.every(x=>x.drop&&x.status===200&&x.signed&&x.consumed===1));
+    assert.equal(new Set(loss.attempts.map(x=>x.body)).size,1);assert.equal(new Set(loss.attempts.map(x=>x.nonce)).size,3);
+    const first=loss.attempts[0],op=JSON.parse(first.body);
+    assert.ok(first.ack.ok&&first.ack.message.messageId);assert.equal(first.ack.clientOperationId,op.clientOperationId);
+    assert.deepEqual(op,{type:'message.create',clientOperationId:op.clientOperationId,recipientActorId:loss.recipient,content:{stickerId:loss.stickerId}});
+    assert.deepEqual(first.saved,{message_id:first.ack.message.messageId,recipient_actor_id:loss.recipient,sticker_id:loss.stickerId,client_operation_id:op.clientOperationId});
+    assert.deepEqual(first.receipt,{kind:'private.create',entity_id:first.ack.message.messageId});
+    for(const attempt of loss.attempts){assert.deepEqual(attempt.ack,first.ack);assert.deepEqual(attempt.saved,first.saved);assert.deepEqual(attempt.receipt,first.receipt);}
+    const entityCount=()=>sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_messages WHERE author_actor_id=? AND client_operation_id=?').get(loss.sender,op.clientOperationId).n;
+    const receiptCount=()=>sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id=?').get(loss.sender,op.clientOperationId).n;
+    assert.equal(entityCount(),1);assert.equal(receiptCount(),1);
+    await retrySticker.click();
+    await pickerA.waitFor({state:'hidden',timeout:15000});
+    assert.equal(loss.attempts.length,4);const recovered=loss.attempts[3];
+    assert.equal(recovered.drop,false);assert.equal(recovered.status,200);assert.equal(recovered.signed,true);assert.equal(recovered.consumed,1);
+    assert.equal(recovered.body,first.body);assert.equal(new Set(loss.attempts.map(x=>x.nonce)).size,4);
+    assert.deepEqual(recovered.ack,first.ack);assert.deepEqual(recovered.saved,first.saved);assert.deepEqual(recovered.receipt,first.receipt);
+    assert.equal(entityCount(),1);assert.equal(receiptCount(),1);
+    for(const p of [A,B]){
+     const recoveredRow=dm(p).locator('#ordinaryNetworkPrivateChatLog article[data-message-id="'+first.ack.message.messageId+'"]');
+     await recoveredRow.getByAltText(privateAlt,{exact:true}).waitFor({state:'visible',timeout:15000});assert.equal(await recoveredRow.count(),1);
+    }
+    await C.waitForFunction(()=>document.getElementById('ordinaryNetworkPrivateChat')?.dataset.historyReady==='true',null,{timeout:15000});
+    assert.equal(await C.locator('article[data-message-id="'+first.ack.message.messageId+'"]').count(),0);
+    const outsiderMail=await C.evaluate(async ()=>{
+     const cfg=Game.SocialConfig.ordinaryDraftConfig(),session=await Game.SocialSession.getSession(cfg.apiOrigin);
+     const api=Game.SocialApi.create({apiOrigin:cfg.apiOrigin,sessionId:session.sessionId});
+     try{return await api.listOrdinaryPrivateMessages(0);}finally{api.dispose();}
+    });
+    assert.ok(Array.isArray(outsiderMail.messages));assert.ok(!outsiderMail.messages.some(m=>m.messageId===first.ack.message.messageId));
+    assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM ordinary_draft_private_messages WHERE sticker_id='046-0012'").get().n,1);
+    console.log(tree+' ORDINARY_PRIVATE_STICKER_LOST_ACK_RECOVERY_BROWSER_PASS');
+   }finally{privateStickerAckLoss=null;}
+   await dm(B).locator('#ordinaryNetworkPrivateChatLog').getByAltText(privateAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
    const dmSticker=sqlite.prepare("SELECT message_id FROM ordinary_draft_private_messages WHERE sticker_id='046-0012'").get().message_id;
    await C.waitForFunction(()=>document.getElementById('ordinaryNetworkPrivateChat')?.dataset.historyReady==='true',null,{timeout:15000});
    assert.equal(await C.locator('article[data-message-id="'+privateId+'"],article[data-message-id="'+dmSticker+'"]').count(),0);
