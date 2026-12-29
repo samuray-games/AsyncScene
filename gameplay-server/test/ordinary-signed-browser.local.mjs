@@ -838,6 +838,93 @@ async function run(browser,tree,tls){
    assert.equal(await C.evaluate(texts=>Array.from(document.querySelectorAll('input,textarea')).some(x=>texts.includes(x.value)),[unsentDraft,unsavedEdit]),false);
    console.log(tree+' ORDINARY_UNSENT_DRAFT_EDITOR_SESSION_DISPOSAL_BROWSER_PASS');
    console.log(tree+' ORDINARY_NETWORK_PRIVACY_SESSION_UI_BROWSER_PASS');
+   // R72: an older, already loaded own public row through independent
+   // message/revision cursor pages. Reuse A's real admitted browser session.
+   const bulkBefore=sqlite.prepare('SELECT sequence,message_id FROM ordinary_draft_public_messages ORDER BY sequence').all();
+   assert.ok(bulkBefore.length<49);const admittedBefore=sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_profile_admission').get().n;
+   const bulk=await A.evaluate(async ()=>{
+    const cfg=Game.SocialConfig.ordinaryDraftConfig(),session=await Game.SocialSession.getSession(cfg.apiOrigin);
+    const api=Game.SocialApi.create({apiOrigin:cfg.apiOrigin,sessionId:session.sessionId}),saved=[];
+    try{
+     for(let i=0;i<51;i++){
+      const key='r72-public-page-'+String(i).padStart(3,'0'),text='Фикстура R72: строка '+String(i).padStart(3,'0');
+      const ack=await api.sendOrdinaryPublicMessage(key,text);
+      if(ack?.ok!==true||ack.clientOperationId!==key||ack.message?.content?.text!==text||typeof ack.message.messageId!=='string')throw Error('R72 seed ACK mismatch');
+      saved.push({id:ack.message.messageId,text});
+     }
+     return saved;
+    }finally{api.dispose();}
+   });
+   assert.equal(bulk.length,51);assert.equal(new Set(bulk.map(x=>x.id)).size,51);
+   const bulkRows=()=>sqlite.prepare('SELECT sequence,message_id FROM ordinary_draft_public_messages ORDER BY sequence').all().map(x=>({...x}));
+   const ordered=bulkRows();assert.equal(ordered.length,bulkBefore.length+51);
+   assert.deepEqual(ordered.slice(bulkBefore.length).map(x=>x.message_id),bulk.map(x=>x.id));
+   const orderedIds=ordered.map(x=>x.message_id),pageBoundary=ordered[49].sequence,lastSequence=ordered.at(-1).sequence;
+   const oldRowId=bulk[0].id,neighborId=bulk[1].id,oldText=bulk[0].text,neighborText=bulk[1].text,editedText='Фикстура R72: исправленная ранняя строка';
+   assert.ok(orderedIds.indexOf(oldRowId)<50&&orderedIds.indexOf(neighborId)<50);
+   const publicLog=p=>p.locator('#ordinaryNetworkPublicChatLog'),bulkRow=(p,id)=>publicLog(p).locator('article[data-message-id="'+id+'"]');
+   const assertOrder=async p=>assert.deepEqual(await publicLog(p).locator('article[data-message-id]').evaluateAll(rows=>rows.map(r=>r.dataset.messageId)),orderedIds);
+   const isRead=(r,after)=>{const u=new URL(r.url());return r.status()===200&&r.request().method()==='GET'&&u.origin===origin&&u.pathname==='/v1/ordinary/public-messages'&&u.searchParams.get('after')===String(after)&&u.searchParams.has('revisionAfter');};
+   const watchPages=p=>[p.waitForResponse(r=>isRead(r,0),{timeout:20000}),p.waitForResponse(r=>isRead(r,pageBoundary),{timeout:20000})];
+   const checkPages=async(p,reads)=>{
+    const [firstResponse,secondResponse]=await Promise.all(reads),first=await firstResponse.json(),second=await secondResponse.json();
+    assert.equal(new URL(firstResponse.url()).searchParams.get('revisionAfter'),'0');
+    assert.equal(first.messages.length,50);assert.equal(first.hasMore,true);assert.equal(first.nextAfter,pageBoundary);
+    assert.equal(new URL(secondResponse.url()).searchParams.get('revisionAfter'),String(first.nextRevisionAfter));
+    assert.deepEqual(first.messages.map(m=>m.messageId),orderedIds.slice(0,50));assert.deepEqual(second.messages.map(m=>m.messageId),orderedIds.slice(50));
+    assert.equal(second.hasMore,false);assert.equal(second.nextAfter,lastSequence);assert.equal(second.hasMoreChanges,false);
+    await bulkRow(p,bulk.at(-1).id).waitFor({state:'visible',timeout:20000});await assertOrder(p);
+    return second.nextRevisionAfter;
+   };
+   const sameTab=await A.context().newPage();sameTab.on('pageerror',e=>errors.push(tree+' R72 same-profile: '+e.message));
+   const aReads=watchPages(A),bReads=watchPages(sameTab);
+   await reloadPhase(A,'public-pagination-initial-A');
+   await sameTab.goto(A.url(),{waitUntil:'domcontentloaded'});
+   const aCursor=await checkPages(A,aReads),bCursor=await checkPages(sameTab,bReads);assert.equal(aCursor,bCursor);
+   assert.deepEqual(await sameTab.evaluate(origin=>Game.SocialSession.getSession(origin),origin),{sessionId:renewedSession});
+   for(const p of [A,sameTab]){
+    assert.equal(await bulkRow(p,oldRowId).locator('.txt').textContent(),oldText);
+    assert.equal(await bulkRow(p,neighborId).locator('.txt').textContent(),neighborText);
+    assert.equal(await bulkRow(p,oldRowId).getAttribute('data-revision'),'1');
+   }
+   const navigations=[],sameUrl=sameTab.url(),documentToken=await sameTab.evaluate(()=>{window.__r72Document=document;return performance.timeOrigin;});
+   sameTab.on('framenavigated',f=>{if(f===sameTab.mainFrame())navigations.push(f.url());});
+   const laterChange=(cursor,revision)=>sameTab.waitForResponse(async r=>{
+    if(!isRead(r,lastSequence)||new URL(r.url()).searchParams.get('revisionAfter')!==String(cursor))return false;
+    const body=await r.json();return body.changes.some(m=>m.messageId===oldRowId&&m.revision===revision);
+   },{timeout:20000});
+   const beforeRevisions=revisionCheckpoint();
+   const change2=laterChange(bCursor,2),early=bulkRow(A,oldRowId);
+   await early.click({button:'right'});await early.getByRole('button',{name:'Редактировать',exact:true}).click();
+   await early.getByRole('textbox',{name:'Изменить сообщение',exact:true}).fill(editedText);await early.getByRole('button',{name:'Сохранить',exact:true}).click();
+   const editPage=await (await change2).json();assert.deepEqual(editPage.messages,[]);assert.equal(editPage.nextAfter,lastSequence);assert.equal(editPage.nextRevisionAfter,bCursor+1);
+   assert.equal(editPage.changes.length,1);assert.deepEqual([editPage.changes[0].messageId,editPage.changes[0].revision,editPage.changes[0].content.text],[oldRowId,2,editedText]);
+   for(const p of [A,sameTab]){
+    await bulkRow(p,oldRowId).getByText(editedText,{exact:true}).waitFor({state:'visible',timeout:15000});assert.equal(await bulkRow(p,oldRowId).getAttribute('data-revision'),'2');
+    assert.equal(await bulkRow(p,oldRowId).getByText(oldText,{exact:true}).count(),0);assert.equal(await bulkRow(p,neighborId).locator('.txt').textContent(),neighborText);await assertOrder(p);
+   }
+   const change3=laterChange(editPage.nextRevisionAfter,3);
+   await early.click({button:'right'});await early.getByRole('button',{name:'Удалить',exact:true}).click();
+   const deletePage=await (await change3).json();assert.deepEqual(deletePage.messages,[]);assert.equal(deletePage.nextAfter,lastSequence);assert.equal(deletePage.nextRevisionAfter,editPage.nextRevisionAfter+1);
+   assert.equal(deletePage.changes.length,1);assert.deepEqual([deletePage.changes[0].messageId,deletePage.changes[0].revision,deletePage.changes[0].state],[oldRowId,3,'deleted']);
+   const assertTombstone=async p=>{
+    await bulkRow(p,oldRowId).getByText('Сообщение удалено',{exact:true}).waitFor({state:'visible',timeout:15000});assert.equal(await bulkRow(p,oldRowId).getAttribute('data-revision'),'3');
+    assert.equal(await bulkRow(p,oldRowId).getByText(oldText,{exact:true}).count(),0);assert.equal(await bulkRow(p,oldRowId).getByText(editedText,{exact:true}).count(),0);
+    assert.equal(await bulkRow(p,neighborId).locator('.txt').textContent(),neighborText);assert.equal(await bulkRow(p,neighborId).getAttribute('data-revision'),'1');await assertOrder(p);
+   };
+   for(const p of [A,sameTab])await assertTombstone(p);
+   const stable=await sameTab.waitForResponse(r=>isRead(r,lastSequence)&&new URL(r.url()).searchParams.get('revisionAfter')===String(deletePage.nextRevisionAfter),{timeout:20000});
+   const stableBody=await stable.json();assert.deepEqual(stableBody.messages,[]);assert.deepEqual(stableBody.changes,[]);assert.equal(stableBody.nextAfter,lastSequence);assert.equal(stableBody.nextRevisionAfter,deletePage.nextRevisionAfter);
+   await assertTombstone(sameTab);assert.deepEqual(navigations,[]);assert.equal(sameTab.url(),sameUrl);
+   assert.equal(await sameTab.evaluate(token=>window.__r72Document===document&&performance.timeOrigin===token,documentToken),true);
+   // Only now reload; persisted native state must reconstruct the same order.
+   const reopenReads=watchPages(sameTab);await sameTab.reload({waitUntil:'domcontentloaded'});
+   assert.equal(await checkPages(sameTab,reopenReads),deletePage.nextRevisionAfter);await assertTombstone(sameTab);
+   assert.deepEqual(bulkRows(),ordered);assert.deepEqual(revisionCheckpoint(),{operations:beforeRevisions.operations+2,revisions:beforeRevisions.revisions+2});
+   assert.deepEqual(sqlite.prepare('SELECT revision,action,text FROM ordinary_draft_message_revision WHERE message_id=? ORDER BY revision').all(oldRowId).map(x=>({...x})),[{revision:2,action:'edit',text:editedText},{revision:3,action:'delete',text:null}]);
+   assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_message_revision WHERE message_id=?').get(neighborId).n,0);
+   assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_profile_admission').get().n,admittedBefore);
+   await sameTab.close();console.log(tree+' ORDINARY_PUBLIC_PAGINATION_REVISION_BROWSER_PASS');
    for(const [i,p] of pages.entries()){
     const local=localSaves[i];assert.equal(await p.evaluate(()=>document.getElementById('app').inert),true);
     const checkpoint=await p.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,local.key);
