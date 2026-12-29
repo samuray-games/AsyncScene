@@ -63,11 +63,24 @@ try{
  assert.equal((await send(a,5,{...content('Подделка'),authorActorId:b.personId})).status,400);
  assert.equal(await count(),0);
  const msg='Привет, площадь!';
- const first=await send(a,6,content(msg));assert.equal(first.status,200,await first.clone().text());const ack=await first.json();
+ const firstEnvelope=await signedProfileFixtureRequest(a,{n:6,now,origin,path,body:JSON.stringify(content(msg))});
+ const first=await chat(firstEnvelope.clone());assert.equal(first.status,200,await first.clone().text());const ack=await first.json();
  assert.ok(validateMessageAcknowledgement(ack).ok);
  assert.equal(ack.message.authorActorId,'ordinary-network-'+a.personId);assert.equal(ack.message.authorDisplayName,'Альфа');
  assert.equal(ack.message.conversationId,'public-main');assert.equal(ack.message.content.text,msg);
+ // Replay the exact accepted signature, body and nonce, not a fresh envelope.
+ const readRows=async(statement)=>(await db.prepare(statement).all()).results.map(row=>({...row}));
+ const publicEntities=async()=>({messages:await readRows('SELECT * FROM ordinary_draft_public_messages ORDER BY sequence'),operations:await readRows('SELECT * FROM ordinary_draft_message_operation ORDER BY author_actor_id,client_operation_id')});
+ const consumedRows=()=>readRows('SELECT * FROM gameplay_identity_consumed_nonces ORDER BY session_id,nonce');
+ const guardRows=()=>readRows('SELECT * FROM gameplay_identity_effect_batch_guards ORDER BY session_id,nonce');
+ const acceptedEntities=await publicEntities(),acceptedNonces=await consumedRows(),acceptedGuards=await guardRows();
+ assert.equal(acceptedEntities.messages.length,1);assert.equal(acceptedEntities.messages[0].message_id,ack.message.messageId);
+ assert.equal(acceptedEntities.operations.length,1);assert.equal(acceptedEntities.operations[0].entity_id,ack.message.messageId);assert.equal(acceptedEntities.operations[0].kind,'public.create');
+ assert.equal(acceptedNonces.filter(row=>row.session_id===firstEnvelope.headers.get('Session-Id')&&row.nonce===firstEnvelope.headers.get('Signature-Nonce')).length,1);
+ const sameEnvelope=await chat(firstEnvelope);assert.equal(sameEnvelope.status,403,await sameEnvelope.clone().text());assert.deepEqual(await sameEnvelope.json(),{error:'MESSAGE_REJECTED'});
+ assert.deepEqual(await publicEntities(),acceptedEntities);assert.deepEqual(await consumedRows(),acceptedNonces);assert.deepEqual(await guardRows(),acceptedGuards);
  const repeated=await send(a,7,content(msg));assert.equal(repeated.status,200);assert.deepEqual(await repeated.json(),ack);
+ assert.deepEqual(await publicEntities(),acceptedEntities);assert.equal((await consumedRows()).length,acceptedNonces.length+1);assert.deepEqual(await guardRows(),acceptedGuards);
  assert.notEqual((await send(a,7,content(msg))).status,200);
  assert.equal((await send(a,8,content('Иное содержимое'))).status,403);assert.equal(await count(),1);
  const both=await Promise.all([list(a,9),list(b,10)]);
@@ -85,5 +98,6 @@ try{
  assert.equal(new Set([...page1.messages,...page2.messages].map(x=>x.messageId)).size,52);
  owners.delete(b.personId);assert.equal((await list(b,15)).status,401);assert.equal((await send(b,16,content('Не должно дойти','ordinary_public_revoked_1'))).status,403);
  assert.equal(await count(),52);
+ console.log(useD1?'ORDINARY_PUBLIC_CHAT_SAME_ENVELOPE_D1_PASS':'ORDINARY_PUBLIC_CHAT_SAME_ENVELOPE_SQLITE_PASS');
  console.log(useD1?'ORDINARY_PUBLIC_CHAT_SIGNED_D1_PASS':'ORDINARY_PUBLIC_CHAT_SIGNED_SQLITE_PASS');
 }finally{try{if(platform)await platform.dispose();}finally{if(tmp)rmSync(tmp,{recursive:true,force:true});if(sql)sql.close();}}
