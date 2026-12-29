@@ -99,7 +99,11 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
   const safeToSend = transportReady && imagesAvailable;
   function render() {
     const priorFocus = focusKeys.get(shadow.activeElement);
-    let restoreFocus = null;
+    let restoreFocus = null, activeFilter = null;
+    const restore = () => {
+      if (restoreFocus) restoreFocus.focus();
+      else if (tab === "favorites" && priorFocus?.startsWith("favorite:")) activeFilter?.focus();
+    };
     const trackFocus = (key, button) => {
       focusKeys.set(button, key);
       if (key === priorFocus && !button.disabled) restoreFocus = button;
@@ -111,6 +115,7 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
       button.setAttribute("aria-pressed", String(tab === id));
       button.addEventListener("click", () => { tab = id; render(); });
       trackFocus("filter:" + id, button);
+      if (tab === id) activeFilter = button;
       filters.append(button);
     }
     grid.replaceChildren();
@@ -120,7 +125,7 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
     const list = source.filter(s => [s.character, s.title, s.alt, s.filename].join(" ").toLocaleLowerCase("ru").includes(query));
     if (!list.length) {
       grid.append(element("p", "", "Ничего не найдено."));
-      restoreFocus?.focus();
+      restore();
       return;
     }
     for (const sticker of list) {
@@ -179,7 +184,7 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
       card.append(actions);
       grid.append(card);
     }
-    restoreFocus?.focus();
+    restore();
   }
   search.addEventListener("input", render);
   render();

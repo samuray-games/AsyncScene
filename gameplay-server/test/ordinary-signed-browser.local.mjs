@@ -621,6 +621,16 @@ async function run(browser,tree,tls){
     assert.equal(await picker.locator('article').count(),1);
     assert.equal(await card.getByAltText(alt,{exact:true}).count(),1);
     assert.equal(await favorited.getAttribute('aria-pressed'),'true');
+    // Removing the last visible favorite destroys the focused action.
+    // The selected filter is the stable, reachable fallback; no send or navigation.
+    await keyTo('Tab',favorited);
+    const removingFavorite=await favorited.elementHandle();assert.ok(removingFavorite);
+    await C.keyboard.press('Space');
+    assert.equal(await removingFavorite.evaluate(el=>el.isConnected),false);
+    assert.equal(await picker.locator('article').count(),0);
+    assert.ok(await picker.getByText('Ничего не найдено.',{exact:true}).isVisible());
+    assert.equal(await favorites.getAttribute('aria-pressed'),'true');await focused(favorites);
+    console.log(tree+' ORDINARY_STICKER_PICKER_LAST_FAVORITE_FOCUS_BROWSER_PASS');
     await keyTo('Shift+Tab',recent);await keyTo('Shift+Tab',all);await keyTo('Shift+Tab',search);await keyTo('Shift+Tab',toggle);
     await C.keyboard.press('Enter');
     assert.equal(await toggle.getAttribute('aria-expanded'),'false');assert.equal(await picker.isVisible(),false);
