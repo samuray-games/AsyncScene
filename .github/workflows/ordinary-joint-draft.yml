@@ -181,6 +181,8 @@ jobs:
           grep -Fxq 'ORDINARY_NPC_CYCLE_ONCE_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_NPC_EVENT_CARD_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_PUBLIC_NPC_REACTION_D1_PASS' "$log"
+          ORDINARY_NPC_PAIR_D1=1 node gameplay-server/test/ordinary-npc-cas-memory-reopen.local.test.mjs | tee "$log"
+          grep -Fxq 'ORDINARY_NPC_NATIVE_CAS_MEMORY_REOPEN_D1_PASS' "$log"
           ORDINARY_NPC_REHEARSAL_D1=1 node gameplay-server/test/ordinary-fictional-npc-rehearsal.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_FICTIONAL_NPC_REHEARSAL_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_NPC_OCCUPANCY_ATOMIC_D1_PASS' "$log"
