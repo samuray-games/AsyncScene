@@ -685,6 +685,8 @@ async function run(browser,tree,tls){
    A.on('request',observeWrite);otherTab.on('request',observeWrite);
    otherTab.on('pageerror',e=>{errors.push(tree+' cross-tab: '+e.message);});
    const crossTabMessage='Личка после правки',crossTabDraft='Фикстура R68: другая вкладка, не отправлено',crossTabEdit='Фикстура R68: другая вкладка, не сохранено';
+   // Register the observing capture handler before any product scripts mount.
+   await otherTab.addInitScript(()=>{window.addEventListener('asynchronia:social-session-changed',()=>window.__r68CrossTab?.captureBefore(),true);});
    await otherTab.goto(A.url(),{waitUntil:'domcontentloaded'});
    await tab(otherTab,'square').waitFor({state:'visible',timeout:15000});
    assert.deepEqual(await otherTab.evaluate(origin=>Game.SocialSession.getSession(origin),origin),await A.evaluate(origin=>Game.SocialSession.getSession(origin),origin));
@@ -713,8 +715,7 @@ async function run(browser,tree,tls){
      contacts:panel.querySelector('#ordinaryNetworkPrivateContacts')?.children.length,actions:panel.querySelectorAll('.ordinaryMessageActions').length});
     const eventType=Game.SocialSession.SESSION_EVENT;
     if(eventType!=='asynchronia:social-session-changed')throw Error('unexpected product session event');
-    const record=window.__r68CrossTab={doc,panel,started,initial:snapshot(),before:[],after:[]};
-    window.addEventListener(eventType,()=>record.before.push(snapshot()),true);
+    const record=window.__r68CrossTab={doc,panel,started,initial:snapshot(),before:[],after:[],snapshot,captureBefore:()=>record.before.push(snapshot())};
     window.addEventListener(eventType,()=>record.after.push(snapshot()));
    },{privateId,crossTabMessage});
    const otherInitial=await otherTab.evaluate(()=>window.__r68CrossTab.initial);
@@ -724,6 +725,8 @@ async function run(browser,tree,tls){
    const otherSavedRows=()=>sqlite.prepare('SELECT * FROM ordinary_draft_private_messages ORDER BY message_id').all();
    const otherSavedBefore=otherSavedRows();
    assert.deepEqual(scopedCounts(),privacyCheckpoint);assert.deepEqual(revisionCheckpoint(),beforeUnsentRevision);assert.deepEqual(crossTabWrites,[]);
+   assert.deepEqual(await otherTab.evaluate(()=>window.__r68CrossTab.snapshot()),otherInitial);
+   assert.deepEqual(await otherTab.evaluate(()=>({before:window.__r68CrossTab.before,after:window.__r68CrossTab.after})),{before:[],after:[]});
    browserPhase.set(A,'panels-clear-own-session');await A.evaluate(()=>Game.SocialSession.clearSession());
    await A.waitForFunction(()=>document.getElementById('ordinaryNetworkPrivateChatLog')?.children.length===0&&document.getElementById('ordinaryNetworkPrivatePreview')?.hidden===true&&document.querySelector('#ordinaryNetworkPrivateChat input')?.disabled===true,null,{timeout:15000});
    assert.equal(await A.locator('article[data-message-id="'+privateId+'"],article[data-message-id="'+dmSticker+'"],article[data-message-id="'+movedId+'"]').count(),0);
