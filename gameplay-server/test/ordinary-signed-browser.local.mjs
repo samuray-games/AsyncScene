@@ -70,6 +70,8 @@ const playerNpcDraw=process.env.ORDINARY_BROWSER_PLAYER_NPC_DRAW==='1';
 const playerNpcAuthored=process.env.ORDINARY_BROWSER_PLAYER_NPC_AUTHORED==='1';
 const topbarRecovery=process.env.ORDINARY_BROWSER_TOPBAR_RECOVERY==='1';
 if(topbarRecovery)assert.ok(process.env.BROWSER_ENGINE!=='webkit'&&process.env.ORDINARY_EXPLICIT_MODE==='1'&&playerNpcEntry&&playerNpcDirect&&entryPricing&&!playerNpcDraw&&!playerNpcAuthored&&!playerNpcIncoming&&!mixed&&!panelLayout&&!desktop&&!noVote&&!continuousBrowser&&!pairCooldownBrowser&&!repeatVoter&&!publicChatEnabled&&!privateChatEnabled&&equalRank==='y','isolated outgoing Chromium topbar recovery flags');
+const legacyCheckpointIsolation=process.env.ORDINARY_BROWSER_LEGACY_CHECKPOINT_ISOLATION==='1';
+if(legacyCheckpointIsolation)assert.ok(topbarRecovery,'isolated ordinary result reload uses existing outgoing Chromium fixture');
 const privateNpcReplyEnabled=process.env.ORDINARY_BROWSER_PRIVATE_NPC_REPLY==='1';
 const cTraceEnabled=process.env.ORDINARY_BROWSER_PRIVATE_NPC_C_TRACE==='1';
 const aTraceEnabled=process.env.ORDINARY_BROWSER_PUBLIC_A_TRACE==='1';
@@ -602,6 +604,32 @@ async function run(browser,tree,tls){
      assert.equal(closed.phase,'final');assert.equal(closed.recognizedOutcome,'A_WIN');
     }
     assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result WHERE battle_id=? AND recognized_outcome=?').get(id,recognized).n,1);
+    let legacyIsolationBefore=null;
+    if(legacyCheckpointIsolation){
+     // Exact historical Stage7.15 reload fixture shape, locally seeded
+     // against the already completed fictional server-owned result.
+     const key='AsyncScene_stage715_gameplay_v1';
+     const legacy=JSON.stringify({version:1,state:{
+      flags:{stage715Demo:true,stage715DemoPhase:'battle_unlocked',started:true},isStarted:true,
+      me:{id:'me',name:'Fictional Legacy',points:0,wins:0},rep:1,
+      players:{npc_stage7_ken:{id:'npc_stage7_ken',name:'Райхан',npc:true,role:'crowd',points:10}},
+      battles:[{id:'stage7_15_first_battle',status:'pickDefense',resolved:false,finished:false,
+       opponentId:'npc_stage7_ken',meta:{stage715BattleId:'stage7_15_first_battle',stage715RayhanScripted:true},
+       attack:{text:'Извините, кто тут дерзкий?? Выберите ответ быстренько!',group:'who'},
+       _defenseChoices:[{id:'canon_who',group:'who',stage715DisplayText:'Похоже, ты…'}]}],
+      events:[],chat:[{name:'Райхан',text:'всем привет в этом чатике!'}]
+     }});
+     const present=await A.evaluate(({key,legacy})=>{
+      localStorage.setItem(key,legacy);
+      return Game.Stage715Demo?.hasPersistedCheckpoint()===true&&localStorage.getItem(key)===legacy;
+     },{key,legacy});
+     assert.equal(present,true,'valid old tutorial checkpoint is present before result reload');
+     legacyIsolationBefore={key,legacy,progress:await readOrdinaryProgressSnapshot(db),
+      result:{...sqlite.prepare('SELECT * FROM ordinary_draft_result WHERE battle_id=?').get(id)},
+      battle:sqlite.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(id).state_json,
+      local:await A.evaluate(key=>localStorage.getItem(key),localSaves[0].key)};
+     assert.ok(legacyIsolationBefore.local,'ordinary local checkpoint raw envelope present');
+    }
     if(heldOwn){
      let timeout;
      try{
@@ -644,6 +672,23 @@ async function run(browser,tree,tls){
     const historyRow=A.locator('#ordinaryNetworkEvents [data-event-id="ordinary-result:'+id+'"]');
     await historyRow.waitFor({state:'visible',timeout:15000});assert.equal(await historyRow.count(),1);
     assert.ok((await historyRow.innerText()).includes('Fictional Alpha и '+targetName));
+    if(legacyIsolationBefore){
+     const {key,legacy,progress:before,result,battle,local}=legacyIsolationBefore;
+     const want=sqlite.prepare('SELECT points,rep,wins,influence FROM ordinary_draft_progress WHERE actor_id=?').get('ordinary-network-'+a);
+     await A.waitForFunction(({actor,values})=>Game.SocialBattles.controller?.state?.me?.actorId===actor&&
+      ['mePoints','meRep','meWins','meInfluence'].every((k,i)=>document.getElementById(k)?.textContent===String(values[i])),
+      {actor:a,values:[want.points,want.rep,want.wins,want.influence]},{timeout:15000});
+     assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
+     assert.deepEqual({...sqlite.prepare('SELECT * FROM ordinary_draft_result WHERE battle_id=?').get(id)},result);
+     assert.equal(sqlite.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(id).state_json,battle);
+     assert.deepEqual(await A.evaluate(({key,localKey})=>({legacy:localStorage.getItem(key),
+      local:localStorage.getItem(localKey),legacyResumed:Game.__S?.flags?.stage715Demo===true,
+      legacyPresent:Game.Stage715Demo?.hasPersistedCheckpoint()===true,legacyActive:Game.Stage715Demo?.isActive()===true,
+      ordinaryMounted:!!document.querySelector('#ordinaryNetworkBattleMount #socialBattlesRoot'),inert:document.getElementById('app').inert}),
+      {key,localKey:localSaves[0].key}),{legacy,local,legacyResumed:false,legacyPresent:true,legacyActive:false,ordinaryMounted:true,inert:true});
+     assert.equal(await A.locator('.sb-card[data-battle-id="'+id+'"]').count(),1);
+     console.log(tree+' ORDINARY_LEGACY_STAGE715_CHECKPOINT_ISOLATION_BROWSER_PASS');
+    }
     await reloadPhase(B,'npc-personal-other-history');
     const otherHistory=await B.evaluate(async ()=>{
      const cfg=Game.SocialConfig.ordinaryDraftConfig(),session=await Game.SocialSession.getSession(cfg.apiOrigin);
