@@ -73,6 +73,8 @@ if(topbarRecovery)assert.ok(process.env.BROWSER_ENGINE!=='webkit'&&process.env.O
 const legacyCheckpointIsolation=process.env.ORDINARY_BROWSER_LEGACY_CHECKPOINT_ISOLATION==='1';
 if(legacyCheckpointIsolation)assert.ok(topbarRecovery,'isolated ordinary result reload uses existing outgoing Chromium fixture');
 const pendingVoteReturn=process.env.ORDINARY_BROWSER_PENDING_VOTE_RETURN==='1';
+const authoredCommitAckLoss=process.env.ORDINARY_BROWSER_AUTHORED_COMMIT_ACK_LOSS==='1';
+if(authoredCommitAckLoss)assert.ok(pendingVoteReturn,'authored ACK loss uses isolated pending vote fixture');
 if(pendingVoteReturn)assert.ok(process.env.BROWSER_ENGINE!=='webkit'&&process.env.ORDINARY_EXPLICIT_MODE==='1'&&playerNpcEntry&&playerNpcDirect&&entryPricing&&playerNpcDraw&&playerNpcAuthored&&!playerNpcIncoming&&!topbarRecovery&&!legacyCheckpointIsolation&&!mixed&&!panelLayout&&!desktop&&!noVote&&!continuousBrowser&&!pairCooldownBrowser&&!repeatVoter&&!publicChatEnabled&&!privateChatEnabled&&equalRank==='y','isolated outgoing Chromium authored vote return flags');
 const privateNpcReplyEnabled=process.env.ORDINARY_BROWSER_PRIVATE_NPC_REPLY==='1';
 const cTraceEnabled=process.env.ORDINARY_BROWSER_PRIVATE_NPC_C_TRACE==='1';
@@ -589,8 +591,62 @@ async function run(browser,tree,tls){
     browserPhase.set(A,'npc-personal-commit');
     const heldOwn=!playerNpcDraw?holdOneOwnRead():null;
     clock=Math.max(clock+1000,Date.now()+1000);
-    await active.getByRole('button',{name:'Готово',exact:true}).click();
-    await A.waitForFunction(id=>Game.SocialBattles.controller.state.views.get(id)?.revealed===true,id,{timeout:15000});
+    let ackLossProof=null;
+    if(authoredCommitAckLoss){
+     // Lose exactly one genuine successful signed commit response, after
+     // the fixture handler has persisted the move. The UI must retry itself.
+     const endpoint=origin+'/v1/battles/'+id+'/commit',attempts=[];
+     const snapshot=async()=>({
+      battle:sqlite.prepare('SELECT * FROM gameplay_battles WHERE battle_id=?').get(id),
+      commits:sqlite.prepare('SELECT * FROM gameplay_battle_text_commits WHERE battle_id=? ORDER BY side').all(id),
+      receipts:sqlite.prepare('SELECT * FROM gameplay_command_receipts WHERE battle_id=? ORDER BY command_id').all(id),
+      events:sqlite.prepare('SELECT * FROM gameplay_event_outbox WHERE battle_id=? ORDER BY version,event_id').all(id),
+      votes:sqlite.prepare('SELECT * FROM gameplay_social_votes WHERE battle_id=? ORDER BY vote_id').all(id),
+      results:sqlite.prepare('SELECT * FROM ordinary_draft_result WHERE battle_id=?').all(id),
+      progress:await readOrdinaryProgressSnapshot(db)
+     });
+     const before=await snapshot();let routeError=null;
+     assert.equal(before.commits.filter(r=>r.side==='A').length,0);
+     const intercept=async route=>{
+      try{
+       const request=route.request(),headers=await request.allHeaders(),raw=request.postDataBuffer();
+       if(request.method()!=='POST'||request.url()!==endpoint||headers['session-id']!=='ordinary-browser-session-0'||!raw){await route.continue();return;}
+       assert.ok(headers['signature-nonce']&&headers.signature&&headers['signature-timestamp']);
+       const body=raw.toString('utf8'),op=JSON.parse(body),nonce=headers['signature-nonce'];
+       assert.ok(op.commandId&&Object.values(op.textIntent).some(x=>x.finalText===authoredLine));
+       assert.ok(attempts.length<2,'unexpected extra commit attempt');
+       const upstream=await route.fetch({maxRetries:0,maxRedirects:0});
+       assert.equal(upstream.url(),endpoint);assert.equal(upstream.status(),200);
+       const ack=await upstream.json(),saved=await snapshot();
+       assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').get(headers['session-id'],nonce).n,1);
+       const own=saved.commits.filter(r=>r.side==='A');assert.equal(own.length,1);
+       assert.equal(own[0].signed_session_id,headers['session-id']);
+       assert.ok([own[0].attack_text,own[0].defense_text].includes(authoredLine));
+       assert.equal(saved.votes.length,1);assert.equal(saved.results.length,0);
+       assert.ok(ack.view?.selfCommitted&&ack.view?.revealed);
+       attempts.push({body,nonce,ack,saved});
+       if(attempts.length===1){assert.equal(ack.replayed,false);assert.equal(own[0].signed_nonce,nonce);await route.abort('failed');}
+       else await route.fulfill({response:upstream});
+      }catch(e){routeError=String(e);await route.abort('failed').catch(()=>{});}
+     };
+     try{
+      await A.route(endpoint,intercept);
+      await active.getByRole('button',{name:'Готово',exact:true}).click();
+      await A.waitForFunction(id=>Game.SocialBattles.controller.state.views.get(id)?.revealed===true,id,{timeout:15000});
+      assert.equal(routeError,null);assert.equal(attempts.length,2);
+      const [first,retry]=attempts;assert.equal(first.body,retry.body);assert.notEqual(first.nonce,retry.nonce);
+      assert.equal(retry.ack.replayed,true);assert.deepEqual(retry.saved,first.saved);
+      assert.equal(first.saved.commits.filter(r=>r.side==='A').length,1);
+      assert.equal(first.saved.receipts.length,before.receipts.length+1);
+      assert.equal(first.saved.progress.snapshot.ledger.filter(r=>r.relatedEvent===id&&r.reason==='battle_entry').length,1);
+      assert.equal(await active.locator('.sb-commit').count(),0);
+      assert.equal(await active.locator('.sb-dialogue textarea,.sb-dialogue input,.sb-dialogue [contenteditable="true"]').count(),0);
+      ackLossProof=first.saved.votes[0].vote_id;
+     }finally{await A.unroute(endpoint,intercept);}
+    }else{
+     await active.getByRole('button',{name:'Готово',exact:true}).click();
+     await A.waitForFunction(id=>Game.SocialBattles.controller.state.views.get(id)?.revealed===true,id,{timeout:15000});
+    }
     const closed=JSON.parse(sqlite.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(id).state_json);
     let recognized='A_WIN',pendingReturnVote=null;
     if(playerNpcDraw){
@@ -719,6 +775,11 @@ async function run(browser,tree,tls){
      assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM gameplay_battle_text_commits WHERE battle_id=? AND side='A'").get(id).n,1);
      assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM gameplay_social_npc_ballots WHERE vote_id=?').get(pendingReturnVote).n,7);
      console.log(tree+' ORDINARY_PLAYER_NPC_PENDING_VOTE_RETURN_BROWSER_PASS');
+     if(authoredCommitAckLoss){
+      assert.equal(ackLossProof,pendingReturnVote);
+      assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM ordinary_draft_ledger WHERE battle_id=? AND reason='battle_entry'").get(id).n,1);
+      console.log(tree+' ORDINARY_PLAYER_NPC_AUTHORED_COMMIT_ACK_LOSS_BROWSER_PASS');
+     }
     }
     if(legacyIsolationBefore){
      const {key,legacy,progress:before,result,battle,local}=legacyIsolationBefore;

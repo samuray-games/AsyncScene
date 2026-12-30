@@ -884,10 +884,11 @@ jobs:
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_DRAW_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_HISTORY_BROWSER_PASS" "$log"
           done
-          ORDINARY_BROWSER_PENDING_VOTE_RETURN=1 ORDINARY_BROWSER_PLAYER_NPC_DRAW=1 ORDINARY_BROWSER_PLAYER_NPC_AUTHORED=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          ORDINARY_BROWSER_AUTHORED_COMMIT_ACK_LOSS=1 ORDINARY_BROWSER_PENDING_VOTE_RETURN=1 ORDINARY_BROWSER_PLAYER_NPC_DRAW=1 ORDINARY_BROWSER_PLAYER_NPC_AUTHORED=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_AUTHORED_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_PENDING_VOTE_RETURN_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_AUTHORED_COMMIT_ACK_LOSS_BROWSER_PASS" "$log"
           done
 
       - name: Actual active signed ordinary incoming NPC encounter and saved outcome
