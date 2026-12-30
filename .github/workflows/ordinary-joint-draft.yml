@@ -77,6 +77,18 @@ jobs:
           WRANGLER_SEND_METRICS: 'false'
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
         run: npm install --no-save --package-lock=false wrangler@4.154.0
+      - name: Actual generated identity returning login after native D1 restart and settled ordinary NPC battle (fictional local only)
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --prefix gameplay-server/production --ignore-scripts --no-audit --no-fund
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-native-identity-relogin.local.test.mjs | tee "$log"
+          grep -Fq '"marker":"R199_NATIVE_GENERATED_IDENTITY_RELOGIN_SETTLEMENT_PASS"' "$log"
       - name: Fictional staging entrypoint local bundle dry run (no cloud deployment)
         env:
           WRANGLER_SEND_METRICS: 'false'
