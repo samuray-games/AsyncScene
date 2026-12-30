@@ -5,7 +5,9 @@ import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {insertFictionalProfileSession,signedProfileFixtureRequest} from './fixtures/ordinary-progress/ordinary-profile-signing-fixture.mjs';
 import vm from 'node:vm';
-import {readOrdinaryProgressSnapshot} from '../src/ordinary-progress/ordinary-progress-store.mjs';
+import {readOrdinaryProgressSnapshot,createOrdinaryProgressStore} from '../src/ordinary-progress/ordinary-progress-store.mjs';
+import {projectOrdinaryPlayerProgress} from '../src/ordinary-progress/ordinary-progress-view.local.mjs';
+import {ordinaryNetworkActorId} from '../src/ordinary-progress/ordinary-network-entry.mjs';
 import {createOrdinaryStagingCompositionDraft} from '../src/ordinary-progress/ordinary-staging-composition-draft.mjs';
 
 const origin='https://ordinary-admission.example';
@@ -152,6 +154,20 @@ test('generated fictional ordinary signed profile and mailbox baseline versus gr
   const me='/v1/me',mail='/v1/ordinary/private-messages?after=0';
   const first=await measure(original,'baseline-me',me),second=await measure(improved,'candidate-me',me);assert.deepEqual(second,first);
   assert.equal(first.status,200);assert.equal(first.body.role,'citizen');assert.equal(first.body.ordinaryProgressMode,'server-owned');assert.equal(first.body.ordinaryProgress.kind,'available');assert.equal(first.body.ordinaryProgress.progress.points,10);
+  const ownId=ordinaryNetworkActorId(a),reader=createOrdinaryProgressStore(db);
+  // Independent oracle: unchanged full-snapshot reader + original own role filter
+  // and projection. Both R48 entrypoints import the current composition/store.
+  assert.equal(before.snapshot.players.filter(p=>p.actorId===ownId&&p.role==='citizen').length,1);
+  const oracle=await originalOwnProgressOracle(db,ownId);assert.equal(oracle.kind,'available');
+  assert.deepEqual(await reader.readExistingOrdinaryCitizen(ownId),oracle);
+  assert.equal(second.body.actorId,ownId);
+  assert.deepEqual(second.body.ordinaryProgress,oracle);
+  const crowdId=Object.keys(npcNames)[0];assert.ok(before.snapshot.players.some(p=>p.actorId===crowdId&&p.role==='crowd'));
+  for(const id of [crowdId,'worldBank',ordinaryNetworkActorId({personId:'fictional_missing_reader'})]){
+   const unavailable=await originalOwnProgressOracle(db,id);
+   assert.deepEqual(unavailable,{kind:'unavailable'});
+   assert.deepEqual(await reader.readExistingOrdinaryCitizen(id),unavailable);
+  }
   const box=await measure(original,'baseline-mailbox',mail),betterBox=await measure(improved,'candidate-mailbox',mail);assert.deepEqual(betterBox,box);
   assert.equal(box.status,200);assert.deepEqual(box.body.npcStickers,[]);assert.deepEqual(box.body.messages,[]);
   // Absent or false opt-ins retain existing mailbox and omit the sidecar.
@@ -161,6 +177,7 @@ test('generated fictional ordinary signed profile and mailbox baseline versus gr
    assert.deepEqual(x,y);assert.equal(x.status,200);assert.equal(Object.hasOwn(x.body,'npcStickers'),false);
   }
   assert.deepEqual(await image(),oldImage);assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
+  console.log('R121_NATIVE_OWN_PROGRESS_ORACLE_D1_PASS');
   // Disposable generated fixture only: remove required readiness trigger.
   await db.prepare('DROP TRIGGER ordinary_draft_npc_initiative_receipt_create').run();
   const rejectedBefore=await image();
@@ -171,4 +188,48 @@ test('generated fictional ordinary signed profile and mailbox baseline versus gr
   console.log('R48_SIGNED_COMPOSITION_EQUIVALENCE_D1_PASS');
   console.log(JSON.stringify({marker:'R48_SIGNED_COMPOSITION_EQUIVALENCE_D1_PASS',metrics,exactRowsUnchanged:true,canonicalMe:true,canonicalMailbox:true,flagsOff:true,missingSchema503:true,scope:'ordinary-fictional-composition-only',ownerLoginMeasured:false}));
  }finally{await dispose();}
+});
+
+async function originalOwnProgressOracle(db,actorId){
+ const {snapshot}=await readOrdinaryProgressSnapshot(db);
+ if(snapshot.players.filter(p=>p.actorId===actorId&&p.role==='citizen').length!==1)return {kind:'unavailable'};
+ return projectOrdinaryPlayerProgress(snapshot,actorId);
+}
+
+// Actual native D1, separate disposable fictional fixtures, not a hosted DB.
+// The mutation is explicit test setup; after it neither reader may write.
+test('native own-progress read fails closed for missing actual dependencies',async()=>{
+ assert.equal(process.env.ORDINARY_COMBINED_EQUAL_VOTES_D1,'1');
+ const actorId='fictional_r121_reader';
+ const mutants=[
+  ['table','DROP TABLE ordinary_draft_win_award'],
+  ['column','ALTER TABLE ordinary_draft_ledger RENAME COLUMN amount TO r121_missing_amount'],
+  ['revision','DELETE FROM ordinary_draft_revision WHERE singleton=1']
+ ];
+ for(const [label,mutation] of mutants){
+  const {db,dispose}=await openCombinedFixture();
+  try{
+   await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence,weekly,awards_known,week_start) VALUES (?,'citizen',10,0,0,0,0,1,0)").bind(actorId).run();
+   const reader=createOrdinaryProgressStore(db);
+   const expected=await originalOwnProgressOracle(db,actorId);
+   assert.equal(expected.kind,'available');
+   assert.deepEqual(await reader.readExistingOrdinaryCitizen(actorId),expected);
+   await db.prepare(mutation).run();
+   async function progressImage(){
+    const schema=(await db.prepare("SELECT name,sql FROM sqlite_schema WHERE type='table' AND name IN ('ordinary_draft_progress','ordinary_draft_ledger','ordinary_draft_result','ordinary_draft_win_award','ordinary_draft_revision') ORDER BY name").all()).results;
+    const rows=[];
+    for(const {name,sql} of schema){
+     assert.match(name,/^[a-zA-Z0-9_]+$/);
+     rows.push([name,sql,(await db.prepare('SELECT * FROM "'+name+'"').all()).results.map(r=>JSON.stringify(r)).sort()]);
+    }
+    return rows;
+   }
+   const before=await progressImage();
+   await assert.rejects(()=>originalOwnProgressOracle(db,actorId),undefined,label+' original snapshot');
+   await assert.rejects(()=>reader.readExistingOrdinaryCitizen(actorId),undefined,label+' own view');
+   assert.deepEqual(await progressImage(),before,label+' read mutated state');
+   assert.equal((await db.prepare('PRAGMA foreign_key_check').all()).results.length,0);
+  }finally{await dispose();}
+ }
+ console.log('R121_NATIVE_OWN_PROGRESS_FAILURE_PARITY_D1_PASS');
 });

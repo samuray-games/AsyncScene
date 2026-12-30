@@ -25,9 +25,37 @@ export async function readOrdinaryProgressSnapshot(db,{dailyRepUtcDraft=false}={
 // No role, balance, week anchor, or legacy local history is caller-provided.
 export function createOrdinaryProgressStore(db){
  async function readExistingOrdinaryCitizen(actorId){
-  const {snapshot}=await readOrdinaryProgressSnapshot(db);
-  if(snapshot.players.filter(p=>p.actorId===actorId&&p.role==='citizen').length!==1)return {kind:'unavailable'};
-  return projectOrdinaryPlayerProgress(snapshot,actorId);
+  const batch=await db.batch([
+   db.prepare('SELECT actor_id AS actorId,role,points,rep,wins,influence,weekly,awards_known AS awardsKnown,week_start AS weekStart FROM ordinary_draft_progress WHERE actor_id=? ORDER BY rowid').bind(typeof actorId==='string'&&actorId?actorId:null),
+   db.prepare('SELECT COUNT(actor_id) AS actorCount,COUNT(role) AS roleCount,COUNT(points) AS pointsCount,COUNT(rep) AS repCount,COUNT(wins) AS winsCount,COUNT(influence) AS influenceCount,COUNT(weekly) AS weeklyCount,COUNT(awards_known) AS awardsKnownCount,COUNT(week_start) AS weekStartCount,COUNT(rowid) AS rowidCount FROM ordinary_draft_progress'),
+   db.prepare('SELECT COUNT(entry_id) AS entryCount,COUNT(source_id) AS sourceCount,COUNT(target_id) AS targetCount,COUNT(amount) AS amountCount,COUNT(reason) AS reasonCount,COUNT(battle_id) AS battleCount,COUNT(currency) AS currencyCount,COUNT(sequence) AS sequenceCount FROM ordinary_draft_ledger'),
+   db.prepare('SELECT COUNT(battle_id) AS battleCount,COUNT(citizen_winner_id) AS citizenWinnerCount,COUNT(sequence) AS sequenceCount FROM ordinary_draft_result'),
+   db.prepare('SELECT COUNT(actor_id) AS actorCount,COUNT(threshold) AS thresholdCount FROM ordinary_draft_win_award'),
+   db.prepare('SELECT revision FROM ordinary_draft_revision WHERE singleton=1')]);
+  // Preserve the global read dependencies and required revision, but do not
+  // materialize unrelated history for the existing own-profile projection.
+  if(!Array.isArray(batch)||batch.length!==6||Array.from(batch).some(leg=>leg?.success!==true||!Array.isArray(leg.results)))throw new Error('ORDINARY_PROGRESS_READ_FAILED');
+  const [p,progress,ledger,results,awards,v]=batch;
+  const probes=[
+   [progress,['actorCount','roleCount','pointsCount','repCount','winsCount','influenceCount','weeklyCount','awardsKnownCount','weekStartCount','rowidCount']],
+   [ledger,['entryCount','sourceCount','targetCount','amountCount','reasonCount','battleCount','currencyCount','sequenceCount']],
+   [results,['battleCount','citizenWinnerCount','sequenceCount']],
+   [awards,['actorCount','thresholdCount']]];
+  for(const [probe,aliases] of probes){
+   const row=probe.results[0];
+   if(probe.results.length!==1||!row||aliases.some(alias=>!Object.hasOwn(row,alias)||!Number.isSafeInteger(row[alias])||row[alias]<0))throw new Error('ORDINARY_PROGRESS_READ_FAILED');
+  }
+  // Read the required revision exactly as the original full snapshot does.
+  if(!v.results[0]||!Object.hasOwn(v.results[0],'revision'))throw new Error('ORDINARY_PROGRESS_READ_FAILED');
+  if(Array.from(p.results).some(row=>!row||typeof row!=='object'||Array.isArray(row)))throw new Error('ORDINARY_PROGRESS_READ_FAILED');
+  const rows=p.results.filter(row=>row.actorId===actorId);
+  if(rows.filter(row=>row.role==='citizen').length!==1)return {kind:'unavailable'};
+  const localWeekly={},localWeekStart={};
+  for(const row of rows){
+   if(row.weekly!==null)localWeekly[row.actorId]=row.weekly;
+   if(row.weekStart!==null)localWeekStart[row.actorId]=row.weekStart;
+  }
+  return projectOrdinaryPlayerProgress({players:rows,localWeekly,localWeekStart},actorId);
  }
  async function admitNewOrdinaryCitizen(actorId){
   const {snapshot,revision}=await readOrdinaryProgressSnapshot(db);
