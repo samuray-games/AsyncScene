@@ -55,7 +55,8 @@ function showUnavailable(UI){
  const b=d.createElement("button");b.type="button";b.className="btn";b.textContent="Вернуться в локальную игру";b.addEventListener("click",()=>returnLocal(status));
  const retry=d.createElement("button");retry.type="button";retry.className="btn";retry.id="ordinaryNetworkRetry";
  retry.textContent="Повторить подключение";retry.hidden=true;retry.addEventListener("click",()=>root.location.reload());
- const unavailable=text=>{if(!boundSessionId){status.textContent=text;retry.hidden=false;}};
+ const unavailable=text=>{status.textContent=text;retry.hidden=false;};
+ const sessionChanged=()=>unavailable("Сетевой вход изменился. Повтори подключение.");
  panel.append(title,info,b,retry,status);d.body.appendChild(panel);b.focus();
  // Existing session and native own-profile read are mandatory. No signup,
  // key allocation, admission, local-wallet import, or production requests.
@@ -85,7 +86,7 @@ function showUnavailable(UI){
   info.textContent="Отдельный сетевой профиль. Локальная игра не запущена.";
   panel.append(target);await G.SocialBattles?.boot?.();
   const territorySession=await G.SocialSession.getSession(cfg.apiOrigin);
-  if(territorySession?.sessionId!==session.sessionId)return;
+  if(territorySession?.sessionId!==session.sessionId){sessionChanged();return;}
   const zones=G.OrdinaryTerritory?.zones;
   if(zones&&Object.hasOwn(zones,me.ordinaryTerritoryId)&&typeof api.moveOrdinaryTerritory==="function"){
    const section=d.createElement("section"),label=d.createElement("label"),select=d.createElement("select"),notice=d.createElement("p");
@@ -115,12 +116,13 @@ function showUnavailable(UI){
    const module=await import("../social/ordinary-public-chat.local.mjs");
    const privateModule=cfg.privateChat===true?await import("../social/ordinary-private-chat.local.mjs"):null;
    const fresh=await G.SocialSession.getSession(cfg.apiOrigin);
-   if(fresh?.sessionId===session.sessionId){
+   if(fresh?.sessionId!==session.sessionId){sessionChanged();return;}
+   {
     let privateUI=null,panelUI=null;
     if(cfg.networkPanels===true){
      const layout=await import("../social/ordinary-network-panels.local.mjs");
      const latest=await G.SocialSession.getSession(cfg.apiOrigin);
-     if(latest?.sessionId!==session.sessionId)return;
+     if(latest?.sessionId!==session.sessionId){sessionChanged();return;}
      panelUI=layout.mountOrdinaryNetworkPanels(target,panel,{privateChat:!!privateModule});
     }
     const ownActorId="ordinary-network-"+me.actorId;
@@ -129,7 +131,9 @@ function showUnavailable(UI){
     if(privateModule&&publicUI)privateUI=privateModule.mountOrdinaryPrivateChat(target,cfg,session.sessionId,ownActorId,publicUI);
    }
   }
- })().catch(()=>unavailable("Не удалось подтвердить сетевой профиль. Попробуй подключиться снова."));
+ })().catch(()=>unavailable(boundSessionId
+   ?"Не удалось завершить подключение. Повтори подключение."
+   :"Не удалось подтвердить сетевой профиль. Попробуй подключиться снова."));
  // ui-boot is deferred before the social session/API/renderer scripts.
  // At readyState "interactive" they may not have executed yet.
  if(G.SocialSession&&G.SocialApi&&G.SocialBattles&&G.SocialSpectator)connect();
