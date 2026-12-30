@@ -30,7 +30,18 @@ export function createOwnOrdinaryNpcContactsDraft({db,ordinaryNpcRoster}){
    // One finite-roster query per round. First round returns at most one row
    // per NPC; only invalid candidates need later bounded keyset pages.
    // Freeze each NPC's existing rowid ceiling to avoid chasing new inserts.
-   const rows=(await db.prepare(`WITH requested(npc_id,after_pos,max_pos) AS (VALUES ${pending.map(()=>'(?,?,?)').join(',')}),
+   const sql=limit===1?`WITH requested(npc_id,after_pos,max_pos) AS (VALUES ${pending.map(()=>'(?,?,?)').join(',')}),
+     first_rows AS (
+      SELECT r.npc_id AS npcId,MIN(r.rowid) AS contact_pos,MAX(r.rowid) AS contact_ceiling
+      FROM requested q JOIN ordinary_draft_private_npc_reply r ON r.npc_id=q.npc_id
+      JOIN ordinary_draft_profile_admission a ON a.actor_id=r.owner_actor_id
+      JOIN ordinary_draft_public_messages m ON m.message_id=r.source_message_id AND m.author_actor_id=a.actor_id
+      JOIN ordinary_draft_progress p ON p.actor_id=r.npc_id AND p.role='crowd'
+      WHERE a.person_id=? AND r.decision='reply' AND m.text IS NOT NULL AND m.sticker_id IS NULL AND m.trophy_battle_id IS NULL
+       AND (q.after_pos IS NULL OR r.rowid>q.after_pos) AND (q.max_pos IS NULL OR r.rowid<=q.max_pos)
+      GROUP BY r.npc_id)
+     SELECT f.contact_pos,r.reply_id AS messageId,f.npcId,r.reply_text AS text,r.created_at_server AS createdAtServer,f.contact_ceiling
+     FROM first_rows f JOIN ordinary_draft_private_npc_reply r ON r.rowid=f.contact_pos ORDER BY f.npcId`:`WITH requested(npc_id,after_pos,max_pos) AS (VALUES ${pending.map(()=>'(?,?,?)').join(',')}),
      ranked AS (
       SELECT r.rowid AS contact_pos,r.reply_id AS messageId,r.npc_id AS npcId,r.reply_text AS text,r.created_at_server AS createdAtServer,
        MAX(r.rowid) OVER(PARTITION BY r.npc_id) AS contact_ceiling,
@@ -41,7 +52,9 @@ export function createOwnOrdinaryNpcContactsDraft({db,ordinaryNpcRoster}){
       JOIN ordinary_draft_progress p ON p.actor_id=r.npc_id AND p.role='crowd'
       WHERE a.person_id=? AND r.decision='reply' AND m.text IS NOT NULL AND m.sticker_id IS NULL AND m.trophy_battle_id IS NULL
        AND (q.after_pos IS NULL OR r.rowid>q.after_pos) AND (q.max_pos IS NULL OR r.rowid<=q.max_pos))
-     SELECT * FROM ranked WHERE contact_rank<=? ORDER BY npcId,contact_pos`).bind(...pending.flatMap(x=>[x.npcId,x.after,x.ceiling]),verifiedPersonId,limit).all()).results;
+     SELECT * FROM ranked WHERE contact_rank<=? ORDER BY npcId,contact_pos`;
+   const args=[...pending.flatMap(x=>[x.npcId,x.after,x.ceiling]),verifiedPersonId];if(limit!==1)args.push(limit);
+   const rows=(await db.prepare(sql).bind(...args).all()).results;
    if(!Array.isArray(rows))throw Error('ordinary NPC contacts unavailable');
    const next=[];
    for(const item of pending){
