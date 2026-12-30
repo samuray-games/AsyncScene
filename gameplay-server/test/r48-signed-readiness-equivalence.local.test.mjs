@@ -160,7 +160,7 @@ test('generated fictional ordinary signed profile and mailbox baseline versus gr
   assert.equal(before.snapshot.players.filter(p=>p.actorId===ownId&&p.role==='citizen').length,1);
   const oracle=await originalOwnProgressOracle(db,ownId);assert.equal(oracle.kind,'available');
   assert.deepEqual(await reader.readExistingOrdinaryCitizen(ownId),oracle);
-  assert.equal(second.body.actorId,ownId);
+  assert.equal(second.body.actorId,a.personId);
   assert.deepEqual(second.body.ordinaryProgress,oracle);
   const crowdId=Object.keys(npcNames)[0];assert.ok(before.snapshot.players.some(p=>p.actorId===crowdId&&p.role==='crowd'));
   for(const id of [crowdId,'worldBank',ordinaryNetworkActorId({personId:'fictional_missing_reader'})]){
