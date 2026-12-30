@@ -27,7 +27,7 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
   const enabled=config.npcPrivateStickers===true&&Array.isArray(rows)&&typeof api.sendOrdinaryNpcPrivateSticker==="function";
   if(enabled===!!npcPicker)return false;
   if(!enabled){npcPicker?.dispose();npcPicker=null;}
-  else{let mounted=null;mounted=mountNetworkStickerPicker(npcForm,{api,channel:"npc-private",current:()=>current()&&npcPicker===mounted,recipient:()=>trophyOpen?null:npcSelected,refresh:poll,status});npcPicker=mounted;}
+  else{let mounted=null;mounted=mountNetworkStickerPicker(npcForm,{api,channel:"npc-private",current:()=>current()&&npcPicker===mounted,recipient:()=>trophyOpen?null:npcSelected,recipientName:()=>{const name=npcSelected?npcContacts().get(npcSelected):null;return typeof name==="string"&&name.trim()?name:null;},refresh:poll,status});npcPicker=mounted;}
   return true;
  }
  const npcContacts=()=>knownNpcContacts??new Map([...npcReplies.values(),...npcStickers.values()].map(r=>[r.npcId,r.npcDisplayName]));

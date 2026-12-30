@@ -16,25 +16,26 @@ function serve(tree){
  return createServer((req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1');
   if(url.pathname==='/'){
-   const late=url.searchParams.get('case')==='late',scroll=url.searchParams.get('case')==='npc-scroll',familiar=url.searchParams.get('case')==='npc-familiar',historical=url.searchParams.get('historical')==='1',sticker=scroll||familiar||url.searchParams.get('case')==='npc-sticker';
+   const late=url.searchParams.get('case')==='late',scroll=url.searchParams.get('case')==='npc-scroll',familiar=url.searchParams.get('case')==='npc-familiar',npcSwitch=url.searchParams.get('case')==='npc-sticker-switch',historical=url.searchParams.get('historical')==='1',sticker=scroll||familiar||npcSwitch||url.searchParams.get('case')==='npc-sticker';
    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
    return res.end(`<!doctype html><meta charset="utf-8"><body><div id="mount"><section id="public"><div id="preview" hidden></div></section></div>
    <script type="module">
    import {mountOrdinaryPrivateChat} from "/social/ordinary-private-chat.local.mjs";
    const root=document.getElementById("mount"),publicPanel=document.getElementById("public"),preview=document.getElementById("preview");
-   let active="A",releaseLate=null,releaseStickerAck=null,withdrawn=false,stickerCapability=false;const queues={A:[],B:[]};
+   let active="A",releaseLate=null,releaseStickerAck=null,rejectStickerAck=null,withdrawn=false,stickerCapability=false;const queues={A:[],B:[]};
    const row=${JSON.stringify(reply)},human=${JSON.stringify(human)};
    const full={messages:[human],nextAfter:1,hasMore:false,npcReplies:[row]};
-   const stickerEnabled=${JSON.stringify(sticker)},scrollEnabled=${JSON.stringify(scroll)},familiarEnabled=${JSON.stringify(familiar)},historical=${JSON.stringify(historical)};
+   const stickerEnabled=${JSON.stringify(sticker)},scrollEnabled=${JSON.stringify(scroll)},familiarEnabled=${JSON.stringify(familiar)},historical=${JSON.stringify(historical)},npcSwitch=${JSON.stringify(npcSwitch)};
    const rid=n=>"a2000000-0000-4000-8000-"+String(n).padStart(12,"0");
    const rx=(n,npcId="npc_rin",npcDisplayName="Рин")=>({messageId:rid(n),kind:"npc-private-reaction",npcId,npcDisplayName,text:"Scroll fixture "+n,createdAtServer:new Date(Date.UTC(2026,11,27,0,n)).toISOString()});
    const scrollRows=Array.from({length:14},(_,i)=>rx(14-i));let scrollReplies=scrollRows,scrollStickers=[];
    const knownRin={npcId:"npc_rin",npcDisplayName:"Рин"},knownWeak={npcId:"npc_weak",npcDisplayName:"Слабак"};
    const fifty=Array.from({length:50},(_,i)=>rx(149-i,"npc_weak","Слабак"));
    let familiarRows=historical?fifty:[row],familiarContacts=historical?[knownRin,knownWeak]:[knownRin];
+   if(npcSwitch)localStorage.removeItem("fixture-npc-stickers");
    const stored=()=>JSON.parse(localStorage.getItem("fixture-npc-stickers")||"[]");
    const empty={messages:[],nextAfter:0,hasMore:false};
-   const state=window.fixture={reads:{A:0,B:0},sends:0,stickerAckReady:false,lateReady:false,lateDelivered:false,enqueue:(id,value)=>queues[id].push(value),withdraw:()=>{withdrawn=true;},enableStickers:()=>{stickerCapability=true;}};
+   const state=window.fixture={reads:{A:0,B:0},sends:0,stickerAckReady:false,stickerOperationIds:[],stickerTargets:[],rejectStickerAck:()=>rejectStickerAck?.(),lateReady:false,lateDelivered:false,enqueue:(id,value)=>queues[id].push(value),withdraw:()=>{withdrawn=true;},enableStickers:()=>{stickerCapability=true;}};
    if(scrollEnabled){state.scrollStep=step=>{
     if(step===1)scrollReplies=[rx(15,"npc_weak","Слабак"),...scrollRows];
     if(step===2)scrollStickers=[{messageId:rid(16),kind:"npc-private-sticker",npcId:"npc_weak",npcDisplayName:"Слабак",content:{stickerId:"046-0001"},createdAtServer:"2026-12-27T00:16:00.000Z"}];
@@ -54,18 +55,19 @@ function serve(tree){
      if(familiarEnabled&&sessionId==="A")return Promise.resolve({messages:after?[]:[human],nextAfter:1,hasMore:false,npcReplies:familiarRows,npcStickers:[],...(familiarContacts===undefined?{}:{npcContacts:familiarContacts})});
      if(scrollEnabled&&sessionId==="A")return Promise.resolve({messages:after?[]:[human],nextAfter:1,hasMore:false,npcReplies:scrollReplies,npcStickers:scrollStickers});
      if(sessionId==="A"&&${JSON.stringify(late)}&&!state.lateReady){state.lateReady=true;return new Promise(resolve=>{releaseLate=()=>{state.lateDelivered=true;resolve(full);};});}
-     return Promise.resolve(queues[sessionId].shift()||(sessionId==="A"&&!withdrawn?{...full,messages:after?[]:[human],nextAfter:Math.max(1,after),...(stickerEnabled&&stickerCapability?{npcStickers:stored()}:{})}:{...empty,nextAfter:after}));
+     return Promise.resolve(queues[sessionId].shift()||(sessionId==="A"&&!withdrawn?{...full,messages:after?[]:[human],nextAfter:Math.max(1,after),...(stickerEnabled&&stickerCapability?{npcStickers:stored()}:{}),...(npcSwitch?{npcContacts:[knownRin,knownWeak]}:{})}:{...empty,nextAfter:after}));
     },
     listBattles:async()=>({battles:[]}),dispose(){},sendOrdinaryPrivateMessage(){state.sends++;throw Error("unexpected write");},
     sendOrdinaryNpcPrivateSticker(clientOperationId,npcId,stickerId){
+     state.stickerTargets.push(npcId);state.stickerOperationIds.push(clientOperationId);
      if(!stickerEnabled||npcId!=="npc_rin"||stickerId!=="046-0001")throw Error("unexpected sticker");
      state.sends++;
      const message={messageId:"22222222-2222-4222-8222-222222222222",kind:"npc-private-sticker",npcId,npcDisplayName:"Рин",content:{stickerId},createdAtServer:"2026-12-27T00:01:00.000Z"};
      state.stickerAckReady=true;
-     return new Promise(resolve=>{releaseStickerAck=()=>{localStorage.setItem("fixture-npc-stickers",JSON.stringify([message]));resolve({ok:true,clientOperationId,message});};});
+     return new Promise((resolve,reject)=>{releaseStickerAck=()=>{localStorage.setItem("fixture-npc-stickers",JSON.stringify([message]));resolve({ok:true,clientOperationId,message});};rejectStickerAck=()=>reject(new Error("fixture sticker rejection"));});
     }
    });
-   window.Game={NPC:{PLAYERS:[{id:"npc_rin",name:"Рин",role:"crowd"},...((scrollEnabled||familiarEnabled)?[{id:"npc_weak",name:"Слабак",role:"crowd"}]:[])]},OrdinaryTrophies:scrollEnabled?{fromNetworkView(){},renderNetworkCard(){}}:undefined,OrdinaryGameplayEntry:{networkMount:()=>root,acceptsSession:id=>id===active},
+   window.Game={NPC:{PLAYERS:[{id:"npc_rin",name:"Рин",role:"crowd"},...((scrollEnabled||familiarEnabled||npcSwitch)?[{id:"npc_weak",name:"Слабак",role:"crowd"}]:[])]},OrdinaryTrophies:scrollEnabled?{fromNetworkView(){},renderNetworkCard(){}}:undefined,OrdinaryGameplayEntry:{networkMount:()=>root,acceptsSession:id=>id===active},
    SocialConfig:{ordinaryDraftConfig:()=>({privateChat:true})},SocialSession:{SESSION_EVENT:"fixture-session-change"},SocialApi:{create:({sessionId})=>apiFor(sessionId)}};
    const mount=id=>mountOrdinaryPrivateChat(root,{apiOrigin:location.origin,revisionChat:false,npcPrivateStickers:stickerEnabled},id,"ordinary-network-"+id,{panel:publicPanel,privatePreview:preview});
    mount("A");
@@ -166,6 +168,25 @@ try{
    assert.equal(await log.getByText(human.content.text,{exact:true}).count(),1);
    assert.deepEqual(errors,[]);
    console.log(tree+' ORDINARY_NPC_STICKER_COMPONENT_BROWSER_PASS');
+   await page.goto(origin+'/?case=npc-sticker-switch',{waitUntil:'domcontentloaded'});await contact().waitFor({state:'visible'});await contact().click();
+   await page.evaluate(()=>window.fixture.enableStickers());await page.getByRole('button',{name:'Стикеры',exact:true}).waitFor({state:'visible'});await page.getByRole('button',{name:'Стикеры',exact:true}).click();
+   const switchPicker=page.locator('.ordinary-network-sticker-picker'),switchSend=switchPicker.getByRole('button',{name:'Отправить: О, свои!',exact:true}),switchStatus=page.locator('#ordinaryNetworkPrivateChat > p[role="status"]'),weakSwitch=page.getByRole('button',{name:'Слабак · NPC',exact:true});
+   await switchSend.press('Enter');await page.waitForFunction(()=>window.fixture.stickerOperationIds.length===1);await page.evaluate(()=>window.fixture.rejectStickerAck());
+   await page.waitForFunction(()=>document.querySelector('#ordinaryNetworkPrivateChat > p[role="status"]')?.textContent==='Не удалось подтвердить стикер.');
+   assert.equal(await switchStatus.textContent(),'Не удалось подтвердить стикер.','same-target error text remains unchanged');
+   await page.waitForFunction(()=>{const button=document.querySelector('#ordinaryNetworkPrivateChat .ordinary-network-sticker-picker')?.shadowRoot?.querySelector('button[aria-label="Отправить: О, свои!"]');return !!button&&!button.disabled;});
+   await switchSend.press('Enter');await page.waitForFunction(()=>window.fixture.stickerOperationIds.length===2);
+   await weakSwitch.click();assert.equal(await weakSwitch.getAttribute('aria-pressed'),'true');assert.equal(await switchPicker.isVisible(),false);
+   await weakSwitch.focus();assert.equal(await page.evaluate(()=>document.activeElement===document.querySelector('[data-npc-contact="npc_weak"]')),true,'establish B focus before rejection');
+   await page.evaluate(()=>window.fixture.rejectStickerAck());
+   await page.waitForFunction(()=>document.querySelector('#ordinaryNetworkPrivateChat > p[role="status"]')?.textContent==='Не удалось подтвердить стикер для Рин.');
+   assert.equal(await switchStatus.textContent(),'Не удалось подтвердить стикер для Рин.');
+   assert.equal(await weakSwitch.getAttribute('aria-pressed'),'true');assert.equal(await switchPicker.isVisible(),false);
+   assert.equal(await page.evaluate(()=>document.activeElement===document.querySelector('[data-npc-contact="npc_weak"]')),true,'late failure must not steal focus from B');
+   assert.deepEqual(await page.evaluate(()=>window.fixture.stickerTargets),['npc_rin','npc_rin']);
+   const operationIds=await page.evaluate(()=>window.fixture.stickerOperationIds);assert.equal(operationIds[0],operationIds[1],'retry keeps the same client operation ID');
+   assert.equal(await page.evaluate(()=>window.fixture.sends),2);assert.deepEqual(errors,[]);
+   console.log(tree+' ORDINARY_NPC_LATE_STICKER_STATUS_BROWSER_PASS');
    console.log(tree+' ORDINARY_PRIVATE_NPC_CONTACT_COMPONENT_BROWSER_PASS');
    await page.goto(origin+'/?case=npc-scroll',{waitUntil:'domcontentloaded'});await contact().waitFor({state:'visible'});await contact().click();
    const weak=page.getByRole('button',{name:'Слабак · NPC',exact:true});

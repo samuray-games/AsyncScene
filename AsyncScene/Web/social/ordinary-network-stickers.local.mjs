@@ -9,7 +9,7 @@ export function renderOrdinarySticker(document,id){
  image.src=assetBase+encodeURIComponent(sticker.filename);
  return image;
 }
-export function mountNetworkStickerPicker(form,{api,channel,current,recipient=()=>null,refresh,status}){
+export function mountNetworkStickerPicker(form,{api,channel,current,recipient=()=>null,recipientName=()=>null,refresh,status}){
  const d=form.ownerDocument,button=d.createElement("button"),host=d.createElement("div");
  button.type="button";button.className="btn";button.textContent="Стикеры";button.setAttribute("aria-expanded","false");
  host.hidden=true;host.style.display="none";host.className="ordinary-network-sticker-picker";form.append(button);form.after(host);
@@ -44,7 +44,7 @@ export function mountNetworkStickerPicker(form,{api,channel,current,recipient=()
  function update(){const allowed=current()&&(channel==="public"||typeof recipient()==="string");button.disabled=!allowed||inFlight;if(!allowed||!host.hidden&&directed&&target!==recipient())close();}
  const picker=createStickerPicker({mount:host,assetBase,canSend:true,onSend:async({stickerId},activation)=>{
   if(!current()||host.hidden||inFlight||!ordinaryStickerKnown(stickerId)||directed&&(!target||recipient()!==target))throw Error("STALE_STICKER_TARGET");
-  const to=target;
+  const to=target,toName=channel==="npc-private"&&recipient()===to?recipientName():null;
   if(!pending||pending.id!==stickerId||pending.to!==to)pending={id:stickerId,to,key:crypto.randomUUID()};
   const operation=pending,intent=startFocusIntent(activation);let restoreAfterAck=false;inFlight=true;
   try{
@@ -53,7 +53,7 @@ export function mountNetworkStickerPicker(form,{api,channel,current,recipient=()
    if(!current()||ack?.ok!==true||ack.clientOperationId!==operation.key||ack.message?.kind!==(channel==="npc-private"?"npc-private-sticker":"sticker")||ack.message.content?.stickerId!==operation.id||channel==="private"&&ack.message.recipientActorId!==operation.to||channel==="npc-private"&&(ack.message.npcId!==operation.to||typeof ack.message.messageId!=="string"))throw Error("STICKER_ACK");
    restoreAfterAck=!host.hidden&&target===to&&stillOwnsFocus(intent,to);
    pending=null;status.textContent="";close(restoreAfterAck);refresh();
-  }catch(e){if(current())status.textContent="Не удалось подтвердить стикер.";throw e;}
+  }catch(e){if(current())status.textContent=channel==="npc-private"&&recipient()!==to?"Не удалось подтвердить стикер для "+(typeof toName==="string"&&toName.trim()?toName:"предыдущего собеседника")+".":"Не удалось подтвердить стикер.";throw e;}
   finally{
    inFlight=false;let restore=false;
    try{update();restore=restoreAfterAck&&!button.disabled&&stillOwnsFocus(intent,to);}
