@@ -309,7 +309,17 @@
             redrawOwnProgress();
           }
         })
-        .catch(() => { if (!disposed && root.Game.OrdinaryProgressTopbar === ownSource) redrawOwnProgress(); });
+        .catch(async () => {
+          if (disposed || accessRevoked || root.Game.OrdinaryProgressTopbar !== ownSource) return;
+          redrawOwnProgress();
+          const entry = root.Game?.OrdinaryGameplayEntry;
+          if (!entry?.blocked?.() || !entry.acceptsSession?.(sessionId) ||
+              !ordinaryOwned(state.me) || state.me?.actorId !== me.actorId) return;
+          const session = await root.Game.SocialSession.getSession(apiOrigin).catch(() => null);
+          if (disposed || accessRevoked || root.Game.OrdinaryProgressTopbar !== ownSource ||
+              !ordinaryOwned(state.me) || state.me?.actorId !== me.actorId || session?.sessionId !== sessionId) return;
+          entry.notifyOwnPresentationFailure?.(sessionId, ownSource);
+        });
     }
     function acceptOwnProfile(me){
       const wasOwn = ownsOrdinaryProgress && state.me?.actorId === me?.actorId;

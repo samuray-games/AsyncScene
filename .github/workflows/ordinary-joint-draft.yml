@@ -490,8 +490,8 @@ jobs:
           set -euo pipefail
           test "$(git hash-object docs/conflict/tactical-resolver.js)" = be66af4ca1075653261d37d7384108a48fe9de1a
           test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 760480a3c0ca57d8fa140ea5ca57e8cbf2799357
-          test "$(git hash-object docs/social/social-battles-ui.js)" = ccd3e53f29ae2509f02df7bc16cedf88ac775b03
-          test "$(git hash-object AsyncScene/Web/social/social-battles-ui.js)" = ccd3e53f29ae2509f02df7bc16cedf88ac775b03
+          test "$(git hash-object docs/social/social-battles-ui.js)" = bc3f2279a3e58dd91e6c19f090de469e263c72c0
+          test "$(git hash-object AsyncScene/Web/social/social-battles-ui.js)" = bc3f2279a3e58dd91e6c19f090de469e263c72c0
           test "$(git hash-object docs/social/social-battles.css)" = d9e20099f7bd57cdba739f49e034cd699e658279
           npm ci --ignore-scripts --no-audit --no-fund
           export CHROMIUM="$(command -v chromium || command -v google-chrome)"
@@ -588,14 +588,14 @@ jobs:
           test "$(git hash-object docs/ui/ui-boot.js)" = d8dae05c541975114b611e471cf0ee1e299187e2
           test "$(git hash-object docs/ui/ui-menu.js)" = 8165f59201cbcef75525e3f7d40b912b26850b7e
           test "$(git hash-object docs/ui/ui-core.js)" = 64eb18fd47c9f3b06b5efaa5bc51976b7dab43ee
-          test "$(git hash-object docs/ui/ordinary-gameplay-entry.local.js)" = 7618fadcafd4133aa3ffdf83cb3c32b41dd2821d
+          test "$(git hash-object docs/ui/ordinary-gameplay-entry.local.js)" = 2e18a7f59cb114b5a685ac1abc8836232f6ce626
           test "$(git hash-object docs/social/ordinary-network-panels.local.mjs)" = 3b820de269e49603558e9a281122126f5fe15149
           test "$(git hash-object docs/social/social-config.js)" = 463f35fc800fbace8572b3252081d6f328e77673
           test "$(git hash-object AsyncScene/Web/index.html)" = 6ea0ef3d38e96de92d2944560deeeac716c9413b
           test "$(git hash-object AsyncScene/Web/ui/ui-boot.js)" = e1f016533b37be86e2b565336280b2f0b5d0ac3b
           test "$(git hash-object AsyncScene/Web/ui/ui-menu.js)" = b1d7d0a86c21ccefd0007589ed182b7674fd02e7
           test "$(git hash-object AsyncScene/Web/ui/ui-core.js)" = 64eb18fd47c9f3b06b5efaa5bc51976b7dab43ee
-          test "$(git hash-object AsyncScene/Web/ui/ordinary-gameplay-entry.local.js)" = 7618fadcafd4133aa3ffdf83cb3c32b41dd2821d
+          test "$(git hash-object AsyncScene/Web/ui/ordinary-gameplay-entry.local.js)" = 2e18a7f59cb114b5a685ac1abc8836232f6ce626
           test "$(git hash-object AsyncScene/Web/social/ordinary-network-panels.local.mjs)" = 3b820de269e49603558e9a281122126f5fe15149
           test "$(git hash-object AsyncScene/Web/social/social-config.js)" = 463f35fc800fbace8572b3252081d6f328e77673
           test "$(git hash-object tests/ordinary-startup-mode.browser.test.mjs)" = 860fb839245239f7909cf9923b2b1c30286d5067
@@ -870,12 +870,13 @@ jobs:
           test -n "$CHROMIUM"
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
-          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          ORDINARY_BROWSER_TOPBAR_RECOVERY=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_ENTRY_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_DIRECT_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_OUTGOING_PRICE_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_RELOAD_DURING_READ_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_SIGNED_TOPBAR_EXPLICIT_RECOVERY_BROWSER_PASS" "$log"
           done
           ORDINARY_BROWSER_PLAYER_NPC_DRAW=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           for tree in docs AsyncScene/Web; do

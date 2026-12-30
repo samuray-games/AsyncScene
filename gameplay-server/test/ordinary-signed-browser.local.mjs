@@ -68,6 +68,8 @@ if(entryPricing)assert.ok(playerNpcEntry);
 const playerNpcDirect=process.env.ORDINARY_BROWSER_PLAYER_NPC_DIRECT==='1';
 const playerNpcDraw=process.env.ORDINARY_BROWSER_PLAYER_NPC_DRAW==='1';
 const playerNpcAuthored=process.env.ORDINARY_BROWSER_PLAYER_NPC_AUTHORED==='1';
+const topbarRecovery=process.env.ORDINARY_BROWSER_TOPBAR_RECOVERY==='1';
+if(topbarRecovery)assert.ok(process.env.BROWSER_ENGINE!=='webkit'&&process.env.ORDINARY_EXPLICIT_MODE==='1'&&playerNpcEntry&&playerNpcDirect&&entryPricing&&!playerNpcDraw&&!playerNpcAuthored&&!playerNpcIncoming&&!mixed&&!panelLayout&&!desktop&&!noVote&&!continuousBrowser&&!pairCooldownBrowser&&!repeatVoter&&!publicChatEnabled&&!privateChatEnabled&&equalRank==='y','isolated outgoing Chromium topbar recovery flags');
 const privateNpcReplyEnabled=process.env.ORDINARY_BROWSER_PRIVATE_NPC_REPLY==='1';
 const cTraceEnabled=process.env.ORDINARY_BROWSER_PRIVATE_NPC_C_TRACE==='1';
 const aTraceEnabled=process.env.ORDINARY_BROWSER_PUBLIC_A_TRACE==='1';
@@ -514,7 +516,59 @@ async function run(browser,tree,tls){
    await reloadPhase(B,'npc-personal-other-occupancy');await B.locator('.sb-opponent').waitFor({state:'visible',timeout:15000});
    assert.equal(await B.locator('.sb-opponent option[value="'+target+'"]').count(),0);
    assert.equal(await B.locator('.sb-card[data-battle-id="'+id+'"]').count(),0);
-   await reloadPhase(A,'npc-personal-resume');await A.locator('.sb-card[data-battle-id="'+id+'"] .sb-commit').waitFor({state:'visible',timeout:15000});
+   if(topbarRecovery){
+    // Exercise the actual normal signed A entry, failing only the formatter
+    // import during the already-required resume of the same pending battle.
+    // The original later held-read / dispose test remains enabled.
+    const beforeProgress=await readOrdinaryProgressSnapshot(db);
+    const beforeBattle=sqlite.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(id).state_json;
+    const localBefore=await A.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,localSaves[0].key);
+    assert.deepEqual(localBefore,localSaves[0].checkpoint);
+    const formatterURL=u=>u.origin===origin&&u.pathname==='/AsyncScene/ui/ordinary-progress-topbar.local.mjs';
+    const signedMe=r=>{const u=new URL(r.url());return u.origin===origin&&u.pathname==='/v1/me'&&r.request().method()==='GET'&&r.status()===200;};
+    const formatterFailed=r=>formatterURL(new URL(r.url()))&&r.status()===503;
+    const readMe=async response=>{
+     const headers=await response.request().allHeaders();assert.equal(headers['session-id'],'ordinary-browser-session-0');assert.ok(headers['signature-nonce']);
+     const body=await response.json();assert.equal(body.actorId,a);assert.equal(body.role,'citizen');
+     assert.equal(body.ordinaryProgressMode,'server-owned');assert.equal(body.ordinaryProgress.kind,'available');
+     const values=body.ordinaryProgress.progress;
+     for(const k of ['points','rep','wins','influence'])assert.ok(Number.isSafeInteger(values[k])&&values[k]>=0);
+     return Object.fromEntries(['points','rep','wins','influence'].map(k=>[k,values[k]]));
+    };
+    let formatterFailures=0;
+    const failFormatter=route=>{formatterFailures++;return route.fulfill({status:503,headers:{'Cache-Control':'no-store'},contentType:'text/plain',body:'fictional isolated formatter failure'});};
+    await A.route(formatterURL,failFormatter,{times:1});
+    try{
+     const [response]=await Promise.all([A.waitForResponse(signedMe,{timeout:15000}),A.waitForResponse(formatterFailed,{timeout:15000}),reloadPhase(A,'npc-personal-resume-topbar-failure')]);
+     const canonical=await readMe(response);
+     await A.locator('.sb-card[data-battle-id="'+id+'"] .sb-commit').waitFor({state:'visible',timeout:15000});
+     await A.waitForFunction(actor=>Game.SocialBattles.controller?.state?.me?.actorId===actor&&Game.SocialBattles.controller.state.me.ordinaryProgress?.kind==='available'&&Game.OrdinaryProgressTopbar?.source==='social-own-progress-draft',a,{timeout:15000});
+     const retry=A.getByRole('button',{name:'Повторить подключение',exact:true});
+     await A.getByText('Не удалось показать сетевые показатели. Повтори подключение.',{exact:true}).waitFor({state:'visible',timeout:15000});
+     assert.equal(await retry.isVisible(),true);
+     const counters=['mePoints','meRep','meWins','meInfluence'];
+     assert.deepEqual(await A.evaluate(ids=>ids.map(x=>document.getElementById(x)?.textContent),counters),['—','—','—','—']);
+     assert.equal(formatterFailures,1);
+     assert.equal(await A.locator('#ordinaryNetworkBattleMount #socialBattlesRoot').count(),1);
+     assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeProgress);
+     assert.equal(sqlite.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(id).state_json,beforeBattle);
+     assert.deepEqual(await A.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,localSaves[0].key),localBefore);
+     await A.unroute(formatterURL,failFormatter);
+     const [restoredResponse]=await Promise.all([A.waitForResponse(signedMe,{timeout:15000}),navigatePhase(A,'npc-personal-topbar-explicit-retry',()=>retry.click())]);
+     const restored=await readMe(restoredResponse);assert.deepEqual(restored,canonical);
+     const expected=[restored.points,restored.rep,restored.wins,restored.influence].map(String);
+     await A.waitForFunction(({ids,values})=>ids.every((x,i)=>document.getElementById(x)?.textContent===values[i]),{ids:counters,values:expected},{timeout:15000});
+     await A.locator('.sb-card[data-battle-id="'+id+'"] .sb-commit').waitFor({state:'visible',timeout:15000});
+     assert.equal(await A.locator('#ordinaryNetworkBattleMount #socialBattlesRoot').count(),1);
+     assert.equal(await retry.isVisible(),false);assert.equal(formatterFailures,1);
+     assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeProgress);
+     assert.equal(sqlite.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(id).state_json,beforeBattle);
+     assert.deepEqual(await A.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,localSaves[0].key),localBefore);
+     console.log(tree+' ORDINARY_SIGNED_TOPBAR_EXPLICIT_RECOVERY_BROWSER_PASS');
+    }finally{await A.unroute(formatterURL,failFormatter);}
+   }else{
+    await reloadPhase(A,'npc-personal-resume');await A.locator('.sb-card[data-battle-id="'+id+'"] .sb-commit').waitFor({state:'visible',timeout:15000});
+   }
    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result').get().n,0);
    if(playerNpcDirect){
     const ready=sqlite.prepare('SELECT side,ordinary_npc_id,signed_session_id,signed_nonce FROM gameplay_battle_text_commits WHERE battle_id=?').get(id);

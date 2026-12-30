@@ -6,7 +6,7 @@ const G=root.Game=root.Game||{}, key="AsyncScene_ordinary_gameplay_mode_preferen
 let choice=null;
 try{choice=root.localStorage.getItem(key);}catch(_){}
 const blocked=choice==="server-owned";
-let boundSessionId=null, target=null;
+let boundSessionId=null, target=null, reportBoundFailure=null;
 if(blocked){
  G.OrdinaryProgressMode="server-owned";
  // Blocking script runs before ordinary markup or any deferred game render.
@@ -56,6 +56,7 @@ function showUnavailable(UI){
  const retry=d.createElement("button");retry.type="button";retry.className="btn";retry.id="ordinaryNetworkRetry";
  retry.textContent="Повторить подключение";retry.hidden=true;retry.addEventListener("click",()=>root.location.reload());
  const unavailable=text=>{status.textContent=text;retry.hidden=false;};
+ reportBoundFailure=unavailable;
  const sessionChanged=()=>unavailable("Сетевой вход изменился. Повтори подключение.");
  panel.append(title,info,b,retry,status);d.body.appendChild(panel);b.focus();
  // Existing session and native own-profile read are mandatory. No signup,
@@ -149,5 +150,9 @@ function renderMenu(state){
  const b=d.createElement("button");b.type="button";b.className="btn";b.textContent=label;
  const status=d.createElement("p");status.setAttribute("role","status");b.addEventListener("click",()=>chooseNetwork(state,status));row.append(b,status);body.appendChild(row);
 }
-G.OrdinaryGameplayEntry=Object.freeze({blocked:()=>blocked,showUnavailable,renderMenu,networkMount:()=>target,acceptsSession:id=>!!boundSessionId&&id===boundSessionId});
+G.OrdinaryGameplayEntry=Object.freeze({blocked:()=>blocked,showUnavailable,renderMenu,networkMount:()=>target,acceptsSession:id=>!!boundSessionId&&id===boundSessionId,
+ notifyOwnPresentationFailure(id,source){
+  if(!blocked||!boundSessionId||id!==boundSessionId||!source||G.OrdinaryProgressTopbar!==source||!reportBoundFailure)return false;
+  reportBoundFailure("Не удалось показать сетевые показатели. Повтори подключение.");return true;
+ }});
 })(window);
