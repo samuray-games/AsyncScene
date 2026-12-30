@@ -643,7 +643,18 @@ async function run(browser,tree,tls){
       assert.equal(retry.ack.replayed,true);assert.deepEqual(retry.saved,first.saved);
       for(const field of ['code','eventIds','version'])assert.deepEqual(retry.ack[field],first.ack[field]);
       assert.equal(first.saved.commits.filter(r=>r.side==='A').length,1);
-      assert.equal(first.saved.receipts.length,before.receipts.length+1);
+      // The own commit and its normal system reveal each persist a receipt.
+      // Verify the exact two new command IDs, not a global +1 assumption.
+      const ownCommandId='A:'+JSON.parse(first.body).commandId, revealCommandId='system:reveal:'+id;
+      const priorIds=new Set(before.receipts.map(row=>row.command_id));
+      assert.ok(!priorIds.has(ownCommandId)&&!priorIds.has(revealCommandId));
+      const unchanged=first.saved.receipts.filter(row=>priorIds.has(row.command_id));
+      assert.deepEqual(unchanged,before.receipts);
+      const added=first.saved.receipts.filter(row=>!priorIds.has(row.command_id));
+      assert.deepEqual(added.map(row=>row.command_id).sort(),[ownCommandId,revealCommandId].sort());
+      const ownReceipt=added.find(row=>row.command_id===ownCommandId);
+      assert.equal(ownReceipt.code,first.ack.code);assert.equal(ownReceipt.recorded_version,first.ack.version);
+      assert.deepEqual(JSON.parse(ownReceipt.event_ids_json),first.ack.eventIds);
       assert.equal(first.saved.progress.snapshot.ledger.filter(r=>r.relatedEvent===id&&r.reason==='battle_entry').length,1);
       assert.equal(await active.locator('.sb-commit').count(),0);
       assert.equal(await active.locator('.sb-dialogue textarea,.sb-dialogue input,.sb-dialogue [contenteditable="true"]').count(),0);
