@@ -74,6 +74,8 @@ const legacyCheckpointIsolation=process.env.ORDINARY_BROWSER_LEGACY_CHECKPOINT_I
 if(legacyCheckpointIsolation)assert.ok(topbarRecovery,'isolated ordinary result reload uses existing outgoing Chromium fixture');
 const pendingVoteReturn=process.env.ORDINARY_BROWSER_PENDING_VOTE_RETURN==='1';
 const authoredCommitAckLoss=process.env.ORDINARY_BROWSER_AUTHORED_COMMIT_ACK_LOSS==='1';
+const outgoingChallengeAckLoss=process.env.ORDINARY_BROWSER_OUTGOING_CHALLENGE_ACK_LOSS==='1';
+if(outgoingChallengeAckLoss)assert.ok(process.env.BROWSER_ENGINE!=='webkit'&&process.env.ORDINARY_EXPLICIT_MODE==='1'&&playerNpcEntry&&playerNpcDirect&&entryPricing&&playerNpcDraw&&!playerNpcAuthored&&!playerNpcIncoming&&!topbarRecovery&&!legacyCheckpointIsolation&&!pendingVoteReturn&&!authoredCommitAckLoss&&!mixed&&!panelLayout&&!desktop&&!noVote&&!continuousBrowser&&!pairCooldownBrowser&&!repeatVoter&&!publicChatEnabled&&!privateChatEnabled&&equalRank==='y','isolated ordinary outgoing Chromium challenge ACK loss flags');
 if(authoredCommitAckLoss)assert.ok(pendingVoteReturn,'authored ACK loss uses isolated pending vote fixture');
 if(pendingVoteReturn)assert.ok(process.env.BROWSER_ENGINE!=='webkit'&&process.env.ORDINARY_EXPLICIT_MODE==='1'&&playerNpcEntry&&playerNpcDirect&&entryPricing&&playerNpcDraw&&playerNpcAuthored&&!playerNpcIncoming&&!topbarRecovery&&!legacyCheckpointIsolation&&!mixed&&!panelLayout&&!desktop&&!noVote&&!continuousBrowser&&!pairCooldownBrowser&&!repeatVoter&&!publicChatEnabled&&!privateChatEnabled&&equalRank==='y','isolated outgoing Chromium authored vote return flags');
 const privateNpcReplyEnabled=process.env.ORDINARY_BROWSER_PRIVATE_NPC_REPLY==='1';
@@ -485,7 +487,7 @@ async function run(browser,tree,tls){
    // Test-only opt-in: existing signed citizen owns A; the ordinary NPC is
    // native crowd B and has no signer/person/capability. Do not expose this
    // deliberately incomplete creation/read path on any hosted entry.
-   let target='npc_weak',targetName='Слабак';
+   let target='npc_weak',targetName='Слабак',challengeAckProof=null;
    if(playerNpcIncoming){
     // Do not touch any challenge or turn controls. The real visible page timer requests native NPC initiative.
     assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_chat_battle_creates').get().n,0);
@@ -494,10 +496,61 @@ async function run(browser,tree,tls){
    }else{
     await A.locator('.sb-opponent option[value="'+target+'"]').waitFor({state:'attached',timeout:15000});
     await A.locator('.sb-opponent').selectOption(target);
-    await A.getByRole('button',{name:'Вызвать',exact:true}).click();
+    if(outgoingChallengeAckLoss){
+     // Lose one actual signed create response after the normal handler has
+     // created the paid battle. Let the existing browser retry recover it.
+     const endpoint=origin+'/v1/battles',attempts=[];
+     let routeError=null;
+     const snapshot=async()=>({
+      battles:sqlite.prepare('SELECT * FROM gameplay_battles ORDER BY battle_id').all(),
+      creates:sqlite.prepare('SELECT * FROM ordinary_draft_chat_battle_creates ORDER BY battle_id').all(),
+      commits:sqlite.prepare('SELECT * FROM gameplay_battle_text_commits ORDER BY battle_id,side').all(),
+      receipts:sqlite.prepare('SELECT * FROM gameplay_command_receipts ORDER BY battle_id,command_id').all(),
+      events:sqlite.prepare('SELECT * FROM gameplay_event_outbox ORDER BY battle_id,version,event_id').all(),
+      votes:sqlite.prepare('SELECT * FROM gameplay_social_votes ORDER BY vote_id').all(),
+      progress:await readOrdinaryProgressSnapshot(db)
+     });
+     const before=await snapshot();assert.equal(before.creates.length,0);assert.equal(before.battles.length,0);
+     const intercept=async route=>{
+      try{
+       const request=route.request(),headers=await request.allHeaders(),raw=request.postDataBuffer();
+       if(request.method()!=='POST'||request.url()!==endpoint||headers['session-id']!=='ordinary-browser-session-0'||!raw){await route.continue();return;}
+       const body=raw.toString('utf8'),op=JSON.parse(body),nonce=headers['signature-nonce'];
+       assert.ok(nonce&&headers.signature&&headers['signature-timestamp']);
+       assert.equal(op.opponentActorId,target);assert.ok(op.clientOperationId);
+       assert.ok(attempts.length<2,'unexpected extra create attempt');
+       const upstream=await route.fetch({maxRetries:0,maxRedirects:0});
+       assert.equal(upstream.url(),endpoint);assert.equal(upstream.status(),attempts.length===0?201:200);
+       const ack=await upstream.json(),saved=await snapshot();
+       assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').get(headers['session-id'],nonce).n,1);
+       assert.equal(saved.battles.length,1);assert.equal(saved.creates.length,1);assert.equal(saved.votes.length,0);
+       assert.equal(saved.battles[0].battle_id,ack.battleId);
+       const created=saved.creates[0];assert.equal(created.battle_id,ack.battleId);assert.equal(created.actor_id,a);
+       assert.equal(created.operation_id,op.clientOperationId);assert.equal(created.npc_opponent_id,target);assert.equal(created.entry_price_processed,1);
+       const fee=saved.progress.snapshot.ledger.filter(r=>r.relatedEvent===ack.battleId&&r.reason==='battle_entry');
+       assert.equal(fee.length,1);assert.equal(fee[0].source,'ordinary-network-'+a);assert.equal(fee[0].receiver,'sink');assert.equal(fee[0].amount,1);
+       assert.equal(saved.progress.snapshot.players.find(r=>r.actorId==='ordinary-network-'+a).points,9);
+       attempts.push({body,nonce,ack,saved});
+       if(attempts.length===1){assert.equal(ack.replayed,false);await route.abort('failed');}
+       else await route.fulfill({response:upstream});
+      }catch(e){routeError=String(e);await route.abort('failed').catch(()=>{});}
+     };
+     try{
+      await A.route(endpoint,intercept);
+      await A.getByRole('button',{name:'Вызвать',exact:true}).click();
+      await A.locator('.sb-card .sb-commit').waitFor({state:'visible',timeout:15000});
+      assert.equal(routeError,null);assert.equal(attempts.length,2);
+      const [first,retry]=attempts;assert.equal(first.body,retry.body);assert.notEqual(first.nonce,retry.nonce);
+      assert.deepEqual(retry.ack,{...first.ack,replayed:true});assert.deepEqual(retry.saved,first.saved);
+      challengeAckProof=first.ack.battleId;
+      assert.equal(await A.locator('.sb-card').count(),1);
+      assert.equal(await A.locator('.sb-card').getAttribute('data-battle-id'),challengeAckProof);
+     }finally{await A.unroute(endpoint,intercept);}
+    }else await A.getByRole('button',{name:'Вызвать',exact:true}).click();
    }
    const card=A.locator('.sb-card').first();await card.locator('.sb-commit').waitFor({state:'visible',timeout:15000});
    const id=await card.getAttribute('data-battle-id');assert.ok(id);
+   if(outgoingChallengeAckLoss)assert.equal(id,challengeAckProof);
    if(playerNpcIncoming){
     const incoming=sqlite.prepare('SELECT npc_incoming,npc_adjacent_outgoing,npc_opponent_id FROM ordinary_draft_chat_battle_creates WHERE battle_id=?').get(id);
     target=incoming.npc_opponent_id;const chosen=roster.find(n=>n.id===target);assert.ok(chosen?.npc&&chosen.role==='crowd'&&chosen.influence<6);targetName=chosen.name;
@@ -892,6 +945,14 @@ async function run(browser,tree,tls){
     if(entryPricing){assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_ledger WHERE entry_id=?').get(id+':entry-debit:fee').n,1);console.log(tree+(playerNpcIncoming?' ORDINARY_INCOMING_PRICE_BROWSER_PASS':' ORDINARY_OUTGOING_PRICE_BROWSER_PASS'));}
     if(heldOwn)console.log(tree+' ORDINARY_PLAYER_NPC_RELOAD_DURING_READ_BROWSER_PASS');
     console.log(tree+' ORDINARY_PLAYER_NPC_HISTORY_BROWSER_PASS');
+    if(outgoingChallengeAckLoss){
+     assert.equal(id,challengeAckProof);
+     assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM gameplay_battles').get().n,1);
+     assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_chat_battle_creates').get().n,1);
+     assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result WHERE battle_id=?').get(id).n,1);
+     assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM ordinary_draft_ledger WHERE battle_id=? AND reason='battle_entry'").get(id).n,1);
+     console.log(tree+' ORDINARY_PLAYER_NPC_CHALLENGE_ACK_LOSS_BROWSER_PASS');
+    }
     if(playerNpcIncoming)console.log(tree+' ORDINARY_INCOMING_NPC_BROWSER_PASS');
     console.log(tree+(playerNpcAuthored?' ORDINARY_PLAYER_NPC_AUTHORED_BROWSER_PASS':playerNpcDraw?' ORDINARY_PLAYER_NPC_DRAW_BROWSER_PASS':' ORDINARY_PLAYER_NPC_DIRECT_BROWSER_PASS'));
    }
