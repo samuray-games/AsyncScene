@@ -1097,7 +1097,7 @@ jobs:
           set -euo pipefail
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
-          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          ORDINARY_BROWSER_OWN_A_ME_TRACE=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_ENTRY_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_DIRECT_BROWSER_PASS" "$log"
@@ -1252,8 +1252,8 @@ jobs:
           marker="POLEMIA_CI_TERMINAL v1 run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT head=$HEAD_SHA"
           message="$marker native=$NATIVE_RESULT mobile=$MOBILE_RESULT product=$PRODUCT_RESULT webkit=$WEBKIT_RESULT desktop=$DESKTOP_RESULT"
           previous="$(gh api --paginate 'repos/samuray-games/AsyncScene/issues/625/comments?per_page=100' --jq '.[] | select(.user.login == "github-actions[bot]") | .body')"
-          if grep -qE '^POLEMIA_CI_TERMINAL v1 run=[0-9]+ attempt=[0-9]+ head=[0-9a-f]{40} ' <<<"$previous"; then
-            echo 'One-shot terminal receipt already exists for PR #625.'
+          if grep -Fq -- "$marker " <<<"$previous"; then
+            echo 'Terminal receipt already exists for this run and attempt.'
             exit 0
           fi
           gh api --method POST repos/samuray-games/AsyncScene/issues/625/comments -f body="$message" --jq '.id'

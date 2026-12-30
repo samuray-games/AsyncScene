@@ -71,6 +71,8 @@ const playerNpcAuthored=process.env.ORDINARY_BROWSER_PLAYER_NPC_AUTHORED==='1';
 const privateNpcReplyEnabled=process.env.ORDINARY_BROWSER_PRIVATE_NPC_REPLY==='1';
 const cTraceEnabled=process.env.ORDINARY_BROWSER_PRIVATE_NPC_C_TRACE==='1';
 const aTraceEnabled=process.env.ORDINARY_BROWSER_PUBLIC_A_TRACE==='1';
+const ownMeTraceEnabled=process.env.ORDINARY_BROWSER_OWN_A_ME_TRACE==='1';
+if(ownMeTraceEnabled)assert.ok(!aTraceEnabled&&!cTraceEnabled&&process.env.BROWSER_ENGINE==='webkit'&&process.env.ORDINARY_EXPLICIT_MODE==='1'&&playerNpcEntry&&playerNpcDirect&&!playerNpcDraw&&!playerNpcAuthored&&!playerNpcIncoming&&!privateNpcReplyEnabled&&!privateNavigationDiagnostic&&!mixed&&!panelLayout&&!desktop&&!noVote&&!continuousBrowser&&!pairCooldownBrowser&&!repeatVoter&&!publicChatEnabled&&!privateChatEnabled&&equalRank==='y','isolated own A me trace flags');
 if(aTraceEnabled)assert.ok(!cTraceEnabled&&process.env.BROWSER_ENGINE==='webkit'&&process.env.ORDINARY_EXPLICIT_MODE==='1'&&publicChatEnabled&&privateChatEnabled&&revisionEnabled&&moveEnabled&&stickerEnabled&&!mixed&&!panelLayout&&!playerNpcEntry&&!privateNpcReplyEnabled&&!privateNavigationDiagnostic&&!desktop&&!noVote&&!continuousBrowser&&!pairCooldownBrowser&&!repeatVoter&&equalRank==='y','isolated public A trace flags');
 if(cTraceEnabled)assert.ok(privateNpcReplyEnabled&&process.env.BROWSER_ENGINE==='webkit'&&!privateNavigationDiagnostic);
 if(privateNpcReplyEnabled)assert.ok(publicChatEnabled&&privateChatEnabled&&playerNpcDraw&&playerNpcDirect&&playerNpcEntry&&!playerNpcIncoming&&!continuousBrowser&&process.env.ORDINARY_EXPLICIT_MODE==='1');
@@ -118,10 +120,10 @@ async function run(browser,tree,tls){
  let privateStickerAckLoss=null,privateTextAckLoss=null;
  let privateNavigationProbe=null;
  // Passive observation of NPC-contact outsider C or ordinary public-chat A, opt-in only.
- const traceIndex=aTraceEnabled?0:2,traceSession='ordinary-browser-session-'+traceIndex;
- const tracePrefix=aTraceEnabled?'PUBLIC_A':'PRIVATE_NPC_C';
- const cTrace=(aTraceEnabled||cTraceEnabled)?{page:null,phase:null,server:[],browser:[],epoch:0,t0:performance.now(),overflow:false}:null;
- const cKind=p=>p==='/v1/ordinary/public-messages'?'public':!aTraceEnabled&&p==='/v1/ordinary/private-messages'?'private':null;
+ const traceIndex=(aTraceEnabled||ownMeTraceEnabled)?0:2,traceSession='ordinary-browser-session-'+traceIndex;
+ const tracePrefix=ownMeTraceEnabled?'OWN_A_ME':aTraceEnabled?'PUBLIC_A':'PRIVATE_NPC_C';
+ const cTrace=(aTraceEnabled||cTraceEnabled||ownMeTraceEnabled)?{page:null,phase:null,server:[],browser:[],epoch:0,t0:performance.now(),overflow:false}:null;
+ const cKind=p=>ownMeTraceEnabled?(p==='/v1/me'?'me':null):p==='/v1/ordinary/public-messages'?'public':!aTraceEnabled&&p==='/v1/ordinary/private-messages'?'private':null;
  const cCursor=(u,k)=>{const v=u.searchParams.get(k);return v===null?null:/^[0-9]{1,15}$/.test(v)?v:'invalid';};
  const cKey=u=>({kind:cKind(u.pathname),after:cCursor(u,'after'),revision:cCursor(u,'revisionAfter')});
  const cTime=()=>Math.round((performance.now()-cTrace.t0)*10)/10;
@@ -174,7 +176,10 @@ async function run(browser,tree,tls){
     // Hold one actual synthetic sender's public GET across a real reload.
     // The request stays authenticated as before and no browser error is ignored.
     if(holdNextOwnRead&&req.method==='GET'&&url.pathname==='/v1/me'&&req.headers['session-id']==='ordinary-browser-session-0'){
-     const pending=holdNextOwnRead;holdNextOwnRead=null;pending.arrived();await pending.hold;
+     const pending=holdNextOwnRead;holdNextOwnRead=null;
+     if(ownMeTraceEnabled&&cRead){cRead.heldByFixture=true;cRead.heldAt=cTime();}
+     pending.arrived();await pending.hold;
+     if(ownMeTraceEnabled&&cRead)cRead.releasedAt=cTime();
      if(res.destroyed)return;
     }
     if(holdNextPublicRead&&req.method==='GET'&&url.pathname==='/v1/ordinary/public-messages'&&req.headers['session-id']==='ordinary-browser-session-0'){
@@ -279,7 +284,7 @@ async function run(browser,tree,tls){
    if(!cTrace)return;
     // Read-only snapshot. Unmatched, ambiguous or capped evidence stays
     // inconclusive. Pageerror events are NEVER attributed by path/time alone.
-    const serverFields=r=>({id:r.id,kind:r.kind,arrivalPhase:r.arrivalPhase,arrived:r.arrived,headersReady:r.headersReady??null,status:r.status??null,closed:r.closed??null,writableFinished:r.writableFinished??null});
+    const serverFields=r=>({id:r.id,kind:r.kind,arrivalPhase:r.arrivalPhase,arrived:r.arrived,headersReady:r.headersReady??null,status:r.status??null,closed:r.closed??null,writableFinished:r.writableFinished??null,...(ownMeTraceEnabled?{heldByFixture:r.heldByFixture===true,heldAt:r.heldAt??null,releasedAt:r.releasedAt??null}:{})});
     const browserFields=r=>({id:r.id,kind:r.kind,issuedPhase:r.issuedPhase,epoch:r.epoch,issued:r.issued,headers:r.headers??null,status:r.status??null,outcome:r.outcome??null,settled:r.settled??null,settledPhase:r.settledPhase??null,settledEpoch:r.settledEpoch??null});
     const matchedServers=new Set();
     console.log(tree+' '+tracePrefix+'_TRACE_SNAPSHOT '+JSON.stringify({overflow:cTrace.overflow,browserCount:cTrace.browser.length,serverCount:cTrace.server.length,strictErrorCount:errors.length}));
@@ -732,7 +737,7 @@ async function run(browser,tree,tls){
     await p.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});await p.evaluate(()=>Game.UI.stopLoops());
     assert.equal(await p.evaluate(()=>Game.__S.me.name),local.name);
    }
-   if(cTraceEnabled)reportTrace();
+   if(cTraceEnabled||ownMeTraceEnabled)reportTrace();
    assert.deepEqual(errors,[]);console.log(tree+' ORDINARY_PLAYER_NPC_ENTRY_BROWSER_PASS');return;
   }
   if(panelLayout){
