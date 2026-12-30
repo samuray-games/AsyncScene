@@ -618,7 +618,12 @@ async function run(browser,tree,tls){
        const upstream=await route.fetch({maxRetries:0,maxRedirects:0});
        assert.equal(upstream.url(),endpoint);assert.equal(upstream.status(),200);
        const ack=await upstream.json(),saved=await snapshot();
-       assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').get(headers['session-id'],nonce).n,1);
+       // A new commit consumes its signed nonce; the existing verified
+       // receipt-return branch is read-only and returns before applySignedRequest.
+       // Replays must not create a second mutation or a consumed-nonce row.
+       const consumed=sqlite.prepare('SELECT COUNT(*) n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').get(headers['session-id'],nonce).n;
+       assert.equal(ack.replayed,attempts.length===1,'native commit receipt replay flag');
+       assert.equal(consumed,attempts.length===0?1:0,'native commit vs read-only receipt replay nonce');
        const own=saved.commits.filter(r=>r.side==='A');assert.equal(own.length,1);
        assert.equal(own[0].signed_session_id,headers['session-id']);
        assert.ok([own[0].attack_text,own[0].defense_text].includes(authoredLine));
@@ -627,15 +632,16 @@ async function run(browser,tree,tls){
        attempts.push({body,nonce,ack,saved});
        if(attempts.length===1){assert.equal(ack.replayed,false);assert.equal(own[0].signed_nonce,nonce);await route.abort('failed');}
        else await route.fulfill({response:upstream});
-      }catch(e){routeError=String(e);await route.abort('failed').catch(()=>{});}
+      }catch(e){routeError=e?.stack||String(e);await route.abort('failed').catch(()=>{});}
      };
      try{
       await A.route(endpoint,intercept);
       await active.getByRole('button',{name:'Готово',exact:true}).click();
-      await A.waitForFunction(id=>Game.SocialBattles.controller.state.views.get(id)?.revealed===true,id,{timeout:15000});
+      await A.waitForFunction(id=>{const state=Game.SocialBattles.controller.state;return state.views.get(id)?.revealed===true&&!state.busy.has(id);},id,{timeout:15000});
       assert.equal(routeError,null);assert.equal(attempts.length,2);
       const [first,retry]=attempts;assert.equal(first.body,retry.body);assert.notEqual(first.nonce,retry.nonce);
       assert.equal(retry.ack.replayed,true);assert.deepEqual(retry.saved,first.saved);
+      for(const field of ['code','eventIds','version'])assert.deepEqual(retry.ack[field],first.ack[field]);
       assert.equal(first.saved.commits.filter(r=>r.side==='A').length,1);
       assert.equal(first.saved.receipts.length,before.receipts.length+1);
       assert.equal(first.saved.progress.snapshot.ledger.filter(r=>r.relatedEvent===id&&r.reason==='battle_entry').length,1);
