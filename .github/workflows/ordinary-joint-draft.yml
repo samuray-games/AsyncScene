@@ -1014,6 +1014,7 @@ jobs:
       - name: Actual WebKit ordinary public and private chat, revisions and stickers
         env:
           BROWSER_ENGINE: webkit
+          ORDINARY_BROWSER_PUBLIC_A_TRACE: '1'
           ORDINARY_EXPLICIT_MODE: '1'
           ORDINARY_BROWSER_PUBLIC_CHAT: '1'
           ORDINARY_BROWSER_PRIVATE_CHAT: '1'
@@ -1204,3 +1205,55 @@ jobs:
             grep -Fxq "$tree ORDINARY_CARD_ABOVE_COMPOSER_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_NETWORK_PRIVACY_SESSION_UI_BROWSER_PASS" "$log"
           done
+
+  ordinary-joint-ci-terminal:
+    name: Ordinary joint draft (terminal signal)
+    needs: [ordinary-joint-native, ordinary-joint-mobile, ordinary-joint-draft, ordinary-joint-webkit, ordinary-joint-draft-desktop]
+    if: >-
+      ${{ always() && !cancelled() &&
+        github.repository == 'samuray-games/AsyncScene' &&
+        github.event.pull_request.number == 625 &&
+        github.event.pull_request.draft == true &&
+        github.event.pull_request.base.ref == 'main' &&
+        github.event.pull_request.base.repo.full_name == github.repository &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225' }}
+    permissions:
+      pull-requests: write
+    concurrency:
+      group: polemia-ci-terminal-pr625-v1
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Publish one public terminal receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          NATIVE_RESULT: ${{ needs.ordinary-joint-native.result }}
+          MOBILE_RESULT: ${{ needs.ordinary-joint-mobile.result }}
+          PRODUCT_RESULT: ${{ needs.ordinary-joint-draft.result }}
+          WEBKIT_RESULT: ${{ needs.ordinary-joint-webkit.result }}
+          DESKTOP_RESULT: ${{ needs.ordinary-joint-draft-desktop.result }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == samuray-games/AsyncScene && "$GITHUB_EVENT_NAME" == pull_request ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          for status in "$NATIVE_RESULT" "$MOBILE_RESULT" "$PRODUCT_RESULT" "$WEBKIT_RESULT" "$DESKTOP_RESULT"; do
+            case "$status" in success|failure|cancelled|skipped) ;; *) exit 1;; esac
+          done
+          current="$(gh api repos/samuray-games/AsyncScene/pulls/625 --jq '[.state, (.draft|tostring), .head.sha, .head.ref, .head.repo.full_name, .base.ref, .base.repo.full_name] | @tsv')"
+          expected="$(printf 'open\ttrue\t%s\tdot/ordinary-joint-server-draft-20261225\tsamuray-games/AsyncScene\tmain\tsamuray-games/AsyncScene' "$HEAD_SHA")"
+          if [[ "$current" != "$expected" ]]; then
+            echo 'Terminal signal skipped: PR no longer matches this draft head.'
+            exit 0
+          fi
+          marker="POLEMIA_CI_TERMINAL v1 run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT head=$HEAD_SHA"
+          message="$marker native=$NATIVE_RESULT mobile=$MOBILE_RESULT product=$PRODUCT_RESULT webkit=$WEBKIT_RESULT desktop=$DESKTOP_RESULT"
+          previous="$(gh api --paginate 'repos/samuray-games/AsyncScene/issues/625/comments?per_page=100' --jq '.[] | select(.user.login == "github-actions[bot]") | .body')"
+          if grep -qE '^POLEMIA_CI_TERMINAL v1 run=[0-9]+ attempt=[0-9]+ head=[0-9a-f]{40} ' <<<"$previous"; then
+            echo 'One-shot terminal receipt already exists for PR #625.'
+            exit 0
+          fi
+          gh api --method POST repos/samuray-games/AsyncScene/issues/625/comments -f body="$message" --jq '.id'
