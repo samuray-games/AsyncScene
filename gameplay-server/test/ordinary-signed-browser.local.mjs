@@ -72,6 +72,8 @@ const topbarRecovery=process.env.ORDINARY_BROWSER_TOPBAR_RECOVERY==='1';
 if(topbarRecovery)assert.ok(process.env.BROWSER_ENGINE!=='webkit'&&process.env.ORDINARY_EXPLICIT_MODE==='1'&&playerNpcEntry&&playerNpcDirect&&entryPricing&&!playerNpcDraw&&!playerNpcAuthored&&!playerNpcIncoming&&!mixed&&!panelLayout&&!desktop&&!noVote&&!continuousBrowser&&!pairCooldownBrowser&&!repeatVoter&&!publicChatEnabled&&!privateChatEnabled&&equalRank==='y','isolated outgoing Chromium topbar recovery flags');
 const legacyCheckpointIsolation=process.env.ORDINARY_BROWSER_LEGACY_CHECKPOINT_ISOLATION==='1';
 if(legacyCheckpointIsolation)assert.ok(topbarRecovery,'isolated ordinary result reload uses existing outgoing Chromium fixture');
+const pendingVoteReturn=process.env.ORDINARY_BROWSER_PENDING_VOTE_RETURN==='1';
+if(pendingVoteReturn)assert.ok(process.env.BROWSER_ENGINE!=='webkit'&&process.env.ORDINARY_EXPLICIT_MODE==='1'&&playerNpcEntry&&playerNpcDirect&&entryPricing&&playerNpcDraw&&playerNpcAuthored&&!playerNpcIncoming&&!topbarRecovery&&!legacyCheckpointIsolation&&!mixed&&!panelLayout&&!desktop&&!noVote&&!continuousBrowser&&!pairCooldownBrowser&&!repeatVoter&&!publicChatEnabled&&!privateChatEnabled&&equalRank==='y','isolated outgoing Chromium authored vote return flags');
 const privateNpcReplyEnabled=process.env.ORDINARY_BROWSER_PRIVATE_NPC_REPLY==='1';
 const cTraceEnabled=process.env.ORDINARY_BROWSER_PRIVATE_NPC_C_TRACE==='1';
 const aTraceEnabled=process.env.ORDINARY_BROWSER_PUBLIC_A_TRACE==='1';
@@ -590,11 +592,50 @@ async function run(browser,tree,tls){
     await active.getByRole('button',{name:'Готово',exact:true}).click();
     await A.waitForFunction(id=>Game.SocialBattles.controller.state.views.get(id)?.revealed===true,id,{timeout:15000});
     const closed=JSON.parse(sqlite.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(id).state_json);
-    let recognized='A_WIN';
+    let recognized='A_WIN',pendingReturnVote=null;
     if(playerNpcDraw){
      assert.equal(closed.phase,'revealed');assert.equal(closed.socialVoteTrigger,playerNpcAuthored?'AUTHORED_TEXT':'DRAW');
      const vote=sqlite.prepare('SELECT v.vote_id,d.deadline_at_ms,d.quorum FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').get(id);
-     assert.equal(vote.quorum,7);clock=vote.deadline_at_ms+1;await worker.scheduled({});
+     assert.equal(vote.quorum,7);
+     if(pendingVoteReturn){
+      // The existing signed reply is already accepted; keep fixture time
+      // before the deadline while the same ordinary profile reloads.
+      const stored=()=>({
+       battle:sqlite.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').get(id).state_json,
+       create:sqlite.prepare('SELECT * FROM ordinary_draft_chat_battle_creates WHERE battle_id=?').get(id),
+       commits:sqlite.prepare('SELECT * FROM gameplay_battle_text_commits WHERE battle_id=? ORDER BY side').all(id),
+       votes:sqlite.prepare('SELECT * FROM gameplay_social_votes WHERE battle_id=? ORDER BY vote_id').all(id),
+       deadline:sqlite.prepare('SELECT * FROM gameplay_social_vote_deadlines WHERE vote_id=?').get(vote.vote_id),
+       ballots:sqlite.prepare('SELECT * FROM gameplay_social_npc_ballots WHERE vote_id=? ORDER BY ordinary_npc_id').all(vote.vote_id),
+       results:sqlite.prepare('SELECT * FROM ordinary_draft_result WHERE battle_id=?').all(id)
+      });
+      const before=stored(),progressBefore=await readOrdinaryProgressSnapshot(db);
+      assert.equal(before.deadline.status,'open');assert.ok(clock<vote.deadline_at_ms);
+      assert.equal(before.votes.length,1);assert.equal(before.votes[0].vote_id,vote.vote_id);
+      assert.equal(before.commits.length,2);assert.equal(before.commits.filter(row=>row.side==='A'&&row.signed_session_id).length,1);
+      assert.equal(before.results.length,0);
+      const oldDocument=await A.evaluate(()=>performance.timeOrigin);
+      await reloadPhase(A,'npc-personal-open-vote-return');
+      assert.notEqual(await A.evaluate(()=>performance.timeOrigin),oldDocument);
+      const pending=A.locator('.sb-card[data-battle-id="'+id+'"]');
+      await pending.waitFor({state:'visible',timeout:15000});
+      if(!await pending.locator('.sb-body').count())await pending.locator('.sb-card-head').click();
+      const waiting=pending.locator('.sb-social');
+      await waiting.waitFor({state:'visible',timeout:15000});
+      assert.equal(await waiting.textContent(),'Толпа решает. Признанный итог появится после голосования.');
+      await A.waitForFunction(({actor,battleId})=>{const c=Game.SocialBattles?.controller,v=c?.state?.views?.get(battleId);return c?.state?.me?.actorId===actor&&v?.selfCommitted===true&&v?.revealed===true&&v?.socialOutcome==='PENDING'&&v?.recognizedOutcome==='PENDING';},{actor:a,battleId:id},{timeout:15000});
+      assert.match(await pending.locator('.sb-card-head').innerText(),/Голосование/);
+      assert.match(await pending.locator('.sb-dialogue').innerText(),new RegExp(authoredLine));
+      assert.equal(await pending.locator('.sb-commit').count(),0);
+      assert.equal(await pending.locator('.sb-dialogue textarea,.sb-dialogue input,.sb-dialogue [contenteditable="true"]').count(),0);
+      assert.equal(await pending.locator('.sb-recognized-outcome').count(),0);
+      assert.equal(await pending.count(),1);
+      assert.equal(await A.locator('#ordinaryNetworkEvents [data-event-id="ordinary-result:'+id+'"]').count(),0);
+      assert.ok(clock<vote.deadline_at_ms);assert.deepEqual(stored(),before);
+      assert.deepEqual(await readOrdinaryProgressSnapshot(db),progressBefore);
+      pendingReturnVote=vote.vote_id;
+     }
+     clock=vote.deadline_at_ms+1;await worker.scheduled({});
      const result=sqlite.prepare('SELECT status,final_choice,count_a,count_b,npc_count,human_count FROM gameplay_social_vote_deadlines WHERE vote_id=?').get(vote.vote_id);
      assert.equal(result.status,'closed');assert.equal(result.count_a+result.count_b,7);assert.equal(result.npc_count,7);assert.equal(result.human_count,0);
      const votes=sqlite.prepare('SELECT ordinary_npc_id FROM gameplay_social_npc_ballots WHERE vote_id=?').all(vote.vote_id);
@@ -672,6 +713,13 @@ async function run(browser,tree,tls){
     const historyRow=A.locator('#ordinaryNetworkEvents [data-event-id="ordinary-result:'+id+'"]');
     await historyRow.waitFor({state:'visible',timeout:15000});assert.equal(await historyRow.count(),1);
     assert.ok((await historyRow.innerText()).includes('Fictional Alpha и '+targetName));
+    if(pendingReturnVote){
+     assert.equal(sqlite.prepare('SELECT vote_id FROM gameplay_social_votes WHERE battle_id=?').get(id).vote_id,pendingReturnVote);
+     assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM gameplay_social_votes WHERE battle_id=?').get(id).n,1);
+     assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM gameplay_battle_text_commits WHERE battle_id=? AND side='A'").get(id).n,1);
+     assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM gameplay_social_npc_ballots WHERE vote_id=?').get(pendingReturnVote).n,7);
+     console.log(tree+' ORDINARY_PLAYER_NPC_PENDING_VOTE_RETURN_BROWSER_PASS');
+    }
     if(legacyIsolationBefore){
      const {key,legacy,progress:before,result,battle,local}=legacyIsolationBefore;
      const want=sqlite.prepare('SELECT points,rep,wins,influence FROM ordinary_draft_progress WHERE actor_id=?').get('ordinary-network-'+a);
