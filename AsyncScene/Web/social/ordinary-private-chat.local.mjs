@@ -16,7 +16,7 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
  const button=el("button","btn","Заслать");button.type="submit";button.disabled=true;const status=el("p");status.setAttribute("role","status");form.append(input,button);
  const npcForm=el("div","chatInputRow");npcForm.hidden=true;
  panel.append(heading,contacts,log,form,npcForm,status);publicUI.panel.after(panel);
- const messages=new Map(),people=new Map(),npcReplies=new Map(),npcStickers=new Map(),contactKeys=new WeakMap();let selected=null,npcSelected=null,after=0,revisionAfter=0,disposed=false,timer=null,polling=false,sending=false,pending=null,trophyOpen=false,trophyEpoch=0;
+ const messages=new Map(),people=new Map(),npcReplies=new Map(),npcStickers=new Map(),contactKeys=new WeakMap();let selected=null,npcSelected=null,after=0,revisionAfter=0,disposed=false,timer=null,polling=false,sending=false,pending=null,trophyOpen=false,trophyEpoch=0,knownNpcContacts=null;
  const current=()=>!disposed&&entry.acceptsSession(sessionId)&&entry.networkMount()===target;
  function other(m){return m.authorActorId===ownActorId?{id:m.recipientActorId,name:m.recipientDisplayName}:{id:m.authorActorId,name:m.authorDisplayName};}
  function bubble(m){const b=el("article","bubble");b.dataset.messageId=m.messageId;b.dataset.revision=String(m.revision);b.append(el("strong","",m.authorDisplayName+" → "+m.recipientDisplayName),m.kind==="sticker"?renderOrdinarySticker(d,m.content.stickerId):el("div","",m.state==="deleted"?"Сообщение удалено":m.content.text));
@@ -30,7 +30,18 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
   else{let mounted=null;mounted=mountNetworkStickerPicker(npcForm,{api,channel:"npc-private",current:()=>current()&&npcPicker===mounted,recipient:()=>trophyOpen?null:npcSelected,refresh:poll,status});npcPicker=mounted;}
   return true;
  }
- const npcContacts=()=>new Map([...npcReplies.values(),...npcStickers.values()].map(r=>[r.npcId,r.npcDisplayName]));
+ const npcContacts=()=>knownNpcContacts??new Map([...npcReplies.values(),...npcStickers.values()].map(r=>[r.npcId,r.npcDisplayName]));
+ function setKnownNpcContacts(rows,present){
+  if(!present){const changed=knownNpcContacts!==null;knownNpcContacts=null;return changed;}
+  const next=new Map(),roster=Array.isArray(G.NPC?.PLAYERS)?G.NPC.PLAYERS:[];
+  // Present projection owns selection; malformed present values fail closed.
+  // Only an absent field means legacy recent-row contacts.
+  for(const r of Array.isArray(rows)?rows.slice(0,roster.length):[]){
+   if(r&&typeof r.npcId==="string"&&typeof r.npcDisplayName==="string"&&roster.some(n=>n.role==="crowd"&&n.id===r.npcId&&n.name===r.npcDisplayName))next.set(r.npcId,r.npcDisplayName);
+  }
+  if(knownNpcContacts!==null&&JSON.stringify([...knownNpcContacts])===JSON.stringify([...next]))return false;
+  knownNpcContacts=next;return true;
+ }
  function setNpcReplies(rows){
   const next=new Map(),roster=Array.isArray(G.NPC?.PLAYERS)?G.NPC.PLAYERS:[];
   for(const r of Array.isArray(rows)?rows.slice(0,50):[]){
@@ -84,6 +95,7 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
    for(const r of rows){const entry=el("article","bubble");
     if(r.content){entry.dataset.npcStickerId=r.messageId;entry.append(el("strong","","Ты → "+r.npcDisplayName+" · NPC"),renderOrdinarySticker(d,r.content.stickerId));}
     else{entry.dataset.npcReactionId=r.messageId;entry.append(el("strong","",r.npcDisplayName+" · NPC"),el("div","",r.text));}log.append(entry);}
+   if(!rows.length)log.append(el("p","","В этой части истории пока нет сообщений."));
    renderedNpcHistory=snapshot;log.scrollTop=log.scrollHeight;return;
   }
   heading.textContent="Личка";
@@ -132,7 +144,7 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
   return true;
  }
  function dispose(event){
-  if(disposed)return;disposed=true;renderedNpcHistory=null;stickers?.dispose();npcPicker?.dispose();if(timer)clearTimeout(timer);api.dispose({abortReads:event?.type!=="pagehide"});messages.clear();people.clear();npcReplies.clear();npcStickers.clear();npcForm.hidden=true;npcForm.style.display="none";pending=null;selected=null;npcSelected=null;trophyOpen=false;trophyEpoch++;form.style.display="";heading.textContent="Личка";delete panel.dataset.historyReady;contacts.replaceChildren();log.replaceChildren();input.value="";input.disabled=true;button.disabled=true;publicUI.privatePreview.replaceChildren();publicUI.privatePreview.hidden=true;status.textContent="Сессия изменилась. Обнови страницу.";window.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);
+  if(disposed)return;disposed=true;renderedNpcHistory=null;stickers?.dispose();npcPicker?.dispose();if(timer)clearTimeout(timer);api.dispose({abortReads:event?.type!=="pagehide"});messages.clear();people.clear();npcReplies.clear();npcStickers.clear();knownNpcContacts=null;npcForm.hidden=true;npcForm.style.display="none";pending=null;selected=null;npcSelected=null;trophyOpen=false;trophyEpoch++;form.style.display="";heading.textContent="Личка";delete panel.dataset.historyReady;contacts.replaceChildren();log.replaceChildren();input.value="";input.disabled=true;button.disabled=true;publicUI.privatePreview.replaceChildren();publicUI.privatePreview.hidden=true;status.textContent="Сессия изменилась. Обнови страницу.";window.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);
  }
  window.addEventListener(G.SocialSession.SESSION_EVENT,dispose);window.addEventListener("pagehide",dispose,{once:true});
  async function poll(){
@@ -149,9 +161,9 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
      result.changes.forEach(m=>{changed=put(m,{change:true})||changed;});revisionAfter=result.nextRevisionAfter;
     }
     // Apply a validated page atomically with its display, even if a later page fails.
-    const changedReplies=setNpcReplies(result.npcReplies),changedStickers=setNpcStickers(result.npcStickers),changedPicker=syncNpcPicker(result.npcStickers);
+    const changedReplies=setNpcReplies(result.npcReplies),changedStickers=setNpcStickers(result.npcStickers),changedPicker=syncNpcPicker(result.npcStickers),changedContacts=setKnownNpcContacts(result.npcContacts,Object.hasOwn(result,"npcContacts"));
     if(npcSelected&&!npcContacts().has(npcSelected))npcSelected=null;
-    if(changedReplies||changedStickers||changedPicker)render(true);
+    if(changedReplies||changedStickers||changedPicker||changedContacts)render(true);
     if(!result.hasMore&&!result.hasMoreChanges)break;
    }
    panel.dataset.historyReady="true";

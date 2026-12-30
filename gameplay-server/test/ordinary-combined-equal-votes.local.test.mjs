@@ -258,8 +258,11 @@ test('same equal-rank fictional world: mixed human vote then seven NPC personal 
    await Promise.all(hooks);
    const own=await mailbox(a,exactEnv);assert.equal(own.npcReplies.length,4);assert.ok(own.npcReplies.every(m=>m.npcId===incoming.npc_opponent_id));
    assert.equal(new Set(own.npcReplies.map(m=>m.messageId)).size,4);
-   assert.equal(Object.hasOwn(await mailbox(b,exactEnv),'npcReplies'),false);assert.equal(Object.hasOwn(await mailbox(viewer,exactEnv),'npcReplies'),false);
-   assert.equal(Object.hasOwn(await mailbox(a,stageEnv),'npcReplies'),false);
+   assert.deepEqual(own.npcContacts,[{npcId:incoming.npc_opponent_id,npcDisplayName:own.npcReplies[0].npcDisplayName}]);
+   const bMailbox=await mailbox(b,exactEnv),viewerMailbox=await mailbox(viewer,exactEnv),ordinaryMailbox=await mailbox(a,stageEnv);
+   assert.equal(Object.hasOwn(bMailbox,'npcReplies'),false);assert.equal(Object.hasOwn(viewerMailbox,'npcReplies'),false);
+   assert.deepEqual(bMailbox.npcContacts,[]);assert.deepEqual(viewerMailbox.npcContacts,[]);
+   assert.equal(Object.hasOwn(ordinaryMailbox,'npcReplies'),false);assert.equal(Object.hasOwn(ordinaryMailbox,'npcContacts'),false);
    assert.equal(await count('ordinary_draft_private_npc_followup'),1);
    const duplicate=await app.fetch(await textRequest(a,'cycle-private-enabled-new','Новая реплика с контекстом'),exactEnv,context);
    assert.equal(duplicate.status,200);assert.equal(hooks.length,1);

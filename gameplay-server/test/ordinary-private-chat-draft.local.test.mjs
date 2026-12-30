@@ -149,12 +149,13 @@ try{
  const receipts=(await db.prepare('SELECT kind,entity_id FROM ordinary_draft_message_operation ORDER BY kind,entity_id').all()).results;
  assert.equal(receipts.length,4);assert.equal(new Set(receipts.map(r=>r.entity_id)).size,4);
  // Own-only NPC system fact fixture: no selection, speech generator or NPC identity.
- const makeNpc=()=>createOrdinaryPrivateChatDraft({...args,npcPrivateReplies:true});
+ const makeNpc=()=>createOrdinaryPrivateChatDraft({...args,npcPrivateReplies:true,ordinaryNpcRoster:roster.map(([id])=>({id,npc:true,role:'crowd'}))});
  let privateNpc=makeNpc();
  const beforeNpcA=await (await list(a,40,null,0,privateNpc)).json();
  const beforeNpcB=await (await list(b,41,null,0,privateNpc)).json();
  const beforeNpcC=await (await list(c,42,null,0,privateNpc)).json();
  assert.equal(Object.hasOwn(beforeNpcA,'npcReplies'),false);
+ assert.deepEqual(beforeNpcA.npcContacts,[]);assert.deepEqual(beforeNpcB.npcContacts,[]);assert.deepEqual(beforeNpcC.npcContacts,[]);
  const noneAck=await sendPublic(a,43,'ordinary_npc_no_reply_fixture_1','Обычная реплика без реакции');
  assert.equal(noneAck.status,200);const noneSource=(await noneAck.json()).message.messageId;
  const secondPending=await readPending(noneSource);assert.equal(secondPending.roster.npc_rin,6);assert.equal(await pendingCount(),2);
@@ -172,15 +173,16 @@ try{
  await assert.rejects(async()=>insertNpc(actor(b),source,'reply',crypto.randomUUID(),'npc_hot','Не своя реплика'));
  const expected={messageId:reactionId,kind:'npc-private-reaction',npcId:'npc_rin',npcDisplayName:'Рин',text:replyText,createdAtServer:created};
  const afterNpcA=await (await list(a,45,null,0,privateNpc)).json();
- assert.deepEqual(afterNpcA,{...beforeNpcA,npcReplies:[expected]});
+ assert.deepEqual(afterNpcA,{...beforeNpcA,npcReplies:[expected],npcContacts:[{npcId:'npc_rin',npcDisplayName:'Рин'}]});
  privateNpc=makeNpc();
  assert.deepEqual(await (await list(a,46,null,0,privateNpc)).json(),afterNpcA);
  assert.deepEqual(await (await list(b,47,null,0,privateNpc)).json(),beforeNpcB);
  assert.deepEqual(await (await list(c,48,null,0,privateNpc)).json(),beforeNpcC);
  const humanThread=await (await list(a,49,m.conversationId,0,privateNpc)).json();
- assert.equal(Object.hasOwn(humanThread,'npcReplies'),false);
+ assert.equal(Object.hasOwn(humanThread,'npcReplies'),false);assert.equal(Object.hasOwn(humanThread,'npcContacts'),false);
  assert.deepEqual(humanThread.messages,[m,other]);
- assert.deepEqual(await (await list(a,50,null,0,make())).json(),beforeNpcA);
+ const {npcContacts:emptyContacts,...beforeNpcAOff}=beforeNpcA;assert.deepEqual(emptyContacts,[]);
+ assert.deepEqual(await (await list(a,50,null,0,make())).json(),beforeNpcAOff);
  const withoutSession=await privateNpc(new Request(origin+path+'?after=0'));
  assert.equal(withoutSession.status,401);
  assert.equal((await withoutSession.text()).includes(replyText),false);
@@ -295,6 +297,46 @@ try{
  const wrongResponse=await wrong(await signedProfileFixtureRequest(a,{n:72,now,origin,path:'/v1/ordinary/public-messages',body:wrongBody}));assert.equal(wrongResponse.status,200);assert.equal(await pendingCount(),nBeforeOff);
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_private_npc_reply WHERE source_message_id=?').bind(offAck.message.messageId).first()).n,0);
  assert.deepEqual((await db.prepare('SELECT actor_id,points,rep,wins,influence FROM ordinary_draft_progress ORDER BY actor_id').all()).results,progressBefore);
+ // Historical contact directory is independent of the recent 50 reply rows.
+ // Existing genuine signed public source + native immutable fact fixture.
+ const addHistoricalReply=async(i,n,offset,npc,id,text,dateOverride=null)=>{
+  const handler=createOrdinaryPublicChatDraft({...args,now:()=>now+offset,npcPrivateReplyCapture:true});
+  const op={type:'message.create',clientOperationId:'ordinary_contact_history_fixture_'+n,content:{text:'Обычная реплика для истории контакта'}};
+  const r=await handler(await signedProfileFixtureRequest(i,{n,now,origin,path:'/v1/ordinary/public-messages',body:JSON.stringify(op)}));
+  assert.equal(r.status,200);const ack=await r.json(),stamp=dateOverride??ack.message.createdAtServer;
+  await db.prepare('INSERT INTO ordinary_draft_private_npc_reply VALUES (?,?,?,?,?,?,?)').bind(actor(i),ack.message.messageId,'reply',id,npc,text,stamp).run();
+  return {messageId:id,kind:'npc-private-reaction',npcId:npc,npcDisplayName:'Горячий',text,createdAtServer:stamp};
+ };
+ // No ghost from valid-looking source with invalid reply UUID or date.
+ await addHistoricalReply(a,100,1,'npc_weak','invalid-id','Некорректный ID');
+ await addHistoricalReply(a,101,2,'npc_sad',crypto.randomUUID(),'Некорректная дата','0000-invalid-date');
+ // Roster contact with invalid first candidate must find a later valid one.
+ await addHistoricalReply(a,102,3,'npc_hot','invalid-hot-id','Некорректный первый ID');
+ const newReplies=[];
+ for(let j=0;j<50;j++)newReplies.push(await addHistoricalReply(a,103+j,4+j,'npc_hot',crypto.randomUUID(),'ФИКСТУРА: свежая реплика '+j));
+ newReplies.reverse();
+ const expectedContacts=[{npcId:'npc_hot',npcDisplayName:'Горячий'},{npcId:'npc_rin',npcDisplayName:'Рин'}];
+ const beforeDirectory=await envelopeState();
+ let directoryQueries=0;
+ const countedDb={prepare(statement){if(statement.includes('WITH requested(npc_id,after_pos,max_pos)'))directoryQueries++;return db.prepare(statement);},batch:statements=>db.batch(statements)};
+ const countedNpc=createOrdinaryPrivateChatDraft({...args,db:countedDb,npcPrivateReplies:true,ordinaryNpcRoster:roster.map(([id])=>({id,npc:true,role:'crowd'}))});
+ const directory=await (await list(a,160,null,0,countedNpc)).json();assert.equal(directoryQueries,2);
+ directoryQueries=0;
+ const simpleNpc=createOrdinaryPrivateChatDraft({...args,db:countedDb,npcPrivateReplies:true,ordinaryNpcRoster:[{id:'npc_rin',npc:true,role:'crowd'}]});
+ assert.deepEqual((await (await list(a,168,null,0,simpleNpc)).json()).npcContacts,[expectedContacts[1]]);assert.equal(directoryQueries,1);
+ assert.deepEqual(directory.npcReplies,newReplies);assert.deepEqual(directory.npcContacts,expectedContacts);
+ assert.equal(directory.npcReplies.some(x=>x.npcId==='npc_rin'),false);
+ assert.deepEqual(await (await list(a,161,null,0,makeNpc())).json(),directory);
+ assert.deepEqual((await (await list(b,162,null,0,makeNpc())).json()).npcContacts,[]);
+ assert.deepEqual((await (await list(c,163,null,0,makeNpc())).json()).npcContacts,[]);
+ assert.equal(Object.hasOwn(await (await list(a,164,m.conversationId,0,makeNpc())).json(),'npcContacts'),false);
+ assert.equal(Object.hasOwn(await (await list(a,165,null,0,make())).json(),'npcContacts'),false);
+ const withoutRin=createOrdinaryPrivateChatDraft({...args,npcPrivateReplies:true,ordinaryNpcRoster:roster.filter(([id])=>id!=='npc_rin').map(([id])=>({id,npc:true,role:'crowd'}))});
+ assert.deepEqual((await (await list(a,166,null,0,withoutRin)).json()).npcContacts,[expectedContacts[0]]);
+ const noRoster=createOrdinaryPrivateChatDraft({...args,npcPrivateReplies:true});
+ const noRosterMail=await (await list(a,167,null,0,noRoster)).json();assert.deepEqual(noRosterMail.npcContacts,[]);assert.deepEqual(noRosterMail.npcReplies,newReplies);
+ assert.deepEqual(await envelopeState(),beforeDirectory);
+ console.log(useD1?'ORDINARY_PRIVATE_NPC_HISTORICAL_CONTACTS_D1_PASS':'ORDINARY_PRIVATE_NPC_HISTORICAL_CONTACTS_SQLITE_PASS');
  console.log(useD1?'ORDINARY_PRIVATE_NPC_CAPTURE_OFF_D1_PASS':'ORDINARY_PRIVATE_NPC_CAPTURE_OFF_SQLITE_PASS');
  console.log(useD1?'ORDINARY_PRIVATE_NPC_PRODUCER_ACK_RECOVERY_D1_PASS':'ORDINARY_PRIVATE_NPC_PRODUCER_ACK_RECOVERY_SQLITE_PASS');
  console.log(useD1?'ORDINARY_PRIVATE_NPC_PRODUCER_CONFIRMED_TEXT_D1_PASS':'ORDINARY_PRIVATE_NPC_PRODUCER_CONFIRMED_TEXT_SQLITE_PASS');

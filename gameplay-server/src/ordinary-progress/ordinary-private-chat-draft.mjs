@@ -4,7 +4,7 @@ import {validateClientOperationId,validatePublicTextMessage} from '../../../mess
 import {createK1RequestVerifier} from '../../production/k1-request-auth.mjs';
 import {createSessionEffectStore} from '../../production/session-effect-store.mjs';
 import {isOrdinaryStickerId,parseStickerOperation} from './ordinary-sticker-message-draft.mjs';
-import {createOwnOrdinaryPrivateNpcRepliesDraft} from './ordinary-private-npc-reply-draft.mjs';
+import {createOwnOrdinaryPrivateNpcRepliesDraft,createOwnOrdinaryNpcContactsDraft} from './ordinary-private-npc-reply-draft.mjs';
 import {createOrdinaryNpcPrivateStickerDraft} from './ordinary-npc-private-sticker-draft.mjs';
 const path='/v1/ordinary/private-messages', prefix='ordinary-network-';
 const send=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
@@ -28,6 +28,7 @@ const wire=r=>({messageId:r.message_id,schemaVersion:1,conversationId:r.conversa
 export function createOrdinaryPrivateChatDraft({db,expectedDestinationOrigin,approvedSettings,now=Date.now,resolveOrdinaryAdmission,revisionReads=false,npcPrivateReplies=false,npcPrivateStickers=false,ordinaryNpcRoster=null}){
  if(typeof resolveOrdinaryAdmission!=='function')throw TypeError('existing ordinary owner required');
  const readNpcReplies=npcPrivateReplies?createOwnOrdinaryPrivateNpcRepliesDraft(db):null;
+ const readNpcContacts=npcPrivateReplies===true?createOwnOrdinaryNpcContactsDraft({db,ordinaryNpcRoster}):null;
  const npcStickers=npcPrivateStickers===true&&npcPrivateReplies===true?createOrdinaryNpcPrivateStickerDraft({db,ordinaryNpcRoster}):null;
  const ownerAllows=id=>{const p=resolveOrdinaryAdmission(id);return p?.personId===id&&p.role==='citizen';};
  const seam={db,expectedDestinationOrigin,approvedSettings,now,createK1Verifier:createK1RequestVerifier};
@@ -97,6 +98,7 @@ export function createOrdinaryPrivateChatDraft({db,expectedDestinationOrigin,app
    const page=changes.slice(0,50);Object.assign(response,{changes:page.map(wire),nextRevisionAfter:page.at(-1)?.revision_pos??revisionAfter,hasMoreChanges:changes.length>50});
   }
   if(!conversation&&readNpcReplies){const replies=await readNpcReplies(personId);if(replies.length)response.npcReplies=replies;}
+  if(!conversation&&readNpcContacts)response.npcContacts=await readNpcContacts(personId);
   if(!conversation&&npcStickers)response.npcStickers=await npcStickers.readOwn(personId);
   return send(response);
  }

@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 const SOURCE_REL = "AsyncScene/Web/social/ordinary-private-chat.local.mjs";
-const SOURCE_BLOB = "3af9bbf157a5b4faf8f1876dd8ebbd97a56072aa";
+const SOURCE_BLOB = "cca9d6c0e7281ff90d4b7ceb9125fe1e41cc1c94";
 const ALLOWED_MODULES = new Set([
   "/AsyncScene/Web/social/ordinary-private-chat.local.mjs",
   "/AsyncScene/Web/social/ordinary-network-stickers.local.mjs",
