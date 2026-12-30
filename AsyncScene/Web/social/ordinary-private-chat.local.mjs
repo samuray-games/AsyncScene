@@ -56,6 +56,7 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
   if(!current()||sending||!npcContacts().has(npcId))return;
   stickers?.close();npcPicker?.close();selected=null;pending=null;input.value="";trophyOpen=false;trophyEpoch++;npcSelected=npcId;render();
  }
+ let renderedNpcHistory=null;
  function render(preserveContactFocus=false){
   // Polling is not an intentional contact selection. Keep only the exact same
   // logical contact if its currently focused DOM button is replaced.
@@ -69,15 +70,21 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
   }
   if(restore&&d.activeElement===d.body&&current()&&!d.hidden&&d.hasFocus()&&restore.isConnected&&!restore.disabled&&restore.getClientRects().length>0&&d.defaultView.getComputedStyle(restore).visibility==="visible")restore.focus({preventScroll:true});
   form.style.display=trophyOpen||npcSelected?"none":"";npcForm.hidden=!npcPicker||trophyOpen||!npcSelected;npcForm.style.display=npcForm.hidden?"none":"";npcPicker?.update();
+  if(!npcSelected||trophyOpen)renderedNpcHistory=null;
   if(trophyOpen){heading.textContent="Личка: Трофеи · Система";return;}
   if(npcSelected){
    const replies=[...npcReplies.values()].filter(r=>r.npcId===npcSelected),outgoing=[...npcStickers.values()].filter(r=>r.npcId===npcSelected);
-   heading.textContent="Личка: "+npcContacts().get(npcSelected)+" · NPC";log.replaceChildren();
+   heading.textContent="Личка: "+npcContacts().get(npcSelected)+" · NPC";
    const rows=outgoing.length?[...replies,...outgoing].sort((a,b)=>Date.parse(a.createdAtServer)-Date.parse(b.createdAtServer)||a.messageId.localeCompare(b.messageId)):replies.slice().reverse();
+   const snapshot=JSON.stringify([npcSelected,rows]);
+   input.disabled=true;button.disabled=true;
+   // A background change elsewhere must not displace a reader of unchanged history.
+   if(preserveContactFocus&&snapshot===renderedNpcHistory)return;
+   log.replaceChildren();
    for(const r of rows){const entry=el("article","bubble");
     if(r.content){entry.dataset.npcStickerId=r.messageId;entry.append(el("strong","","Ты → "+r.npcDisplayName+" · NPC"),renderOrdinarySticker(d,r.content.stickerId));}
     else{entry.dataset.npcReactionId=r.messageId;entry.append(el("strong","",r.npcDisplayName+" · NPC"),el("div","",r.text));}log.append(entry);}
-   log.scrollTop=log.scrollHeight;input.disabled=true;button.disabled=true;return;
+   renderedNpcHistory=snapshot;log.scrollTop=log.scrollHeight;return;
   }
   heading.textContent="Личка";
   log.replaceChildren();for(const m of messages.values())if(other(m).id===selected)log.append(bubble(m));log.scrollTop=log.scrollHeight;
@@ -125,7 +132,7 @@ export function mountOrdinaryPrivateChat(target,config,sessionId,ownActorId,publ
   return true;
  }
  function dispose(event){
-  if(disposed)return;disposed=true;stickers?.dispose();npcPicker?.dispose();if(timer)clearTimeout(timer);api.dispose({abortReads:event?.type!=="pagehide"});messages.clear();people.clear();npcReplies.clear();npcStickers.clear();npcForm.hidden=true;npcForm.style.display="none";pending=null;selected=null;npcSelected=null;trophyOpen=false;trophyEpoch++;form.style.display="";heading.textContent="Личка";delete panel.dataset.historyReady;contacts.replaceChildren();log.replaceChildren();input.value="";input.disabled=true;button.disabled=true;publicUI.privatePreview.replaceChildren();publicUI.privatePreview.hidden=true;status.textContent="Сессия изменилась. Обнови страницу.";window.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);
+  if(disposed)return;disposed=true;renderedNpcHistory=null;stickers?.dispose();npcPicker?.dispose();if(timer)clearTimeout(timer);api.dispose({abortReads:event?.type!=="pagehide"});messages.clear();people.clear();npcReplies.clear();npcStickers.clear();npcForm.hidden=true;npcForm.style.display="none";pending=null;selected=null;npcSelected=null;trophyOpen=false;trophyEpoch++;form.style.display="";heading.textContent="Личка";delete panel.dataset.historyReady;contacts.replaceChildren();log.replaceChildren();input.value="";input.disabled=true;button.disabled=true;publicUI.privatePreview.replaceChildren();publicUI.privatePreview.hidden=true;status.textContent="Сессия изменилась. Обнови страницу.";window.removeEventListener(G.SocialSession.SESSION_EVENT,dispose);
  }
  window.addEventListener(G.SocialSession.SESSION_EVENT,dispose);window.addEventListener("pagehide",dispose,{once:true});
  async function poll(){

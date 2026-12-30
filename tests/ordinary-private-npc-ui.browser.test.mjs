@@ -16,7 +16,7 @@ function serve(tree){
  return createServer((req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1');
   if(url.pathname==='/'){
-   const late=url.searchParams.get('case')==='late',sticker=url.searchParams.get('case')==='npc-sticker';
+   const late=url.searchParams.get('case')==='late',scroll=url.searchParams.get('case')==='npc-scroll',sticker=scroll||url.searchParams.get('case')==='npc-sticker';
    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
    return res.end(`<!doctype html><meta charset="utf-8"><body><div id="mount"><section id="public"><div id="preview" hidden></div></section></div>
    <script type="module">
@@ -25,17 +25,26 @@ function serve(tree){
    let active="A",releaseLate=null,releaseStickerAck=null,withdrawn=false,stickerCapability=false;const queues={A:[],B:[]};
    const row=${JSON.stringify(reply)},human=${JSON.stringify(human)};
    const full={messages:[human],nextAfter:1,hasMore:false,npcReplies:[row]};
-   const stickerEnabled=${JSON.stringify(sticker)};
+   const stickerEnabled=${JSON.stringify(sticker)},scrollEnabled=${JSON.stringify(scroll)};
+   const rid=n=>"a2000000-0000-4000-8000-"+String(n).padStart(12,"0");
+   const rx=(n,npcId="npc_rin",npcDisplayName="Рин")=>({messageId:rid(n),kind:"npc-private-reaction",npcId,npcDisplayName,text:"Scroll fixture "+n,createdAtServer:new Date(Date.UTC(2026,11,27,0,n)).toISOString()});
+   const scrollRows=Array.from({length:14},(_,i)=>rx(14-i));let scrollReplies=scrollRows,scrollStickers=[];
    const stored=()=>JSON.parse(localStorage.getItem("fixture-npc-stickers")||"[]");
    const empty={messages:[],nextAfter:0,hasMore:false};
    const state=window.fixture={reads:{A:0,B:0},sends:0,stickerAckReady:false,lateReady:false,lateDelivered:false,enqueue:(id,value)=>queues[id].push(value),withdraw:()=>{withdrawn=true;},enableStickers:()=>{stickerCapability=true;}};
+   if(scrollEnabled){state.scrollStep=step=>{
+    if(step===1)scrollReplies=[rx(15,"npc_weak","Слабак"),...scrollRows];
+    if(step===2)scrollStickers=[{messageId:rid(16),kind:"npc-private-sticker",npcId:"npc_weak",npcDisplayName:"Слабак",content:{stickerId:"046-0001"},createdAtServer:"2026-12-27T00:16:00.000Z"}];
+    if(step===3)scrollReplies=[rx(17),...scrollReplies];
+   };}
    const apiFor=sessionId=>({
     listOrdinaryPrivateMessages(after){
      state.reads[sessionId]++;
+     if(scrollEnabled&&sessionId==="A")return Promise.resolve({messages:after?[]:[human],nextAfter:1,hasMore:false,npcReplies:scrollReplies,npcStickers:scrollStickers});
      if(sessionId==="A"&&${JSON.stringify(late)}&&!state.lateReady){state.lateReady=true;return new Promise(resolve=>{releaseLate=()=>{state.lateDelivered=true;resolve(full);};});}
      return Promise.resolve(queues[sessionId].shift()||(sessionId==="A"&&!withdrawn?{...full,messages:after?[]:[human],nextAfter:Math.max(1,after),...(stickerEnabled&&stickerCapability?{npcStickers:stored()}:{})}:{...empty,nextAfter:after}));
     },
-    dispose(){},sendOrdinaryPrivateMessage(){state.sends++;throw Error("unexpected write");},
+    listBattles:async()=>({battles:[]}),dispose(){},sendOrdinaryPrivateMessage(){state.sends++;throw Error("unexpected write");},
     sendOrdinaryNpcPrivateSticker(clientOperationId,npcId,stickerId){
      if(!stickerEnabled||npcId!=="npc_rin"||stickerId!=="046-0001")throw Error("unexpected sticker");
      state.sends++;
@@ -44,7 +53,7 @@ function serve(tree){
      return new Promise(resolve=>{releaseStickerAck=()=>{localStorage.setItem("fixture-npc-stickers",JSON.stringify([message]));resolve({ok:true,clientOperationId,message});};});
     }
    });
-   window.Game={NPC:{PLAYERS:[{id:"npc_rin",name:"Рин",role:"crowd"}]},OrdinaryGameplayEntry:{networkMount:()=>root,acceptsSession:id=>id===active},
+   window.Game={NPC:{PLAYERS:[{id:"npc_rin",name:"Рин",role:"crowd"},...(scrollEnabled?[{id:"npc_weak",name:"Слабак",role:"crowd"}]:[])]},OrdinaryTrophies:scrollEnabled?{fromNetworkView(){},renderNetworkCard(){}}:undefined,OrdinaryGameplayEntry:{networkMount:()=>root,acceptsSession:id=>id===active},
    SocialConfig:{ordinaryDraftConfig:()=>({privateChat:true})},SocialSession:{SESSION_EVENT:"fixture-session-change"},SocialApi:{create:({sessionId})=>apiFor(sessionId)}};
    const mount=id=>mountOrdinaryPrivateChat(root,{apiOrigin:location.origin,revisionChat:false,npcPrivateStickers:stickerEnabled},id,"ordinary-network-"+id,{panel:publicPanel,privatePreview:preview});
    mount("A");
@@ -146,6 +155,23 @@ try{
    assert.deepEqual(errors,[]);
    console.log(tree+' ORDINARY_NPC_STICKER_COMPONENT_BROWSER_PASS');
    console.log(tree+' ORDINARY_PRIVATE_NPC_CONTACT_COMPONENT_BROWSER_PASS');
+   await page.goto(origin+'/?case=npc-scroll',{waitUntil:'domcontentloaded'});await contact().waitFor({state:'visible'});await contact().click();
+   const weak=page.getByRole('button',{name:'Слабак · NPC',exact:true});
+   await page.evaluate(()=>{const log=document.getElementById('ordinaryNetworkPrivateChatLog');if(log.scrollHeight<=log.clientHeight+20)throw Error('scroll fixture is not overflowing');log.scrollTop=17;window.fixture.priorRows=Array.from(log.children);window.fixture.priorScroll=log.scrollTop;window.fixture.scrollStep(1);});
+   await weak.waitFor({state:'visible'});
+   const unchanged=()=>page.evaluate(()=>{const log=document.getElementById('ordinaryNetworkPrivateChatLog');return log.children.length===window.fixture.priorRows.length&&Array.from(log.children).every((n,i)=>n===window.fixture.priorRows[i])&&log.scrollTop===window.fixture.priorScroll;});
+   assert.equal(await unchanged(),true,'unrelated NPC text must not recreate or scroll selected history');
+   await page.evaluate(()=>{const log=document.getElementById('ordinaryNetworkPrivateChatLog');log.scrollTop=19;window.fixture.priorRows=Array.from(log.children);window.fixture.priorScroll=log.scrollTop;window.fixture.oldContact=document.querySelector('[data-npc-contact="npc_rin"]');window.fixture.scrollStep(2);});
+   await page.waitForFunction(()=>!window.fixture.oldContact.isConnected);
+   assert.equal(await unchanged(),true,'unrelated NPC sticker must not recreate or scroll selected history');
+   await page.evaluate(()=>window.fixture.scrollStep(3));await log.getByText('Scroll fixture 17',{exact:true}).waitFor({state:'visible'});
+   assert.equal(await page.evaluate(()=>{const log=document.getElementById('ordinaryNetworkPrivateChatLog');return log.children.length===15&&log.firstElementChild!==window.fixture.priorRows[0]&&Math.abs(log.scrollHeight-log.clientHeight-log.scrollTop)<2;}),true);
+   const oldRow=await log.locator('article').first().elementHandle();await contact().click();assert.equal(await oldRow.evaluate(n=>n.isConnected),false,'explicit same selection rebuilds');
+   await weak.click();assert.equal(await log.locator('[data-npc-sticker-id]').count(),1);assert.equal(await log.getByText('Scroll fixture 15',{exact:true}).count(),1);assert.equal(await log.getByText('Scroll fixture 17',{exact:true}).count(),0);
+   await page.getByRole('button',{name:'🏆 Трофеи',exact:true}).click();await log.getByText('Здесь появятся карточки твоих завершённых споров.',{exact:true}).waitFor({state:'visible'});assert.equal(await log.locator('article').count(),0);
+   await contact().click();assert.equal(await log.locator('[data-npc-reaction-id]').count(),15);await page.getByRole('button',{name:'Чарли',exact:true}).click();assert.equal(await log.getByText(human.content.text,{exact:true}).count(),1);assert.equal(await log.locator('[data-npc-reaction-id],[data-npc-sticker-id]').count(),0);await contact().click();assert.equal(await log.locator('[data-npc-reaction-id]').count(),15);assert.equal(await page.evaluate(()=>window.fixture.sends),0);
+   assert.deepEqual(errors,[]);
+   console.log(tree+' ORDINARY_NPC_UNRELATED_POLL_SCROLL_BROWSER_PASS');
   }finally{await ctx.close();await new Promise(resolve=>server.close(resolve));}
  }
 }finally{await browser.close();}
