@@ -4776,6 +4776,65 @@ window.Game = window.Game || {};
     if(State.vote?.active===true||Object.keys(State.jailed||{}).length||Object.keys(State.victimByRole||{}).length)return false;
     return Array.isArray(State.battles)&&State.battles.every(b=>b?.finished===true&&b.resolved===true)&&Array.isArray(State.events)&&State.events.every(e=>e?.canonicalNpcRound===true?e.canonicalNpcStage==="complete":e?.state==="resolved");
   }
+  // The tutorial guide is an individually accounted opponent, not an ambient
+  // resident. Direct identity lookup works, while ordinary selectors and the
+  // regular roster serialization never enumerate this account.
+  function attachLightOnboardingGuide(record){
+    const Schema=Game.LightOnboardingState;
+    if(!Schema||!record?.guide||record.guide.id!==Schema.ID||!State.players)return false;
+    const existing=Object.getOwnPropertyDescriptor(State.players,Schema.ID);
+    if(existing&&existing.value!==record.guide)return false;
+    guardPointsObject(record.guide,"State.progress.lightOnboarding.guide.points");
+    Object.defineProperty(State.players,Schema.ID,{value:record.guide,enumerable:false,configurable:true,writable:false});
+    return true;
+  }
+  function initializeLightOnboarding(){
+    const Schema=Game.LightOnboardingState;
+    if(!Schema||State.progress?.lightOnboarding||State.battles.length||State.events.length||
+       State.me.points!==getPointsConfig().startPlayer||State.me.wins!==0||
+       Game.SocialConfig?.read?.()?.reason!=="FLAG_OFF"||State.flags?.stage715Demo===true)return null;
+    const record=Schema.create(Date.now(),getPointsConfig().startNpc);
+    if(!record||!attachLightOnboardingGuide(record))return null;
+    State.progress.lightOnboarding=record;
+    return ()=>{delete State.progress.lightOnboarding;delete State.players[Schema.ID];};
+  }
+  function advanceLightOnboarding(event,value){
+    const Schema=Game.LightOnboardingState,previous=State.progress?.lightOnboarding;
+    const updated=Schema?.transition(previous,event,value);
+    if(!updated||!Schema.validRecord(updated,State.battles,getPointsConfig().startNpc))return null;
+    State.progress.lightOnboarding=updated;
+    return ()=>{State.progress.lightOnboarding=previous;};
+  }
+  function completeLightOnboarding(battleId){
+    const Schema=Game.LightOnboardingState,previous=State.progress?.lightOnboarding;
+    const battle=State.battles.find(b=>b?.id===battleId);
+    // Native money journal, not the result label, proves the fee and reward.
+    const rows=Game.__D?.moneyLogByBattle?.[battleId];
+    const fee=Array.isArray(rows)?rows.filter(x=>x.reason==="battle_entry"&&x.sourceId==="me"&&x.targetId==="sink"&&x.amount>0):[];
+    const reward=Array.isArray(rows)?rows.filter(x=>x.reason==="battle_win_take"&&x.sourceId===Schema?.ID&&x.targetId==="me"&&x.amount>0):[];
+    if(fee.length!==1||reward.length!==1||State.me.wins!==1||
+       previous?.guide?.points!==getPointsConfig().startNpc-reward[0].amount||
+       State.me.points!==getPointsConfig().startPlayer-fee[0].amount+reward[0].amount)return null;
+    const updated=Schema?.complete(previous,battle,getPointsConfig().startNpc);
+    if(!updated||!Schema.validRecord(updated,State.battles,getPointsConfig().startNpc))return null;
+    State.progress.lightOnboarding=updated;
+    return ()=>{State.progress.lightOnboarding=previous;};
+  }
+  function confirmLightOnboardingHistory(){
+    const previous=State.progress?.lightOnboarding;
+    if(previous?.phase!=="done"||previous.historyVerified)return null;
+    const updated={...previous,historyVerified:true};
+    if(!Game.LightOnboardingState?.validRecord(updated,State.battles,getPointsConfig().startNpc))return null;
+    State.progress.lightOnboarding=updated;
+    return ()=>{State.progress.lightOnboarding=previous;};
+  }
+  function closeLightOnboardingScene(){
+    const previous=State.progress?.lightOnboarding;
+    if(previous?.phase!=="done"||!previous.historyVerified||previous.sceneClosed||
+       !State.chat.some(m=>m?.id==="light-ob-v1:farewell"&&m.speakerId===Game.LightOnboardingState?.ID))return null;
+    State.progress.lightOnboarding={...previous,sceneClosed:true};
+    return ()=>{State.progress.lightOnboarding=previous;};
+  }
   function captureOrdinaryWorldState(name){
     if(State.me?.name!==name||!settledWorld())return null;
     const data={me:worldCopy(State.me),rep:State.rep,influence:State.influence,players:worldCopy(Object.fromEntries(Object.entries(State.players).filter(([id,p])=>id==="me"||p?.npc===true)))};
@@ -4863,6 +4922,13 @@ window.Game = window.Game || {};
       const f=event.canonicalLocalTerminal,r=event.canonicalNpcDecisiveEffectsReceipt,x=event.canonicalFinalState;
       if(f?.eventId!==event.id+":final"||r?.eventId!==f.eventId||r.status!=="applied"||event.canonicalNpcChatReceipt?.status!=="published"||x?.battleId!==event.id||f.mechanicalOutcome!==x.mechanicalOutcome||f.recognizedOutcome!==r.recognizedOutcome||!["A_WIN","B_WIN","DRAW"].includes(f.recognizedOutcome)||!data.players[event.aId]?.npc||!data.players[event.bId]?.npc||x.participants?.A?.id!==event.aId||x.participants?.B?.id!==event.bId)return null;
     }
+    checkpointStateIssue="light-onboarding";
+    if(Object.hasOwn(data.progress,"lightOnboarding")){
+      const record=data.progress.lightOnboarding,Schema=Game.LightOnboardingState;
+      if(!Schema?.validRecord(record,data.battles,getPointsConfig().startNpc)||
+         Object.hasOwn(data.players,Schema.ID))return null;
+      total+=record.guide.points;
+    }else if(data.battles.some(b=>b?.opponentId==="npc_light_onboarding_rayhan"))return null;
     checkpointStateIssue="remaining-fields";
     if(!Number.isSafeInteger(total)||ordinaryWorldFields.some(k=>data[k]===undefined)||!worldInt(data.dayIndex))return null;
     checkpointStateIssue=null;
@@ -4880,9 +4946,10 @@ window.Game = window.Game || {};
       if(staged.ordinaryDmHistory)State.dm.logs={...(State.dm.logs||{}),...staged.ordinaryDmHistory};
       State.provocationCooldowns=State.battleProvocationCooldowns;
       State.progress={...staged.progress,onboardingSeen:readPersistedOnboardingSeen()};
+      if(State.progress.lightOnboarding&&!attachLightOnboardingGuide(State.progress.lightOnboarding))throw Error("light onboarding guide restore");
     }};
   }
-  Game.OrdinaryWorld?.register?.("state",{capture:captureOrdinaryWorldState,prepare:prepareOrdinaryWorldState,diagnose:()=>checkpointStateIssue});
+  Game.OrdinaryWorld?.register?.("state",{capture:captureOrdinaryWorldState,prepare:prepareOrdinaryWorldState,diagnose:()=>checkpointStateIssue,initializeLightOnboarding,advanceLightOnboarding,completeLightOnboarding,confirmLightOnboardingHistory,closeLightOnboardingScene});
 
   const TrainingStateAPI = {
     getSnapshot: () => buildTrainingStateFrom(ensureTrainingState(State)),

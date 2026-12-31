@@ -127,7 +127,7 @@ window.Game = window.Game || {};
     const app = document.getElementById("app");
     if (!app) return;
     const log = document.getElementById("chatLog");
-    const next = mobile && panelOpen && !app.hasAttribute("data-chat-focus");
+    const next = mobile && panelOpen && !app.hasAttribute("data-chat-focus") && app.getAttribute("data-light-ob-phase") !== "choosing";
     const previous = app.hasAttribute("data-mobile-panel-focus");
     if (previous === next) return;
     if (next && log) panelChatScroll = {

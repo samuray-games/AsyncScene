@@ -90,6 +90,9 @@ async function runTree(browser,tree){
  const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:'block'});
  try{
   await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+  // This established panel suite exercises an already-known ordinary profile,
+  // not the mandatory new-identity lesson; the dedicated first-entry suite tests that.
+  await context.addInitScript(()=>{if(!localStorage.getItem('AsyncScene_direct_default_nickname_v1'))localStorage.setItem('AsyncScene_direct_default_nickname_v1','Existing_panel_test');});
   const page=await context.newPage();
   await page.goto(origin+'/AsyncScene/',{waitUntil:'domcontentloaded'});await normal(page);
   const focus=page.locator('#chatFocusToggle'),title=page.locator('#meBar'),hint=page.locator('#chatFocusHint'),loc=page.locator('#locPill');

@@ -1,0 +1,19 @@
+/* Only the local first lesson uses the split presentation. */
+#lightObCard[hidden],#lightObJump[hidden],#lightObBattleLink[hidden]{display:none!important}
+#lightObCard{flex:0 1 auto;max-height:54%;overflow-y:auto;border:1px solid var(--line);border-radius:12px;padding:8px;background:var(--surface);overscroll-behavior:contain}
+#lightObCard h3,#lightObCard p{margin:4px 0}
+#lightObCard .localDraftControl,#lightObBattleLink,#lightObJump{min-height:44px}
+#lightObCard .localDraftPreview{cursor:default;user-select:text}
+#app[data-light-ob-phase] #btnMenu,#app[data-light-ob-phase] #locPill,
+#app[data-light-ob-phase] #ordinaryChatStickerBtn,#app[data-light-ob-phase] #ordinaryTrophyInboxBtn,
+#app[data-light-ob-phase] #dmBlock,#app[data-light-ob-phase] #eventsBlock,
+#app[data-light-ob-phase] #mobileTabDm,#app[data-light-ob-phase] #mobileTabEvents{display:none!important}
+#app[data-light-ob-phase="choosing"] #battlesBlock{display:flex!important}
+#app[data-light-ob-phase="choosing"] #battlesBody{display:none!important}
+#app[data-light-ob-phase]:not([data-light-ob-phase="choosing"]) #battlesBlock,
+#app[data-light-ob-phase]:not([data-light-ob-phase="choosing"]) #mobilePanelTabs{display:none!important}
+@media(max-width:860px){
+ #app[data-light-ob-phase="choosing"]{--mobile-chat-height:64svh}
+ #app[data-light-ob-phase="choosing"] #lightObCard{max-height:56%}
+ #app[data-light-ob-phase="choosing"] #mobilePanelShell{z-index:30}
+}
