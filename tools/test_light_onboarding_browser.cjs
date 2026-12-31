@@ -26,13 +26,13 @@ const freshContext=async(browser,origin,old=false)=>{
    if(window.lightObThinkingAt===null&&status?.textContent?.includes("Райхан думает на мгновение"))window.lightObThinkingAt=performance.now();
   }).observe(document,{childList:true,subtree:true});
  });
- if(old)await ctx.addInitScript(()=>{if(!localStorage.getItem("AsyncScene_direct_default_nickname_v1"))localStorage.setItem("AsyncScene_direct_default_nickname_v1","Existing_test_player");});
+ if(old)await ctx.addInitScript(()=>{if(!localStorage.getItem("AsyncScene_direct_default_nickname_v1"))localStorage.setItem("AsyncScene_direct_default_nickname_v1","Кен");});
  return ctx;
 };
 const waitPhase=(p,phase)=>p.waitForFunction(phase=>Game?.__S?.progress?.lightOnboarding?.phase===phase,phase,{timeout:15000});
 const row=(p,id)=>p.locator('[data-msg-id="light-ob-v1:'+id+'"]');
-async function answer(page){
- await page.locator("#chatInput").fill("Привет");
+async function answer(page,text="Привет"){
+ await page.locator("#chatInput").fill(text);
  await page.locator("#btnSend").tap();
  await waitPhase(page,"challenge");
  await row(page,"challenge").waitFor({state:"visible"});
@@ -54,7 +54,11 @@ async function run(browser,tree){
   await p.locator("#chatFocusToggle").tap();
   const initialChat=await p.evaluate(()=>Game.__S.chat.map(x=>x.id));
   const oldLastPlayerAt=await p.evaluate(()=>Game.__S.lastPlayerMessageAt??null);
-  await answer(p);
+  const literalLessonReply="Привет Кен и Мика";
+  await answer(p,literalLessonReply);
+  await row(p,"reply").locator(".txt").waitFor({state:"visible"});
+  assert.equal(await row(p,"reply").locator(".txt").textContent(),literalLessonReply);
+  assert.equal(await p.evaluate(()=>Game.__S.chat.find(m=>m.id==="light-ob-v1:reply")?.text),literalLessonReply);
   assert.equal(await row(p,"reminder").count(),0);
   const afterReply=await p.evaluate(()=>Game.__S.chat.map(x=>x.id));
   assert.deepEqual(afterReply.filter(x=>!initialChat.includes(x)).sort(),["light-ob-v1:challenge","light-ob-v1:reply"]);
@@ -82,6 +86,8 @@ async function run(browser,tree){
   await p.locator('[data-light-ob-choice="attack-1"]').waitFor({state:"visible"});
   assert.equal(await p.locator('[data-light-ob-choice="attack-1"]').getAttribute("aria-pressed"),"true");
   assert.equal(await row(p,"greeting").count(),1);
+  assert.equal(await row(p,"reply").locator(".txt").textContent(),literalLessonReply);
+  console.log(tree+" LIGHT_OB_LITERAL_TEXT_BROWSER_PASS");
   assert.equal(await p.evaluate(()=>Game.__S.battles.length),0);
   await p.locator('[data-light-ob-choice="defense-2"]').tap();
   const reveal=p.locator("#lightObReveal");
@@ -220,6 +226,25 @@ async function run(browser,tree){
   assert.equal(await row(p,"greeting").count(),0);
   assert.ok(await p.locator("#mobileTabDm").isVisible());
   console.log(tree+" LIGHT_OB_OLD_PROFILE_BYPASS_BROWSER_PASS");
+  await p.evaluate(()=>Game.UI.stopLoops?.());
+  const ordinaryText="привет Кен и Мика";
+  await p.locator("#chatInput").fill(ordinaryText);
+  await p.locator("#btnSend").tap();
+  await p.waitForFunction(text=>Game.__S.chat.some(m=>m.speakerId==="me"&&m.text===text),ordinaryText);
+  const ownId=await p.evaluate(text=>Game.__S.chat.find(m=>m.speakerId==="me"&&m.text===text).id,ordinaryText);
+  const own=p.locator('[data-msg-id="'+ownId+'"]');
+  const checkLiteral=async()=>{
+   await own.waitFor({state:"visible"});
+   assert.equal(await own.locator(".txt").textContent(),ordinaryText);
+   assert.match(await own.locator(".name").textContent(),/^Кен(?:\s|$)/);
+   assert.equal(await p.evaluate(id=>Game.__S.chat.find(m=>m.id===id)?.name,ownId),"Кен");
+  };
+  await checkLiteral();
+  await p.evaluate(()=>Game.UI.renderChatSmart());await checkLiteral();
+  await p.reload({waitUntil:"domcontentloaded"});
+  await p.waitForFunction(()=>Game?.__S?.flags?.started===true);
+  await p.evaluate(()=>Game.UI.stopLoops?.());await checkLiteral();
+  console.log(tree+" ORDINARY_CHAT_LITERAL_IDENTITY_BROWSER_PASS");
  }finally{await old.close();}
  }finally{await new Promise(ok=>server.close(ok));}
 }
