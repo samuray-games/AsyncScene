@@ -186,6 +186,26 @@ try{
    assert.deepEqual(preserved.state,localCheckpoint.state);assert.deepEqual(preserved.economy,localCheckpoint.economy);assert.equal(preserved.total,localCheckpoint.total);
    await page.reload({waitUntil:'domcontentloaded'});assert.equal(await blocked(page,key),raw);
    console.log(tree+' COLD_ORDINARY_NETWORK_UNAVAILABLE_LOCAL_SAVE_UNTOUCHED PASS');
+   // Explicit server-owned preference must still block local play if the early script is absent or obsolete.
+   const gateURL=/\/ui\/ordinary-gameplay-entry\.local\.js(?:\?|$)/;
+   for(const scenario of ['missing','obsolete']){
+     const writes=[];const record=req=>{if(!['GET','HEAD','OPTIONS'].includes(req.method())&&new URL(req.url()).pathname.startsWith('/v1/'))writes.push(req.url());};
+     page.on('request',record);
+     await page.route(gateURL,route=>route.fulfill(scenario==='missing'?{status:404,contentType:'text/plain',body:'not found'}:{status:200,contentType:'application/javascript',body:'window.__fixtureObsoleteGate=true;'}));
+     try{
+       await page.reload({waitUntil:'domcontentloaded'});
+       const failure=page.locator('#ordinaryNetworkGateFailure');await failure.waitFor({state:'visible'});
+       assert.ok((await failure.innerText()).includes('Локальная игра не запущена.'));
+       await page.locator('#app').waitFor({state:'hidden'});
+       await page.locator('#startScreen').waitFor({state:'hidden'});
+       const state=await page.evaluate(({pref,key})=>({pref:localStorage.getItem(pref),raw:localStorage.getItem(key),started:Game.__S?.flags?.started===true||Game.__S?.isStarted===true,capture:Game.OrdinaryWorld.captureStatus(),inert:document.getElementById('app').inert,mode:Game.OrdinaryProgressMode,blocked:Game.OrdinaryGameplayEntry.blocked(),mount:Game.OrdinaryGameplayEntry.networkMount(),obsolete:window.__fixtureObsoleteGate===true,boot:window.__uiBootDiagLines||[]}),{pref,key});
+       assert.equal(state.pref,'server-owned');assert.equal(state.raw,raw);assert.equal(state.started,false);assert.equal(state.capture,null);assert.equal(state.inert,true);assert.equal(state.mode,'server-owned');assert.equal(state.blocked,true);assert.equal(state.mount,null);assert.equal(state.obsolete,scenario==='obsolete');assert.ok(state.boot.every(x=>!x.includes('DIRECT_GAME_ENTRY_STARTED')));assert.deepEqual(writes,[]);
+     }finally{await page.unroute(gateURL);page.off('request',record);}
+     await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.getByRole('button',{name:'Повторить загрузку'}).click()]);
+     assert.equal(await blocked(page,key),raw);
+     assert.equal(await page.locator('#ordinaryNetworkGateFailure').count(),0);
+   }
+   console.log(tree+' ORDINARY_EARLY_GATE_FAILURE_BROWSER_PASS');
    await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:15000}),page.getByRole('button',{name:'Вернуться в локальную игру'}).click()]);
    await normal(page);await page.evaluate(()=>Game.UI.stopLoops());
    assert.equal(await page.evaluate(pref=>localStorage.getItem(pref),pref),null);assert.equal(await page.evaluate(()=>Game.__S.me.name),name);

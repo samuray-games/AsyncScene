@@ -77,6 +77,46 @@
     console.warn("DEV_SW_DISABLED", true);
   </script>
   <script src="ui/ordinary-gameplay-entry.local.js?v=ordinary-entry-mode-draft-r1"></script>
+  <script>
+    // The parser-blocking network entry module may fail to load. A stored
+    // explicit server-owned choice must never fall through to local play.
+    (function () {
+      let choice = null;
+      try { choice = window.localStorage.getItem("AsyncScene_ordinary_gameplay_mode_preference_v1"); } catch (_) {}
+      if (choice !== "server-owned") return;
+      const G = window.Game = window.Game || {};
+      const entry = G.OrdinaryGameplayEntry;
+      try {
+        if (typeof entry?.blocked === "function" && entry.blocked() === true && typeof entry.showUnavailable === "function") return;
+      } catch (_) {}
+      G.OrdinaryProgressMode = "server-owned";
+      document.documentElement.classList.add("ordinary-network-entry-gate-failed");
+      const style = document.createElement("style");
+      style.textContent = "html.ordinary-network-entry-gate-failed #app,html.ordinary-network-entry-gate-failed #startScreen{display:none!important}";
+      document.head.appendChild(style);
+      function showUnavailable() {
+        const app = document.getElementById("app");
+        if (app) app.inert = true;
+        if (!document.body || document.getElementById("ordinaryNetworkGateFailure")) return true;
+        const panel = document.createElement("section");
+        panel.id = "ordinaryNetworkGateFailure";
+        panel.setAttribute("role", "alert");
+        const title = document.createElement("h2");
+        title.textContent = "Не удалось загрузить сетевой режим";
+        const message = document.createElement("p");
+        message.textContent = "Локальная игра не запущена. Попробуй загрузить игру снова.";
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.textContent = "Повторить загрузку";
+        retry.addEventListener("click", () => window.location.reload());
+        panel.append(title, message, retry);
+        document.body.appendChild(panel);
+        return true;
+      }
+      G.OrdinaryGameplayEntry = Object.freeze({ blocked: () => true, showUnavailable, networkMount: () => null, acceptsSession: () => false });
+      document.addEventListener("DOMContentLoaded", showUnavailable, { once: true });
+    })();
+  </script>
 </head>
 <body>
   <div id="app" class="layout">
