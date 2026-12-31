@@ -12,14 +12,14 @@ jobs:
       github.repository == 'samuray-games/AsyncScene' &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/dot/ordinary-joint-server-draft-20261225' &&
-      github.event.before == '4735557901e2cb4bd2a41e16b29deede7462a07f' &&
+      github.event.before == '1708eb704f4000c48d20dacdb02e7b5e73394b77' &&
       github.event.deleted == false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 4735557901e2cb4bd2a41e16b29deede7462a07f
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -27,12 +27,13 @@ jobs:
       - name: Exact reviewed source and locked dependencies
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          EXPECTED_SHA: ${{ github.sha }}
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 4735557901e2cb4bd2a41e16b29deede7462a07f
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           npm ci --ignore-scripts --no-audit --no-fund
-          echo 'R246_EXACT_DRAFT_STARTUP_WITNESS_ONLY'
+          echo 'R248_EXACT_DRAFT_STARTUP_WITNESS_ONLY'
       - name: Ordinary cold startup choice preserves existing local world (draft only)
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
@@ -53,7 +54,7 @@ jobs:
           test "$(git hash-object AsyncScene/Web/ui/ordinary-gameplay-entry.local.js)" = 2e18a7f59cb114b5a685ac1abc8836232f6ce626
           test "$(git hash-object AsyncScene/Web/social/ordinary-network-panels.local.mjs)" = 3b820de269e49603558e9a281122126f5fe15149
           test "$(git hash-object AsyncScene/Web/social/social-config.js)" = 463f35fc800fbace8572b3252081d6f328e77673
-          test "$(git hash-object tests/ordinary-startup-mode.browser.test.mjs)" = e0dbe5235db057e8ac4955fcf3dc671960068b2e
+          test "$(git hash-object tests/ordinary-startup-mode.browser.test.mjs)" = f3e21dac0d89b0dfd2ce172309333668f698239c
           export CHROMIUM="$(command -v chromium || command -v google-chrome)"
           test -n "$CHROMIUM"
           log="$(mktemp)"

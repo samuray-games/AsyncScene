@@ -189,7 +189,14 @@ try{
    // Explicit server-owned preference must still block local play if the early script is absent or obsolete.
    const gateURL=/\/ui\/ordinary-gameplay-entry\.local\.js(?:\?|$)/;
    for(const scenario of ['missing','obsolete']){
-     const writes=[];const record=req=>{if(!['GET','HEAD','OPTIONS'].includes(req.method())&&new URL(req.url()).pathname.startsWith('/v1/'))writes.push(req.url());};
+     const writes=[];const record=req=>{
+       const url=new URL(req.url());
+       // The context route already aborts all non-fixture origins. The existing
+       // public telemetry attempt is not a gameplay mutation; exclude only its
+       // exact POST endpoint, never another /v1 path or origin.
+       const blockedTelemetry=req.method()==='POST'&&url.origin==='https://asynchronia-telemetry-private-alpha.raykhalit.workers.dev'&&url.pathname==='/v1/events';
+       if(!['GET','HEAD','OPTIONS'].includes(req.method())&&url.pathname.startsWith('/v1/')&&!blockedTelemetry)writes.push(req.url());
+     };
      page.on('request',record);
      await page.route(gateURL,route=>route.fulfill(scenario==='missing'?{status:404,contentType:'text/plain',body:'not found'}:{status:200,contentType:'application/javascript',body:'window.__fixtureObsoleteGate=true;'}));
      try{

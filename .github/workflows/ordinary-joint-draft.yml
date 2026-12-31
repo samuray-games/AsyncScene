@@ -616,7 +616,7 @@ jobs:
           test "$(git hash-object AsyncScene/Web/ui/ordinary-gameplay-entry.local.js)" = 2e18a7f59cb114b5a685ac1abc8836232f6ce626
           test "$(git hash-object AsyncScene/Web/social/ordinary-network-panels.local.mjs)" = 3b820de269e49603558e9a281122126f5fe15149
           test "$(git hash-object AsyncScene/Web/social/social-config.js)" = 463f35fc800fbace8572b3252081d6f328e77673
-          test "$(git hash-object tests/ordinary-startup-mode.browser.test.mjs)" = e0dbe5235db057e8ac4955fcf3dc671960068b2e
+          test "$(git hash-object tests/ordinary-startup-mode.browser.test.mjs)" = f3e21dac0d89b0dfd2ce172309333668f698239c
           export CHROMIUM="$(command -v chromium || command -v google-chrome)"
           test -n "$CHROMIUM"
           log="$(mktemp)"
