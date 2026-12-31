@@ -95,9 +95,10 @@ async function runTree(browser,tree){
   const focus=page.locator('#chatFocusToggle'),title=page.locator('#meBar'),hint=page.locator('#chatFocusHint'),loc=page.locator('#locPill');
   assert.equal(await title.textContent(),'Площадь');assert.equal(await loc.textContent(),'Локации');
   assert.equal(await hint.textContent(),'Нажми чтобы развернуть чат');assert.ok(await hint.isVisible());
-  await title.tap();assert.equal(await focus.getAttribute('aria-pressed'),'true');assert.notEqual(await page.locator('#app').getAttribute('data-chat-focus'),null);assert.equal(await hint.isVisible(),false);
+  await title.tap();assert.equal(await focus.getAttribute('aria-pressed'),'true');assert.notEqual(await page.locator('#app').getAttribute('data-chat-focus'),null);assert.equal(await hint.textContent(),'Нажми чтобы свернуть чат');assert.ok(await hint.isVisible());
   const fullChat=await page.locator('#left').boundingBox();assert.ok(fullChat&&fullChat.height>700);
-  await title.tap();assert.equal(await focus.getAttribute('aria-pressed'),'false');assert.equal(await page.locator('#app').getAttribute('data-chat-focus'),null);assert.ok(await loc.isVisible());await splitAgain(page,fullChat);
+  await title.tap();assert.equal(await focus.getAttribute('aria-pressed'),'false');assert.equal(await page.locator('#app').getAttribute('data-chat-focus'),null);assert.ok(await loc.isVisible());assert.equal(await hint.isVisible(),false);await splitAgain(page,fullChat);
+  await title.tap();assert.equal(await hint.isVisible(),false);await title.tap();assert.equal(await hint.isVisible(),false);
   await loc.tap();const dropdown=page.locator('#locDropdown');await dropdown.waitFor({state:'visible'});
   const alternate=dropdown.locator('button').filter({hasNotText:'Площадь'}).first();const name=await alternate.textContent();assert.ok(name);
   await alternate.tap();await page.waitForFunction(name=>document.getElementById('meBar').textContent===name,name);assert.equal(await dropdown.isVisible(),false);
@@ -182,6 +183,12 @@ async function runTree(browser,tree){
   await page.evaluate(()=>{Game.UI.setPanelSize('dm','medium');Game.UI.renderAll();});
   await page.locator('#eventsHeader .headerTitleText').click();
   await page.locator('#eventsBody').waitFor({state:'visible',timeout:4000});
+  await page.setViewportSize({width:390,height:844});
+  await page.reload({waitUntil:'domcontentloaded'});await normal(page);
+  assert.equal(await hint.isVisible(),false);
+  await title.tap();assert.equal(await hint.isVisible(),false);
+  await title.tap();assert.equal(await hint.isVisible(),false);
+  console.log(tree+' CHAT_FOCUS_HINTS_ONCE_PASS');
   console.log(tree+' TAP_LOCATION_AND_PANEL_TOGGLES_PASS');
   console.log(tree+' LEGACY_PROFILE_VISIBLE_CONTENT_PASS');
   console.log(tree+' FULLSCREEN_MOBILE_PANELS_PASS');
