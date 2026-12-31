@@ -199,3 +199,119 @@ test('old eager boot ordering rejects completed receipt without modifying it; re
  assert.equal(good.s.battles.filter(b=>b.id===f.s.progress.lightOnboarding.battleId&&b.result==='win').length,1);
  console.log(tree+' LIGHT_OB_EAGER_BOOT_DEPENDENCY_REPRO_PASS');
 });
+
+test('R238 stale tab gets recovery reason and never pays or overwrites current owner',()=>{
+ const name='Fictional two tabs',old=fresh("ordinary",undefined,name,1700000000000,false,true),G=old.Game,W=G.OrdinaryWorld;
+ const id=G.LightOnboardingState.ID,key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(name);
+ assert.equal(W.beginLightOnboarding().kind,"saved");
+ for(const [event,value] of [["reply","hi"],["challenge",id],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
+ assert.equal(old.hide().kind,"saved");
+ const current=fresh("ordinary",old.store,name,old.clock()+1);
+ assert.equal(current.resume.kind,"ready");
+ const before=current.store.get(key);
+ assert.equal(W.lightOnboardingCanSettle(),false);
+ assert.equal(W.lightOnboardingSettleStatus(),"checkpoint_conflict");
+ const denied=G.Conflict.settleLightOnboarding();
+ assert.equal(denied.ok,false);assert.equal(denied.reason,"checkpoint_conflict");
+ assert.equal(old.s.battles.length,0);assert.equal(old.s.me.points,10);assert.equal(old.s.me.wins,0);assert.equal(current.store.get(key),before);
+ assert.equal(current.Game.Conflict.settleLightOnboarding().ok,true);
+ const battle=current.s.battles[0];
+ assert.equal(current.s.me.points,11);assert.equal(current.s.me.wins,1);
+ assert.equal(current.hide().kind,"saved");
+ const reopened=fresh("ordinary",current.store,name,current.clock()+1);
+ assert.equal(reopened.resume.kind,"ready");assert.equal(reopened.s.me.wins,1);
+ assert.equal(reopened.Game.OrdinaryHistory.forState(reopened.s).read().rows.filter(x=>x.id===battle.id).length,1);
+ console.log(tree+" R238_STALE_TAB_RECOVERY_REASON_PASS");
+});
+
+function mountTimedGuide(f){
+ const timers=new Map();let uid=0,resumed=0;
+ f.ctx.document={getElementById:()=>null};
+ f.ctx.setTimeout=(fn,ms)=>{timers.set(++uid,{fn,ms,due:f.clock()+ms});return uid;};
+ f.ctx.clearTimeout=id=>timers.delete(id);
+ f.ctx.requestAnimationFrame=fn=>fn();
+ f.Game.UI.renderChatSmart=()=>{};f.Game.UI.renderAll=()=>{};
+ vm.runInContext(fs.readFileSync(new URL("../"+tree+"/ui/light-onboarding.js",import.meta.url),"utf8"),f.ctx,{filename:"light-onboarding.js"});
+ const next=()=>{const [id,t]=[...timers.entries()].sort((a,b)=>a[1].due-b[1].due)[0];timers.delete(id);f.advance(t.due-f.clock());t.fn();return t.ms;};
+ return {UI:f.Game.LightOnboardingUI,start:()=>f.Game.LightOnboardingUI.resume(()=>resumed++),next,timers,resumed:()=>resumed};
+}
+test('R238 NPC script rows have bounded independent randomized delays, reload resumes ordered queue and farewell closes once',()=>{
+ const name="Fictional delayed guide",f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld;
+ assert.equal(W.beginLightOnboarding().kind,"saved");
+ const guide=mountTimedGuide(f);
+ f.random([0,0.999999,0.25,0.6],0.5);
+ assert.equal(guide.start(),true);
+ const ids=x=>x.s.chat.filter(m=>m.id?.startsWith("light-ob-v1:")).map(m=>m.id.slice(12));
+ assert.equal(f.s.chat.length,0);
+ assert.equal(guide.UI.handleReply("слишком рано"),true);assert.equal(f.s.progress.lightOnboarding.phase,"greeting");assert.equal(f.s.chat.length,0);
+ assert.equal(guide.next(),800);
+ assert.deepEqual(Array.from(ids(f)),["greeting"]);
+ assert.equal(guide.next(),1800);
+ assert.deepEqual(Array.from(ids(f)),["greeting","expand"]);
+ assert.equal(guide.UI.handleReply("Привет"),true);
+ assert.deepEqual(Array.from(ids(f)),["greeting","expand","reply"]);
+ assert.equal(guide.UI.canChallenge(G.LightOnboardingState.ID),false);
+ assert.ok(guide.next()>=800);
+ assert.deepEqual(Array.from(ids(f)),["greeting","expand","reply","challenge"]);
+ assert.equal(guide.UI.beginChallenge(G.LightOnboardingState.ID),true);
+ assert.ok(guide.next()>=800);
+ assert.deepEqual(Array.from(ids(f)),["greeting","expand","reply","challenge","explain1"]);
+ assert.equal(f.hide().kind,"saved");
+ const restored=fresh("ordinary",f.store,name,f.clock()+1);
+ assert.equal(restored.resume.kind,"ready");
+ const guide2=mountTimedGuide(restored),W2=restored.Game.OrdinaryWorld;
+ assert.equal(guide2.start(),true);
+ assert.equal(W2.advanceLightOnboarding("attack",2).kind,"saved");
+ assert.equal(W2.advanceLightOnboarding("defense",0).kind,"saved");
+ assert.equal(restored.Game.Conflict.settleLightOnboarding().ok,true);
+ assert.equal(guide2.start(),true);
+ assert.equal(restored.s.progress.lightOnboarding.sceneClosed,false);
+ let n=0;while(guide2.timers.size&&n++<8){const ms=guide2.next();assert.ok(ms>=800&&ms<=1800);}
+ assert.deepEqual(Array.from(ids(restored)),["greeting","expand","reply","challenge","explain1","explain2","explain3","explain4","explain5","farewell"]);
+ assert.equal(restored.s.progress.lightOnboarding.sceneClosed,true);
+ assert.equal(restored.s.me.points,11);assert.equal(restored.s.me.wins,1);assert.equal(guide2.resumed(),1);
+ assert.equal(restored.Game.Conflict.settleLightOnboarding().ok,false);
+ console.log(tree+" R238_DELAYED_GUIDE_DURABLE_ORDER_PASS");
+});
+
+test('R238 unexpected resolver exception after creation only allows recovery; no second fee or durable partial world',()=>{
+ const name="Fictional post-create exception",f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld;
+ assert.equal(W.beginLightOnboarding().kind,"saved");
+ for(const [event,value] of [["reply","hi"],["challenge",G.LightOnboardingState.ID],["attack",1],["defense",0]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
+ const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(name),before=f.store.get(key),original=G.LocalDraftDuel;
+ G.LocalDraftDuel={...original,reveal(...args){if(f.s.battles.length)throw Error("fixture: resolver failure after start");return original.reveal(...args);}};
+ const result=G.Conflict.settleLightOnboarding();
+ assert.equal(result.ok,false);assert.equal(result.reason,"training_settlement_exception");assert.equal(result.requiresRecovery,true);
+ assert.equal(f.s.battles.length,1);assert.equal(f.s.me.points,9);
+ const id=f.s.battles[0].id;assert.equal(G.__D.moneyLogByBattle[id].filter(x=>x.reason==="battle_entry").length,1);
+ assert.equal(f.store.get(key),before);
+ assert.equal(G.Conflict.settleLightOnboarding().ok,false);assert.equal(f.s.battles.length,1);assert.equal(f.s.me.points,9);
+ assert.equal(f.hide().kind,"pending");assert.equal(f.store.get(key),before);
+ const reboot=fresh("ordinary",f.store,name,f.clock()+1);assert.equal(reboot.resume.kind,"recovery");
+ assert.equal(reboot.Game.OrdinaryWorld.recoverLastConfirmed().kind,"saved");
+ const recovered=fresh("ordinary",f.store,name,f.clock()+2);assert.equal(recovered.resume.kind,"ready");assert.equal(recovered.s.me.points,10);assert.equal(recovered.s.battles.length,0);
+ assert.equal(recovered.Game.Conflict.settleLightOnboarding().ok,true);assert.equal(recovered.s.me.points,11);assert.equal(recovered.s.me.wins,1);
+ console.log(tree+" R238_POST_CREATE_EXCEPTION_RECOVERY_PASS");
+});
+
+test('R238 ten-second reminder is atomic with its row and never queued after player reply',()=>{
+ const name="Fictional reminder timing",f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld;
+ assert.equal(W.beginLightOnboarding().kind,"saved");
+ const guide=mountTimedGuide(f);guide.start();guide.next();guide.next();
+ const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(name);
+ guide.next();
+ const saved=JSON.parse(f.store.get(key)).checkpoint.state;
+ assert.equal(saved.progress.lightOnboarding.reminded,true);
+ assert.equal(saved.chat.filter(x=>x.id==="light-ob-v1:reminder").length,1);
+ assert.equal(guide.UI.handleReply("Привет"),true);guide.next();
+ const ids=f.s.chat.filter(x=>x.id?.startsWith("light-ob-v1:")).map(x=>x.id.slice(12));
+ assert.deepEqual(Array.from(ids),["greeting","expand","reminder","reply","challenge"]);
+ const f2=fresh("ordinary",undefined,"Fictional reply before reminder",1700000000000,false,true);
+ assert.equal(f2.Game.OrdinaryWorld.beginLightOnboarding().kind,"saved");
+ const guide2=mountTimedGuide(f2);guide2.start();guide2.next();guide2.next();
+ assert.equal(guide2.UI.handleReply("Привет"),true);guide2.next();
+ assert.equal(guide2.timers.size,0);
+ assert.equal(f2.s.progress.lightOnboarding.reminded,false);
+ assert.equal(f2.s.chat.some(x=>x.id==="light-ob-v1:reminder"),false);
+ console.log(tree+" R238_REMINDER_ORDER_PASS");
+});

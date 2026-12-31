@@ -555,9 +555,10 @@ window.Game = window.Game || {};
     menu.className = "chatChallengeMenu";
     menu.dataset.chatChallengeMenu = "true";
     menu.style.cssText = "display:flex;flex:0 0 auto;gap:8px;align-items:center;justify-content:flex-end;padding:4px 8px";
+    const lightGuide = Game.LightOnboardingUI?.canChallenge?.(targetId) === true;
     const caption = document.createElement("span");
-    caption.textContent = m.name ? "Спор: " + m.name : "Начать спор?";
-    menu.appendChild(caption);
+    caption.textContent = lightGuide ? "Райхана на спор!" : (m.name ? "Спор: " + m.name : "Начать спор?");
+    if(!lightGuide)menu.appendChild(caption);
 
     const confirm = document.createElement("button");
     confirm.type = "button";
@@ -644,7 +645,8 @@ window.Game = window.Game || {};
       menu.remove();
       UI.openDMBySpeakerId?.(targetId);
     };
-    if(Game.LightOnboardingUI?.active?.())menu.append(confirm,dismiss);
+    if(lightGuide)menu.append(confirm,caption,dismiss);
+    else if(Game.LightOnboardingUI?.active?.())menu.append(confirm,dismiss);
     else menu.append(confirm, dm, dismiss);
     // Chat repaints all bubbles frequently. Keep the pending button outside
     // that replaceable list so it cannot disappear between pointerdown and click.
