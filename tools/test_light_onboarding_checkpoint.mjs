@@ -315,3 +315,66 @@ test('R238 ten-second reminder is atomic with its row and never queued after pla
  assert.equal(f2.s.chat.some(x=>x.id==="light-ob-v1:reminder"),false);
  console.log(tree+" R238_REMINDER_ORDER_PASS");
 });
+
+function loadLegacyOnboarding(f){
+ f.ctx.document={getElementById:()=>null,addEventListener(){},querySelector:()=>null};
+ vm.runInContext(fs.readFileSync(new URL("../"+tree+"/ui/ui-stage7-first-experience.js",import.meta.url),"utf8"),f.ctx,{filename:"actual-legacy-controller.js"});
+}
+const legacySnapshot=unlocked=>JSON.stringify({schemaVersion:2,onboardingFlowVersion:3,scenarioId:"first_experience_personal_conflict_v1",stateId:unlocked?"main_unlocked":"accusation",onboardingUnlocked:unlocked,preludeComplete:false,shownMessageIds:[]});
+test("R241 a retained unclaimed legacy checkpoint does not disable the new guide or ordinary territory/inline guard",()=>{
+ const key="AsyncScene_first_experience_v1";
+ for(const scenario of ["absent","unfinished","finished"]){
+  const name="Fictional legacy isolation "+scenario,store=new Map();
+  if(scenario!=="absent")store.set(key,legacySnapshot(scenario==="finished"));
+  const f=fresh("ordinary",store,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,id=G.LightOnboardingState.ID;
+  loadLegacyOnboarding(f);
+  const prior=store.get(key)??null;
+  assert.equal(G.Stage7FirstExperience.isPending(),scenario==="unfinished");
+  assert.equal(G.Stage7FirstExperience.isActivePending(),false);
+  assert.equal(G.Stage715Demo.isActive(),false);
+  const red=Object.values(f.s.players).find(x=>x.npc===true&&x.role==="crowd"&&G.Data.allowedColorsByInfluence(x.influence,x.role)?.[0]==="r");
+  assert.ok(red);assert.equal(G.OrdinaryTerritory.checkPersonal(red.id,"player",true).ok,false);
+  assert.equal(f.resume.kind,"missing");assert.equal(W.beginLightOnboarding().kind,"saved");
+  for(const [event,value] of [["reply","hi"],["challenge",id],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
+  assert.equal(G.Conflict.settleLightOnboarding().ok,true);assert.equal(f.s.me.points,11);assert.equal(f.s.me.wins,1);
+  G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:id,sourceTag:"light_onboarding"});
+  assert.equal(W.closeLightOnboardingScene().kind,"saved");
+  const weak=Object.values(f.s.players).find(x=>x.npc===true&&x.role==="crowd"&&G.Data.allowedColorsByInfluence(x.influence,x.role)?.[0]==="y");
+  assert.ok(weak);
+  // Exact UI eligibility helper, native ordinary API/core and actual territory.
+  const uiSource=fs.readFileSync(new URL("../"+tree+"/ui/ui-battles.js",import.meta.url),"utf8");
+  const a=uiSource.indexOf("  function isEligibleInviteTarget("),b=uiSource.indexOf("  function startInviteTarget(",a);assert.ok(a>=0&&b>a);
+  const eligible=vm.runInContext("(function(){const S=Game.__S,UI=Game.UI;"+uiSource.slice(a,b)+"return getOrdinaryNpcChatInviteTarget;})()",f.ctx);
+  assert.equal(eligible(weak.id)?.id,weak.id);
+  const next=G.Conflict.startWith(weak.id,{inlineDraftExchange:true});
+  assert.equal(next.ok,true,JSON.stringify(next));assert.equal(next.battle.localDraftMode,"two-role-v1");
+  assert.ok(next.battle.localDraftNpcMoves);assert.equal(store.get(key)??null,prior);
+ }
+ console.log(tree+" R241_RETAINED_LEGACY_ORDINARY_BOUNDARY_PASS");
+});
+test("R241 missing newer legacy API keeps previous conservative guard and no debit",()=>{
+ const key="AsyncScene_first_experience_v1",name="Fictional mixed cached legacy API",store=new Map([[key,legacySnapshot(false)]]);
+ const f=fresh("ordinary",store,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld;
+ loadLegacyOnboarding(f);G.Stage7FirstExperience={isPending:G.Stage7FirstExperience.isPending};
+ assert.equal(G.Stage7FirstExperience.isPending(),true);assert.equal(W.beginLightOnboarding().kind,"saved");
+ for(const [event,value] of [["reply","hi"],["challenge",G.LightOnboardingState.ID],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
+ const before=store.get("AsyncScene_ordinary_world_v1:"+encodeURIComponent(name)),old=store.get(key);
+ const result=G.Conflict.settleLightOnboarding();assert.equal(result.ok,false);assert.equal(result.reason,"training_legacy_pending");
+ assert.equal(f.s.me.points,10);assert.equal(f.s.battles.length,0);assert.equal(store.get("AsyncScene_ordinary_world_v1:"+encodeURIComponent(name)),before);assert.equal(store.get(key),old);
+ console.log(tree+" R241_LEGACY_CACHED_FALLBACK_PASS");
+});
+test("R241 actually claimed legacy controller remains protected and no current-guide debit occurs",()=>{
+ const key="AsyncScene_first_experience_v1",name="Fictional claimed legacy",store=new Map([[key,legacySnapshot(false)]]);
+ const f=fresh("ordinary",store,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld;
+ loadLegacyOnboarding(f);
+ assert.equal(W.beginLightOnboarding().kind,"saved");
+ for(const [event,value] of [["reply","hi"],["challenge",G.LightOnboardingState.ID],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
+ const legacy=G.Stage7FirstExperience;
+ const claim=legacy.claimResume({state:{players:{},me:{points:10}},UI:{requestRenderAll(){}},playerName:"Fictional legacy",startNormalWorld(){}});
+ assert.equal(claim.claimed,true);assert.equal(legacy.isPending(),true);assert.equal(legacy.isActivePending(),true);
+ const before=store.get("AsyncScene_ordinary_world_v1:"+encodeURIComponent(name)),old=store.get(key);
+ const result=G.Conflict.settleLightOnboarding();assert.equal(result.ok,false);assert.equal(result.reason,"training_legacy_pending");
+ assert.equal(f.s.me.points,10);assert.equal(f.s.battles.length,0);assert.equal(store.get("AsyncScene_ordinary_world_v1:"+encodeURIComponent(name)),before);assert.equal(store.get(key),old);
+ legacy.destroy();assert.equal(legacy.isActivePending(),false);assert.equal(legacy.isPending(),true);
+ console.log(tree+" R241_ACTIVE_LEGACY_GUARD_PASS");
+});
