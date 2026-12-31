@@ -140,7 +140,11 @@
   function getOrdinaryNpcChatInviteTarget(targetId) {
     try {
       const stage7 = Game && Game.Stage7FirstExperience;
-      if (!stage7 || typeof stage7.isPending !== "function" || stage7.isPending() !== false) return null;
+      if (!stage7 || typeof stage7.isPending !== "function") return null;
+      const config=Game.SocialConfig?.read?.();
+      const pending=config?.enabled===false&&config.reason==="FLAG_OFF"&&typeof stage7.isActivePending==="function"
+        ?stage7.isActivePending():stage7.isPending();
+      if(pending!==false)return null;
       const stage715 = Game && Game.Stage715Demo;
       if (!stage715 || typeof stage715.isActive !== "function"
         || stage715.isActive({ state: S, UI }) !== false) return null;

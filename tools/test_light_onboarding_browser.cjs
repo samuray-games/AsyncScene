@@ -145,6 +145,21 @@ async function run(browser,tree){
   assert.deepEqual(await p.evaluate(()=>({battles:Game.__S.battles.length,points:Game.__S.me.points,wins:Game.__S.me.wins,raw:localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(localStorage.getItem("AsyncScene_direct_default_nickname_v1")))})),{battles:0,points:10,wins:0,raw});
   console.log(tree+" LIGHT_OB_STALE_REVEAL_RECOVERY_BROWSER_PASS");
  }finally{await stale.close();}
+ const retained=await freshContext(browser,origin);
+ try{
+  const legacy=JSON.stringify({schemaVersion:2,onboardingFlowVersion:3,scenarioId:"first_experience_personal_conflict_v1",stateId:"accusation",onboardingUnlocked:false,preludeComplete:false,shownMessageIds:[]});
+  await retained.addInitScript(raw=>{const k="AsyncScene_first_experience_v1";if(localStorage.getItem(k)===null)localStorage.setItem(k,raw);},legacy);
+  const p=await retained.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});await waitPhase(p,"greeting");
+  await row(p,"expand").waitFor({state:"visible"});
+  assert.deepEqual(await p.evaluate(()=>[Game.Stage7FirstExperience.isPending(),Game.Stage7FirstExperience.isActivePending()]),[true,false]);
+  await answer(p);await row(p,"challenge").tap();await p.locator('[data-chat-challenge-action="confirm"]').tap();
+  await p.locator('[data-light-ob-choice="attack-1"]').tap();await p.locator('[data-light-ob-choice="defense-2"]').tap();
+  await row(p,"explain5").waitFor({state:"attached"});await p.locator("#lightObReveal").tap();
+  await p.waitForFunction(()=>Game.__S.progress.lightOnboarding.sceneClosed===true,null,{timeout:20000});
+  await p.evaluate(()=>Game.UI.stopLoops?.());
+  assert.deepEqual(await p.evaluate(()=>({points:Game.__S.me.points,wins:Game.__S.me.wins,legacy:localStorage.getItem("AsyncScene_first_experience_v1"),red:Game.OrdinaryTerritory.checkPersonal("npc_veteran","player",true).ok,weak:Game.UI.canStartOrdinaryNpcChatChallenge("npc_weak")})),{points:11,wins:1,legacy,red:false,weak:true});
+  console.log(tree+" LIGHT_OB_RETAINED_LEGACY_BROWSER_PASS");
+ }finally{await retained.close();}
  const old=await freshContext(browser,origin,true);
  try{
   const p=await old.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});

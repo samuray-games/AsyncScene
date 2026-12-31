@@ -3669,7 +3669,8 @@
     if(!Schema||record?.phase!=="choosing"||S.players?.[Schema.ID]!==record.guide)return {ok:false,reason:"training_not_ready"};
     if(Game.SocialConfig?.read?.()?.reason!=="FLAG_OFF"||S.flags?.stage715Demo===true||Game.Stage715Demo?.isActive?.()===true)
       return {ok:false,reason:"training_mode_unavailable"};
-    if(Game.Stage7FirstExperience?.isPending?.()===true)return {ok:false,reason:"training_legacy_pending"};
+    const legacy=Game.Stage7FirstExperience;
+    if((typeof legacy?.isActivePending==="function"?legacy.isActivePending():legacy?.isPending?.())===true)return {ok:false,reason:"training_legacy_pending"};
     if(Game.SecurityPolicy?.isActionBlocked?.("me","battle")===true||Game.SecurityPolicy?.isActionBlocked?.("me","call")===true)
       return {ok:false,reason:"security_blocked"};
     if(S.battles.length!==0)return {ok:false,reason:"training_existing_battle",requiresRecovery:true};

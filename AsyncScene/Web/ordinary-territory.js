@@ -31,7 +31,7 @@ function rank(actor){
 function active(){
  const s=Game.__S;
  return !!s&&(s.flags?.started===true||s.isStarted===true)&&s.flags?.stage715Demo!==true&&
-   Game.SocialConfig?.read?.()?.reason==="FLAG_OFF"&&Game.Stage715Demo?.isActive?.({state:s,UI:Game.UI})!==true&&Game.Stage7FirstExperience?.isPending?.()!==true;
+   Game.SocialConfig?.read?.()?.reason==="FLAG_OFF"&&Game.Stage715Demo?.isActive?.({state:s,UI:Game.UI})!==true&&(typeof Game.Stage7FirstExperience?.isActivePending==="function"?Game.Stage7FirstExperience.isActivePending():Game.Stage7FirstExperience?.isPending?.())!==true;
 }
 function defaultZone(r){return ({y:"pond",o:"yard",r:"district"})[r]||null;}
 function ensureInitial(){

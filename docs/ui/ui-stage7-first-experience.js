@@ -2810,6 +2810,10 @@ window.Game = window.Game || {};
     );
   }
 
+  // A retained checkpoint is not an actively claimed legacy session.
+  // Keep isPending() unchanged for the old resume controller.
+  function isActivePending() { return context !== null && isPending(); }
+
   function getSnapshot() {
     return clone(snapshot || loadSnapshot());
   }
@@ -2900,6 +2904,7 @@ window.Game = window.Game || {};
     claimResume,
     hasPersistedCheckpoint,
     isPending,
+    isActivePending,
     getSnapshot,
     getObservedEvidenceReport,
     revealHeldDenyEvidence,
