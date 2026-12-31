@@ -2,10 +2,10 @@ import fs from 'node:fs';import vm from 'node:vm';import test from 'node:test';i
 const tree=process.env.POLEMIA_TEST_TREE||'docs';assert.ok(['docs','AsyncScene/Web'].includes(tree));
 const rel={'ordinary-territory.js':'ordinary-territory.js','light-onboarding-state.js':'conflict/light-onboarding-state.js','light-onboarding-tactics.js':'conflict/light-onboarding-tactics.js','state.js':'state.js','util.js':'util.js','data.js':'data.js','npcs.js':'npcs.js','events.js':'events.js','ui-loops.js':'ui/ui-loops.js','ui-core.js':'ui/ui-core.js','local-draft-duel.js':'conflict/local-draft-duel.js','ordinary-history.js':'ui/ordinary-history.js','ordinary-world.js':'ordinary-world.js','tactical-resolver.js':'conflict/tactical-resolver.js','tactical-lifecycle.js':'conflict/tactical-lifecycle.js','conflict-core.js':'conflict/conflict-core.js','conflict-economy.js':'conflict/conflict-economy.js','social-config.js':'social/social-config.js'};
 const read=n=>fs.readFileSync(new URL('../'+tree+'/'+rel[n],import.meta.url),'utf8');
-function fresh(mode="ordinary", existingStore, name="Fictional player", initialClock=1700000000000, failApply=false, earlyRoster=false){let clock=initialClock,q=[],fallback=0.5;class FixtureDate extends Date{constructor(...args){super(...(args.length?args:[clock]))}static now(){return clock;}}
+function fresh(mode="ordinary", existingStore, name="Fictional player", initialClock=1700000000000, failApply=false, earlyRoster=false, lateResolver=false){let clock=initialClock,q=[],fallback=0.5;class FixtureDate extends Date{constructor(...args){super(...(args.length?args:[clock]))}static now(){return clock;}}
  const math=Object.create(Math);math.random=()=>q.length?q.shift():fallback;const listeners=new Map();
  const Game={},store=existingStore||new Map(mode==="signed"?[["asynchronia.socialBattles.v1",JSON.stringify({enabled:true,apiOrigin:"http://127.0.0.1:4321"})]]:[]),ctx={Game,addEventListener:(name,fn)=>listeners.set(name,fn),location:{origin:"http://127.0.0.1:1234",hostname:"127.0.0.1",pathname:"/AsyncScene/"},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},Date:FixtureDate,Math:math,console:{log(){},warn(){},error(){}},URLSearchParams,setTimeout(){return 1},clearTimeout(){},setInterval(){return 1},clearInterval(){}};ctx.window=ctx;store.set("AsyncScene_direct_default_nickname_v1",name);vm.createContext(ctx);
- for(const n of ['util.js','social-config.js','ordinary-world.js','data.js','light-onboarding-state.js','light-onboarding-tactics.js','state.js','npcs.js','ordinary-territory.js','local-draft-duel.js','conflict-core.js','conflict-economy.js','events.js','tactical-resolver.js','tactical-lifecycle.js','ordinary-history.js']) {let source=read(n);if(failApply&&n==="conflict-economy.js"){const needle='const S=Game.__S;if(S?.isStarted||S?.flags?.started)throw Error("ordinary economy restore after start");';assert.equal(source.split(needle).length,2);source=source.replace(needle,needle+'throw Error("fictional second owner failure");');}vm.runInContext(source,ctx,{filename:n});}
+ for(const n of ['util.js','social-config.js','ordinary-world.js','data.js','light-onboarding-state.js','light-onboarding-tactics.js','state.js','npcs.js','ordinary-territory.js','local-draft-duel.js','conflict-core.js','conflict-economy.js','events.js','tactical-resolver.js','tactical-lifecycle.js','ordinary-history.js']) {if(lateResolver&&n==='tactical-resolver.js')continue;let source=read(n);if(failApply&&n==="conflict-economy.js"){const needle='const S=Game.__S;if(S?.isStarted||S?.flags?.started)throw Error("ordinary economy restore after start");';assert.equal(source.split(needle).length,2);source=source.replace(needle,needle+'throw Error("fictional second owner failure");');}vm.runInContext(source,ctx,{filename:n});}
  vm.runInContext(fs.readFileSync(new URL('../'+tree+'/conflict/conflict-api.js',import.meta.url),'utf8'),ctx,{filename:'conflict-api.js'});
  const s=Game.__S;if(mode==='demo')s.flags.stage715Demo=true;let resume=Game.OrdinaryWorld.resumeAtBoot(name);if(['ready','missing'].includes(resume.kind)&&Game.OrdinaryWorld.beginSession(name).kind!=='saved')resume={kind:'unavailable'};if(!['ready','unavailable','recovery','new-recovery'].includes(resume.kind)&&!earlyRoster)Game.__A.seedPlayers();s.me.name=name;if(!['unavailable','recovery','new-recovery'].includes(resume.kind))s.flags.started=true;Game.UI={S:s,requestRenderAll(){}};
  const u=read('ui-core.js'),a=u.indexOf('  function pushChat({ name, text'),b=u.indexOf('  UI.pushChat = pushChat;',a)+'  UI.pushChat = pushChat;'.length;
@@ -171,4 +171,31 @@ test('actual initial territory and both historical security action labels are en
  }
  G.SecurityPolicy={isActionBlocked:()=>false};
  assert.equal(G.Conflict.settleLightOnboarding().ok,true);
+});
+
+test('deferred HTML boot dependencies for completed light-onboarding receipt and history recovery',()=>{
+ const index=fs.readFileSync(new URL('../'+tree+'/index.html',import.meta.url),'utf8');
+ const boot=index.indexOf('src="ui/ui-boot.js?');
+ const tactical=index.indexOf('src="conflict/tactical-resolver.js?');
+ const local=index.indexOf('src="conflict/local-draft-duel.js?');
+ const history=index.indexOf('src="ui/ordinary-history.js?');
+ assert.ok(boot>0&&tactical>0&&local>0&&history>0);
+ assert.ok(tactical<boot&&local<boot&&history<boot,'deferred receipt validation and history repair dependencies must precede eager UI boot');
+});
+
+test('old eager boot ordering rejects completed receipt without modifying it; resolver before boot restores',()=>{
+ const name='Fictional deferred-order proof',f=fresh('ordinary',undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,id=G.LightOnboardingState.ID;
+ assert.equal(W.beginLightOnboarding().kind,'saved');
+ for(const [e,v] of [['reply','hello'],['challenge',id],['attack',1],['defense',2]])assert.equal(W.advanceLightOnboarding(e,v).kind,'saved');
+ assert.equal(G.Conflict.settleLightOnboarding().ok,true);
+ G.UI.pushChat({id:'light-ob-v1:farewell',speakerId:id,name:'Райхан',text:'иди пока поищи себе неприятности',preserveText:true});
+ assert.equal(W.closeLightOnboardingScene().kind,'saved');
+ assert.equal(f.hide().kind,'saved');
+ const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(name),raw=f.store.get(key);
+ const tooEarly=fresh('ordinary',new Map(f.store),name,f.clock()+1,false,true,true);
+ assert.equal(tooEarly.resume.kind,'unavailable');assert.equal(tooEarly.store.get(key),raw);
+ const good=fresh('ordinary',new Map(f.store),name,f.clock()+1,false,true);
+ assert.equal(good.resume.kind,'ready');assert.equal(good.s.progress.lightOnboarding.sceneClosed,true);assert.equal(good.s.me.wins,1);
+ assert.equal(good.s.battles.filter(b=>b.id===f.s.progress.lightOnboarding.battleId&&b.result==='win').length,1);
+ console.log(tree+' LIGHT_OB_EAGER_BOOT_DEPENDENCY_REPRO_PASS');
 });

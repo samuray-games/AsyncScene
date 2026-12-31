@@ -30,6 +30,7 @@ async function answer(page){
 async function run(browser,tree){
  const server=serve(tree);await new Promise((ok,err)=>{server.once("error",err);server.listen(0,"127.0.0.1",ok);});
  const origin="http://127.0.0.1:"+server.address().port,url=origin+"/AsyncScene/?play=local";
+ try{
  const ctx=await freshContext(browser,origin);
  try{
   const p=await ctx.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});
@@ -74,7 +75,13 @@ async function run(browser,tree){
   assert.equal(proof.result,"win");assert.equal(proof.points,11);assert.equal(proof.rep,2);assert.equal(proof.wins,1);assert.equal(proof.history,1);assert.equal(proof.guide,"Райхан");assert.equal(proof.verified,true);assert.equal(proof.ordinaryNpc,false);
   assert.equal(await p.evaluate(()=>Game.Conflict.settleLightOnboarding().ok),false);
   await p.reload({waitUntil:"domcontentloaded"});
-  await p.waitForFunction(()=>Game.__S.progress.lightOnboarding?.sceneClosed===true);
+  try {
+   await p.waitForFunction(()=>Game.__S.progress.lightOnboarding?.sceneClosed===true,null,{timeout:15000});
+  } catch(error) {
+   const diagnostic=await p.evaluate(()=>{const name=localStorage.getItem("AsyncScene_direct_default_nickname_v1");const w=JSON.parse(localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(name||""))||"null");return {boot:window.__uiBootDiagLines?.slice(-8),notice:document.getElementById("ordinaryWorldRecoveryNotice")?.textContent,dirty:w?.dirty,storedSceneClosed:w?.checkpoint?.state?.progress?.lightOnboarding?.sceneClosed,resolver:typeof Game?.TacticalCombatV1?.resolve,history:!!Game?.OrdinaryHistory};});
+   console.error(tree+" LIGHT_OB_RELOAD_DIAG "+JSON.stringify(diagnostic));
+   throw error;
+  }
   await p.evaluate(()=>Game.UI.stopLoops?.());
   assert.equal(await row(p,"farewell").count(),1);assert.equal(await p.evaluate(()=>Game.__S.me.wins),1);
   assert.equal(await p.evaluate(id=>Game.__S.battles.filter(b=>b.id===id&&b.result==="win").length,proof.id),1);
@@ -96,6 +103,7 @@ async function run(browser,tree){
   assert.equal(await row(p,"greeting").count(),0);
   assert.ok(await p.locator("#mobileTabDm").isVisible());
   console.log(tree+" LIGHT_OB_OLD_PROFILE_BYPASS_BROWSER_PASS");
- }finally{await old.close();await new Promise(ok=>server.close(ok));}
+ }finally{await old.close();}
+ }finally{await new Promise(ok=>server.close(ok));}
 }
 (async()=>{const browser=process.env.BROWSER_ENGINE==="webkit"?await webkit.launch({headless:true}):await chromium.launch({executablePath:process.env.CHROMIUM||"/usr/bin/chromium",headless:true,args:["--no-sandbox"]});try{for(const tree of ["docs","AsyncScene/Web"])await run(browser,tree);}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
