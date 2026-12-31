@@ -1,0 +1,174 @@
+import fs from 'node:fs';import vm from 'node:vm';import test from 'node:test';import assert from 'node:assert/strict';
+const tree=process.env.POLEMIA_TEST_TREE||'docs';assert.ok(['docs','AsyncScene/Web'].includes(tree));
+const rel={'ordinary-territory.js':'ordinary-territory.js','light-onboarding-state.js':'conflict/light-onboarding-state.js','light-onboarding-tactics.js':'conflict/light-onboarding-tactics.js','state.js':'state.js','util.js':'util.js','data.js':'data.js','npcs.js':'npcs.js','events.js':'events.js','ui-loops.js':'ui/ui-loops.js','ui-core.js':'ui/ui-core.js','local-draft-duel.js':'conflict/local-draft-duel.js','ordinary-history.js':'ui/ordinary-history.js','ordinary-world.js':'ordinary-world.js','tactical-resolver.js':'conflict/tactical-resolver.js','tactical-lifecycle.js':'conflict/tactical-lifecycle.js','conflict-core.js':'conflict/conflict-core.js','conflict-economy.js':'conflict/conflict-economy.js','social-config.js':'social/social-config.js'};
+const read=n=>fs.readFileSync(new URL('../'+tree+'/'+rel[n],import.meta.url),'utf8');
+function fresh(mode="ordinary", existingStore, name="Fictional player", initialClock=1700000000000, failApply=false, earlyRoster=false){let clock=initialClock,q=[],fallback=0.5;class FixtureDate extends Date{constructor(...args){super(...(args.length?args:[clock]))}static now(){return clock;}}
+ const math=Object.create(Math);math.random=()=>q.length?q.shift():fallback;const listeners=new Map();
+ const Game={},store=existingStore||new Map(mode==="signed"?[["asynchronia.socialBattles.v1",JSON.stringify({enabled:true,apiOrigin:"http://127.0.0.1:4321"})]]:[]),ctx={Game,addEventListener:(name,fn)=>listeners.set(name,fn),location:{origin:"http://127.0.0.1:1234",hostname:"127.0.0.1",pathname:"/AsyncScene/"},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},Date:FixtureDate,Math:math,console:{log(){},warn(){},error(){}},URLSearchParams,setTimeout(){return 1},clearTimeout(){},setInterval(){return 1},clearInterval(){}};ctx.window=ctx;store.set("AsyncScene_direct_default_nickname_v1",name);vm.createContext(ctx);
+ for(const n of ['util.js','social-config.js','ordinary-world.js','data.js','light-onboarding-state.js','light-onboarding-tactics.js','state.js','npcs.js','ordinary-territory.js','local-draft-duel.js','conflict-core.js','conflict-economy.js','events.js','tactical-resolver.js','tactical-lifecycle.js','ordinary-history.js']) {let source=read(n);if(failApply&&n==="conflict-economy.js"){const needle='const S=Game.__S;if(S?.isStarted||S?.flags?.started)throw Error("ordinary economy restore after start");';assert.equal(source.split(needle).length,2);source=source.replace(needle,needle+'throw Error("fictional second owner failure");');}vm.runInContext(source,ctx,{filename:n});}
+ vm.runInContext(fs.readFileSync(new URL('../'+tree+'/conflict/conflict-api.js',import.meta.url),'utf8'),ctx,{filename:'conflict-api.js'});
+ const s=Game.__S;if(mode==='demo')s.flags.stage715Demo=true;let resume=Game.OrdinaryWorld.resumeAtBoot(name);if(['ready','missing'].includes(resume.kind)&&Game.OrdinaryWorld.beginSession(name).kind!=='saved')resume={kind:'unavailable'};if(!['ready','unavailable','recovery','new-recovery'].includes(resume.kind)&&!earlyRoster)Game.__A.seedPlayers();s.me.name=name;if(!['unavailable','recovery','new-recovery'].includes(resume.kind))s.flags.started=true;Game.UI={S:s,requestRenderAll(){}};
+ const u=read('ui-core.js'),a=u.indexOf('  function pushChat({ name, text'),b=u.indexOf('  UI.pushChat = pushChat;',a)+'  UI.pushChat = pushChat;'.length;
+ vm.runInContext('(function(){const S=Game.__S,UI=Game.UI;const nowHHMM=()=>"12:00";const getPlayerByName=name=>Object.values(S.players).find(p=>p.name===name);const isCopSpeaker=()=>false;const normalizePublic=x=>String(x);'+u.slice(a,b)+'})()',ctx,{filename:'exact-ui-pushChat-seam.js'});
+ // The existing scheduler invocation is exposed only to simulate one timer tick;
+ // no interception of its pair selection, canonical branch, effects or crowd.
+ const loops=read('ui-loops.js').replace('    if (Game.__DEV && typeof Game.__DEV === "object") {','    UI.__fixtureRunEvent = runNpcEventOnce;\n    if (Game.__DEV && typeof Game.__DEV === "object") {');vm.runInContext(loops,ctx,{filename:'ui-loops.js'});
+ return {Game,s,store,ctx,resume,hide:(persisted=false)=>listeners.get("pagehide")?.({persisted}),E:Game._ConflictEconomy,A:Game.__A,clock:()=>clock,advance(dt){clock+=dt;},random(values,otherwise=0.5){q=[...values];fallback=otherwise;}};
+}
+
+test('bounded new guide receipt persists with exact ordinary roster and balance conservation',()=>{
+ const name='Fictional tutorial player', f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,S=f.s;
+ const W=G.OrdinaryWorld,id=G.LightOnboardingState.ID;
+ const roster=Object.keys(S.players).sort(),total=f.E.sumPointsSnapshot().total;
+ assert.equal(W.beginLightOnboarding().kind,'saved');
+ const record=S.progress.lightOnboarding;
+ assert.equal(record.phase,'greeting');
+ assert.equal(S.players[id],record.guide);
+ assert.deepEqual(Object.keys(S.players).sort(),roster);
+ assert.ok(!G.NPC.getAll().some(x=>x.id===id));
+ assert.equal(f.E.sumPointsSnapshot().total,total+G.Data.START_POINTS_NPC);
+ assert.equal(f.E.sumPointsSnapshot().byId[id],G.Data.START_POINTS_NPC);
+ assert.equal(W.beginLightOnboarding().kind,'unavailable');
+ const k="AsyncScene_ordinary_world_v1:"+encodeURIComponent(name);
+ assert.equal(JSON.parse(f.store.get(k)).checkpoint.state.players[id],undefined);
+ assert.equal(W.advanceLightOnboarding('reminder',f.clock()+9999).kind,'unavailable');
+ assert.equal(W.advanceLightOnboarding('reminder',f.clock()+10000).kind,'saved');
+ assert.equal(W.advanceLightOnboarding('reminder',f.clock()+10001).kind,'unavailable');
+ assert.equal(W.advanceLightOnboarding('reply','привет').kind,'saved');
+ assert.equal(W.advanceLightOnboarding('challenge','npc_weak').kind,'unavailable');
+ assert.equal(W.advanceLightOnboarding('challenge',id).kind,'saved');
+ assert.equal(W.advanceLightOnboarding('attack',1).kind,'saved');
+ assert.equal(f.hide().kind,'saved');
+ const r=fresh("ordinary",f.store,name,f.clock()+1);
+ assert.equal(r.resume.kind,'ready');
+ assert.equal(r.s.progress.lightOnboarding.phase,'choosing');
+ assert.equal(r.s.progress.lightOnboarding.attack,1);
+ assert.equal(r.s.progress.lightOnboarding.defense,null);
+ assert.equal(r.s.players[id],r.s.progress.lightOnboarding.guide);
+ assert.deepEqual(Object.keys(r.s.players).sort(),roster);
+ assert.equal(r.E.sumPointsSnapshot().total,total+G.Data.START_POINTS_NPC);
+ assert.equal(r.Game.OrdinaryWorld.beginLightOnboarding().kind,'unavailable');
+ assert.equal(r.Game.OrdinaryWorld.advanceLightOnboarding('defense',2).kind,'saved');
+ assert.equal(r.s.progress.lightOnboarding.defense,2);
+ assert.equal(r.hide().kind,'saved');
+ const good=r.store.get(k),bad=JSON.parse(good);bad.checkpoint.state.progress.lightOnboarding.guide.points+=1;bad.checkpoint.total+=1;r.store.set(k,JSON.stringify(bad));
+ const corrupted=fresh("ordinary",r.store,name,f.clock()+2);
+ assert.equal(corrupted.resume.kind,'unavailable');
+ assert.equal(r.store.get(k),JSON.stringify(bad));
+ console.log(tree+' LIGHT_OB_GUIDE_CHECKPOINT_PASS');
+});
+test('old world stays unchanged and cannot auto-start light onboarding on restore',()=>{
+ const name='Old fictional player',f=fresh("ordinary",undefined,name,1700000000000,false,true);
+ assert.equal(f.Game.OrdinaryWorld.captureConfirmed().kind,'saved');
+ assert.equal(f.hide().kind,'saved');
+ const r=fresh("ordinary",f.store,name,f.clock()+1);
+ assert.equal(r.resume.kind,'ready');assert.equal(r.Game.OrdinaryWorld.beginLightOnboarding().kind,'unavailable');
+ assert.equal(r.s.progress.lightOnboarding,undefined);
+ assert.equal(r.s.players[r.Game.LightOnboardingState.ID],undefined);
+});
+
+test('one real guide settlement, normal economy and safe card dismissal before reload',()=>{
+ for(let a=0;a<3;a++)for(let d=0;d<3;d++){
+  const name='Fictional native guide '+a+d,f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,S=f.s,W=G.OrdinaryWorld,id=G.LightOnboardingState.ID;
+  G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};
+  assert.equal(W.beginLightOnboarding().kind,'saved');
+  assert.equal(G.Conflict.startWith(id,{inlineDraftExchange:true}).ok,false);
+  assert.equal(G.Conflict.incoming(id,{inlineDraftExchange:true}).ok,false);
+  const init=f.E.sumPointsSnapshot().total,before={points:S.me.points,wins:S.me.wins,rep:S.rep,guide:S.players[id].points};
+  for(const [event,value] of [['reply','hi'],['challenge',id],['attack',a],['defense',d]])assert.equal(W.advanceLightOnboarding(event,value).kind,'saved');
+  assert.equal(S.battles.length,0);assert.equal(S.me.points,before.points);
+  const settled=G.Conflict.settleLightOnboarding();assert.equal(settled.ok,true,JSON.stringify(settled));
+  const b=settled.battle;assert.equal(b.result,'win');assert.equal(b.localDraftExchange.rulesVersion,'tactical_v1');
+  assert.equal(S.progress.lightOnboarding.phase,'done');
+  assert.equal(S.me.points,before.points+1);assert.equal(S.me.rep??S.rep,before.rep+2);assert.equal(S.me.wins,before.wins+1);assert.equal(S.players[id].points,before.guide-2);
+  assert.equal(f.E.sumPointsSnapshot().total,init);assert.equal(S.battles.length,1);
+  const rows=G.__D.moneyLogByBattle[b.id];assert.equal(rows.filter(x=>x.reason==='battle_entry').length,1);assert.equal(rows.filter(x=>x.reason==='battle_win_take').length,1);
+  assert.equal(G.Conflict.settleLightOnboarding().ok,false);assert.equal(G.Conflict.requestRematch(b.id,id).ok,false);
+  assert.equal(G.OrdinaryHistory.forState(S).read().rows.filter(x=>x.id===b.id).length,1);
+  assert.equal(f.hide().kind,'saved');
+  const r=fresh("ordinary",f.store,name,f.clock()+1);
+  assert.equal(r.resume.kind,'ready');assert.equal(r.s.progress.lightOnboarding.phase,'done');
+  assert.equal(r.s.me.points,before.points+1);assert.equal(r.s.me.wins,1);assert.equal(r.E.sumPointsSnapshot().total,init);
+  assert.equal(r.Game.Conflict.settleLightOnboarding().ok,false);
+  // Same state removal as the ordinary card-close path; actual browser click
+  // belongs to later UI acceptance.
+  r.s.battles=r.s.battles.filter(x=>x.id!==b.id);
+  assert.equal(r.Game.OrdinaryWorld.captureConfirmed().kind,'saved');assert.equal(r.hide().kind,'saved');
+  const r2=fresh("ordinary",r.store,name,f.clock()+2);
+  assert.equal(r2.resume.kind,'ready');assert.equal(r2.s.progress.lightOnboarding.phase,'done');
+  assert.equal(r2.s.battles.length,0);assert.equal(r2.s.me.wins,1);
+  assert.equal(r2.Game.OrdinaryHistory.forState(r2.s).read().rows.filter(x=>x.id===b.id).length,1);
+  assert.equal(r2.Game.Conflict.settleLightOnboarding().ok,false);
+ }
+ console.log(tree+' LIGHT_OB_NATIVE_GUIDE_SETTLEMENT_9_OF_9_PASS');
+});
+test('signed/demo paths deny new tutorial and failed save rolls back phase',()=>{
+ for(const mode of ['signed','demo']){
+  const f=fresh(mode,undefined,'Fictional '+mode,1700000000000,false,true);
+  assert.equal(f.Game.OrdinaryWorld.beginLightOnboarding().kind,'unavailable');
+  assert.equal(f.s.progress.lightOnboarding,undefined);
+ }
+ const name='Fictional save fail',f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,S=f.s;
+ const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(name),initial=f.store.get(key),set=f.ctx.localStorage.setItem;
+ f.ctx.localStorage.setItem=(k,v)=>{if(k===key)throw Error('blocked');set(k,v)};
+ assert.equal(W.beginLightOnboarding().kind,'unavailable');assert.equal(f.store.get(key),initial);assert.equal(S.progress.lightOnboarding,undefined);
+ assert.equal(S.players[G.LightOnboardingState.ID],undefined);
+ f.ctx.localStorage.setItem=set;assert.equal(W.beginLightOnboarding().kind,'saved');
+ const previous=f.store.get(key);f.ctx.localStorage.setItem=(k,v)=>{if(k===key)throw Error('blocked');set(k,v)};
+ assert.equal(W.advanceLightOnboarding('reply','hi').kind,'unavailable');assert.equal(S.progress.lightOnboarding.phase,'greeting');assert.equal(f.store.get(key),previous);
+});
+test('failed terminal checkpoint never marks done; recovery settles once',()=>{
+ const name='Fictional terminal fail',f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,id=G.LightOnboardingState.ID;
+ assert.equal(W.beginLightOnboarding().kind,'saved');
+ for(const [event,value] of [['reply','hi'],['challenge',id],['attack',0],['defense',0]])assert.equal(W.advanceLightOnboarding(event,value).kind,'saved');
+ const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(name),before=f.store.get(key),set=f.ctx.localStorage.setItem;
+ f.ctx.localStorage.setItem=(k,v)=>{if(k===key)throw Error('blocked');set(k,v)};
+ const attempted=G.Conflict.settleLightOnboarding();assert.equal(attempted.ok,false);assert.equal(attempted.reason,'checkpoint_failed');
+ assert.equal(f.store.get(key),before);assert.equal(f.s.progress.lightOnboarding.phase,'choosing');
+ assert.equal(G.Conflict.settleLightOnboarding().ok,false);
+ assert.equal(G.OrdinaryHistory.forState(f.s).read().rows.length,0);
+ const crashed=fresh("ordinary",f.store,name,f.clock()+1);assert.equal(crashed.resume.kind,'recovery');
+ assert.equal(crashed.Game.OrdinaryWorld.recoverLastConfirmed().kind,'saved');
+ const resumed=fresh("ordinary",f.store,name,f.clock()+2);assert.equal(resumed.resume.kind,'ready');assert.equal(resumed.s.me.wins,0);
+ assert.equal(resumed.s.progress.lightOnboarding.phase,'choosing');
+ const finished=resumed.Game.Conflict.settleLightOnboarding();assert.equal(finished.ok,true,JSON.stringify(finished));
+ assert.equal(resumed.s.me.wins,1);assert.equal(resumed.s.me.points,11);assert.equal(resumed.s.progress.lightOnboarding.phase,'done');
+ assert.equal(resumed.Game.Conflict.settleLightOnboarding().ok,false);
+ console.log(tree+' LIGHT_OB_SAVE_FAILURE_RECOVERY_PASS');
+});
+test('archive-only failure after accepted settlement repairs exact history without effects',()=>{
+ const name='Fictional history fail',f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,id=G.LightOnboardingState.ID;
+ assert.equal(W.beginLightOnboarding().kind,'saved');
+ for(const [event,value] of [['reply','hi'],['challenge',id],['attack',1],['defense',2]])assert.equal(W.advanceLightOnboarding(event,value).kind,'saved');
+ const archiveKey="AsyncScene_ordinary_npc_history_v1:"+encodeURIComponent(name),set=f.ctx.localStorage.setItem;
+ f.ctx.localStorage.setItem=(k,v)=>{if(k===archiveKey)throw Error('archive blocked');set(k,v)};
+ const settled=G.Conflict.settleLightOnboarding();
+ assert.equal(settled.ok,false);assert.equal(settled.reason,'history_pending');assert.equal(f.s.progress.lightOnboarding.phase,'done');assert.equal(f.s.progress.lightOnboarding.historyVerified,false);
+ const balance=f.s.me.points,rep=f.s.rep,wins=f.s.me.wins,total=f.E.sumPointsSnapshot().total,ledger=JSON.stringify(G.__D.moneyLog);
+ const receipt=f.s.progress.lightOnboarding.receipt;
+ assert.equal(G.OrdinaryHistory.forState(f.s).read().rows.length,0);
+ assert.equal(f.hide().kind,'saved');
+ const r=fresh("ordinary",f.store,name,f.clock()+1),R=r.Game;
+ assert.equal(r.resume.kind,'ready');assert.equal(r.s.progress.lightOnboarding.historyVerified,false);
+ assert.equal(R.Conflict.settleLightOnboarding().ok,false);
+ assert.equal(R.OrdinaryWorld.repairLightOnboardingHistory().kind,'saved');
+ assert.equal(r.s.progress.lightOnboarding.historyVerified,true);
+ assert.equal(R.OrdinaryWorld.repairLightOnboardingHistory().kind,'saved');
+ const exact=R.OrdinaryHistory.forState(r.s).read().rows;
+ assert.equal(exact.length,1);assert.equal(exact[0].id,receipt.battleId);assert.equal(exact[0].npcName,'Райхан');assert.equal(exact[0].result,'win');assert.equal(JSON.stringify(exact[0].lines),JSON.stringify(receipt.lines));
+ assert.equal(r.s.me.points,balance);assert.equal(r.s.rep,rep);assert.equal(r.s.me.wins,wins);assert.equal(r.E.sumPointsSnapshot().total,total);assert.equal(JSON.stringify(R.__D.moneyLog),ledger);
+ console.log(tree+' LIGHT_OB_ARCHIVE_REPAIR_ONLY_PASS');
+});
+
+test('actual initial territory and both historical security action labels are enforced',()=>{
+ const f=fresh("ordinary",undefined,"Fictional guard",1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,id=G.LightOnboardingState.ID;
+ assert.equal(W.beginLightOnboarding().kind,'saved');
+ for(const [e,v] of [['reply','hi'],['challenge',id],['attack',0],['defense',0]])assert.equal(W.advanceLightOnboarding(e,v).kind,'saved');
+ assert.equal(G.OrdinaryTerritory.current(),'pond');
+ for(const denied of ['call','battle']){
+  G.SecurityPolicy={isActionBlocked:(_actor,action)=>action===denied};
+  assert.equal(G.Conflict.settleLightOnboarding().ok,false);assert.equal(f.s.battles.length,0);assert.equal(f.s.me.points,10);
+ }
+ G.SecurityPolicy={isActionBlocked:()=>false};
+ assert.equal(G.Conflict.settleLightOnboarding().ok,true);
+});

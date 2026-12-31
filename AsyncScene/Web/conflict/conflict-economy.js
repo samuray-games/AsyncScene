@@ -1046,6 +1046,13 @@
       }
     });
 
+    // The one-time guide account is intentionally not enumerable in the
+    // ordinary NPC roster. Include it once in conservation snapshots.
+    const guide=S.progress?.lightOnboarding?.guide;
+    if(guide?.id==="npc_light_onboarding_rayhan"&&players[guide.id]===guide&&!seen.has(guide.id)){
+      seen.add(guide.id);addById(guide.id,guide.points,"npc");
+    }
+
     let meSource = "";
     let mePoints_stateMe = null;
     let mePoints_playersMe = null;

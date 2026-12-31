@@ -824,6 +824,7 @@
        const cards = [], seen = new Set();
        for (const b of selected) {
          if (!b || b.localDraftMode !== "two-role-v1") continue;
+         if(b.opponentId==="npc_light_onboarding_rayhan"&&S.progress?.lightOnboarding?.historyVerified!==true)continue;
          const opponent = S.players[b.opponentId];
          if (!opponent || opponent.npc !== true || opponent.role !== "crowd") return {kind: "incomplete"};
          const anchor = b.localChatAnchor;
@@ -920,6 +921,13 @@
            return npc?.npc === true && npc.role === "crowd" ? npc.name : null;
          });
        } catch (_) { return {kind:"unavailable"}; }
+     },
+
+     settleLightOnboarding(){
+       if(typeof Core.settleLightOnboarding!=="function")return {ok:false};
+       const result=Core.settleLightOnboarding();
+       render();
+       return result;
      },
 
      commitLocalDraftExchange(battleId, attack, defense, playerLines) {

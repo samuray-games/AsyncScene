@@ -29,7 +29,7 @@ function ordinary(){try{return Game.SocialConfig?.read?.()?.reason==="FLAG_OFF"&
 function profile(){try{const name=root.localStorage.getItem(NICK);return typeof name==="string"&&name.length>0&&name.length<=128?name:null;}catch(_){return null;}}
 function register(kind,owner){
  if(!["state","economy"].includes(kind)||owners[kind]||typeof owner?.capture!=="function"||typeof owner?.prepare!=="function")throw Error("ordinary owner registration");
- owners[kind]=Object.freeze({capture:owner.capture,prepare:owner.prepare,diagnose:typeof owner.diagnose==="function"?owner.diagnose:null});
+ owners[kind]=Object.freeze({capture:owner.capture,prepare:owner.prepare,diagnose:typeof owner.diagnose==="function"?owner.diagnose:null,initializeLightOnboarding:typeof owner.initializeLightOnboarding==="function"?owner.initializeLightOnboarding:null,advanceLightOnboarding:typeof owner.advanceLightOnboarding==="function"?owner.advanceLightOnboarding:null,completeLightOnboarding:typeof owner.completeLightOnboarding==="function"?owner.completeLightOnboarding:null,confirmLightOnboardingHistory:typeof owner.confirmLightOnboardingHistory==="function"?owner.confirmLightOnboardingHistory:null,closeLightOnboardingScene:typeof owner.closeLightOnboardingScene==="function"?owner.closeLightOnboardingScene:null});
 }
 function validateEnvelope(record,name){
  validationIssue="envelope";
@@ -96,7 +96,69 @@ function captureInternal(closing=false){
 }
 function captureConfirmed(closing=false){lastCaptureStatus=captureInternal(closing);return lastCaptureStatus;}
 function closeSession(){return captureConfirmed(true);}
-Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,captureConfirmed:()=>captureConfirmed(false),captureStatus:()=>lastCaptureStatus?{...lastCaptureStatus}:null,recoverLastConfirmed,startEmptyInterruptedWorld});
+function beginLightOnboarding(){
+ if(!ordinary()||!sessionActive||bootResult?.kind!=="missing"||checkpoint!==null)return {kind:"unavailable"};
+ const rollback=owners.state.initializeLightOnboarding?.();
+ if(typeof rollback!=="function")return {kind:"unavailable"};
+ const result=captureConfirmed();
+ if(result.kind!=="saved")rollback();
+ return result;
+}
+function advanceLightOnboarding(event,value){
+ if(!ordinary()||!sessionActive)return {kind:"unavailable"};
+ const rollback=owners.state.advanceLightOnboarding?.(event,value);
+ if(typeof rollback!=="function")return {kind:"unavailable"};
+ const result=captureConfirmed();
+ if(result.kind!=="saved")rollback();
+ return result;
+}
+function lightOnboardingCanSettle(){
+ if(!ordinary()||!sessionActive||!checkpoint)return false;
+ const S=Game.__S,name=profile(),live=S?.progress?.lightOnboarding,stored=checkpoint.state?.progress?.lightOnboarding;
+ if(!name||live?.phase!=="choosing"||stored?.phase!=="choosing"||
+    !Number.isInteger(live.attack)||!Number.isInteger(live.defense)||
+    live.attack!==stored.attack||live.defense!==stored.defense)return false;
+ try{return root.localStorage.getItem(KEY+encodeURIComponent(name))===lastSeenRaw;}catch(_){return false;}
+}
+function completeLightOnboarding(battleId){
+ if(!ordinary()||!sessionActive)return {kind:"unavailable"};
+ const rollback=owners.state.completeLightOnboarding?.(battleId);
+ if(typeof rollback!=="function")return {kind:"unavailable"};
+ const result=captureConfirmed();
+ if(result.kind!=="saved")rollback();
+ return result;
+}
+function repairLightOnboardingHistory(){
+ const S=Game.__S,name=profile(),live=S?.progress?.lightOnboarding,stored=checkpoint?.state?.progress?.lightOnboarding;
+ if(!ordinary()||!sessionActive||!name||live?.phase!=="done"||stored?.phase!=="done")return {kind:"unavailable"};
+ // Only reconstruct from the same, accepted saved world; no settlement here.
+ try{
+  if(root.localStorage.getItem(KEY+encodeURIComponent(name))!==lastSeenRaw||JSON.stringify(live)!==JSON.stringify(stored))return {kind:"conflict"};
+  if(live.historyVerified===true)return {kind:"saved"};
+  const expected=Game.LightOnboardingState?.historyRow(stored),archive=Game.OrdinaryHistory?.forState?.(S);
+  if(!expected||!archive)return {kind:"unavailable"};
+  const card={id:expected.id,opponentId:Game.LightOnboardingState.ID,result:"win",finished:true,resolved:true,
+    localDraftExchange:{verdict:"win",authoredText:false,sequence:expected.lines}};
+  const projected=archive.capture({kind:"ordinary-card-history",cards:[card]},id=>id===Game.LightOnboardingState.ID?expected.npcName:null);
+  if(!["saved-history","unchanged"].includes(projected?.kind))return {kind:projected?.kind||"unavailable"};
+  const rows=archive.read()?.rows?.filter(row=>row.id===expected.id);
+  if(rows?.length!==1||JSON.stringify(rows[0])!==JSON.stringify(expected))return {kind:"conflict"};
+  const rollback=owners.state.confirmLightOnboardingHistory?.();
+  if(typeof rollback!=="function")return {kind:"unavailable"};
+  const result=captureConfirmed();
+  if(result.kind!=="saved")rollback();
+  return result;
+ }catch(_){return {kind:"unavailable"};}
+}
+function closeLightOnboardingScene(){
+ if(!ordinary()||!sessionActive)return {kind:"unavailable"};
+ const rollback=owners.state.closeLightOnboardingScene?.();
+ if(typeof rollback!=="function")return {kind:"unavailable"};
+ const result=captureConfirmed();
+ if(result.kind!=="saved")rollback();
+ return result;
+}
+Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,captureConfirmed:()=>captureConfirmed(false),captureStatus:()=>lastCaptureStatus?{...lastCaptureStatus}:null,recoverLastConfirmed,startEmptyInterruptedWorld,beginLightOnboarding,advanceLightOnboarding,lightOnboardingCanSettle,completeLightOnboarding,repairLightOnboardingHistory,closeLightOnboardingScene});
 if(typeof root.addEventListener==="function"){
  root.addEventListener("pagehide",event=>{if(sessionActive)return event.persisted===true?captureConfirmed(false):closeSession();});
  root.addEventListener("pageshow",event=>{if(event.persisted!==true||!sessionActive)return;
