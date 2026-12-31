@@ -17,10 +17,14 @@ const freshContext=async(browser,origin,old=false)=>{
  const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:"block"});
  await ctx.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
  await ctx.addInitScript(()=>{
-  window.lightObVisibleTimes={};
-  new MutationObserver(()=>{for(const el of document.querySelectorAll('[data-msg-id^="light-ob-v1:"]')){
-   const id=el.getAttribute("data-msg-id");if(!Object.hasOwn(window.lightObVisibleTimes,id))window.lightObVisibleTimes[id]=performance.now();
-  }}).observe(document,{childList:true,subtree:true});
+  window.lightObVisibleTimes={};window.lightObThinkingAt=null;
+  new MutationObserver(()=>{
+   for(const el of document.querySelectorAll('[data-msg-id^="light-ob-v1:"]')){
+    const id=el.getAttribute("data-msg-id");if(!Object.hasOwn(window.lightObVisibleTimes,id))window.lightObVisibleTimes[id]=performance.now();
+   }
+   const status=document.querySelector('#lightObCard [role="status"]');
+   if(window.lightObThinkingAt===null&&status?.textContent?.includes("Райхан думает на мгновение"))window.lightObThinkingAt=performance.now();
+  }).observe(document,{childList:true,subtree:true});
  });
  if(old)await ctx.addInitScript(()=>{if(!localStorage.getItem("AsyncScene_direct_default_nickname_v1"))localStorage.setItem("AsyncScene_direct_default_nickname_v1","Existing_test_player");});
  return ctx;
@@ -84,6 +88,20 @@ async function run(browser,tree){
   await row(p,"explain5").waitFor({state:"attached"});
   await p.waitForFunction(()=>document.getElementById("lightObReveal")?.disabled===false);
   assert.equal(await reveal.isEnabled(),true);await reveal.tap();
+  const thinking=p.locator('#lightObCard [role="status"]').filter({hasText:"Райхан думает на мгновение"});
+  await thinking.waitFor({state:"visible"});
+  assert.deepEqual(await p.evaluate(()=>({phase:Game.__S.progress.lightOnboarding.phase,battles:Game.__S.battles.length,points:Game.__S.me.points,wins:Game.__S.me.wins})),{phase:"choosing",battles:0,points:10,wins:0});
+  assert.equal(await p.locator('#lightObCard button').count(),0);
+  await p.reload({waitUntil:"domcontentloaded"});await waitPhase(p,"choosing");
+  await p.waitForFunction(()=>document.getElementById("lightObReveal")?.disabled===false);
+  assert.deepEqual(await p.evaluate(()=>({battles:Game.__S.battles.length,points:Game.__S.me.points,wins:Game.__S.me.wins})),{battles:0,points:10,wins:0});
+  await p.locator('#lightObReveal').tap();await thinking.waitFor({state:"visible"});
+  const thinkingAt=await p.evaluate(()=>window.lightObThinkingAt);
+  assert.ok(Number.isFinite(thinkingAt),"thinking status transition was not observed");
+  await p.waitForFunction(()=>Game.__S.progress.lightOnboarding.phase==="done",null,{timeout:10000});
+  const elapsed=await p.evaluate(start=>performance.now()-start,thinkingAt);
+  assert.ok(elapsed>=1250,"visible thinking pause too short: "+elapsed);
+  console.log(tree+" LIGHT_OB_REVEAL_PAUSE_RELOAD_BROWSER_PASS");
   await p.waitForFunction(()=>Game.__S.progress.lightOnboarding.sceneClosed===true,null,{timeout:15000});
   await row(p,"farewell").waitFor({state:"visible"});
   assert.deepEqual(await p.evaluate(()=>Game.__S.chat.filter(x=>/^light-ob-v1:explain[1-5]$/.test(x.id)).map(x=>x.id)),["light-ob-v1:explain1","light-ob-v1:explain2","light-ob-v1:explain3","light-ob-v1:explain4","light-ob-v1:explain5"]);
@@ -138,8 +156,9 @@ async function run(browser,tree){
   await row(p,"explain5").waitFor({state:"attached"});
   // A competing same-origin writer has changed the valid saved wrapper; never
   // overwrite it or charge the stale tab. This is a fictional storage fixture.
-  const raw=await p.evaluate(()=>{const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(localStorage.getItem("AsyncScene_direct_default_nickname_v1"));const w=JSON.parse(localStorage.getItem(key));w.checkpoint.savedAt+=1;const raw=JSON.stringify(w);localStorage.setItem(key,raw);return raw;});
   await p.locator("#lightObReveal").tap();
+  await p.locator('#lightObCard [role="status"]').filter({hasText:"Райхан думает на мгновение"}).waitFor({state:"visible"});
+  const raw=await p.evaluate(()=>{const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(localStorage.getItem("AsyncScene_direct_default_nickname_v1"));const w=JSON.parse(localStorage.getItem(key));w.checkpoint.savedAt+=1;const raw=JSON.stringify(w);localStorage.setItem(key,raw);return raw;});
   await p.locator("#lightObCard").getByRole("button",{name:"Перезагрузить"}).waitFor({state:"visible"});
   assert.ok((await p.locator("#lightObCard").innerText()).includes("checkpoint_conflict"));
   assert.deepEqual(await p.evaluate(()=>({battles:Game.__S.battles.length,points:Game.__S.me.points,wins:Game.__S.me.wins,raw:localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(localStorage.getItem("AsyncScene_direct_default_nickname_v1")))})),{battles:0,points:10,wins:0,raw});

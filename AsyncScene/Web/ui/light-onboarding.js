@@ -150,7 +150,7 @@
   }
   function renderChoices(){
     const card=panel(),r=record(),D=G.LocalDraftDuel;
-    if(!card||r?.phase!=="choosing"||!D)return;
+    if(!card||r?.phase!=="choosing"||!D||finishing)return;
     card.hidden=false;card.replaceChildren();
     const heading=document.createElement("h3");heading.textContent="Спор с Райханом";
     const note=document.createElement("p");note.textContent="Ответ Райхана скрыт. Выбери атаку и защиту.";
@@ -206,6 +206,20 @@
   function settle(){
     if(finishing||record()?.phase!=="choosing"||!revealReady())return;
     finishing=true;
+    const pending=record(),attack=pending.attack,defense=pending.defense;
+    // Presentation only: leave the existing atomic settlement untouched until
+    // the visible pause finishes. Reload simply restores the saved choices.
+    displayStatus("Райхан думает на мгновение…");
+    setTimeout(()=>{
+      if(!active()||record()!==pending||pending.phase!=="choosing"||pending.attack!==attack||pending.defense!==defense||!revealReady()){
+        finishing=false;
+        if(active()&&record()?.phase==="choosing")displayStatus("Состояние спора изменилось. Перезагрузи игру, чтобы продолжить.",()=>root.location.reload(),"Перезагрузить");
+        return;
+      }
+      finishSettlement();
+    },1500+Math.floor(Math.random()*1001));
+  }
+  function finishSettlement(){
     try{
       const result=G.Conflict.settleLightOnboarding();
       if(record()?.phase==="done")closeScene();
