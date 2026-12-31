@@ -3666,23 +3666,30 @@
 
   C.settleLightOnboarding = function(){
     const S=Game.__S,record=S?.progress?.lightOnboarding,Schema=Game.LightOnboardingState;
-    if(!Schema||record?.phase!=="choosing"||S.players?.[Schema.ID]!==record.guide||
-       Game.SocialConfig?.read?.()?.reason!=="FLAG_OFF"||S.flags?.stage715Demo===true||
-       Game.Stage715Demo?.isActive?.()===true||Game.Stage7FirstExperience?.isPending?.()===true||
-       (Game.SecurityPolicy?.isActionBlocked?.("me","battle")===true||Game.SecurityPolicy?.isActionBlocked?.("me","call")===true)||
-       S.battles.length!==0||!Game.OrdinaryWorld?.lightOnboardingCanSettle?.())return {ok:false,reason:"training_not_ready"};
+    if(!Schema||record?.phase!=="choosing"||S.players?.[Schema.ID]!==record.guide)return {ok:false,reason:"training_not_ready"};
+    if(Game.SocialConfig?.read?.()?.reason!=="FLAG_OFF"||S.flags?.stage715Demo===true||Game.Stage715Demo?.isActive?.()===true)
+      return {ok:false,reason:"training_mode_unavailable"};
+    if(Game.Stage7FirstExperience?.isPending?.()===true)return {ok:false,reason:"training_legacy_pending"};
+    if(Game.SecurityPolicy?.isActionBlocked?.("me","battle")===true||Game.SecurityPolicy?.isActionBlocked?.("me","call")===true)
+      return {ok:false,reason:"security_blocked"};
+    if(S.battles.length!==0)return {ok:false,reason:"training_existing_battle",requiresRecovery:true};
+    const checkpointStatus=Game.OrdinaryWorld?.lightOnboardingSettleStatus?.();
+    if(checkpointStatus!=="ready")return {ok:false,reason:checkpointStatus==="checkpoint_conflict"||checkpointStatus==="checkpoint_unavailable"?checkpointStatus:"training_not_ready"};
     const D=Game.Data,rank=actor=>D.allowedColorsByInfluence(actor.influence,actor.role)?.[0];
     const ranks={me:rank(S.me),npc:rank(record.guide)};
     const moves=Game.LightOnboardingTactics?.chooseReply(Game.LocalDraftDuel,record.attack,record.defense,ranks);
     if(!moves)return {ok:false,reason:"training_strategy_unavailable"};
     let created;
-    try{lightOnboardingStarting=true;created=C.startWith(Schema.ID);}finally{lightOnboardingStarting=false;}
+    try{lightOnboardingStarting=true;created=C.startWith(Schema.ID);}catch(_){return {ok:false,reason:"training_start_exception",requiresRecovery:true};}finally{lightOnboardingStarting=false;}
     if(!created?.ok||!created.battle)return created||{ok:false,reason:"training_start_failed"};
     const b=created.battle;
     b.localDraftMode="two-role-v1";
     b.localDraftNpcMoves=moves;
     b.localChatAnchor={messageId:"light-ob-v1:challenge",targetId:Schema.ID};
-    return C.resolveLocalDraftExchange(b.id,record.attack,record.defense);
+    try{
+      const result=C.resolveLocalDraftExchange(b.id,record.attack,record.defense);
+      return result?.ok===true?result:{...result,ok:false,requiresRecovery:true};
+    }catch(_){return {ok:false,reason:"training_settlement_exception",requiresRecovery:true};}
   };
 
   C.resolveLocalDraftExchange = function (battleId, attack, defense, playerLines) {

@@ -16,6 +16,12 @@ function serve(tree){
 const freshContext=async(browser,origin,old=false)=>{
  const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:"block"});
  await ctx.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ await ctx.addInitScript(()=>{
+  window.lightObVisibleTimes={};
+  new MutationObserver(()=>{for(const el of document.querySelectorAll('[data-msg-id^="light-ob-v1:"]')){
+   const id=el.getAttribute("data-msg-id");if(!Object.hasOwn(window.lightObVisibleTimes,id))window.lightObVisibleTimes[id]=performance.now();
+  }}).observe(document,{childList:true,subtree:true});
+ });
  if(old)await ctx.addInitScript(()=>{if(!localStorage.getItem("AsyncScene_direct_default_nickname_v1"))localStorage.setItem("AsyncScene_direct_default_nickname_v1","Existing_test_player");});
  return ctx;
 };
@@ -36,6 +42,10 @@ async function run(browser,tree){
   const p=await ctx.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});
   await waitPhase(p,"greeting");await row(p,"greeting").waitFor({state:"visible"});
   assert.ok(await row(p,"greeting").innerText().then(x=>x.includes("Райхан")));
+  await row(p,"expand").waitFor({state:"visible"});
+  await p.waitForFunction(()=>document.getElementById("btnSend")?.disabled===false);
+  const observed=await p.evaluate(()=>lightObVisibleTimes["light-ob-v1:expand"]-lightObVisibleTimes["light-ob-v1:greeting"]);
+  assert.ok(observed>=650,"guide greeting/expand were not delivered separately: "+observed);
   assert.equal(await p.evaluate(()=>Game.__S.battles.length),0);
   await p.locator("#chatFocusToggle").tap();
   const initialChat=await p.evaluate(()=>Game.__S.chat.map(x=>x.id));
@@ -47,7 +57,10 @@ async function run(browser,tree){
   assert.equal(await p.evaluate(()=>Game.__S.chat.some(x=>x.sourceTag==="player_reaction")),false);
   assert.equal(await p.evaluate(()=>Game.__S.lastPlayerMessageAt??null),oldLastPlayerAt);
   await row(p,"challenge").tap();
-  const call=p.locator('[data-chat-challenge-action="confirm"]');await call.waitFor({state:"visible"});await call.tap();
+  const call=p.locator('[data-chat-challenge-action="confirm"]');await call.waitFor({state:"visible"});
+  assert.equal(await call.innerText(),"Вызвать");
+  assert.deepEqual(await call.evaluate(x=>[x.nextElementSibling.tagName,x.nextElementSibling.textContent]),["SPAN","Райхана на спор!"]);
+  await call.tap();
   await waitPhase(p,"choosing");
   await p.locator("#lightObCard").waitFor({state:"visible"});
   await p.locator("#lightObBattleLink").waitFor({state:"visible"});
@@ -56,6 +69,7 @@ async function run(browser,tree){
   assert.equal(await p.locator("#mobileTabDm").isVisible(),false);
   assert.equal(await p.locator("#mobileTabEvents").isVisible(),false);
   assert.equal(await p.locator("#lightObCard textarea").count(),0);
+  await row(p,"explain1").waitFor({state:"attached"});
   await p.locator('[data-light-ob-choice="attack-1"]').tap();
   await p.waitForFunction(()=>Game.__S.progress.lightOnboarding.attack===1);
   assert.equal(await p.locator("#lightObReveal").isDisabled(),true);
@@ -66,9 +80,14 @@ async function run(browser,tree){
   assert.equal(await row(p,"greeting").count(),1);
   assert.equal(await p.evaluate(()=>Game.__S.battles.length),0);
   await p.locator('[data-light-ob-choice="defense-2"]').tap();
-  const reveal=p.locator("#lightObReveal");assert.equal(await reveal.isEnabled(),true);await reveal.tap();
+  const reveal=p.locator("#lightObReveal");
+  await row(p,"explain5").waitFor({state:"attached"});
+  await p.waitForFunction(()=>document.getElementById("lightObReveal")?.disabled===false);
+  assert.equal(await reveal.isEnabled(),true);await reveal.tap();
   await p.waitForFunction(()=>Game.__S.progress.lightOnboarding.sceneClosed===true,null,{timeout:15000});
   await row(p,"farewell").waitFor({state:"visible"});
+  assert.deepEqual(await p.evaluate(()=>Game.__S.chat.filter(x=>/^light-ob-v1:explain[1-5]$/.test(x.id)).map(x=>x.id)),["light-ob-v1:explain1","light-ob-v1:explain2","light-ob-v1:explain3","light-ob-v1:explain4","light-ob-v1:explain5"]);
+  for(const id of ["greeting","expand","challenge","explain1","explain2","explain3","explain4","explain5","farewell"])assert.equal(await row(p,id).count(),1);
   assert.ok(await p.locator("#mobileTabDm").isVisible());assert.ok(await p.locator("#mobileTabEvents").isVisible());
   await p.evaluate(()=>Game.UI.stopLoops?.());
   const proof=await p.evaluate(()=>{const S=Game.__S,r=S.progress.lightOnboarding,b=S.battles.find(b=>b.id===r.battleId);return {id:b.id,result:b.result,points:S.me.points,rep:S.rep,wins:S.me.wins,history:Game.OrdinaryHistory.forState(S).read().rows.filter(x=>x.id===b.id).length,guide:S.players[r.guide.id].name,verified:r.historyVerified,ordinaryNpc:Game.NPC.getAll().some(x=>x.id===r.guide.id)};});
@@ -94,7 +113,38 @@ async function run(browser,tree){
   await row(p,"reminder").waitFor({state:"visible",timeout:16000});
   await answer(p);assert.equal(await row(p,"reminder").count(),1);
   console.log(tree+" LIGHT_OB_REMINDER_ONCE_BROWSER_PASS");
+  // A second genuine, uninterrupted browser run: no reload after choosing.
+  await row(p,"challenge").tap();
+  await p.locator('[data-chat-challenge-action="confirm"]').tap();
+  await p.locator('[data-light-ob-choice="attack-2"]').tap();
+  await p.locator('[data-light-ob-choice="defense-0"]').tap();
+  if(await row(p,"explain5").count()===0)assert.equal(await p.locator("#lightObReveal").isDisabled(),true);
+  await row(p,"explain5").waitFor({state:"attached"});
+  await p.waitForFunction(()=>document.getElementById("lightObReveal")?.disabled===false);
+  await p.locator("#lightObReveal").tap();
+  await p.waitForFunction(()=>Game.__S.progress.lightOnboarding.sceneClosed===true,null,{timeout:20000});
+  await p.evaluate(()=>Game.UI.stopLoops?.());
+  const proof=await p.evaluate(()=>({points:Game.__S.me.points,wins:Game.__S.me.wins,history:Game.OrdinaryHistory.forState(Game.__S).read().rows.filter(x=>x.id===Game.__S.progress.lightOnboarding.battleId).length}));
+  assert.deepEqual(proof,{points:11,wins:1,history:1});
+  assert.equal(await row(p,"farewell").count(),1);
+  console.log(tree+" LIGHT_OB_UNINTERRUPTED_REVEAL_BROWSER_PASS");
  }finally{await idle.close();}
+ const stale=await freshContext(browser,origin);
+ try{
+  const p=await stale.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});await waitPhase(p,"greeting");
+  await row(p,"expand").waitFor({state:"visible"});await answer(p);
+  await row(p,"challenge").tap();await p.locator('[data-chat-challenge-action="confirm"]').tap();
+  await p.locator('[data-light-ob-choice="attack-0"]').tap();await p.locator('[data-light-ob-choice="defense-1"]').tap();
+  await row(p,"explain5").waitFor({state:"attached"});
+  // A competing same-origin writer has changed the valid saved wrapper; never
+  // overwrite it or charge the stale tab. This is a fictional storage fixture.
+  const raw=await p.evaluate(()=>{const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(localStorage.getItem("AsyncScene_direct_default_nickname_v1"));const w=JSON.parse(localStorage.getItem(key));w.checkpoint.savedAt+=1;const raw=JSON.stringify(w);localStorage.setItem(key,raw);return raw;});
+  await p.locator("#lightObReveal").tap();
+  await p.locator("#lightObCard").getByRole("button",{name:"Перезагрузить"}).waitFor({state:"visible"});
+  assert.ok((await p.locator("#lightObCard").innerText()).includes("checkpoint_conflict"));
+  assert.deepEqual(await p.evaluate(()=>({battles:Game.__S.battles.length,points:Game.__S.me.points,wins:Game.__S.me.wins,raw:localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(localStorage.getItem("AsyncScene_direct_default_nickname_v1")))})),{battles:0,points:10,wins:0,raw});
+  console.log(tree+" LIGHT_OB_STALE_REVEAL_RECOVERY_BROWSER_PASS");
+ }finally{await stale.close();}
  const old=await freshContext(browser,origin,true);
  try{
   const p=await old.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});

@@ -4,7 +4,7 @@
   "use strict";
   const G=root.Game, UI=G?.UI, W=()=>G.OrdinaryWorld, schema=()=>G.LightOnboardingState;
   if(!G||!UI)return;
-  let timer=null, started=false, resumeWorld=null, finishing=false, newMessages=false, mountedChallenge=false;
+  let timer=null, deliveryTimer=null, started=false, resumeWorld=null, finishing=false, newMessages=false, mountedChallenge=false;
   const $=id=>document.getElementById(id);
   const record=()=>G.__S?.progress?.lightOnboarding;
   const active=()=>G.SocialConfig?.read?.()?.reason==="FLAG_OFF"&&!!record()&&!record().sceneClosed;
@@ -30,31 +30,71 @@
       speakerId:player?"me":schema().ID,sourceTag:"light_onboarding"});
     return S.chat.some(m=>m.id===full);
   }
-  function syncMessages(){
-    const r=record(),S=G.__S,name=S.me.name,priorIds=new Set(S.chat.map(m=>m.id));
-    let changed=emit("greeting","всем привет в этом чатике!");
-    changed=emit("expand",name+" кстати разверни чат, так удобнее")||changed;
-    if(r.reminded)changed=emit("reminder",name+", а ты чо не здороваешься?")||changed;
-    if(r.phase!=="greeting")changed=emit("challenge","слыш а чо как грубо?! пошли пообщаемся шоль?? жми на моё имя или сообщение и вызывай на спор!")||changed;
-    if(["choosing","done"].includes(r.phase))for(const [id,text] of lineList)changed=emit(id,text)||changed;
-    if(changed&&W().captureConfirmed().kind!=="saved"){
-      // Retry reconstructs only the missing exact script rows from the saved phase.
-      for(let i=S.chat.length-1;i>=0;i--)if(S.chat[i]?.sourceTag==="light_onboarding"&&!priorIds.has(S.chat[i].id))S.chat.splice(i,1);
-      UI.renderChatSmart?.();return false;
-    }
-    const indicator=$("lightObJump");
-    if(indicator)indicator.hidden=!newMessages;
-    UI.renderChatSmart?.();
-    return true;
+  function scriptRows(){
+    const r=record(),name=G.__S.me.name;
+    const rows=[["greeting","всем привет в этом чатике!"],["expand",name+" кстати разверни чат, так удобнее"]];
+    if(r.reminded&&r.phase==="greeting")rows.push(["reminder",name+", а ты чо не здороваешься?"]);
+    if(r.phase!=="greeting")rows.push(["challenge","слыш а чо как грубо?! пошли пообщаемся шоль?? жми на моё имя или сообщение и вызывай на спор!"]);
+    if(["choosing","done"].includes(r.phase))rows.push(...lineList);
+    if(r.phase==="done"&&r.historyVerified)rows.push(["farewell","ладно ладно ниари, но я тебе ещё припомню! иди пока поищи себе неприятности"]);
+    return rows;
   }
-  function displayStatus(text,retry){
+  const hasRow=id=>G.__S.chat.some(m=>m.id===prefix+id);
+  const initialReady=()=>hasRow("greeting")&&hasRow("expand");
+  const explanationsReady=()=>lineList.every(([id])=>hasRow(id));
+  const revealReady=()=>Number.isInteger(record()?.attack)&&Number.isInteger(record()?.defense)&&explanationsReady();
+  function refreshControls(){
+    const send=$("btnSend");
+    if(send&&active()&&record()?.phase==="greeting"&&!initialReady()){send.disabled=true;send.dataset.lightObWaiting="1";}
+    else if(send?.dataset.lightObWaiting==="1"){send.disabled=false;delete send.dataset.lightObWaiting;}
+    const reveal=$("lightObReveal");if(reveal&&record()?.phase==="choosing")reveal.disabled=!revealReady();
+  }
+  function clearDelivery(){
+    if(deliveryTimer!==null){clearTimeout(deliveryTimer);deliveryTimer=null;}
+  }
+  function syncMessages(){
+    if(!active()||deliveryTimer!==null)return;
+    if(!scriptRows().some(([id])=>!hasRow(id))){
+      if(record().phase==="done")closeScene();
+      return;
+    }
+    deliveryTimer=setTimeout(()=>{
+      deliveryTimer=null;
+      if(!active())return;
+      const next=scriptRows().find(([id])=>!hasRow(id));
+      if(!next){syncMessages();return;}
+      const [id,text]=next,S=G.__S;
+      const saved=emit(id,text)?W().captureConfirmed():{kind:"unavailable"};
+      if(saved.kind!=="saved"){
+        const i=S.chat.findIndex(m=>m.id===prefix+id&&m.sourceTag==="light_onboarding");
+        if(i>=0)S.chat.splice(i,1);
+        UI.renderChatSmart?.();
+        if(saved.kind==="conflict"){displayStatus("Сохранение изменилось в другой вкладке. Перезагрузи игру, чтобы продолжить.",()=>root.location.reload(),"Перезагрузить");return;}
+        displayStatus("Не удалось сохранить реплику Райхана.",()=>{
+          if(record()?.phase==="done"){closeScene();return;}
+          if(record()?.phase==="choosing")renderChoices();
+          else if(panel())panel().hidden=true;
+          syncMessages();
+        });
+        return;
+      }
+      const indicator=$("lightObJump");
+      if(indicator)indicator.hidden=!newMessages;
+      UI.renderChatSmart?.();
+      refreshControls();
+      if(id==="expand"&&record()?.phase==="greeting")scheduleReminder();
+      syncMessages();
+    },800+Math.floor(Math.random()*1001));
+  }
+  function displayStatus(text,retry,retryLabel="Повторить"){
     const card=panel();if(!card)return;
     card.hidden=false;card.replaceChildren();
     const status=document.createElement("p");status.setAttribute("role","status");status.textContent=text;
-    card.append(status);if(retry)card.append(button("Повторить",retry));
+    card.append(status);if(retry)card.append(button(retryLabel,retry));
   }
   function updatePhase(){
     const app=$("app"),r=record();
+    refreshControls();
     if(!app)return;
     if(active())app.setAttribute("data-light-ob-phase",r.phase);
     else app.removeAttribute("data-light-ob-phase");
@@ -63,18 +103,25 @@
   }
   function scheduleReminder(){
     clearTimeout(timer);
-    if(record()?.phase!=="greeting"||record().reminded)return;
+    if(record()?.phase!=="greeting"||record().reminded||!initialReady())return;
     timer=setTimeout(()=>{
       if(record()?.phase!=="greeting"||record().reminded)return;
-      const result=W().advanceLightOnboarding("reminder",Date.now());
+      const S=G.__S,name=S.me.name;
+      const added=emit("reminder",name+", а ты чо не здороваешься?");
+      const result=added?W().advanceLightOnboarding("reminder",Date.now()):{kind:"unavailable"};
       if(result.kind==="saved"){
-        if(!syncMessages())displayStatus("Не удалось сохранить реплику Райхана.",()=>{if(syncMessages()&&panel())panel().hidden=true;});
-      }else displayStatus("Не удалось сохранить подсказку. Попробуй ещё раз.",scheduleReminder);
+        const indicator=$("lightObJump");if(indicator)indicator.hidden=!newMessages;
+        UI.renderChatSmart?.();syncMessages();
+      }else {
+        if(added){const i=S.chat.findIndex(m=>m.id===prefix+"reminder"&&m.sourceTag==="light_onboarding");if(i>=0)S.chat.splice(i,1);UI.renderChatSmart?.();}
+        if(result.kind==="conflict")displayStatus("Сохранение изменилось в другой вкладке. Перезагрузи игру, чтобы продолжить.",()=>root.location.reload(),"Перезагрузить");
+        else displayStatus("Не удалось сохранить подсказку. Попробуй ещё раз.",scheduleReminder);
+      }
     },Math.max(0,record().reminderAt-Date.now()));
   }
   function handleReply(text){
     if(!active())return false;
-    if(record().phase!=="greeting")return true;
+    if(record().phase!=="greeting"||!initialReady())return true;
     if(!String(text||"").trim())return true;
     const inp=$("chatInput"),S=G.__S;
     const previousLength=S.chat.length;
@@ -90,15 +137,15 @@
     clearTimeout(timer);
     if(panel())panel().hidden=true;
     updatePhase();
-    if(!syncMessages())displayStatus("Не удалось сохранить приглашение.",()=>{if(syncMessages()&&panel())panel().hidden=true;});
+    syncMessages();
     return true;
   }
-  function canChallenge(id){return active()&&record().phase==="challenge"&&id===schema().ID;}
+  function canChallenge(id){return active()&&record().phase==="challenge"&&id===schema().ID&&hasRow("challenge");}
   function beginChallenge(id){
     if(!canChallenge(id)||W().advanceLightOnboarding("challenge",id).kind!=="saved")return false;
     updatePhase();
-    if(!syncMessages())displayStatus("Не удалось сохранить реплики Райхана.",()=>{if(syncMessages())renderChoices();});
-    else renderChoices();
+    renderChoices();
+    syncMessages();
     return true;
   }
   function renderChoices(){
@@ -127,7 +174,7 @@
       }
     }
     const reveal=button("Раскрыть бой",settle);
-    reveal.id="lightObReveal";reveal.disabled=!Number.isInteger(r.attack)||!Number.isInteger(r.defense);
+    reveal.id="lightObReveal";reveal.disabled=!revealReady();
     card.append(reveal);
     if(!mountedChallenge){
       mountedChallenge=true;
@@ -142,13 +189,13 @@
   function closeScene(){
     if(record()?.phase!=="done")return;
     if(!record().historyVerified&&W().repairLightOnboardingHistory().kind!=="saved"){
-      displayStatus("Бой сохранён. Историю пока не удалось записать.",closeScene);return;
+      clearDelivery();displayStatus("Бой сохранён. Историю пока не удалось записать.",closeScene);return;
     }
-    emit("farewell","ладно ладно ниари, но я тебе ещё припомню! иди пока поищи себе неприятности");
+    if(!hasRow("farewell")){displayStatus("Спор завершён. Райхан ещё отвечает.");syncMessages();return;}
     if(W().closeLightOnboardingScene().kind!=="saved"){
       displayStatus("Не удалось сохранить завершение знакомства.",closeScene);return;
     }
-    clearTimeout(timer);
+    clearTimeout(timer);clearDelivery();
     if($("mobileTabBattles")?.getAttribute("aria-expanded")==="true")$("mobileTabBattles").click();
     updatePhase();
     if(panel())panel().hidden=true;
@@ -157,14 +204,23 @@
     if(resumeWorld){const run=resumeWorld;resumeWorld=null;run();}
   }
   function settle(){
-    if(finishing||record()?.phase!=="choosing")return;
+    if(finishing||record()?.phase!=="choosing"||!revealReady())return;
     finishing=true;
     try{
       const result=G.Conflict.settleLightOnboarding();
       if(record()?.phase==="done")closeScene();
-      else if(result?.reason==="checkpoint_failed"){
-        displayStatus("Сохранение боя не завершилось. Перезагрузи игру и восстанови последнее подтверждённое состояние.",()=>root.location.reload());
-      }else if(!result?.ok)displayStatus("Не удалось завершить спор. Попробуй ещё раз.",renderChoices);
+      else if(result?.requiresRecovery===true||["checkpoint_failed","checkpoint_conflict","checkpoint_unavailable","training_strategy_unavailable","training_not_ready"].includes(result?.reason)){
+        clearDelivery();
+        const message=result.reason==="checkpoint_conflict"?"Игра открылась в другой вкладке или сохранение изменилось. Перезагрузи эту страницу, чтобы восстановить последнюю подтверждённую игру.":"Не удалось завершить спор. Перезагрузи игру и восстанови последнее подтверждённое состояние.";
+        const reason=["checkpoint_failed","checkpoint_conflict","checkpoint_unavailable","training_existing_battle","training_strategy_unavailable","training_not_ready","settlement_rank_unavailable","choose_both","not_pending","training_start_exception","training_settlement_exception"].includes(result?.reason)?result.reason:"training_recovery";
+        displayStatus(message+" ("+reason+")",()=>root.location.reload(),"Перезагрузить");
+      }else if(!result?.ok){
+        const reason=["training_mode_unavailable","training_legacy_pending","security_blocked","no_points","cooldown","training_start_failed","territory_mismatch","not_eligible"].includes(result?.reason)?result.reason:"training_start_failed";
+        displayStatus("Не удалось завершить спор. ("+reason+")",renderChoices);
+      }
+    }catch(_){
+      clearDelivery();
+      displayStatus("Не удалось завершить спор. Перезагрузи игру и восстанови последнее подтверждённое состояние. (training_recovery)",()=>root.location.reload(),"Перезагрузить");
     }finally{finishing=false;}
   }
   function resume(run){
@@ -177,10 +233,12 @@
       $("chatLog")?.addEventListener("scroll",()=>{const log=$("chatLog");if(log&&log.scrollHeight-log.clientHeight-log.scrollTop<40){newMessages=false;if($("lightObJump"))$("lightObJump").hidden=true;}},{passive:true});
     }
     updatePhase();
-    if(!syncMessages()){displayStatus("Не удалось сохранить знакомство. Попробуй ещё раз.",()=>resume(run));return true;}
-    if(record().phase==="greeting")scheduleReminder();
-    else if(record().phase==="choosing")renderChoices();
-    else if(record().phase==="done")closeScene();
+    if(record().phase==="done")closeScene();
+    else {
+      if(record().phase==="greeting")scheduleReminder();
+      else if(record().phase==="choosing")renderChoices();
+      syncMessages();
+    }
     return true;
   }
   G.LightOnboardingUI=Object.freeze({active,canChallenge,handleReply,beginChallenge,resume});

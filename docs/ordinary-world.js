@@ -112,14 +112,15 @@ function advanceLightOnboarding(event,value){
  if(result.kind!=="saved")rollback();
  return result;
 }
-function lightOnboardingCanSettle(){
- if(!ordinary()||!sessionActive||!checkpoint)return false;
+function lightOnboardingSettleStatus(){
+ if(!ordinary()||!sessionActive||!checkpoint)return "not_ready";
  const S=Game.__S,name=profile(),live=S?.progress?.lightOnboarding,stored=checkpoint.state?.progress?.lightOnboarding;
  if(!name||live?.phase!=="choosing"||stored?.phase!=="choosing"||
     !Number.isInteger(live.attack)||!Number.isInteger(live.defense)||
-    live.attack!==stored.attack||live.defense!==stored.defense)return false;
- try{return root.localStorage.getItem(KEY+encodeURIComponent(name))===lastSeenRaw;}catch(_){return false;}
+    live.attack!==stored.attack||live.defense!==stored.defense)return "not_ready";
+ try{return root.localStorage.getItem(KEY+encodeURIComponent(name))===lastSeenRaw?"ready":"checkpoint_conflict";}catch(_){return "checkpoint_unavailable";}
 }
+function lightOnboardingCanSettle(){return lightOnboardingSettleStatus()==="ready";}
 function completeLightOnboarding(battleId){
  if(!ordinary()||!sessionActive)return {kind:"unavailable"};
  const rollback=owners.state.completeLightOnboarding?.(battleId);
@@ -158,7 +159,7 @@ function closeLightOnboardingScene(){
  if(result.kind!=="saved")rollback();
  return result;
 }
-Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,captureConfirmed:()=>captureConfirmed(false),captureStatus:()=>lastCaptureStatus?{...lastCaptureStatus}:null,recoverLastConfirmed,startEmptyInterruptedWorld,beginLightOnboarding,advanceLightOnboarding,lightOnboardingCanSettle,completeLightOnboarding,repairLightOnboardingHistory,closeLightOnboardingScene});
+Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,captureConfirmed:()=>captureConfirmed(false),captureStatus:()=>lastCaptureStatus?{...lastCaptureStatus}:null,recoverLastConfirmed,startEmptyInterruptedWorld,beginLightOnboarding,advanceLightOnboarding,lightOnboardingCanSettle,lightOnboardingSettleStatus,completeLightOnboarding,repairLightOnboardingHistory,closeLightOnboardingScene});
 if(typeof root.addEventListener==="function"){
  root.addEventListener("pagehide",event=>{if(sessionActive)return event.persisted===true?captureConfirmed(false):closeSession();});
  root.addEventListener("pageshow",event=>{if(event.persisted!==true||!sessionActive)return;
