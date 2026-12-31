@@ -64,7 +64,17 @@ window.Game = window.Game || {};
     anchor.parentNode.insertBefore(input, anchor);
   }
 
+  // A saved legacy checkpoint or module load is not a claimed legacy scene.
+  // Never modify the ordinary/new light-onboarding/server-owned chat.
+  function legacySceneActive() {
+    try {
+      if (G.OrdinaryProgressMode === "server-owned" || G.LightOnboardingUI?.active?.()) return false;
+      return G.Stage7FirstExperience?.isActivePending?.() === true;
+    } catch (_) { return false; }
+  }
+
   function renameScenarioPlayers() {
+    if (!legacySceneActive()) return;
     const states = [G.__S, G.State, G.UI && G.UI.S].filter((value, index, all) => value && all.indexOf(value) === index);
     states.forEach((state) => {
       const players = state && state.players;
@@ -79,7 +89,12 @@ window.Game = window.Game || {};
     if (!UI || typeof UI.pushChat !== "function" || UI.pushChat.__stage7PersonalizationWrapped) return;
     const original = UI.pushChat;
     const wrapped = function (entry, ...rest) {
-      const nextEntry = entry && typeof entry === "object"
+      // Current scripted lines already carry their canonical names. Only
+      // recognize the explicitly identified legacy NPCs, never a name alone.
+      const legacyNpc = entry && typeof entry === "object" &&
+        ((entry.speakerId === "npc_stage7_ken" && entry.name === "Кен") ||
+         (entry.speakerId === "npc_stage7_mika" && entry.name === "Мика"));
+      const nextEntry = legacySceneActive() && legacyNpc
         ? Object.assign({}, entry, { name: personalizedName(entry.name) })
         : entry;
       return original.call(this, nextEntry, ...rest);
@@ -131,13 +146,14 @@ window.Game = window.Game || {};
     wrapPushChat();
     wrapStage7Controller();
     renameScenarioPlayers();
+    // The shared chat can contain arbitrary player-authored text even while
+    // a legacy scene is active. Never sweep it for textual substitutions.
+    if (!legacySceneActive()) return;
     const panel = document.getElementById("stage7FirstExperiencePanel");
-    const chatLog = document.getElementById("chatLog");
     if (panel) {
       personalizeTextNodes(panel);
       ensureQuestionnaireIntro(panel);
     }
-    if (chatLog) personalizeTextNodes(chatLog);
   }
 
   let scheduled = false;

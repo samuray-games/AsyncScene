@@ -7,7 +7,7 @@ DOCS_JS = ROOT / "docs/ui/ui-stage7-personalization.js"
 SRC_INDEX = ROOT / "AsyncScene/Web/index.html"
 DOCS_INDEX = ROOT / "docs/index.html"
 CONTROLLER = ROOT / "AsyncScene/Web/ui/ui-stage7-first-experience.js"
-MARKER = '<script defer src="ui/ui-stage7-personalization.js?v=stage7_cosmetic_cleanup_20260808a"></script>'
+MARKER = '<script defer src="ui/ui-stage7-personalization.js?v=stage7_cosmetic_cleanup_20260808a-r256"></script>'
 
 source = SRC_JS.read_text(encoding="utf-8")
 deployed = DOCS_JS.read_text(encoding="utf-8")
@@ -41,7 +41,7 @@ assert 'change: "Райхан убедил одного человека под�
 assert 'hook: "Настя просит доказательство. Сначала ответить ей или поговорить с Олегом?"' in controller
 assert 'name: "Райхан"' in controller
 assert 'name: "Настя"' in controller
-assert 'function getStartName(UI)' in (ROOT / "AsyncScene/Web/ui/ui-boot.js").read_text(encoding="utf-8")
+assert 'function getStartName(UI, rememberGenerated = false)' in (ROOT / "AsyncScene/Web/ui/ui-boot.js").read_text(encoding="utf-8")
 assert 'document.getElementById("nameInput")' in (ROOT / "AsyncScene/Web/ui/ui-boot.js").read_text(encoding="utf-8")
 
 print("STAGE7_4_PERSONALIZATION_OK")
