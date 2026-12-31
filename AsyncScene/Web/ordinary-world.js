@@ -7,6 +7,7 @@ let bootAttempted=false,bootResult=null,lastSeenRaw=null,checkpoint=null,session
 let validationIssue=null,lastCaptureStatus=null;
 const NICK="AsyncScene_direct_default_nickname_v1";
 const KEY="AsyncScene_ordinary_world_v1:";
+const LIGHT_INTENT="AsyncScene_light_ob_new_identity_v1";
 const MAX=2000000;
 function clone(v){return JSON.parse(JSON.stringify(v));}
 function safeTree(v,depth=0,dmScope=""){
@@ -27,6 +28,33 @@ function safeTree(v,depth=0,dmScope=""){
 }
 function ordinary(){try{return Game.SocialConfig?.read?.()?.reason==="FLAG_OFF"&&Game.__S?.flags?.stage715Demo!==true;}catch(_){return false;}}
 function profile(){try{const name=root.localStorage.getItem(NICK);return typeof name==="string"&&name.length>0&&name.length<=128?name:null;}catch(_){return null;}}
+// Persist a new identity's tutorial intent before the first nickname write.
+// A nickname or old world by itself never grants this intent.
+function lightOnboardingIntent(name){
+ if(!ordinary()||!name)return "none";
+ try{return root.localStorage.getItem(LIGHT_INTENT)===name?"pending":"none";}catch(_){return "unavailable";}
+}
+function prepareLightOnboardingIdentity(proposedName){
+ if(!ordinary())return {kind:"unavailable"};
+ try{
+  const st=root.localStorage,existing=st.getItem(NICK),pending=st.getItem(LIGHT_INTENT);
+  if(existing!==null)return {kind:"conflict"};
+  const name=pending===null?proposedName:pending;
+  if(typeof name!=="string"||!/^[\p{L}\p{N}_-]{1,64}$/u.test(name))return {kind:"unavailable"};
+  const needsIntent=pending!==null||st.getItem(KEY+encodeURIComponent(name))===null;
+  if(pending===null&&needsIntent){
+   if(st.getItem(NICK)!==null||st.getItem(LIGHT_INTENT)!==null)return {kind:"conflict"};
+   st.setItem(LIGHT_INTENT,name);
+   if(st.getItem(LIGHT_INTENT)!==name)return {kind:"conflict"};
+  }
+  if(st.getItem(NICK)!==null||(needsIntent&&st.getItem(LIGHT_INTENT)!==name))return {kind:"conflict"};
+  st.setItem(NICK,name);
+  return st.getItem(NICK)===name&&(!needsIntent||st.getItem(LIGHT_INTENT)===name)?{kind:"saved",name}:{kind:"conflict"};
+ }catch(_){return {kind:"unavailable"};}
+}
+function clearLightOnboardingIntent(name){
+ try{if(root.localStorage.getItem(LIGHT_INTENT)===name)root.localStorage.removeItem(LIGHT_INTENT);}catch(_){}
+}
 function register(kind,owner){
  if(!["state","economy"].includes(kind)||owners[kind]||typeof owner?.capture!=="function"||typeof owner?.prepare!=="function")throw Error("ordinary owner registration");
  owners[kind]=Object.freeze({capture:owner.capture,prepare:owner.prepare,diagnose:typeof owner.diagnose==="function"?owner.diagnose:null,initializeLightOnboarding:typeof owner.initializeLightOnboarding==="function"?owner.initializeLightOnboarding:null,advanceLightOnboarding:typeof owner.advanceLightOnboarding==="function"?owner.advanceLightOnboarding:null,completeLightOnboarding:typeof owner.completeLightOnboarding==="function"?owner.completeLightOnboarding:null,confirmLightOnboardingHistory:typeof owner.confirmLightOnboardingHistory==="function"?owner.confirmLightOnboardingHistory:null,closeLightOnboardingScene:typeof owner.closeLightOnboardingScene==="function"?owner.closeLightOnboardingScene:null});
@@ -57,6 +85,7 @@ function resumeAtBoot(name){
   if(!plan)return bootResult={kind:"unavailable"};
   // The same validated record is staged by both owners before either applies.
   plan.state.apply();plan.economy.apply();
+  if(Game.__S?.progress?.lightOnboarding)clearLightOnboardingIntent(name);
   return bootResult={kind:"ready"};
  }catch(_){return bootResult={kind:"unavailable"};}
 }
@@ -87,6 +116,8 @@ function captureInternal(closing=false){
  const S=Game.__S,name=profile();
  if(!ordinary()||!name||S?.me?.name!==name||(!(S.flags?.started===true)&&S.isStarted!==true)||!sessionActive||!["ready","missing"].includes(bootResult?.kind))return {kind:"unavailable"};
  try{
+  // Do not convert an interrupted first tutorial into an apparently old world.
+  const intent=lightOnboardingIntent(name);if(intent==="unavailable"||(intent==="pending"&&!S.progress?.lightOnboarding))return {kind:"pending"};
   const state=owners.state.capture(name),economy=owners.economy.capture();
   if(!state||!economy)return {kind:"pending"};
   const record={version:1,kind:"ordinary-world",profile:name,savedAt:Date.now(),total:Game._ConflictEconomy.sumPointsSnapshot().total,state,economy};
@@ -101,7 +132,7 @@ function beginLightOnboarding(){
  const rollback=owners.state.initializeLightOnboarding?.();
  if(typeof rollback!=="function")return {kind:"unavailable"};
  const result=captureConfirmed();
- if(result.kind!=="saved")rollback();
+ if(result.kind!=="saved")rollback();else clearLightOnboardingIntent(profile());
  return result;
 }
 function advanceLightOnboarding(event,value){
@@ -159,7 +190,7 @@ function closeLightOnboardingScene(){
  if(result.kind!=="saved")rollback();
  return result;
 }
-Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,captureConfirmed:()=>captureConfirmed(false),captureStatus:()=>lastCaptureStatus?{...lastCaptureStatus}:null,recoverLastConfirmed,startEmptyInterruptedWorld,beginLightOnboarding,advanceLightOnboarding,lightOnboardingCanSettle,lightOnboardingSettleStatus,completeLightOnboarding,repairLightOnboardingHistory,closeLightOnboardingScene});
+Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,captureConfirmed:()=>captureConfirmed(false),captureStatus:()=>lastCaptureStatus?{...lastCaptureStatus}:null,recoverLastConfirmed,startEmptyInterruptedWorld,prepareLightOnboardingIdentity,lightOnboardingIntent,beginLightOnboarding,advanceLightOnboarding,lightOnboardingCanSettle,lightOnboardingSettleStatus,completeLightOnboarding,repairLightOnboardingHistory,closeLightOnboardingScene});
 if(typeof root.addEventListener==="function"){
  root.addEventListener("pagehide",event=>{if(sessionActive)return event.persisted===true?captureConfirmed(false):closeSession();});
  root.addEventListener("pageshow",event=>{if(event.persisted!==true||!sessionActive)return;

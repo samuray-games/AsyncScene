@@ -179,6 +179,39 @@ async function run(browser,tree){
   assert.deepEqual(await p.evaluate(()=>({points:Game.__S.me.points,wins:Game.__S.me.wins,legacy:localStorage.getItem("AsyncScene_first_experience_v1"),red:Game.OrdinaryTerritory.checkPersonal("npc_veteran","player",true).ok,weak:Game.UI.canStartOrdinaryNpcChatChallenge("npc_weak")})),{points:11,wins:1,legacy,red:false,weak:true});
   console.log(tree+" LIGHT_OB_RETAINED_LEGACY_BROWSER_PASS");
  }finally{await retained.close();}
+ // Inject exactly one failure in the real ordinary-world write sequence on
+ // fresh fictional browser profiles. The recovery path must keep the first
+ // identity's tutorial intent, without changing already existing profiles.
+ for(const failNth of [1,2]){
+  const interrupted=await freshContext(browser,origin);
+  try{
+   await interrupted.addInitScript(failNth=>{
+    const nativeSet=Storage.prototype.setItem;let worldWrites=0;
+    Storage.prototype.setItem=function(key,value){
+      if(this===localStorage&&key.startsWith("AsyncScene_ordinary_world_v1:")&&!sessionStorage.getItem("r245-failure-injected")&&++worldWrites===failNth){
+        nativeSet.call(sessionStorage,"r245-failure-injected","1");throw Error("fictional initial world write failure");
+      }
+      return nativeSet.call(this,key,value);
+    };
+   },failNth);
+   const p=await interrupted.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});
+   await p.locator("#ordinaryWorldRecoveryNotice").waitFor({state:"visible"});
+   const before=await p.evaluate(()=>{const name=localStorage.getItem("AsyncScene_direct_default_nickname_v1");const raw=localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(name));return {name,intent:localStorage.getItem("AsyncScene_light_ob_new_identity_v1"),raw:raw&&JSON.parse(raw),injected:sessionStorage.getItem("r245-failure-injected")};});
+   assert.ok(before.name&&before.intent===before.name&&before.injected==="1");
+   if(failNth===1)assert.equal(before.raw,null);
+   else assert.deepEqual([before.raw.dirty,before.raw.checkpoint],[true,null]);
+   await p.reload({waitUntil:"domcontentloaded"});
+   if(failNth===2){
+    const recover=p.getByRole("button",{name:"Начать новый мир",exact:true});
+    await recover.waitFor({state:"visible"});await recover.tap();
+   }
+   await waitPhase(p,"greeting");await row(p,"greeting").waitFor({state:"visible"});
+   assert.deepEqual(await p.evaluate(()=>({name:Game.__S.me.name,intent:localStorage.getItem("AsyncScene_light_ob_new_identity_v1"),points:Game.__S.me.points,wins:Game.__S.me.wins,battles:Game.__S.battles.length})),{name:before.name,intent:null,points:10,wins:0,battles:0});
+   await p.reload({waitUntil:"domcontentloaded"});await waitPhase(p,"greeting");await row(p,"greeting").waitFor({state:"visible"});
+   assert.equal(await row(p,"greeting").count(),1);
+   console.log(tree+" "+(failNth===1?"LIGHT_OB_FIRST_NICKNAME_INTERRUPTION_BROWSER_PASS":"LIGHT_OB_EMPTY_INTERRUPTED_RECOVERY_BROWSER_PASS"));
+  }finally{await interrupted.close();}
+ }
  const old=await freshContext(browser,origin,true);
  try{
   const p=await old.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});
