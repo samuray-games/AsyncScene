@@ -83,9 +83,10 @@ for(const mode of ['normal','deadline-after-signed-effect','unsealed'])test('sig
   const empty=await tally();assert.deepEqual(empty,{battles:0,receipts:0,ledger:0});
   let denied=await recover(a,'absent-before-create');assert.equal(denied.status,404);assert.deepEqual(await denied.json(),{error:'NOT_FOUND'});assert.deepEqual(await tally(),empty);
   denied=await recover(a,'absent-before-create',false);assert.equal(denied.status,400);assert.deepEqual(await tally(),empty);
-  const first=await send(a,'postcommit-lost');assert.equal(first.status,503,await first.clone().text());assert.deepEqual(await first.json(),{error:mode==='unsealed'?'COMMIT_REJECTED':'NPC_PREPARATION_PENDING'});assert.equal(catalogCalls,1);
+  const first=await send(a,'postcommit-lost');assert.equal(first.status,503,await first.clone().text());assert.deepEqual(await first.json(),{error:mode==='unsealed'?'NPC_CATALOG_PENDING':'NPC_PREPARATION_PENDING'});assert.equal(catalogCalls,1);
   const saved=await row("SELECT battle_id,kind,npc_id FROM ordinary_draft_npc_initiative_receipt WHERE actor_id=? AND operation_id=?",a.personId,'npc-incoming/postcommit-lost');
   assert.equal(saved.kind,'created');const id=saved.battle_id;
+  if(mode==='unsealed')assert.equal((await row('SELECT COUNT(*) n FROM gameplay_battle_text_catalogs WHERE battle_id=?',id)).n,0);
   assert.equal((await row('SELECT COUNT(*) n FROM gameplay_battles')).n,1);
   assert.equal((await row("SELECT COUNT(*) n FROM gameplay_battle_text_commits WHERE battle_id=? AND side='B'",id)).n,0);
   const read=prepareSignedChatBattleReadForWorker({DB:db,SIGNED_VOTE_API_ORIGIN:origin,SIGNED_VOTE_MAX_CLOCK_SKEW_MS:'300000',SIGNED_VOTE_MAX_BODY_BYTES:'4096'},()=>clock,ordinarySignedBattleLoader(args.resolveOrdinaryAdmission,roster));

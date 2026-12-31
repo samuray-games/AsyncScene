@@ -64,6 +64,8 @@ if(desktop)assert.ok(process.env.ORDINARY_EXPLICIT_MODE==='1','desktop ordinary 
 const playerNpcEntry=process.env.ORDINARY_BROWSER_PLAYER_NPC_ENTRY==='1';
 const playerNpcIncoming=process.env.ORDINARY_BROWSER_PLAYER_NPC_INCOMING==='1';
 const incomingReadyRecovery=process.env.ORDINARY_BROWSER_INCOMING_READY_RECOVERY==='1';
+const incomingCatalogRecovery=process.env.ORDINARY_BROWSER_INCOMING_CATALOG_RECOVERY==='1';
+assert.ok(!(incomingReadyRecovery&&incomingCatalogRecovery),'independent recovery fixtures');
 const entryPricing=process.env.ORDINARY_BROWSER_ENTRY_PRICING==='1';
 if(entryPricing)assert.ok(playerNpcEntry);
 const playerNpcDirect=process.env.ORDINARY_BROWSER_PLAYER_NPC_DIRECT==='1';
@@ -91,7 +93,7 @@ if(playerNpcAuthored)assert.ok(playerNpcDraw);
 if(playerNpcDraw)assert.ok(playerNpcDirect);
 if(playerNpcDirect)assert.ok(playerNpcEntry);
 if(playerNpcIncoming)assert.ok(playerNpcEntry&&playerNpcDirect&&playerNpcDraw&&playerNpcAuthored);
-if(incomingReadyRecovery)assert.ok(process.env.BROWSER_ENGINE!=='webkit'&&process.env.ORDINARY_EXPLICIT_MODE==='1'&&playerNpcIncoming&&entryPricing&&!continuousBrowser&&!mixed&&!panelLayout&&!desktop&&!privateChatEnabled&&!publicChatEnabled&&equalRank==='y','isolated actual incoming ready recovery Chromium fixture');
+if(incomingReadyRecovery||incomingCatalogRecovery)assert.ok(process.env.BROWSER_ENGINE!=='webkit'&&process.env.ORDINARY_EXPLICIT_MODE==='1'&&playerNpcIncoming&&entryPricing&&!continuousBrowser&&!mixed&&!panelLayout&&!desktop&&!privateChatEnabled&&!publicChatEnabled&&equalRank==='y','isolated actual incoming ready recovery Chromium fixture');
 if(playerNpcEntry)assert.ok(process.env.ORDINARY_EXPLICIT_MODE==='1'&&(!mixed||continuousBrowser)&&!panelLayout&&!noVote);
 if(continuousBrowser)assert.ok(mixed&&playerNpcIncoming&&entryPricing&&!repeatVoter&&!privateChatEnabled&&!npcPublicHistory);
 if(panelLayout)assert.ok(publicChatEnabled&&privateChatEnabled&&revisionEnabled&&moveEnabled&&stickerEnabled&&mixed&&process.env.ORDINARY_EXPLICIT_MODE==='1');
@@ -132,6 +134,19 @@ async function run(browser,tree,tls){
  let privateStickerAckLoss=null,privateTextAckLoss=null;
  let privateNavigationProbe=null;
  let incomingReadyFaultPending=incomingReadyRecovery;const incomingReadyAttempts=[];
+ let incomingCatalogFaultPending=incomingCatalogRecovery;
+ if(incomingCatalogRecovery){
+  const originalBatch=db.batch.bind(db);
+  db.batch=async stmts=>{
+   if(incomingCatalogFaultPending&&stmts.some(st=>/^\s*INSERT INTO gameplay_battle_text_catalogs\b/i.test(st.s))){
+    assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM ordinary_draft_npc_initiative_receipt WHERE kind='created'").get().n,1);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM gameplay_battle_text_catalogs').get().n,0);
+    incomingCatalogFaultPending=false; // genuine writer aborts before any catalog row, after the paid receipt
+    throw Error('TEXT_CATALOG_TOO_LATE');
+   }
+   return originalBatch(stmts);
+  };
+ }
  // Passive observation of NPC-contact outsider C or ordinary public-chat A, opt-in only.
  const traceIndex=(aTraceEnabled||ownMeTraceEnabled)?0:2,traceSession='ordinary-browser-session-'+traceIndex;
  const tracePrefix=ownMeTraceEnabled?'OWN_A_ME':aTraceEnabled?'PUBLIC_A':'PRIVATE_NPC_C';
@@ -201,11 +216,11 @@ async function run(browser,tree,tls){
     }
     const request=new Request(url,{method:req.method,headers:req.headers,...(!['GET','HEAD'].includes(req.method)?{body}: {})});
     const response=staging?await staging.fetch(request):url.pathname==='/v1/ordinary-profile'?await profileOwner.enter(request):url.pathname==='/v1/ordinary/public-messages'&&publicChat?await publicChat(request):url.pathname==='/v1/ordinary/private-messages'&&privateChat?await privateChat(request):url.pathname.endsWith('/move-to-dm')&&moveOwner?await moveOwner(request):url.pathname.startsWith('/v1/ordinary/messages/')&&revisionOwner?await revisionOwner(request):await worker.fetch(request,env);
-    if(incomingReadyRecovery&&req.method==='POST'&&url.pathname==='/v1/ordinary/npc-initiative'&&req.headers['session-id']==='ordinary-browser-session-0'){
+    if((incomingReadyRecovery||incomingCatalogRecovery)&&req.method==='POST'&&url.pathname==='/v1/ordinary/npc-initiative'&&req.headers['session-id']==='ordinary-browser-session-0'){
      const payload=JSON.parse(body.toString('utf8')),nonce=req.headers['signature-nonce'];
      const receipt=sqlite.prepare('SELECT * FROM ordinary_draft_npc_initiative_receipt WHERE actor_id=? AND operation_id=?').get(a,'npc-incoming/'+payload.clientOperationId);
      const snapshot=async()=>({receipt:receipt?{...receipt}:null,battles:sqlite.prepare('SELECT battle_id,version,state_json FROM gameplay_battles ORDER BY battle_id').all(),
-      commits:sqlite.prepare('SELECT battle_id,side,ordinary_npc_id FROM gameplay_battle_text_commits ORDER BY battle_id,side').all(),progress:await readOrdinaryProgressSnapshot(db)});
+      commits:sqlite.prepare('SELECT battle_id,side,ordinary_npc_id FROM gameplay_battle_text_commits ORDER BY battle_id,side').all(),catalogs:sqlite.prepare('SELECT battle_id,catalog_version,sealed FROM gameplay_battle_text_catalogs ORDER BY battle_id').all(),offers:sqlite.prepare('SELECT battle_id,side,channel,offer_id FROM gameplay_battle_text_offers ORDER BY battle_id,side,channel,offer_id').all(),progress:await readOrdinaryProgressSnapshot(db)});
      incomingReadyAttempts.push({payload,nonce,signed:typeof req.headers.signature==='string'&&req.headers.signature.length>0,status:response.status,ack:await response.clone().json(),saved:await snapshot(),
       consumed:sqlite.prepare('SELECT COUNT(*) n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').get(req.headers['session-id'],nonce).n});
     }
@@ -559,25 +574,29 @@ async function run(browser,tree,tls){
      }finally{await A.unroute(endpoint,intercept);}
     }else await A.getByRole('button',{name:'Вызвать',exact:true}).click();
    }
-   if(incomingReadyRecovery){
+   if(incomingReadyRecovery||incomingCatalogRecovery){
     const until=Date.now()+15000;while(incomingReadyAttempts.length<2&&Date.now()<until)await new Promise(r=>setTimeout(r,25));
     assert.equal(incomingReadyAttempts.length,2,'one normal and one recovery-only signed POST');
-    const [first,retry]=incomingReadyAttempts;assert.equal(incomingReadyFaultPending,false);
+    const [first,retry]=incomingReadyAttempts;assert.equal(incomingReadyFaultPending,false);assert.equal(incomingCatalogFaultPending,false);
     assert.equal(first.signed,true);assert.equal(retry.signed,true);assert.ok(first.nonce);assert.ok(retry.nonce);assert.notEqual(first.nonce,retry.nonce);assert.equal(first.consumed,1);assert.equal(retry.consumed,1);
-    assert.deepEqual(Object.keys(first.payload),['clientOperationId']);assert.deepEqual(retry.payload,{clientOperationId:first.payload.clientOperationId,recoverOnly:true});
-    assert.equal(first.status,503);assert.deepEqual(first.ack,{error:'NPC_PREPARATION_PENDING'});assert.equal(retry.status,200);
+    assert.deepEqual(Object.keys(first.payload),['clientOperationId']);assert.deepEqual(retry.payload,incomingCatalogRecovery?{clientOperationId:first.payload.clientOperationId,recoverCatalogOnly:true}:{clientOperationId:first.payload.clientOperationId,recoverOnly:true});
+    assert.equal(first.status,503);assert.deepEqual(first.ack,{error:incomingCatalogRecovery?'NPC_CATALOG_PENDING':'NPC_PREPARATION_PENDING'});assert.equal(retry.status,200);
     assert.equal(first.saved.receipt.kind,'created');assert.deepEqual(retry.saved.receipt,first.saved.receipt);
     const battleId=first.saved.receipt.battle_id;assert.deepEqual(retry.ack,{kind:'created',battleId,replayed:true});
     assert.equal(first.saved.battles.length,1);assert.equal(retry.saved.battles.length,1);assert.equal(first.saved.battles[0].battle_id,battleId);assert.equal(retry.saved.battles[0].battle_id,battleId);
     assert.equal(JSON.parse(first.saved.battles[0].state_json).deadlineAt,JSON.parse(retry.saved.battles[0].state_json).deadlineAt);
     assert.deepEqual(first.saved.commits,[]);assert.deepEqual(retry.saved.commits.map(r=>({...r})),[{battle_id:battleId,side:'B',ordinary_npc_id:first.saved.receipt.npc_id}]);
+    assert.equal(first.saved.catalogs.length,incomingCatalogRecovery?0:1);
+    assert.equal(first.saved.offers.length,incomingCatalogRecovery?0:12);
+    assert.deepEqual(retry.saved.catalogs.map(r=>({...r})),[{battle_id:battleId,catalog_version:'ordinary-chat-existing-lines-v1',sealed:1}]);
+    assert.equal(retry.saved.offers.length,12);
     assert.deepEqual(retry.saved.progress,first.saved.progress);
     const recovered=A.locator('.sb-card[data-battle-id="'+battleId+'"]');await recovered.locator('.sb-commit').waitFor({state:'visible',timeout:15000});assert.equal(await recovered.count(),1);assert.equal(await A.locator('.sb-card').count(),1);
     const local=await A.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,localSaves[0].key);assert.deepEqual(local,localSaves[0].checkpoint);
     assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_ledger WHERE entry_id=?').get(battleId+':entry-debit:fee').n,1);
     assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_chat_battle_creates').get().n,1);assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_npc_initiative_receipt').get().n,1);
     assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result').get().n,0);assert.equal(incomingReadyAttempts.length,2);assert.deepEqual(errors,[]);
-    console.log(tree+' ORDINARY_INCOMING_NPC_READY_RECOVERY_BROWSER_PASS');return;
+    console.log(tree+(incomingCatalogRecovery?' ORDINARY_INCOMING_NPC_CATALOG_RECOVERY_BROWSER_PASS':' ORDINARY_INCOMING_NPC_READY_RECOVERY_BROWSER_PASS'));return;
    }
    const card=A.locator('.sb-card').first();await card.locator('.sb-commit').waitFor({state:'visible',timeout:15000});
    const id=await card.getAttribute('data-battle-id');assert.ok(id);

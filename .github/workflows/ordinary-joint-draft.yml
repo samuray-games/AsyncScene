@@ -383,6 +383,10 @@ jobs:
           ORDINARY_INCOMING_NPC_D1=1 node --test gameplay-server/test/ordinary-unsealed-catalog-deadline.local.test.mjs | tee "$log"
           grep -Fq 'R233_UNSEALED_CATALOG_DEADLINE_D1_PASS before-deadline' "$log"
           grep -Fq 'R233_UNSEALED_CATALOG_DEADLINE_D1_PASS after-deadline' "$log"
+          node --test gameplay-server/test/ordinary-incoming-npc-catalog-recovery.local.test.mjs | tee "$log"
+          for mode in normal expired race-expiry partial wrong-version ready-fails; do grep -Fq "R234_CATALOG_ONLY_SQLITE $mode" "$log"; done
+          ORDINARY_INCOMING_NPC_D1=1 node --test gameplay-server/test/ordinary-incoming-npc-catalog-recovery.local.test.mjs | tee "$log"
+          for mode in normal expired race-expiry partial wrong-version ready-fails; do grep -Fq "R234_CATALOG_ONLY_D1 $mode" "$log"; done
 
       - name: Ordinary human repeat-pair cooldown (SQLite and disposable D1)
         shell: bash
@@ -504,8 +508,8 @@ jobs:
           set -euo pipefail
           test "$(git hash-object docs/conflict/tactical-resolver.js)" = be66af4ca1075653261d37d7384108a48fe9de1a
           test "$(git hash-object docs/conflict/tactical-lifecycle.js)" = 760480a3c0ca57d8fa140ea5ca57e8cbf2799357
-          test "$(git hash-object docs/social/social-battles-ui.js)" = fb4b20364001528ba8a80d38ca5a890962fffe5c
-          test "$(git hash-object AsyncScene/Web/social/social-battles-ui.js)" = fb4b20364001528ba8a80d38ca5a890962fffe5c
+          test "$(git hash-object docs/social/social-battles-ui.js)" = f641224dc026132c2366139e44f9958428ad45cb
+          test "$(git hash-object AsyncScene/Web/social/social-battles-ui.js)" = f641224dc026132c2366139e44f9958428ad45cb
           test "$(git hash-object docs/social/social-battles.css)" = d9e20099f7bd57cdba739f49e034cd699e658279
           npm ci --ignore-scripts --no-audit --no-fund
           export CHROMIUM="$(command -v chromium || command -v google-chrome)"
@@ -982,6 +986,27 @@ jobs:
           node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_INCOMING_NPC_READY_RECOVERY_BROWSER_PASS" "$log"
+          done
+      - name: Actual signed incoming NPC missing catalog recovery only
+        env:
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_ENTRY: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DIRECT: '1'
+          ORDINARY_BROWSER_ENTRY_PRICING: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_AUTHORED: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_INCOMING: '1'
+          ORDINARY_BROWSER_INCOMING_CATALOG_RECOVERY: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_INCOMING_NPC_CATALOG_RECOVERY_BROWSER_PASS" "$log"
           done
 
   ordinary-joint-mobile:

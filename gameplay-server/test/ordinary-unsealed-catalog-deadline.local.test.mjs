@@ -76,7 +76,7 @@ for(const mode of ['before-deadline','after-deadline'])test('unsealed same-ID ca
    prepareNpcTurn:actualReady,
    buildGenesis({participants,createdAt}){const r=lc.createBattle({battleId:crypto.randomUUID(),participants,createdAt,deadlineAt:createdAt+60000});return r.ok?r.state:null;}});
   const sendSigned=async()=>incoming(await req(a,'/v1/ordinary/npc-initiative','{"clientOperationId":"unsealed-retry"}'));
-  const first=await sendSigned();assert.equal(first.status,503,await first.clone().text());assert.deepEqual(await first.json(),{error:'COMMIT_REJECTED'});
+  const first=await sendSigned();assert.equal(first.status,503,await first.clone().text());assert.deepEqual(await first.json(),{error:mode==='before-deadline'?'NPC_CATALOG_PENDING':'COMMIT_REJECTED'});
   const receipt=await row("SELECT battle_id,kind,npc_id FROM ordinary_draft_npc_initiative_receipt WHERE actor_id=? AND operation_id=?",a.personId,'npc-incoming/unsealed-retry');
   assert.equal(receipt.kind,'created');assert.equal(receipt.npc_id,'npc_weak');const id=receipt.battle_id;
   const count=async(table,where='',...v)=>(await row('SELECT COUNT(*) n FROM '+table+where,...v)).n;

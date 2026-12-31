@@ -51,7 +51,11 @@
         throw new SocialApiError(postDispatchDisposeErrorCode || "DISPOSED", 0);
       }
       if (!response.ok) {
-        const code = payload && typeof payload.error === "string" ? payload.error : "HTTP_" + response.status;
+        let code = payload && typeof payload.error === "string" ? payload.error : "HTTP_" + response.status;
+        // Only this endpoint's exact one-field 503 marker proves a known postcommit operation.
+        if (path === "/v1/ordinary/npc-initiative" && ["NPC_PREPARATION_PENDING", "NPC_CATALOG_PENDING"].includes(code)
+            && (response.status !== 503 || Array.isArray(payload) || Object.keys(payload).length !== 1))
+          code = "NPC_INITIATIVE_UNKNOWN";
         throw new SocialApiError(code, response.status);
       }
       return payload;
@@ -158,7 +162,11 @@
         withRetry(()=>request("DELETE","/v1/ordinary/messages/"+enc(id),{clientOperationId,expectedRevision})),
       moveOrdinaryMessage: (id,clientOperationId,expectedRevision,recipientActorId) =>
         withRetry(()=>request("POST","/v1/ordinary/messages/"+enc(id)+"/move-to-dm",{clientOperationId,expectedRevision,recipientActorId})),
-      requestOrdinaryNpcInitiative: (clientOperationId, recoverOnly=false) => request("POST","/v1/ordinary/npc-initiative",recoverOnly===true?{clientOperationId,recoverOnly:true}:{clientOperationId}),
+      requestOrdinaryNpcInitiative: (clientOperationId, recoveryMode=false) => {
+        if(recoveryMode!==false&&recoveryMode!==true&&recoveryMode!=="catalog")throw new SocialApiError("INVALID_RECOVERY_MODE",0);
+        const body=recoveryMode===true?{clientOperationId,recoverOnly:true}:recoveryMode==="catalog"?{clientOperationId,recoverCatalogOnly:true}:{clientOperationId};
+        return request("POST","/v1/ordinary/npc-initiative",body);
+      },
       createBattle: (opponentActorId, clientOperationId) =>
         withRetry(() => request("POST", "/v1/battles", { opponentActorId, clientOperationId })),
       commit: (battleId, commandId, selection, textIntent) =>

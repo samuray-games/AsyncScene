@@ -572,7 +572,7 @@
       async function recoverKnown(pending){
         if(pending.used||!canDispatch(pending.actorId))return null;
         pending.used=true; // no repeated retry or new UUID if recovery is inconclusive
-        const result=await api.requestOrdinaryNpcInitiative(pending.id,true);
+        const result=await api.requestOrdinaryNpcInitiative(pending.id,pending.mode);
         if(currentActor(pending.actorId)&&validCreated(result)&&result.replayed===true){
           npcInitiativeRecovery=null;return result;
         }
@@ -597,11 +597,12 @@
               // Only the server's typed post-commit/ready failure proves an existing receipt.
               // Never retry a generic 503 or a lost response by creating another operation.
               if(!currentActor(actorId))throw error;
-              if(error?.status!==503||error?.code!=="NPC_PREPARATION_PENDING"){
-                if(error?.code==="NETWORK_ERROR"||error?.status>=500)npcInitiativeRecovery={id,actorId,used:true};
+              const mode=error?.status===503?(error?.code==="NPC_PREPARATION_PENDING"?true:error?.code==="NPC_CATALOG_PENDING"?"catalog":null):null;
+              if(mode===null){
+                if(error?.code==="NETWORK_ERROR"||error?.code==="NPC_INITIATIVE_UNKNOWN"||error?.status>=500)npcInitiativeRecovery={id,actorId,used:true};
                 throw error;
               }
-              npcInitiativeRecovery={id,actorId,used:false};
+              npcInitiativeRecovery={id,actorId,mode,used:false};
               result=await recoverKnown(npcInitiativeRecovery);
             }
           }
