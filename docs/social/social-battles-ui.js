@@ -271,6 +271,7 @@
     };
     let npcInitiativeTimer = null;
     let npcInitiativePending = false;
+    let npcInitiativeRecovery = null; // one known post-commit operation, current mount only
     let pollTimer = null;
     let listTimer = null;
     const scope = () => ({ apiOrigin, actorId: state.me.actorId });
@@ -563,15 +564,49 @@
     function scheduleOrdinaryNpcInitiative(){
       root.clearTimeout(npcInitiativeTimer);
       if(!npcInitiative||disposed||accessRevoked||!ordinaryOwned(state.me))return;
+      const currentActor=actorId=>typeof actorId==="string"&&actorId.length>0&&!disposed&&!accessRevoked&&ordinaryOwned(state.me)&&state.me.actorId===actorId&&
+        root.Game.OrdinaryGameplayEntry?.acceptsSession?.(sessionId);
+      const validCreated=result=>result?.kind==="created"&&typeof result.battleId==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(result.battleId)&&typeof result.replayed==="boolean"&&Object.keys(result).length===3;
+      const validSkipped=result=>result?.kind==="skipped"&&Object.keys(result).length===1;
+      const canDispatch=actorId=>currentActor(actorId)&&!doc.hidden&&!state.editing&&!state.creating;
+      async function recoverKnown(pending){
+        if(pending.used||!canDispatch(pending.actorId))return null;
+        pending.used=true; // no repeated retry or new UUID if recovery is inconclusive
+        const result=await api.requestOrdinaryNpcInitiative(pending.id,true);
+        if(currentActor(pending.actorId)&&validCreated(result)&&result.replayed===true){
+          npcInitiativeRecovery=null;return result;
+        }
+        return null;
+      }
       npcInitiativeTimer=root.setTimeout(async()=>{
         try{
+          const actorId=state.me?.actorId;
           const active=state.battles.some(b=>!["final","expired"].includes(state.views.get(b.battleId)?.phase||b.phase));
-          if(disposed||accessRevoked||doc.hidden||state.editing||state.creating||active||npcInitiativePending||
-             !root.Game.OrdinaryGameplayEntry?.acceptsSession?.(sessionId))return;
+          if(!canDispatch(actorId)||npcInitiativePending||(!npcInitiativeRecovery&&active))return;
+          if(npcInitiativeRecovery&&(npcInitiativeRecovery.actorId!==actorId||npcInitiativeRecovery.used))return;
           npcInitiativePending=true;
-          const result=await api.requestOrdinaryNpcInitiative(uuid());
-          if(disposed||accessRevoked)return;
-          if(result?.kind==="created"&&typeof result.battleId==="string"){
+          let result;
+          if(npcInitiativeRecovery)result=await recoverKnown(npcInitiativeRecovery);
+          else {
+            const id=uuid();
+            try{result=await api.requestOrdinaryNpcInitiative(id);
+              if(currentActor(actorId)&&!validSkipped(result)&&!validCreated(result))
+                npcInitiativeRecovery={id,actorId,used:true};
+            }
+            catch(error){
+              // Only the server's typed post-commit/ready failure proves an existing receipt.
+              // Never retry a generic 503 or a lost response by creating another operation.
+              if(!currentActor(actorId))throw error;
+              if(error?.status!==503||error?.code!=="NPC_PREPARATION_PENDING"){
+                if(error?.code==="NETWORK_ERROR"||error?.status>=500)npcInitiativeRecovery={id,actorId,used:true};
+                throw error;
+              }
+              npcInitiativeRecovery={id,actorId,used:false};
+              result=await recoverKnown(npcInitiativeRecovery);
+            }
+          }
+          if(!currentActor(actorId))return;
+          if(validCreated(result)){
             state.expanded=result.battleId;await refreshAll();await refreshPlayers();render();
           }
         }catch(error){if(error?.status===401||error?.status===403)setError(error);}

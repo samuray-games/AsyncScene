@@ -158,7 +158,7 @@
         withRetry(()=>request("DELETE","/v1/ordinary/messages/"+enc(id),{clientOperationId,expectedRevision})),
       moveOrdinaryMessage: (id,clientOperationId,expectedRevision,recipientActorId) =>
         withRetry(()=>request("POST","/v1/ordinary/messages/"+enc(id)+"/move-to-dm",{clientOperationId,expectedRevision,recipientActorId})),
-      requestOrdinaryNpcInitiative: clientOperationId => request("POST","/v1/ordinary/npc-initiative",{clientOperationId}),
+      requestOrdinaryNpcInitiative: (clientOperationId, recoverOnly=false) => request("POST","/v1/ordinary/npc-initiative",recoverOnly===true?{clientOperationId,recoverOnly:true}:{clientOperationId}),
       createBattle: (opponentActorId, clientOperationId) =>
         withRetry(() => request("POST", "/v1/battles", { opponentActorId, clientOperationId })),
       commit: (battleId, commandId, selection, textIntent) =>

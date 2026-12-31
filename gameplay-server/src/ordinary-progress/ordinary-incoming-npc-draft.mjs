@@ -21,27 +21,42 @@ export function createOrdinaryIncomingNpcDraft({db,expectedDestinationOrigin,app
  const profile=a=>db.prepare(`SELECT a.person_id,a.territory_id,a.last_npc_initiative_check_at_ms,p.role,p.points,p.influence
   FROM ordinary_draft_profile_admission a JOIN ordinary_draft_progress p ON p.actor_id=a.actor_id WHERE a.person_id=?`).bind(a).first();
  const receipt=(a,op)=>db.prepare("SELECT battle_id,kind FROM ordinary_draft_npc_initiative_receipt WHERE actor_id=? AND operation_id=?").bind(a,op).first();
+ const activeReceiptSQL=`SELECT 1 present FROM gameplay_battles b JOIN ordinary_draft_chat_battle_creates c ON c.battle_id=b.battle_id
+      JOIN gameplay_battle_text_catalogs cat ON cat.battle_id=b.battle_id AND cat.sealed=1 AND cat.catalog_version='ordinary-chat-existing-lines-v1'
+      WHERE b.battle_id=? AND c.actor_id=? AND c.operation_id=? AND c.npc_incoming=1
+      AND b.phase IN ('created','waiting') AND json_extract(b.state_json,'$.deadlineAt')>?`;
+ const recoverable=async(a,op,id)=>{const t=now();return Number.isSafeInteger(t)&&t>=0&&(await db.prepare(activeReceiptSQL).bind(id,a,op,t).first())?.present===1;};
  async function readCommand(request){
   if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return null;
   const reader=request.clone().body?.getReader();if(!reader)return null;
   try{let n=0,t='';const d=new TextDecoder('utf-8',{fatal:true});
    for(;;){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>approvedSettings.maxBodyBytes){void reader.cancel().catch(()=>{});return null;}t+=d.decode(value,{stream:true});}
    const x=JSON.parse(t+d.decode());
-   return x&&!Array.isArray(x)&&Object.keys(x).length===1&&typeof x.clientOperationId==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(x.clientOperationId)?x.clientOperationId:null;
+   if(!x||Array.isArray(x)||typeof x.clientOperationId!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(x.clientOperationId))return null;
+   const keys=Object.keys(x);
+   if(keys.length===1&&keys[0]==='clientOperationId')return {id:x.clientOperationId,recoverOnly:false};
+   if(keys.length===2&&keys.includes('clientOperationId')&&keys.includes('recoverOnly')&&x.recoverOnly===true)return {id:x.clientOperationId,recoverOnly:true};
+   return null;
   }catch{return null;}finally{reader.releaseLock();}
  }
  return async function incoming(request){
   const url=new URL(request.url);
   if(request.method!=='POST'||url.pathname!==path||url.search)return reply({error:'NOT_FOUND'},404);
   if(request.headers.has('authorization')||request.headers.has('cookie'))return reply({error:'UNAUTHORIZED'},401);
-  const id=await readCommand(request);if(!id)return reply({error:'INVALID_COMMAND'},400);
+  const command=await readCommand(request);if(!command)return reply({error:'INVALID_COMMAND'},400);
+  const {id,recoverOnly}=command;
   const verified=await verify(request);if(verified?.ok!==true)return reply({error:'UNAUTHORIZED'},401);
   const proof=verified.verifiedRequest,a=proof.actorId,op='npc-incoming/'+id;if(!allowed(a))return reply({error:'NOT_FOUND'},404);
   const citizen=await profile(a);if(!citizen||citizen.role!=='citizen')return reply({error:'NOT_FOUND'},404);
   const prior=await receipt(a,op);
   const at=now(),last=citizen.last_npc_initiative_check_at_ms;
+  // A recovery request can never fall through into the initiative planner or
+  // mint a receipt. Only the already committed receipt of this signed actor
+  // can be used. Absent/foreign operation IDs deliberately look identical.
+  if(recoverOnly&&!prior)return reply({error:'NOT_FOUND'},404);
+  if(recoverOnly&&prior.kind==='created'&&!await recoverable(a,op,prior.battle_id))return reply({error:'COMMIT_REJECTED'},409);
   let chosen=null,genesis=null,canCheck=last==null||at-last>=ordinaryIncomingNpcCadence.minMs;
-  if(!prior&&canCheck){
+  if(!recoverOnly&&!prior&&canCheck){
    const listing=await directory({scope:'challengeable',identity:proof});
    const eligible=new Set((listing?.players||[]).map(x=>x.actorId));
    const rows=(await db.prepare("SELECT actor_id,role,points,influence FROM ordinary_draft_progress WHERE role='crowd' ORDER BY actor_id").all()).results||[];
@@ -60,7 +75,10 @@ export function createOrdinaryIncomingNpcDraft({db,expectedDestinationOrigin,app
   }
   const applied=await effects.applySignedRequest({request,composeTrustedEffect({verifiedRequest:p}){
    if(!allowed(a)||!Object.keys(proof).every(k=>p[k]===proof[k]))return null;
+   if(recoverOnly&&prior?.kind==='created'){const t=now();if(!Number.isSafeInteger(t)||t<0)return null;
+    return db.prepare(`UPDATE ordinary_draft_npc_initiative_receipt SET operation_id=operation_id WHERE actor_id=? AND operation_id=? AND EXISTS(${activeReceiptSQL})`).bind(a,op,prior.battle_id,a,op,t);}
    if(prior)return db.prepare("UPDATE ordinary_draft_npc_initiative_receipt SET operation_id=operation_id WHERE actor_id=? AND operation_id=?").bind(a,op);
+   if(recoverOnly)return null;
    return db.prepare(`INSERT INTO ordinary_draft_npc_initiative_receipt(actor_id,operation_id,checked_at_ms,kind,battle_id,npc_id,npc_color,genesis_json)
      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(actor_id,operation_id) DO UPDATE SET operation_id=excluded.operation_id`)
     .bind(a,op,at,genesis?'created':'skipped',genesis?.battleId??null,chosen?.initiatorNpcId??null,chosen?.color??null,genesis?JSON.stringify(genesis):null);
@@ -68,7 +86,24 @@ export function createOrdinaryIncomingNpcDraft({db,expectedDestinationOrigin,app
   if(applied?.ok!==true)return reply({error:'COMMIT_REJECTED'},409);
   const saved=await receipt(a,op);if(!saved)return reply({error:'COMMIT_REJECTED'},503);
   if(saved.kind==='skipped')return reply({kind:'skipped'});
-  if(saved.kind!=='created'||!await ensureCatalog(saved.battle_id)||!await prepareNpcTurn(saved.battle_id))return reply({error:'COMMIT_REJECTED'},503);
+  if(saved.kind!=='created')return reply({error:'COMMIT_REJECTED'},503);
+  // Recovery is deliberately restricted to an already sealed catalog. It
+  // never calls the catalog writer, even if the battle expires mid-request.
+  if(recoverOnly){
+   if(!await recoverable(a,op,saved.battle_id))return reply({error:'COMMIT_REJECTED'},409);
+  }else if(!await ensureCatalog(saved.battle_id))return reply({error:'COMMIT_REJECTED'},503);
+  // An explicit typed failure is returned only after the created receipt and
+  // sealed catalog are known. Clients must not treat generic 503 as this case.
+  try{if(!await prepareNpcTurn(saved.battle_id))return reply({error:'NPC_PREPARATION_PENDING'},503);}
+  catch{return reply({error:'NPC_PREPARATION_PENDING'},503);}
+  if(recoverOnly){
+   const t=now();
+   const stillActive=Number.isSafeInteger(t)&&t>=0&&await db.prepare(`SELECT 1 present FROM gameplay_battles b JOIN ordinary_draft_chat_battle_creates c ON c.battle_id=b.battle_id
+      JOIN gameplay_battle_text_commits m ON m.battle_id=b.battle_id AND m.side='B' AND m.ordinary_npc_id=c.npc_opponent_id AND m.signed_session_id IS NULL AND m.signed_nonce IS NULL
+      WHERE b.battle_id=? AND c.actor_id=? AND c.operation_id=? AND c.npc_incoming=1 AND b.phase IN ('waiting','committed')
+      AND json_extract(b.state_json,'$.deadlineAt')>?`).bind(saved.battle_id,a,op,t).first();
+   if(stillActive?.present!==1)return reply({error:'COMMIT_REJECTED'},409);
+  }
   const replayed=!!prior||!genesis||saved.battle_id!==genesis.battleId;
   return reply({kind:'created',battleId:saved.battle_id,replayed},replayed?200:201);
  };
