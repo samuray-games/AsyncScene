@@ -158,3 +158,40 @@ BEGIN SELECT RAISE(ABORT,'ORDINARY_NPC_INITIATIVE_IMMUTABLE'); END;
 CREATE TRIGGER ordinary_draft_npc_initiative_receipt_no_delete
 BEFORE DELETE ON ordinary_draft_npc_initiative_receipt
 BEGIN SELECT RAISE(ABORT,'ORDINARY_NPC_INITIATIVE_IMMUTABLE'); END;
+
+-- R233 candidate (draft schema only): an incoming ordinary NPC catalog may
+-- be inserted/sealed only while the persisted battle deadline is still future.
+-- Database UTC time is checked inside each native write. Other catalog routes
+-- retain their existing guards, and already sealed recovery does not write here.
+
+CREATE TRIGGER trg_ordinary_incoming_npc_catalog_deadline_insert
+BEFORE INSERT ON gameplay_battle_text_catalogs
+WHEN NEW.catalog_version='ordinary-chat-existing-lines-v1'
+ AND EXISTS (
+   SELECT 1 FROM ordinary_draft_chat_battle_creates c
+   WHERE c.battle_id=NEW.battle_id AND c.npc_incoming=1)
+ AND NOT EXISTS (
+   SELECT 1 FROM gameplay_battles b WHERE b.battle_id=NEW.battle_id
+     AND json_type(b.state_json,'$.deadlineAt')='integer'
+     AND json_extract(b.state_json,'$.deadlineAt') >
+       CAST(strftime('%s','now') AS INTEGER)*1000+
+       CAST(substr(strftime('%f','now'),4,3) AS INTEGER))
+BEGIN
+  SELECT RAISE(ABORT,'TEXT_CATALOG_TOO_LATE');
+END;
+
+CREATE TRIGGER trg_ordinary_incoming_npc_catalog_deadline_update
+BEFORE UPDATE ON gameplay_battle_text_catalogs
+WHEN NEW.catalog_version='ordinary-chat-existing-lines-v1'
+ AND OLD.sealed=0 AND NEW.sealed=1 AND EXISTS (
+   SELECT 1 FROM ordinary_draft_chat_battle_creates c
+   WHERE c.battle_id=NEW.battle_id AND c.npc_incoming=1)
+ AND NOT EXISTS (
+   SELECT 1 FROM gameplay_battles b WHERE b.battle_id=NEW.battle_id
+     AND json_type(b.state_json,'$.deadlineAt')='integer'
+     AND json_extract(b.state_json,'$.deadlineAt') >
+       CAST(strftime('%s','now') AS INTEGER)*1000+
+       CAST(substr(strftime('%f','now'),4,3) AS INTEGER))
+BEGIN
+  SELECT RAISE(ABORT,'TEXT_CATALOG_TOO_LATE');
+END;

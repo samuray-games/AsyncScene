@@ -377,6 +377,12 @@ jobs:
           grep -Fq 'R232_SEALED_ONLY_NO_CREATE_OR_SECOND_FEE_D1' "$log"
           grep -Fq 'R232_SEALED_ONLY_NEGATIVE deadline-after-signed-effect' "$log"
           grep -Fq 'R232_SEALED_ONLY_NEGATIVE unsealed' "$log"
+          node --test gameplay-server/test/ordinary-unsealed-catalog-deadline.local.test.mjs | tee "$log"
+          grep -Fq 'R233_UNSEALED_CATALOG_DEADLINE_SQLITE_PASS before-deadline' "$log"
+          grep -Fq 'R233_UNSEALED_CATALOG_DEADLINE_SQLITE_PASS after-deadline' "$log"
+          ORDINARY_INCOMING_NPC_D1=1 node --test gameplay-server/test/ordinary-unsealed-catalog-deadline.local.test.mjs | tee "$log"
+          grep -Fq 'R233_UNSEALED_CATALOG_DEADLINE_D1_PASS before-deadline' "$log"
+          grep -Fq 'R233_UNSEALED_CATALOG_DEADLINE_D1_PASS after-deadline' "$log"
 
       - name: Ordinary human repeat-pair cooldown (SQLite and disposable D1)
         shell: bash
