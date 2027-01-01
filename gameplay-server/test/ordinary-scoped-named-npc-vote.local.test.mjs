@@ -514,6 +514,11 @@ print(json.dumps(out))
    const establishedEligibility=await get(establishedViewer,2,'/v1/battles/'+battleId+'/votes');
    assert.equal(establishedEligibility.status,200);assert.equal((await establishedEligibility.json()).eligible,true);
    if(!repeatProgress)assert.notEqual((await cast(establishedViewer,3,'A')).status,200);
+   if(witnessFixture){
+    const abstainerGrant=await db.prepare('SELECT status FROM gameplay_battle_spectator_capabilities WHERE battle_id=? AND person_id=?').bind(battleId,establishedViewer.personId).first();
+    assert.equal(abstainerGrant?.status,'active');
+    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_social_ballots WHERE vote_id=? AND person_id=?').bind(vote.vote_id,establishedViewer.personId).first()).n,0);
+   }
    assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeCast);
    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_viewer_vote_charge').first()).n,0);
   }
@@ -709,6 +714,26 @@ print(json.dumps(out))
    const noView=await directory(actor,49);assert.equal(noView.status,200);assert.deepEqual(await noView.json(),{battles:[]});
   }
   assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+  if(witnessFixture){
+   // The funded, admitted established viewer had a real signed active grant
+   // before this vote closed, deliberately abstained, and still has no ballot.
+   const grant=await db.prepare('SELECT status FROM gameplay_battle_spectator_capabilities WHERE battle_id=? AND person_id=?').bind(battleId,establishedViewer.personId).first();
+   assert.equal(grant?.status,'active');
+   const abstained=()=>db.prepare('SELECT COUNT(*) AS n FROM gameplay_social_ballots WHERE vote_id=? AND person_id=?').bind(vote.vote_id,establishedViewer.personId).first();
+   assert.equal((await abstained()).n,0);
+   const {createOrdinaryEventHistoryDraft}=await import('../src/ordinary-progress/ordinary-event-history-draft.mjs');
+   const readHistory=createOrdinaryEventHistoryDraft(db);
+   const historyWorker=createGameplayWorker({...adapters,signedVote:createSignedSpectatorVoteHandler({...challengeArgs,db,requireVoteWindow:true,ordinaryOnly:true,readOrdinaryViewerResult:createOrdinarySpectatorResultDraft(db),readOrdinaryViewerNames:createOrdinarySpectatorNamesDraft(db),readOrdinaryEventHistory:readHistory})});
+   const signedHistory=async(actor,n)=>{const response=await historyWorker.fetch(await signedProfileFixtureRequest(actor,{n,method:'GET',path:'/v1/battles?scope=public',now:clock,origin:env.SIGNED_VOTE_API_ORIGIN}),env);assert.equal(response.status,200);return response.json();};
+   const positive=await readHistory(personA);assert.equal(positive.length,1);assert.equal(positive[0].eventId,'ordinary-result:'+battleId);assert.equal(positive[0].voteId,vote.vote_id);
+   for(const actor of [sessions[0],sessions[1],viewer])assert.deepEqual((await signedHistory(actor,96)).ordinaryHistory,positive);
+   assert.deepEqual(await signedHistory(establishedViewer,96),{battles:[],ordinaryHistory:[]});
+   assert.deepEqual(await signedHistory(establishedViewer,97),{battles:[],ordinaryHistory:[]});
+   assert.equal((await abstained()).n,0);
+   assert.deepEqual(await db.prepare('SELECT status FROM gameplay_battle_spectator_capabilities WHERE battle_id=? AND person_id=?').bind(battleId,establishedViewer.personId).first(),grant);
+   assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+   console.log(useD1?'ORDINARY_HISTORY_ACTIVE_NONVOTER_D1_PASS':'ORDINARY_HISTORY_ACTIVE_NONVOTER_SQLITE_PASS');
+  }
   console.log(useD1?'ORDINARY_VIEWER_SAVED_RESULT_D1_PASS':'ORDINARY_VIEWER_SAVED_RESULT_SQLITE_PASS');
   console.log(useD1?'ORDINARY_VIEWER_SEPARATE_SCOPE_D1_PASS':'ORDINARY_VIEWER_SEPARATE_SCOPE_SQLITE_PASS');
   console.log(useD1?'ORDINARY_MIXED_QUORUM_D1_PASS':'ORDINARY_MIXED_QUORUM_SQLITE_PASS');
