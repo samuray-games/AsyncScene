@@ -521,7 +521,24 @@ test('fictional entrypoint explicitly closes typed fixture containing an unrelat
 });
 
 test('fictional entrypoint explicitly releases a typed personal NPC after the existing deadline',async()=>{
- const {db,dispose}=await openNpcEntryFixture(true,true);
+ const {db:rawDb,dispose}=await openNpcEntryFixture(true,true);
+ const holdFinal=process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1';
+ const statements=new WeakMap();let hold=null;
+ const track=(native,sql)=>{
+  const view={bind(...args){return track(native.bind(...args),sql)},first(...args){return native.first(...args)},all(...args){return native.all(...args)},run(...args){return native.run(...args)}};
+  statements.set(view,{native,sql});return view;
+ };
+ const db=holdFinal?{
+  prepare(sql){return track(rawDb.prepare(sql),sql)},
+  async batch(items){
+   const actual=items.map(x=>statements.get(x));assert.ok(actual.every(Boolean));
+   if(hold&&actual.some(x=>/UPDATE gameplay_social_vote_deadlines\s+SET status='closed'/.test(x.sql))&&actual.some(x=>x.sql.includes('INSERT INTO ordinary_draft_result('))){
+    const h=hold;hold=null;
+    h.reached();await h.release;
+   }
+   return rawDb.batch(actual.map(x=>x.native));
+  }
+ }:rawDb;
  const realNow=Date.now;
  try{
   const {createOrdinaryFictionalEntrypoint}=await import('../staging/ordinary-fictional-entrypoint-draft.mjs');
@@ -568,11 +585,58 @@ test('fictional entrypoint explicitly releases a typed personal NPC after the ex
   assert.equal(committed.status,200,await committed.clone().text());
   const pending=await db.prepare('SELECT d.vote_id,d.deadline_at_ms FROM gameplay_social_votes v JOIN gameplay_social_vote_deadlines d ON d.vote_id=v.vote_id WHERE v.battle_id=?').bind(second).first();assert.ok(pending);
   assert.ok(!(await list(a,15)).some(p=>p.actorId==='npc_weak'));
-  clock=pending.deadline_at_ms+1;await app.scheduled({},env);
+  clock=pending.deadline_at_ms+1;
+  let beforeFinal=null;
+  if(holdFinal){
+   beforeFinal=await readOrdinaryProgressSnapshot(db);
+   let reached,release;
+   const atBatch=new Promise(r=>reached=r),continueBatch=new Promise(r=>release=r);
+   hold={reached,release:continueBatch};
+   const scheduled=app.scheduled({},env);
+   try{
+    await Promise.race([atBatch,scheduled.then(()=>{throw Error('expected genuine native close+result batch')})]);
+    // This is a second signed request, not a prediction from snapshot.
+    assert.equal((await db.prepare('SELECT status FROM gameplay_social_vote_deadlines WHERE vote_id=?').bind(pending.vote_id).first()).status,'open');
+    assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_result WHERE battle_id=?').bind(second).first()).n,0);
+    assert.ok(!(await list(a,19)).some(p=>p.actorId==='npc_weak'));
+    const deniedOther=await challenge(a,20,'personal-atomic-release-other');assert.equal(deniedOther.status,409,await deniedOther.clone().text());
+    const denied=await challenge(b,21,'personal-atomic-release-retry');assert.equal(denied.status,409,await denied.clone().text());
+    assert.equal((await db.prepare('SELECT COUNT(*) n FROM gameplay_battles').first()).n,2);
+    assert.equal((await db.prepare("SELECT COUNT(*) n FROM ordinary_draft_chat_battle_creates WHERE operation_id IN ('personal-atomic-release-retry','personal-atomic-release-other')").first()).n,0);
+    assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeFinal);
+   }finally{release();await scheduled;}
+  }else await app.scheduled({},env);
   const final=await (await request(b,16,'GET',secondPath)).json();assert.equal(final.phase,'final');
   const saved=await readOrdinaryProgressSnapshot(db);assert.deepEqual(saved.snapshot.settled,[second]);await app.scheduled({},env);assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
   assert.deepEqual(await state(),expired);
   assert.ok((await list(a,17)).some(p=>p.actorId==='npc_weak'));assert.ok((await list(b,18)).some(p=>p.actorId==='npc_weak'));
+  if(holdFinal){
+   // A was unrelated to the held old vote. B is the exact old participant
+   // requesting the same NPC, under this existing typed fixture's rules.
+   const aWallet='ordinary-network-'+a.personId;
+   const unrelated=beforeFinal.snapshot.players.find(x=>x.actorId===aWallet);assert.ok(unrelated);
+   assert.deepEqual(saved.snapshot.players.find(x=>x.actorId===aWallet),unrelated);
+   const resultRows=()=>db.prepare('SELECT * FROM ordinary_draft_result WHERE battle_id=?').bind(second).all();
+   const eventRows=()=>db.prepare('SELECT * FROM gameplay_event_outbox WHERE battle_id=? ORDER BY event_id').bind(second).all();
+   const oldResult=(await resultRows()).results,oldEvents=(await eventRows()).results;
+   assert.equal(oldResult.length,1);assert.ok(oldEvents.length>0);
+   const recognition=()=>db.prepare('SELECT * FROM gameplay_closed_draw_recognition WHERE battle_id=?').bind(second).all();
+   const oldRecognition=(await recognition()).results;assert.equal(oldRecognition.length,1);
+   const after=await challenge(b,22,'personal-atomic-release-retry');assert.equal(after.status,201,await after.clone().text());
+   const created=await after.json();assert.notEqual(created.battleId,second);
+   const snapshotAfter=await readOrdinaryProgressSnapshot(db);
+   const replay=await challenge(b,23,'personal-atomic-release-retry');assert.equal(replay.status,200,await replay.clone().text());
+   assert.deepEqual(await replay.json(),{battleId:created.battleId,replayed:true});
+   assert.equal((await db.prepare('SELECT COUNT(*) n FROM gameplay_battles').first()).n,3);
+   assert.deepEqual((await db.prepare("SELECT battle_id FROM ordinary_draft_chat_battle_creates WHERE operation_id='personal-atomic-release-retry'").all()).results,[{battle_id:created.battleId}]);
+   assert.deepEqual((await resultRows()).results,oldResult);assert.deepEqual((await eventRows()).results,oldEvents);
+   await app.scheduled({},env);
+   assert.deepEqual((await resultRows()).results,oldResult);assert.deepEqual((await eventRows()).results,oldEvents);
+   assert.deepEqual((await recognition()).results,oldRecognition);
+   assert.deepEqual(await readOrdinaryProgressSnapshot(db),snapshotAfter);
+   assert.deepEqual(snapshotAfter.snapshot.players.find(x=>x.actorId===aWallet),unrelated);
+   console.log('ORDINARY_ATOMIC_FINAL_OCCUPANCY_RELEASE_D1_PASS');
+  }
   console.log(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1'?'ORDINARY_FICTIONAL_PERSONAL_NPC_EXPIRY_RELEASE_D1_PASS':'ORDINARY_FICTIONAL_PERSONAL_NPC_EXPIRY_RELEASE_SQLITE_PASS');
   console.log(process.env.ORDINARY_PLAYER_NPC_ENTRY_D1==='1'?'ORDINARY_FICTIONAL_PERSONAL_NPC_TERMINAL_RELEASE_D1_PASS':'ORDINARY_FICTIONAL_PERSONAL_NPC_TERMINAL_RELEASE_SQLITE_PASS');
  }finally{Date.now=realNow;await dispose();}
