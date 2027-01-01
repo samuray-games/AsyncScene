@@ -675,18 +675,27 @@ window.Game = window.Game || {};
     } catch (_) {}
     return {kind:"canonical_unavailable",textById:{mePoints:"—",meRep:"—",meWins:"—",meInfluence:"—"}};
   }
-  function renderCanonicalOwnTopbar(){
+  function readOwnTopbarView(){
     const entry=Game.OrdinaryGameplayEntry;
     const own=readOwnProgressPresentation();
-    const view=entry?.blocked?.() && (!entry.networkMount?.() ||
+    return entry?.blocked?.() && (!entry.networkMount?.() ||
       Game.OrdinaryProgressTopbar?.source!=="social-own-progress-draft" || own.kind!=="canonical")
       ? {kind:"canonical_unavailable",textById:{mePoints:"—",meRep:"—",meWins:"—",meInfluence:"—"}}
       : own;
+  }
+  function ownPointsAmountLabel(view){
+    const amount=view.kind==="delegate_local" ? S.me?.points : view.kind==="canonical" ? Number(view.textById.mePoints) : null;
+    return Game.MoneyLabel?.format?.(amount) || null;
+  }
+  function renderCanonicalOwnTopbar(){
+    const view=readOwnTopbarView();
     if (view.kind === "delegate_local") return false;
     for(const id of ["mePoints","meRep","meWins","meInfluence"]){
       const el=$(id); if(!el)continue;
       el.textContent=view.textById[id];el.removeAttribute("title");
     }
+    const moneyIcon=$("balance")?.querySelector('[data-profile-stat="points"] .statIcon');
+    if(moneyIcon){const label=ownPointsAmountLabel(view);moneyIcon.setAttribute("aria-label",label ? "Емия: "+label : "Емия");}
     const mp=$("mePoints"), mn=$("meRepNeed");
     if(mp){mp.classList.remove("points-softcap");mp.style.color="";mp.closest(".pointsWrap")?.removeAttribute("data-stat-cap-hint");}
     if(mn){mn.textContent="—";mn.classList.remove("is-cap");mn.style.color="";mn.removeAttribute("title");mn.closest('[data-profile-stat="rep"]')?.removeAttribute("data-stat-cap-hint");}
@@ -887,7 +896,7 @@ window.Game = window.Game || {};
       return Game.System.deliver(opts.kind, opts.code, opts.ctx || {}, opts);
     }
     // Route stat-related system messages to top toasts.
-    if (msg.includes("💰")) {
+    if (msg.includes("💰") || msg.includes("Ⓔ")) {
       if (UI.showStatToast) { UI.showStatToast("points", msg); return; }
     }
     if (msg.includes("⚡")) {
@@ -977,11 +986,13 @@ window.Game = window.Game || {};
     ["influence", "rep", "points", "wins"].forEach((kind) => {
       const chip = bal.querySelector(`[data-profile-stat="${kind}"]`);
       const icon = chip ? chip.querySelector(".statIcon") : null;
-      const hint = titles[kind] || TOPBAR_STAT_TITLES_DEFAULT[kind] || "";
+      const baseHint = titles[kind] || TOPBAR_STAT_TITLES_DEFAULT[kind] || "";
+      const hint = kind === "points" ? baseHint + " · емия" : baseHint;
       if (icon) {
         icon.removeAttribute("title");
         icon.setAttribute("data-stat-hover-hint", hint);
-        icon.setAttribute("aria-label", hint);
+        const amountLabel = kind === "points" ? ownPointsAmountLabel(readOwnTopbarView()) : null;
+        icon.setAttribute("aria-label", amountLabel ? hint + ": " + amountLabel : hint);
         icon.setAttribute("tabindex", "0");
         icon.setAttribute("role", "img");
       }
@@ -1178,7 +1189,7 @@ window.Game = window.Game || {};
     const anchor = statAnchor(kind);
     if (!anchor) return null;
 
-    const icons = { influence: "⚡", rep: "⭐", points: "💰", wins: "🏆" };
+    const icons = { influence: "⚡", rep: "⭐", points: "Ⓔ", wins: "🏆" };
     const icon = icons[kind] || "";
     const sign = d > 0 ? "+" : "";
     const flavorKey = kind === "points"

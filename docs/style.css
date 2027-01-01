@@ -16,3 +16,11 @@ body[data-ui-profile] .chatResizeHandle:focus-visible{
   outline:2px solid var(--profile-focus);
   outline-offset:-3px;
 }
+
+/* Currency presentation: compact, high-contrast gold Е. */
+#balance [data-profile-stat="points"] .emiaCoin {
+  box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center;
+  width:1.2em; height:1.2em; flex:0 0 auto; border-radius:50%;
+  background:linear-gradient(145deg,#fff0ac,#e6b947 55%,#c88c22);
+  border:1px solid #986215; color:#332000; font-weight:900; line-height:1;
+}

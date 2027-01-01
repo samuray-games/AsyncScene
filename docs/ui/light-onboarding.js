@@ -153,7 +153,7 @@
     if(!card||r?.phase!=="choosing"||!D||finishing)return;
     card.hidden=false;card.replaceChildren();
     const heading=document.createElement("h3");heading.textContent="Спор с Райханом";
-    const note=document.createElement("p");note.textContent="Ответ Райхана скрыт. Выбери атаку и защиту.";
+    const note=document.createElement("p");note.textContent="Ответ Райхана скрыт. Выбери атаку и защиту. Емия (Ⓔ) — местная монета.";
     card.append(heading,note);
     for(const key of ["attack","defense"]){
       const label=document.createElement("div");label.textContent=key==="attack"?"Как атаковать?":"Как защищаться?";

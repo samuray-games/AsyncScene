@@ -260,8 +260,8 @@ async function actualDirectMoney(browser,origin,tree){
   });
   const notice=p.locator("#miniObNoticeText");await notice.waitFor({state:"visible"});
   const text=await notice.innerText();
-  assert.ok(text.includes("За вызов списано: 1 💰."));
-  assert.ok(text.includes(first.result==="win"?"За победу получено: 2 💰.":"За поражение списано: 2 💰."));
+  assert.ok(text.includes("За вызов списано: 1 Ⓔ."));
+  assert.ok(text.includes(first.result==="win"?"За победу получено: 2 Ⓔ.":"За поражение списано: 2 Ⓔ."));
   assert.equal(first.after-first.before,first.result==="win"?1:-3);
   const beforeReload=await p.evaluate(()=>({proof:Game.OrdinaryWorld.miniSavedLessons().firstBattleProof,money:Game.OrdinaryWorld.miniSavedFirstBattleMoney()}));
   assert.equal(beforeReload.proof.battleId,first.id);assert.deepEqual(beforeReload.money,{entry:1,resultAmount:2});
@@ -310,10 +310,10 @@ async function actualCrowdMoney(browser,origin,tree){
   assert.ok(got.receipt);
   const notice=p.locator("#miniObNoticeText");await notice.waitFor({state:"visible"});
   const text=await notice.innerText();
-  assert.ok(text.includes("За вызов списано: "+got.entry+" 💰."));
-  assert.ok(text.includes(got.result==="win"?"За победу получено: "+got.resultAmount+" 💰.":"За поражение списано: "+got.resultAmount+" 💰."));
-  assert.ok(text.includes(got.result==="win"?"Штраф проигравшего получен: "+got.penaltyAmount+" 💰.":"Штраф по решению толпы списан: "+got.penaltyAmount+" 💰."));
-  if(got.remainderAmount!==null)assert.ok(text.includes("Из остатка голосов получено: "+got.remainderAmount+" 💰."));
+  assert.ok(text.includes("За вызов списано: "+got.entry+" Ⓔ."));
+  assert.ok(text.includes(got.result==="win"?"За победу получено: "+got.resultAmount+" Ⓔ.":"За поражение списано: "+got.resultAmount+" Ⓔ."));
+  assert.ok(text.includes(got.result==="win"?"Штраф проигравшего получен: "+got.penaltyAmount+" Ⓔ.":"Штраф по решению толпы списан: "+got.penaltyAmount+" Ⓔ."));
+  if(got.remainderAmount!==null)assert.ok(text.includes("Из остатка голосов получено: "+got.remainderAmount+" Ⓔ."));
   await p.reload({waitUntil:"domcontentloaded"});await p.waitForFunction(()=>Game.__S.progress.lightOnboarding?.sceneClosed===true);await p.evaluate(()=>Game.UI.stopLoops());
   await notice.waitFor({state:"visible"});assert.equal(await notice.innerText(),text);
   assert.deepEqual(await p.evaluate(()=>Game.OrdinaryWorld.miniSavedFirstBattleCrowdMoney()),got.receipt);
