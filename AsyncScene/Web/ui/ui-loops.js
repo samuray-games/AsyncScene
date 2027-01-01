@@ -677,6 +677,9 @@ window.Game = window.Game || {};
           if (text && Game.__A && typeof Game.__A.pushDm === "function") {
             Game.__A.pushDm(npc.id, npc.name, String(text), { isSystem: false, playerId: npc.id });
             st.npc.lastDmAt = Date.now();
+            // The native pushDm mutates the log but does not render it. Queue
+            // the normal UI pass so a visible new incoming row can be learned.
+            if (typeof UI.requestRenderAll === "function") UI.requestRenderAll();
           }
         } catch (_) {}
         scheduleNpcDm();

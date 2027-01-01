@@ -48,13 +48,24 @@ async function incomingVisibility(browser,origin,tree){
   assert.equal(await old.count(),1);
   assert.equal(await old.evaluate(el=>{const r=el.getBoundingClientRect(),c=el.parentNode.getBoundingClientRect();return Math.min(r.bottom,c.bottom,window.innerHeight)>Math.max(r.top,c.top,0);}),false);
   assert.equal(await p.evaluate(()=>Game.__S.progress.miniOnboarding?.learned?.privateChat??false),false);
-  // Positive: genuinely appended end-of-thread incoming row while mobile open.
-  await p.evaluate(()=>{const n=Game.__S.players.npc_sad;Game.__A.pushDm(n.id,n.name,"Вымышленная видимая реплика",{isSystem:false,playerId:n.id});});
-  const latest=p.locator("#dmLog .dmLine").filter({hasText:"Вымышленная видимая реплика"});
+  // Positive: allow the actual native DM scheduler to select Sad, while
+  // suppressing unrelated ambient chat and battles. No manual render call.
+  const beforeIds=await p.evaluate(()=>{
+   const S=Game.__S;S.npc.lastDmAt=0;S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;S.npc.lastEventAt=Date.now();S.npc.eventCooldownMs=1e9;
+   window.dmFixture={pick:Game.NPC.pickReactingNpc,chat:Game.NPC.randomForChat};
+   Game.NPC.pickReactingNpc=()=>S.players.npc_sad;Game.NPC.randomForChat=()=>null;
+   const ids=S.dm.logs.npc_sad.map(row=>row.id).filter(Boolean);Game.UI.startLoops();return ids;
+  });
+  let latestNative=null;
+  for(let i=0;i<125&&!latestNative;i++){await p.clock.runFor(1000);latestNative=await p.evaluate(ids=>Game.__S.dm.logs.npc_sad.find(row=>row.playerId==="npc_sad"&&!ids.includes(row.id))||null,beforeIds);}
+  assert.ok(latestNative,"actual native incoming scheduler did not append a new row");
+  await p.clock.runFor(100);
+  await p.evaluate(()=>{Game.UI.stopLoops();Game.NPC.pickReactingNpc=window.dmFixture.pick;Game.NPC.randomForChat=window.dmFixture.chat;});
+  const latest=p.locator("#dmLog .dmLine").filter({hasText:latestNative.text}).last();
   await latest.waitFor({state:"visible"});
   assert.equal(await latest.evaluate(el=>{const r=el.getBoundingClientRect(),c=el.parentNode.getBoundingClientRect();return Math.min(r.bottom,c.bottom,window.innerHeight)>Math.max(r.top,c.top,0);}),true);
   await p.waitForFunction(()=>Game.OrdinaryWorld.miniSavedLessons()?.learned?.privateChat===true);
-  assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(Game.__S.me.name))).checkpoint.state.ordinaryDmHistory.npc_sad.at(-1).text),"Вымышленная видимая реплика");
+  assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(Game.__S.me.name))).checkpoint.state.ordinaryDmHistory.npc_sad.at(-1)),latestNative);
   assert.deepEqual(errors,[]);
   console.log(tree+" MINI_OB_BROWSER_INCOMING_VISIBLE_ONLY_PASS");
  }finally{await ctx.close();}

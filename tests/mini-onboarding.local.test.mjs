@@ -132,6 +132,18 @@ for(const tree of ["docs","AsyncScene/Web"]){
   assert.ok(re.notice()?.includes("Стикеры"));assert.ok(re.document.getElementById("miniObGuideEmptyButton"));
   assert.equal(re.s.dm.open,false);
  });
+ test(tree+" native scheduled DM requests ordinary render only after actual append",()=>{
+  const src=readFileSync(resolve(repo,tree,"ui/ui-loops.js"),"utf8");
+  const start=src.indexOf("    function scheduleNpcDm() {"),end=src.indexOf("    function pickBattleOpponentId",start);assert.ok(start>=0&&end>start);
+  for(const mode of ["positive","noText","cooldown","paused"]){
+   const calls=[],timers=[],npc={id:"npc_sad",name:"Грустный",role:"crowd"},st={npc:{lastDmAt:mode==="cooldown"?99000:0}};
+   const Game={NPC:{pickReactingNpc:()=>npc,generateDmLine:()=>mode==="noText"?"":"incoming"},__A:{pushDm(...args){calls.push(["append",args[0],args[2]]);}}};
+   const UI={requestRenderAll(){calls.push(["render"]);}};
+   vm.runInNewContext(src.slice(start,end)+"\nscheduleNpcDm();",{Game,UI,getStateSafe:()=>st,isLive:()=>mode!=="paused",autoNpcAllowed:()=>true,npcDmTimer:null,Date:{now:()=>100000},setTimeout:fn=>{timers.push(fn);return timers.length;}});
+   assert.equal(timers.length,1);timers.shift()();assert.equal(timers.length,1);
+   assert.deepEqual(calls,mode==="positive"?[["append","npc_sad","incoming"],["render"]]:[]);
+  }
+ });
  test(tree+" exact hook loading and no normal-game unrelated source changes",()=>{
  const doc=readFileSync(resolve(repo,tree,"index.html"),"utf8");
  const code=readFileSync(resolve(repo,tree,"conflict/conflict-core.js"),"utf8");
