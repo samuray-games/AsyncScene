@@ -1,0 +1,7 @@
+{
+  "name": "ordinary-fictional-local-dry-run",
+  "main": "ordinary-fictional-entrypoint-draft.mjs",
+  "compatibility_date": "2026-12-24",
+  "workers_dev": false,
+  "preview_urls": false
+}

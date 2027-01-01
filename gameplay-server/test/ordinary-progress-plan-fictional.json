@@ -1,0 +1,1057 @@
+{
+  "config": {
+    "pointRules": {
+      "BATTLE_WIN_TAKE": 2,
+      "RICH_THRESHOLD": 20,
+      "RICH_LOSS_EXTRA": 1
+    },
+    "repConfig": {
+      "INF_BASE": 16,
+      "INF_PER": 2,
+      "WEEKLY_SOFTCAP": 2,
+      "SOFTCAP_MULT": 2
+    },
+    "progV2": true,
+    "taxRules": {
+      "fallback": 20,
+      "rate": 0.25
+    }
+  },
+  "cases": [
+    {
+      "kind": "direct",
+      "state": {
+        "schemaVersion": 1,
+        "battleId": "repo-plan-A_WIN",
+        "version": 4,
+        "rulesVersion": "tactical_v1",
+        "phase": "final",
+        "createdAt": 0,
+        "deadlineAt": 100,
+        "participants": {
+          "A": {
+            "id": "npc_A",
+            "role": "crowd"
+          },
+          "B": {
+            "id": "npc_B",
+            "role": "crowd"
+          }
+        },
+        "commits": {
+          "A": {
+            "selection": {
+              "attackColor": "y",
+              "defenseColor": "y",
+              "attackType": "N",
+              "defenseType": "S",
+              "role": "crowd"
+            },
+            "version": 1
+          },
+          "B": {
+            "selection": {
+              "attackColor": "y",
+              "defenseColor": "y",
+              "attackType": "N",
+              "defenseType": "C",
+              "role": "crowd"
+            },
+            "version": 2
+          }
+        },
+        "mechanicalOutcome": "A_WIN",
+        "resolution": {
+          "ok": true,
+          "rulesVersion": "tactical_v1",
+          "pressureA": 2,
+          "pressureB": 3,
+          "defenseA": 3,
+          "defenseB": 1,
+          "hitA": true,
+          "hitB": false,
+          "mechanicalOutcome": "A_WIN",
+          "close": true,
+          "lead": 1,
+          "explanation": {
+            "code": "A_ONLY_HIT",
+            "text": "A пробил защиту давлением; B не пробил: защита удержала равное или большее значение. Победа A.",
+            "hitReasonA": "PRESSURE_EXCEEDS_DEFENSE",
+            "hitReasonB": "DEFENSE_HOLDS"
+          }
+        },
+        "socialOutcome": "NONE",
+        "recognizedOutcome": "A_WIN",
+        "expiredAt": null,
+        "expiredStage": null,
+        "missingParticipants": [],
+        "events": [
+          {
+            "eventId": "repo-plan-A_WIN:v0:battle.created",
+            "battleId": "repo-plan-A_WIN",
+            "version": 0,
+            "type": "battle.created",
+            "payload": {
+              "participants": {
+                "A": "npc_A",
+                "B": "npc_B"
+              },
+              "rulesVersion": "tactical_v1",
+              "deadlineAt": 100
+            }
+          },
+          {
+            "eventId": "repo-plan-A_WIN:v1:battle.selection_committed",
+            "battleId": "repo-plan-A_WIN",
+            "version": 1,
+            "type": "battle.selection_committed",
+            "payload": {
+              "side": "A",
+              "participantId": "npc_A"
+            }
+          },
+          {
+            "eventId": "repo-plan-A_WIN:v2:battle.selection_committed",
+            "battleId": "repo-plan-A_WIN",
+            "version": 2,
+            "type": "battle.selection_committed",
+            "payload": {
+              "side": "B",
+              "participantId": "npc_B"
+            }
+          },
+          {
+            "eventId": "repo-plan-A_WIN:v3:battle.revealed",
+            "battleId": "repo-plan-A_WIN",
+            "version": 3,
+            "type": "battle.revealed",
+            "payload": {
+              "selections": {
+                "A": {
+                  "attackColor": "y",
+                  "defenseColor": "y",
+                  "attackType": "N",
+                  "defenseType": "S",
+                  "role": "crowd"
+                },
+                "B": {
+                  "attackColor": "y",
+                  "defenseColor": "y",
+                  "attackType": "N",
+                  "defenseType": "C",
+                  "role": "crowd"
+                }
+              },
+              "socialVoteTrigger": "NONE"
+            }
+          },
+          {
+            "eventId": "repo-plan-A_WIN:final",
+            "battleId": "repo-plan-A_WIN",
+            "version": 4,
+            "type": "battle.finalized",
+            "payload": {
+              "mechanicalOutcome": "A_WIN",
+              "socialOutcome": "NONE",
+              "recognizedOutcome": "A_WIN"
+            }
+          }
+        ],
+        "commandReceipts": {
+          "repo-plan-A_WIN-commit-npc_A": {
+            "fingerprint": "{\"actorId\":\"npc_A\",\"commandId\":\"repo-plan-A_WIN-commit-npc_A\",\"expectedVersion\":0,\"participantId\":\"npc_A\",\"selection\":{\"attackColor\":\"y\",\"attackType\":\"N\",\"defenseColor\":\"y\",\"defenseType\":\"S\",\"role\":\"crowd\"},\"type\":\"commit\"}",
+            "code": "COMMITTED",
+            "eventIds": [
+              "repo-plan-A_WIN:v1:battle.selection_committed"
+            ]
+          },
+          "repo-plan-A_WIN-commit-npc_B": {
+            "fingerprint": "{\"actorId\":\"npc_B\",\"commandId\":\"repo-plan-A_WIN-commit-npc_B\",\"expectedVersion\":1,\"participantId\":\"npc_B\",\"selection\":{\"attackColor\":\"y\",\"attackType\":\"N\",\"defenseColor\":\"y\",\"defenseType\":\"C\",\"role\":\"crowd\"},\"type\":\"commit\"}",
+            "code": "COMMITTED",
+            "eventIds": [
+              "repo-plan-A_WIN:v2:battle.selection_committed"
+            ]
+          },
+          "repo-plan-A_WIN-reveal-system": {
+            "fingerprint": "{\"actorId\":\"system\",\"commandId\":\"repo-plan-A_WIN-reveal-system\",\"expectedVersion\":2,\"type\":\"reveal\"}",
+            "code": "REVEALED",
+            "eventIds": [
+              "repo-plan-A_WIN:v3:battle.revealed"
+            ]
+          },
+          "repo-plan-A_WIN-finalize-system": {
+            "fingerprint": "{\"actorId\":\"system\",\"commandId\":\"repo-plan-A_WIN-finalize-system\",\"expectedVersion\":3,\"recognizedOutcome\":\"A_WIN\",\"type\":\"finalize\"}",
+            "code": "FINALIZED",
+            "eventIds": [
+              "repo-plan-A_WIN:final"
+            ]
+          }
+        },
+        "socialVoteTrigger": "NONE"
+      },
+      "previous": {
+        "players": [
+          {
+            "actorId": "npc_A",
+            "rep": 17,
+            "points": 10,
+            "wins": 0,
+            "influence": 1,
+            "role": "crowd"
+          },
+          {
+            "actorId": "npc_B",
+            "rep": 4,
+            "points": 25,
+            "wins": 0,
+            "influence": 2,
+            "role": "crowd"
+          },
+          {
+            "actorId": "npc_C",
+            "rep": 0,
+            "points": 9,
+            "wins": 0,
+            "influence": 1,
+            "role": "crowd"
+          },
+          {
+            "actorId": "worldBank",
+            "rep": 0,
+            "points": 5,
+            "wins": 0,
+            "influence": 0,
+            "role": "fixture-pool"
+          }
+        ],
+        "ledger": [],
+        "settled": [],
+        "localWeekly": {
+          "npc_A": 0,
+          "npc_B": 0,
+          "npc_C": 0
+        }
+      },
+      "expected": {
+        "version": "ordinary-local-native-v1",
+        "battleId": "repo-plan-A_WIN",
+        "nativeLog": [
+          {
+            "battleId": "repo-plan-A_WIN",
+            "sourceId": "npc_B",
+            "targetId": "npc_A",
+            "amount": 2,
+            "reason": "battle_win_take",
+            "currency": "points"
+          },
+          {
+            "battleId": "repo-plan-A_WIN",
+            "sourceId": "npc_B",
+            "targetId": "npc_A",
+            "amount": 1,
+            "reason": "battle_rich_loss_extra",
+            "currency": "points"
+          },
+          {
+            "battleId": "repo-plan-A_WIN",
+            "sourceId": "crowd_pool",
+            "targetId": "npc_A",
+            "amount": 1,
+            "reason": "rep_battle_win_delta",
+            "currency": "rep"
+          },
+          {
+            "battleId": "repo-plan-A_WIN",
+            "sourceId": "npc_B",
+            "targetId": "crowd_pool",
+            "amount": 1,
+            "reason": "rep_battle_lose_delta",
+            "currency": "rep"
+          }
+        ],
+        "nativeProgress": [
+          {
+            "actorId": "npc_A",
+            "rep": 0,
+            "points": 13,
+            "wins": 0,
+            "influence": 2,
+            "role": "crowd"
+          },
+          {
+            "actorId": "npc_B",
+            "rep": 3,
+            "points": 22,
+            "wins": 0,
+            "influence": 2,
+            "role": "crowd"
+          }
+        ],
+        "localWeekly": {
+          "npc_A": 1,
+          "npc_B": 0
+        },
+        "localWinAwards": {},
+        "localRecognizedWins": {}
+      },
+      "after": {
+        "players": [
+          {
+            "actorId": "npc_A",
+            "rep": 0,
+            "points": 13,
+            "wins": 0,
+            "influence": 2,
+            "role": "crowd"
+          },
+          {
+            "actorId": "npc_B",
+            "rep": 3,
+            "points": 22,
+            "wins": 0,
+            "influence": 2,
+            "role": "crowd"
+          },
+          {
+            "actorId": "npc_C",
+            "rep": 0,
+            "points": 9,
+            "wins": 0,
+            "influence": 1,
+            "role": "crowd"
+          },
+          {
+            "actorId": "worldBank",
+            "rep": 0,
+            "points": 5,
+            "wins": 0,
+            "influence": 0,
+            "role": "fixture-pool"
+          }
+        ],
+        "ledger": [
+          {
+            "entryId": "repo-plan-A_WIN:battle_win_take:npc_B:npc_A:0",
+            "source": "npc_B",
+            "receiver": "npc_A",
+            "amount": 2,
+            "reason": "battle_win_take",
+            "relatedEvent": "repo-plan-A_WIN",
+            "field": "points"
+          },
+          {
+            "entryId": "repo-plan-A_WIN:battle_rich_loss_extra:npc_B:npc_A:1",
+            "source": "npc_B",
+            "receiver": "npc_A",
+            "amount": 1,
+            "reason": "battle_rich_loss_extra",
+            "relatedEvent": "repo-plan-A_WIN",
+            "field": "points"
+          },
+          {
+            "entryId": "repo-plan-A_WIN:rep_battle_win_delta:crowd_pool:npc_A:2",
+            "source": "crowd_pool",
+            "receiver": "npc_A",
+            "amount": 1,
+            "reason": "rep_battle_win_delta",
+            "relatedEvent": "repo-plan-A_WIN",
+            "field": "rep"
+          },
+          {
+            "entryId": "repo-plan-A_WIN:rep_battle_lose_delta:npc_B:crowd_pool:3",
+            "source": "npc_B",
+            "receiver": "crowd_pool",
+            "amount": 1,
+            "reason": "rep_battle_lose_delta",
+            "relatedEvent": "repo-plan-A_WIN",
+            "field": "rep"
+          }
+        ],
+        "settled": [
+          "repo-plan-A_WIN"
+        ],
+        "localWeekly": {
+          "npc_A": 1,
+          "npc_B": 0,
+          "npc_C": 0
+        },
+        "localWinAwards": {},
+        "localRecognizedWins": {}
+      }
+    },
+    {
+      "kind": "direct",
+      "state": {
+        "schemaVersion": 1,
+        "battleId": "repo-plan-B_WIN",
+        "version": 4,
+        "rulesVersion": "tactical_v1",
+        "phase": "final",
+        "createdAt": 0,
+        "deadlineAt": 100,
+        "participants": {
+          "A": {
+            "id": "npc_A",
+            "role": "crowd"
+          },
+          "B": {
+            "id": "npc_B",
+            "role": "crowd"
+          }
+        },
+        "commits": {
+          "A": {
+            "selection": {
+              "attackColor": "y",
+              "defenseColor": "y",
+              "attackType": "N",
+              "defenseType": "S",
+              "role": "crowd"
+            },
+            "version": 1
+          },
+          "B": {
+            "selection": {
+              "attackColor": "y",
+              "defenseColor": "y",
+              "attackType": "N",
+              "defenseType": "G",
+              "role": "crowd"
+            },
+            "version": 2
+          }
+        },
+        "mechanicalOutcome": "B_WIN",
+        "resolution": {
+          "ok": true,
+          "rulesVersion": "tactical_v1",
+          "pressureA": 2,
+          "pressureB": 4,
+          "defenseA": 3,
+          "defenseB": -1,
+          "hitA": true,
+          "hitB": true,
+          "mechanicalOutcome": "B_WIN",
+          "close": true,
+          "lead": 2,
+          "explanation": {
+            "code": "BOTH_HIT",
+            "text": "Оба удара пробили защиту. Давление A: 2, давление B: 4. Победил B.",
+            "hitReasonA": "PRESSURE_EXCEEDS_DEFENSE",
+            "hitReasonB": "PRESSURE_EXCEEDS_DEFENSE"
+          }
+        },
+        "socialOutcome": "NONE",
+        "recognizedOutcome": "B_WIN",
+        "expiredAt": null,
+        "expiredStage": null,
+        "missingParticipants": [],
+        "events": [
+          {
+            "eventId": "repo-plan-B_WIN:v0:battle.created",
+            "battleId": "repo-plan-B_WIN",
+            "version": 0,
+            "type": "battle.created",
+            "payload": {
+              "participants": {
+                "A": "npc_A",
+                "B": "npc_B"
+              },
+              "rulesVersion": "tactical_v1",
+              "deadlineAt": 100
+            }
+          },
+          {
+            "eventId": "repo-plan-B_WIN:v1:battle.selection_committed",
+            "battleId": "repo-plan-B_WIN",
+            "version": 1,
+            "type": "battle.selection_committed",
+            "payload": {
+              "side": "A",
+              "participantId": "npc_A"
+            }
+          },
+          {
+            "eventId": "repo-plan-B_WIN:v2:battle.selection_committed",
+            "battleId": "repo-plan-B_WIN",
+            "version": 2,
+            "type": "battle.selection_committed",
+            "payload": {
+              "side": "B",
+              "participantId": "npc_B"
+            }
+          },
+          {
+            "eventId": "repo-plan-B_WIN:v3:battle.revealed",
+            "battleId": "repo-plan-B_WIN",
+            "version": 3,
+            "type": "battle.revealed",
+            "payload": {
+              "selections": {
+                "A": {
+                  "attackColor": "y",
+                  "defenseColor": "y",
+                  "attackType": "N",
+                  "defenseType": "S",
+                  "role": "crowd"
+                },
+                "B": {
+                  "attackColor": "y",
+                  "defenseColor": "y",
+                  "attackType": "N",
+                  "defenseType": "G",
+                  "role": "crowd"
+                }
+              },
+              "socialVoteTrigger": "NONE"
+            }
+          },
+          {
+            "eventId": "repo-plan-B_WIN:final",
+            "battleId": "repo-plan-B_WIN",
+            "version": 4,
+            "type": "battle.finalized",
+            "payload": {
+              "mechanicalOutcome": "B_WIN",
+              "socialOutcome": "NONE",
+              "recognizedOutcome": "B_WIN"
+            }
+          }
+        ],
+        "commandReceipts": {
+          "repo-plan-B_WIN-commit-npc_A": {
+            "fingerprint": "{\"actorId\":\"npc_A\",\"commandId\":\"repo-plan-B_WIN-commit-npc_A\",\"expectedVersion\":0,\"participantId\":\"npc_A\",\"selection\":{\"attackColor\":\"y\",\"attackType\":\"N\",\"defenseColor\":\"y\",\"defenseType\":\"S\",\"role\":\"crowd\"},\"type\":\"commit\"}",
+            "code": "COMMITTED",
+            "eventIds": [
+              "repo-plan-B_WIN:v1:battle.selection_committed"
+            ]
+          },
+          "repo-plan-B_WIN-commit-npc_B": {
+            "fingerprint": "{\"actorId\":\"npc_B\",\"commandId\":\"repo-plan-B_WIN-commit-npc_B\",\"expectedVersion\":1,\"participantId\":\"npc_B\",\"selection\":{\"attackColor\":\"y\",\"attackType\":\"N\",\"defenseColor\":\"y\",\"defenseType\":\"G\",\"role\":\"crowd\"},\"type\":\"commit\"}",
+            "code": "COMMITTED",
+            "eventIds": [
+              "repo-plan-B_WIN:v2:battle.selection_committed"
+            ]
+          },
+          "repo-plan-B_WIN-reveal-system": {
+            "fingerprint": "{\"actorId\":\"system\",\"commandId\":\"repo-plan-B_WIN-reveal-system\",\"expectedVersion\":2,\"type\":\"reveal\"}",
+            "code": "REVEALED",
+            "eventIds": [
+              "repo-plan-B_WIN:v3:battle.revealed"
+            ]
+          },
+          "repo-plan-B_WIN-finalize-system": {
+            "fingerprint": "{\"actorId\":\"system\",\"commandId\":\"repo-plan-B_WIN-finalize-system\",\"expectedVersion\":3,\"recognizedOutcome\":\"B_WIN\",\"type\":\"finalize\"}",
+            "code": "FINALIZED",
+            "eventIds": [
+              "repo-plan-B_WIN:final"
+            ]
+          }
+        },
+        "socialVoteTrigger": "NONE"
+      },
+      "previous": {
+        "players": [
+          {
+            "actorId": "npc_A",
+            "rep": 0,
+            "points": 13,
+            "wins": 0,
+            "influence": 2,
+            "role": "crowd"
+          },
+          {
+            "actorId": "npc_B",
+            "rep": 3,
+            "points": 22,
+            "wins": 0,
+            "influence": 2,
+            "role": "crowd"
+          },
+          {
+            "actorId": "npc_C",
+            "rep": 0,
+            "points": 9,
+            "wins": 0,
+            "influence": 1,
+            "role": "crowd"
+          },
+          {
+            "actorId": "worldBank",
+            "rep": 0,
+            "points": 5,
+            "wins": 0,
+            "influence": 0,
+            "role": "fixture-pool"
+          }
+        ],
+        "ledger": [
+          {
+            "entryId": "repo-plan-A_WIN:battle_win_take:npc_B:npc_A:0",
+            "source": "npc_B",
+            "receiver": "npc_A",
+            "amount": 2,
+            "reason": "battle_win_take",
+            "relatedEvent": "repo-plan-A_WIN",
+            "field": "points"
+          },
+          {
+            "entryId": "repo-plan-A_WIN:battle_rich_loss_extra:npc_B:npc_A:1",
+            "source": "npc_B",
+            "receiver": "npc_A",
+            "amount": 1,
+            "reason": "battle_rich_loss_extra",
+            "relatedEvent": "repo-plan-A_WIN",
+            "field": "points"
+          },
+          {
+            "entryId": "repo-plan-A_WIN:rep_battle_win_delta:crowd_pool:npc_A:2",
+            "source": "crowd_pool",
+            "receiver": "npc_A",
+            "amount": 1,
+            "reason": "rep_battle_win_delta",
+            "relatedEvent": "repo-plan-A_WIN",
+            "field": "rep"
+          },
+          {
+            "entryId": "repo-plan-A_WIN:rep_battle_lose_delta:npc_B:crowd_pool:3",
+            "source": "npc_B",
+            "receiver": "crowd_pool",
+            "amount": 1,
+            "reason": "rep_battle_lose_delta",
+            "relatedEvent": "repo-plan-A_WIN",
+            "field": "rep"
+          }
+        ],
+        "settled": [
+          "repo-plan-A_WIN"
+        ],
+        "localWeekly": {
+          "npc_A": 1,
+          "npc_B": 0,
+          "npc_C": 0
+        },
+        "localWinAwards": {},
+        "localRecognizedWins": {}
+      },
+      "expected": {
+        "version": "ordinary-local-native-v1",
+        "battleId": "repo-plan-B_WIN",
+        "nativeLog": [
+          {
+            "battleId": "repo-plan-B_WIN",
+            "sourceId": "npc_A",
+            "targetId": "npc_B",
+            "amount": 2,
+            "reason": "battle_win_take",
+            "currency": "points"
+          },
+          {
+            "battleId": "repo-plan-B_WIN",
+            "sourceId": "npc_B",
+            "targetId": "worldBank",
+            "amount": 2,
+            "reason": "npc_activity_tax",
+            "currency": "points"
+          },
+          {
+            "battleId": "repo-plan-B_WIN",
+            "sourceId": "crowd_pool",
+            "targetId": "npc_B",
+            "amount": 1,
+            "reason": "rep_battle_win_delta",
+            "currency": "rep"
+          }
+        ],
+        "nativeProgress": [
+          {
+            "actorId": "npc_A",
+            "rep": 0,
+            "points": 11,
+            "wins": 0,
+            "influence": 2,
+            "role": "crowd"
+          },
+          {
+            "actorId": "npc_B",
+            "rep": 4,
+            "points": 22,
+            "wins": 0,
+            "influence": 2,
+            "role": "crowd"
+          }
+        ],
+        "localWeekly": {
+          "npc_A": 1,
+          "npc_B": 0
+        },
+        "localWinAwards": {},
+        "localRecognizedWins": {}
+      },
+      "after": {
+        "players": [
+          {
+            "actorId": "npc_A",
+            "rep": 0,
+            "points": 11,
+            "wins": 0,
+            "influence": 2,
+            "role": "crowd"
+          },
+          {
+            "actorId": "npc_B",
+            "rep": 4,
+            "points": 22,
+            "wins": 0,
+            "influence": 2,
+            "role": "crowd"
+          },
+          {
+            "actorId": "npc_C",
+            "rep": 0,
+            "points": 9,
+            "wins": 0,
+            "influence": 1,
+            "role": "crowd"
+          },
+          {
+            "actorId": "worldBank",
+            "rep": 0,
+            "points": 7,
+            "wins": 0,
+            "influence": 0,
+            "role": "fixture-pool"
+          }
+        ],
+        "ledger": [
+          {
+            "entryId": "repo-plan-A_WIN:battle_win_take:npc_B:npc_A:0",
+            "source": "npc_B",
+            "receiver": "npc_A",
+            "amount": 2,
+            "reason": "battle_win_take",
+            "relatedEvent": "repo-plan-A_WIN",
+            "field": "points"
+          },
+          {
+            "entryId": "repo-plan-A_WIN:battle_rich_loss_extra:npc_B:npc_A:1",
+            "source": "npc_B",
+            "receiver": "npc_A",
+            "amount": 1,
+            "reason": "battle_rich_loss_extra",
+            "relatedEvent": "repo-plan-A_WIN",
+            "field": "points"
+          },
+          {
+            "entryId": "repo-plan-A_WIN:rep_battle_win_delta:crowd_pool:npc_A:2",
+            "source": "crowd_pool",
+            "receiver": "npc_A",
+            "amount": 1,
+            "reason": "rep_battle_win_delta",
+            "relatedEvent": "repo-plan-A_WIN",
+            "field": "rep"
+          },
+          {
+            "entryId": "repo-plan-A_WIN:rep_battle_lose_delta:npc_B:crowd_pool:3",
+            "source": "npc_B",
+            "receiver": "crowd_pool",
+            "amount": 1,
+            "reason": "rep_battle_lose_delta",
+            "relatedEvent": "repo-plan-A_WIN",
+            "field": "rep"
+          },
+          {
+            "entryId": "repo-plan-B_WIN:battle_win_take:npc_A:npc_B:0",
+            "source": "npc_A",
+            "receiver": "npc_B",
+            "amount": 2,
+            "reason": "battle_win_take",
+            "relatedEvent": "repo-plan-B_WIN",
+            "field": "points"
+          },
+          {
+            "entryId": "repo-plan-B_WIN:npc_activity_tax:npc_B:worldBank:1",
+            "source": "npc_B",
+            "receiver": "worldBank",
+            "amount": 2,
+            "reason": "npc_activity_tax",
+            "relatedEvent": "repo-plan-B_WIN",
+            "field": "points"
+          },
+          {
+            "entryId": "repo-plan-B_WIN:rep_battle_win_delta:crowd_pool:npc_B:2",
+            "source": "crowd_pool",
+            "receiver": "npc_B",
+            "amount": 1,
+            "reason": "rep_battle_win_delta",
+            "relatedEvent": "repo-plan-B_WIN",
+            "field": "rep"
+          }
+        ],
+        "settled": [
+          "repo-plan-A_WIN",
+          "repo-plan-B_WIN"
+        ],
+        "localWeekly": {
+          "npc_A": 1,
+          "npc_B": 0,
+          "npc_C": 0
+        },
+        "localWinAwards": {},
+        "localRecognizedWins": {}
+      }
+    },
+    {
+      "kind": "vote",
+      "state": {
+        "battleId": "a12b34cd-1234-4abc-8def-0123456789ab",
+        "version": 3,
+        "phase": "revealed",
+        "socialOutcome": "PENDING",
+        "participants": {
+          "A": {
+            "id": "fighter-a",
+            "role": "citizen"
+          },
+          "B": {
+            "id": "fighter-b",
+            "role": "citizen"
+          }
+        },
+        "commits": {
+          "A": {
+            "selection": {
+              "attackColor": "y",
+              "defenseColor": "y",
+              "attackType": "N",
+              "defenseType": "S",
+              "role": "citizen"
+            }
+          },
+          "B": {
+            "selection": {
+              "attackColor": "y",
+              "defenseColor": "y",
+              "attackType": "N",
+              "defenseType": "S",
+              "role": "citizen"
+            }
+          }
+        }
+      },
+      "recorded": {
+        "battleId": "a12b34cd-1234-4abc-8def-0123456789ab",
+        "version": 3,
+        "phase": "final",
+        "recognizedOutcome": "B_WIN",
+        "socialOutcome": "B_SUPPORT"
+      },
+      "previous": {
+        "players": [
+          {
+            "actorId": "fighter-a",
+            "rep": 3,
+            "points": 10,
+            "wins": 0,
+            "influence": 1,
+            "role": "citizen"
+          },
+          {
+            "actorId": "fighter-b",
+            "rep": 3,
+            "points": 10,
+            "wins": 0,
+            "influence": 1,
+            "role": "citizen"
+          }
+        ],
+        "ledger": [],
+        "settled": [
+          "fictional-win-0",
+          "fictional-win-1",
+          "fictional-win-2",
+          "fictional-win-3",
+          "fictional-win-4",
+          "fictional-win-5",
+          "fictional-win-6",
+          "fictional-win-7",
+          "fictional-win-8"
+        ],
+        "localWeekly": {},
+        "localWinAwards": {},
+        "localRecognizedWins": {
+          "fictional-win-0": "fighter-b",
+          "fictional-win-1": "fighter-b",
+          "fictional-win-2": "fighter-b",
+          "fictional-win-3": "fighter-b",
+          "fictional-win-4": "fighter-b",
+          "fictional-win-5": "fighter-b",
+          "fictional-win-6": "fighter-b",
+          "fictional-win-7": "fighter-b",
+          "fictional-win-8": "fighter-b"
+        }
+      },
+      "expected": {
+        "version": "ordinary-local-native-v1",
+        "battleId": "a12b34cd-1234-4abc-8def-0123456789ab",
+        "nativeLog": [
+          {
+            "battleId": "a12b34cd-1234-4abc-8def-0123456789ab",
+            "sourceId": "fighter-a",
+            "targetId": "fighter-b",
+            "amount": 2,
+            "reason": "battle_win_take",
+            "currency": "points"
+          },
+          {
+            "battleId": "a12b34cd-1234-4abc-8def-0123456789ab",
+            "sourceId": "rep_emitter",
+            "targetId": "fighter-b",
+            "amount": 2,
+            "reason": "rep_win_progress_threshold",
+            "currency": "rep"
+          },
+          {
+            "battleId": "a12b34cd-1234-4abc-8def-0123456789ab",
+            "sourceId": "crowd_pool",
+            "targetId": "fighter-b",
+            "amount": 1,
+            "reason": "rep_battle_win_delta",
+            "currency": "rep"
+          },
+          {
+            "battleId": "a12b34cd-1234-4abc-8def-0123456789ab",
+            "sourceId": "fighter-a",
+            "targetId": "crowd_pool",
+            "amount": 1,
+            "reason": "rep_battle_lose_delta",
+            "currency": "rep"
+          }
+        ],
+        "nativeProgress": [
+          {
+            "actorId": "fighter-a",
+            "rep": 2,
+            "points": 8,
+            "wins": 0,
+            "influence": 1,
+            "role": "citizen"
+          },
+          {
+            "actorId": "fighter-b",
+            "rep": 6,
+            "points": 12,
+            "wins": 1,
+            "influence": 1,
+            "role": "citizen"
+          }
+        ],
+        "localWeekly": {
+          "fighter-a": 0,
+          "fighter-b": 0
+        },
+        "localWinAwards": {
+          "fighter-a": [],
+          "fighter-b": [
+            10
+          ]
+        },
+        "localRecognizedWins": {
+          "a12b34cd-1234-4abc-8def-0123456789ab": "fighter-b"
+        }
+      },
+      "after": {
+        "players": [
+          {
+            "actorId": "fighter-a",
+            "rep": 2,
+            "points": 8,
+            "wins": 0,
+            "influence": 1,
+            "role": "citizen"
+          },
+          {
+            "actorId": "fighter-b",
+            "rep": 6,
+            "points": 12,
+            "wins": 1,
+            "influence": 1,
+            "role": "citizen"
+          }
+        ],
+        "ledger": [
+          {
+            "entryId": "a12b34cd-1234-4abc-8def-0123456789ab:battle_win_take:fighter-a:fighter-b:0",
+            "source": "fighter-a",
+            "receiver": "fighter-b",
+            "amount": 2,
+            "reason": "battle_win_take",
+            "relatedEvent": "a12b34cd-1234-4abc-8def-0123456789ab",
+            "field": "points"
+          },
+          {
+            "entryId": "a12b34cd-1234-4abc-8def-0123456789ab:rep_win_progress_threshold:rep_emitter:fighter-b:1",
+            "source": "rep_emitter",
+            "receiver": "fighter-b",
+            "amount": 2,
+            "reason": "rep_win_progress_threshold",
+            "relatedEvent": "a12b34cd-1234-4abc-8def-0123456789ab",
+            "field": "rep"
+          },
+          {
+            "entryId": "a12b34cd-1234-4abc-8def-0123456789ab:rep_battle_win_delta:crowd_pool:fighter-b:2",
+            "source": "crowd_pool",
+            "receiver": "fighter-b",
+            "amount": 1,
+            "reason": "rep_battle_win_delta",
+            "relatedEvent": "a12b34cd-1234-4abc-8def-0123456789ab",
+            "field": "rep"
+          },
+          {
+            "entryId": "a12b34cd-1234-4abc-8def-0123456789ab:rep_battle_lose_delta:fighter-a:crowd_pool:3",
+            "source": "fighter-a",
+            "receiver": "crowd_pool",
+            "amount": 1,
+            "reason": "rep_battle_lose_delta",
+            "relatedEvent": "a12b34cd-1234-4abc-8def-0123456789ab",
+            "field": "rep"
+          }
+        ],
+        "settled": [
+          "fictional-win-0",
+          "fictional-win-1",
+          "fictional-win-2",
+          "fictional-win-3",
+          "fictional-win-4",
+          "fictional-win-5",
+          "fictional-win-6",
+          "fictional-win-7",
+          "fictional-win-8",
+          "a12b34cd-1234-4abc-8def-0123456789ab"
+        ],
+        "localWeekly": {
+          "fighter-a": 0,
+          "fighter-b": 0
+        },
+        "localWinAwards": {
+          "fighter-a": [],
+          "fighter-b": [
+            10
+          ]
+        },
+        "localRecognizedWins": {
+          "fictional-win-0": "fighter-b",
+          "fictional-win-1": "fighter-b",
+          "fictional-win-2": "fighter-b",
+          "fictional-win-3": "fighter-b",
+          "fictional-win-4": "fighter-b",
+          "fictional-win-5": "fighter-b",
+          "fictional-win-6": "fighter-b",
+          "fictional-win-7": "fighter-b",
+          "fictional-win-8": "fighter-b",
+          "a12b34cd-1234-4abc-8def-0123456789ab": "fighter-b"
+        }
+      }
+    }
+  ]
+}

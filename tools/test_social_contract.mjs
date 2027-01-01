@@ -558,3 +558,46 @@ test("privacy and schema: every mock response matches the wire schema", async (t
     assert.deepEqual(validate(name, r.data), [], r.path + " " + r.status);
   }
 });
+
+test("page departure lets dispatched GET transport finish but never returns old data or retries a write", async () => {
+  const signer = await makeSigner();
+  const observed = new Map();
+  let arrive;
+  const started = new Promise(resolve => { arrive = resolve; });
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  const api = SocialApi.create({
+    apiOrigin: "https://api.invalid", sessionId: "synthetic-session", session: signer,
+    fetchImpl: async (_url, init) => {
+      observed.set(init.method, init.signal);
+      if(observed.size===2)arrive();
+      await hold;
+      return {ok:true,json:async()=>({synthetic:"old-session"})};
+    }
+  });
+  const get=api.listOrdinaryPublicMessages(3,3);
+  const write=api.sendOrdinaryPublicMessage("fictional-id","fictional message");
+  await started;
+  api.dispose({abortReads:false});
+  assert.equal(observed.get("GET").aborted,false);
+  assert.equal(observed.get("POST").aborted,true);
+  release();
+  await assert.rejects(get,e=>e instanceof SocialApi.SocialApiError&&e.code==="DISPOSED");
+  await assert.rejects(write,e=>e instanceof SocialApi.SocialApiError&&e.code==="DISPOSED");
+  await assert.rejects(api.listOrdinaryPublicMessages(3,3),e=>e instanceof SocialApi.SocialApiError&&e.code==="DISPOSED");
+  assert.equal(observed.size,2);
+});
+
+test("ordinary session disposal still aborts an in-flight GET", async () => {
+  const signer=await makeSigner();
+  let got,release;
+  const started=new Promise(r=>{got=r;});
+  const hold=new Promise(r=>{release=r;});
+  const api=SocialApi.create({apiOrigin:"https://api.invalid",sessionId:"synthetic-session",session:signer,
+    fetchImpl:async(_url,init)=>{got(init.signal);await hold;return {ok:true,json:async()=>({synthetic:"old-session"})};}});
+  const pending=api.listOrdinaryPrivateMessages(0,0),signal=await started;
+  api.dispose();
+  assert.equal(signal.aborted,true);
+  release();
+  await assert.rejects(pending,e=>e instanceof SocialApi.SocialApiError&&e.code==="DISPOSED");
+});

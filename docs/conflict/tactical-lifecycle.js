@@ -34,7 +34,7 @@
     return null;
   }
 
-  function validateSelection(selection, expectedRole) {
+  function validateSelection(selection, expectedRole, ordinaryColor) {
     if (!isRecord(selection)) return "selection must be an object";
     const keys = ["attackColor", "defenseColor", "attackType", "defenseType", "role"];
     if (Object.keys(selection).some(key => !keys.includes(key))) return "selection contains unsupported fields";
@@ -54,6 +54,11 @@
     if (selection.role !== expectedRole) return "selection.role does not match participant";
     if (selection.role !== "mafia" && (selection.attackColor === "k" || selection.defenseColor === "k")) {
       return "black color requires mafia role";
+    }
+    if (ordinaryColor !== undefined &&
+        (expectedRole !== "citizen" || !["y", "o", "r"].includes(ordinaryColor) ||
+          selection.attackColor !== ordinaryColor || selection.defenseColor !== ordinaryColor)) {
+      return "ordinary selection must match the saved battle color";
     }
     return null;
   }
@@ -149,7 +154,7 @@
       if (hasOwn(state.commits, side)) {
         const commit = state.commits[side];
         if (!isRecord(commit) || !Number.isSafeInteger(commit.version) ||
-            validateSelection(commit.selection, state.participants[side].role)) return "commit is invalid";
+            validateSelection(commit.selection, state.participants[side].role, state.participants[side].ordinaryColor)) return "commit is invalid";
       }
     }
     const count = Number(hasOwn(state.commits, "A")) + Number(hasOwn(state.commits, "B"));
@@ -339,7 +344,7 @@
         if (!["created", "waiting", "committed"].includes(currentState.phase)) {
           return error("COMMITS_CLOSED", "battle is no longer accepting commits");
         }
-        const roleError = validateSelection(command.selection, currentState.participants[side].role);
+        const roleError = validateSelection(command.selection, currentState.participants[side].role, currentState.participants[side].ordinaryColor);
         if (roleError) return error("INVALID_SELECTION", roleError);
         if (hasOwn(currentState.commits, side) &&
             canonical(currentState.commits[side].selection) !== canonical(command.selection)) {

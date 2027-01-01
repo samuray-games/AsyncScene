@@ -1,7 +1,7 @@
 import {createK1RequestVerifier} from './k1-request-auth.mjs';
 import {createSessionEffectStore} from './session-effect-store.mjs';
 
-export function createSignedChatBattleRead({db,expectedDestinationOrigin,approvedSettings,now=Date.now,project}) {
+export function createSignedChatBattleRead({db,expectedDestinationOrigin,approvedSettings,now=Date.now,project,loadBattle=loadSignedChatBattle}) {
   return async function read(request,battleId) {
     if (request.method !== 'GET' || request.headers.has('authorization') || request.headers.has('cookie')) return null;
     const seam={expectedDestinationOrigin,expectedMethod:'GET',expectedPath:'/v1/battles/'+battleId,approvedSettings,now};
@@ -10,7 +10,7 @@ export function createSignedChatBattleRead({db,expectedDestinationOrigin,approve
     const result=await verify(request);
     if (result?.ok !== true) return null;
     const proof=result.verifiedRequest;
-    const row=await loadSignedChatBattle(db,battleId,proof,expectedDestinationOrigin,now());
+    const row=await loadBattle(db,battleId,proof,expectedDestinationOrigin,now());
     return row ? project(row,proof.actorId) : null;
   };
 }

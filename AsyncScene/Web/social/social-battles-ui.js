@@ -249,7 +249,7 @@
   const DISPOSED = Object.freeze({ code: "DISPOSED" });
   const ACCESS_REVOKED = Object.freeze({ code: "ACCESS_REVOKED" });
 
-  function createController({ api: rawApi, mount, apiOrigin, sessionId }) {
+  function createController({ api: rawApi, mount, apiOrigin, sessionId, npcInitiative=false }) {
     // After dispose() ignore late responses and never write a previous account's drafts.
     let disposed = false;
     let accessRevoked = false;
@@ -269,10 +269,14 @@
       views: new Map(), expanded: null, error: null, editing: 0, busy: new Set(), pendingCreate: null,
       selectedOpponent: null, creating: false
     };
+    let npcInitiativeTimer = null;
+    let npcInitiativePending = false;
+    let npcInitiativeRecovery = null; // one known post-commit operation, current mount only
     let pollTimer = null;
     let listTimer = null;
     const scope = () => ({ apiOrigin, actorId: state.me.actorId });
     let listGeneration = 0;
+    let playerListGeneration = 0;
     let initialOpen = true;
     let lastPaint = null;
     let lastView = null;
@@ -281,6 +285,88 @@
     let starting = false;
     let pollingList = false;
     const requests = new Map();
+    // Draft ordinary product response extension. The current me record is the
+    // only client progress view; no local wallet or second economy/cache owner.
+    let ownsOrdinaryProgress = false;
+    let ownProgressDirty = false;
+    let ownProgressRequest = null;
+    let ownProgressPresentation = null;
+    let ownPresentationLoading = null;
+    const ownSource = { source: "social-own-progress-draft", read: () =>
+      ownProgressPresentation ? ownProgressPresentation("server-owned", state.me?.ordinaryProgress) : {kind:"canonical_unavailable"} };
+    const ordinaryOwned = me => me?.ordinaryProgressMode === "server-owned" && me.ranklessFirstBattle !== true;
+    function redrawOwnProgress(){ root.Game?.UI?.requestRenderAll?.(); }
+    function installOwnProgress(me){
+      if (!ordinaryOwned(me)) return;
+      ownsOrdinaryProgress = true;
+      root.Game.OrdinaryProgressMode = "server-owned";
+      root.Game.OrdinaryProgressTopbar = ownSource;
+      redrawOwnProgress();
+      if (!ownPresentationLoading) ownPresentationLoading = import("../ui/ordinary-progress-topbar.local.mjs")
+        .then(module => {
+          ownProgressPresentation = module.ordinaryTopbarPresentation;
+          if (!disposed && root.Game.OrdinaryProgressTopbar === ownSource) {
+            if (ownSource.read().kind !== "canonical") ownProgressDirty = true;
+            redrawOwnProgress();
+          }
+        })
+        .catch(async () => {
+          if (disposed || accessRevoked || root.Game.OrdinaryProgressTopbar !== ownSource) return;
+          redrawOwnProgress();
+          const entry = root.Game?.OrdinaryGameplayEntry;
+          if (!entry?.blocked?.() || !entry.acceptsSession?.(sessionId) ||
+              !ordinaryOwned(state.me) || state.me?.actorId !== me.actorId) return;
+          const session = await root.Game.SocialSession.getSession(apiOrigin).catch(() => null);
+          if (disposed || accessRevoked || root.Game.OrdinaryProgressTopbar !== ownSource ||
+              !ordinaryOwned(state.me) || state.me?.actorId !== me.actorId || session?.sessionId !== sessionId) return;
+          entry.notifyOwnPresentationFailure?.(sessionId, ownSource);
+        });
+    }
+    function acceptOwnProfile(me){
+      const wasOwn = ownsOrdinaryProgress && state.me?.actorId === me?.actorId;
+      state.me = me;
+      if (ordinaryOwned(me)) {
+        ownProgressDirty = me.ordinaryProgress?.kind !== "available";
+        installOwnProgress(me); return;
+      }
+      if (wasOwn) {
+        // A successful but incomplete refresh of this established ordinary
+        // profile is not evidence that local ownership has returned.
+        state.me = {...me, ordinaryProgress:{kind:"unavailable"}};
+        ownProgressDirty = true;
+        redrawOwnProgress(); return;
+      }
+      if (root.Game.OrdinaryProgressTopbar?.source === "social-own-progress-draft") {
+        delete root.Game.OrdinaryProgressTopbar;
+        root.Game.OrdinaryProgressMode = "ordinary-local";
+        redrawOwnProgress();
+      }
+      ownsOrdinaryProgress = false;
+    }
+    function refreshOrdinaryOwnProgress(){
+      if (!ownsOrdinaryProgress || !ownProgressDirty || disposed || accessRevoked || ownProgressRequest) return;
+      ownProgressDirty = false;
+      const ownActor = state.me.actorId;
+      state.me = {...state.me, ordinaryProgress:{kind:"unavailable"}};
+      redrawOwnProgress();
+      ownProgressRequest = api.me().then(me => {
+        if (disposed || accessRevoked || root.Game.OrdinaryProgressTopbar !== ownSource || state.me?.actorId !== ownActor) return;
+        // Another confirmed terminal arrived during this read. Its result may
+        // be absent from this response; keep unavailable until the next
+        // existing refresh obtains the newest ordinary snapshot.
+        if (ownProgressDirty) return;
+        if (ordinaryOwned(me) && me.actorId === ownActor) {
+          state.me = {...state.me, ordinaryProgress:me.ordinaryProgress};
+          ownProgressDirty = ownProgressDirty || me.ordinaryProgress?.kind !== "available" ||
+            (ownProgressPresentation && ownSource.read().kind !== "canonical");
+        } else { ownProgressDirty = true; }
+        redrawOwnProgress();
+      }).catch(() => {
+        if (!disposed && !accessRevoked && root.Game.OrdinaryProgressTopbar === ownSource && state.me?.actorId === ownActor) {
+          ownProgressDirty = true; redrawOwnProgress();
+        }
+      }).finally(() => { ownProgressRequest = null; });
+    }
     const drafts = new Map(); // Safari may deny sessionStorage. Never fall back to shared storage.
     const load = (view) => {
       // An open editor can outlive its view when the other player commits.
@@ -311,7 +397,8 @@
       save(view, draft);
     };
 
-    const clearProtectedState = () => {
+    const clearProtectedState = ({ purgeSavedDrafts = true } = {}) => {
+      root.clearTimeout(npcInitiativeTimer);
       accessRevoked = true;
       requests.clear();
       drafts.clear();
@@ -333,7 +420,7 @@
       root.clearInterval(listTimer);
       pollTimer = null;
       listTimer = null;
-      purgeForeignDrafts(null);
+      if (purgeSavedDrafts) purgeForeignDrafts(null);
     };
 
     const setError = (error) => {
@@ -432,6 +519,12 @@
           previous.socialOutcome === view.socialOutcome && previous.recognizedOutcome === view.recognizedOutcome &&
           previous.readyTextOffers?.catalogVersion === view.readyTextOffers?.catalogVersion) return previous;
       state.views.set(battleId, view);
+      if (ownsOrdinaryProgress && view.phase === "final" &&
+          ["A_WIN","B_WIN","DRAW"].includes(view.recognizedOutcome) &&
+          !(previous?.phase === "final" && ["A_WIN","B_WIN","DRAW"].includes(previous.recognizedOutcome))) {
+        ownProgressDirty = true;
+        refreshOrdinaryOwnProgress();
+      }
       return view;
     }
 
@@ -447,21 +540,98 @@
         setError(error);
       }
       render(before !== state.expanded);
+      // Existing ordinary refresh loop retries a failed own-profile read; no
+      // second polling timer or requests in legacy/rankless mode.
+      refreshOrdinaryOwnProgress();
     }
 
+    async function refreshPlayers() {
+      const generation = ++playerListGeneration;
+      let players;
+      try { players = await api.players(); }
+      catch (error) {
+        if (generation !== playerListGeneration || disposed || accessRevoked) return false;
+        throw error;
+      }
+      if (generation !== playerListGeneration || disposed || accessRevoked) return false;
+      state.players = Array.isArray(players.players) ? players.players : [];
+      if (ordinaryOwned(state.me) && state.selectedOpponent && !state.players.some(p => p.actorId === state.selectedOpponent)) {
+        state.selectedOpponent = null;
+      }
+      return true;
+    }
+
+    function scheduleOrdinaryNpcInitiative(){
+      root.clearTimeout(npcInitiativeTimer);
+      if(!npcInitiative||disposed||accessRevoked||!ordinaryOwned(state.me))return;
+      const currentActor=actorId=>typeof actorId==="string"&&actorId.length>0&&!disposed&&!accessRevoked&&ordinaryOwned(state.me)&&state.me.actorId===actorId&&
+        root.Game.OrdinaryGameplayEntry?.acceptsSession?.(sessionId);
+      const validCreated=result=>result?.kind==="created"&&typeof result.battleId==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(result.battleId)&&typeof result.replayed==="boolean"&&Object.keys(result).length===3;
+      const validSkipped=result=>result?.kind==="skipped"&&Object.keys(result).length===1;
+      const canDispatch=actorId=>currentActor(actorId)&&!doc.hidden&&!state.editing&&!state.creating;
+      async function recoverKnown(pending){
+        if(pending.used||!canDispatch(pending.actorId))return null;
+        pending.used=true; // no repeated retry or new UUID if recovery is inconclusive
+        const result=await api.requestOrdinaryNpcInitiative(pending.id,pending.mode);
+        if(currentActor(pending.actorId)&&validCreated(result)&&result.replayed===true){
+          npcInitiativeRecovery=null;return result;
+        }
+        return null;
+      }
+      npcInitiativeTimer=root.setTimeout(async()=>{
+        try{
+          const actorId=state.me?.actorId;
+          const active=state.battles.some(b=>!["final","expired"].includes(state.views.get(b.battleId)?.phase||b.phase));
+          if(!canDispatch(actorId)||npcInitiativePending||(!npcInitiativeRecovery&&active))return;
+          if(npcInitiativeRecovery&&(npcInitiativeRecovery.actorId!==actorId||npcInitiativeRecovery.used))return;
+          npcInitiativePending=true;
+          let result;
+          if(npcInitiativeRecovery)result=await recoverKnown(npcInitiativeRecovery);
+          else {
+            const id=uuid();
+            try{result=await api.requestOrdinaryNpcInitiative(id);
+              if(currentActor(actorId)&&!validSkipped(result)&&!validCreated(result))
+                npcInitiativeRecovery={id,actorId,used:true};
+            }
+            catch(error){
+              // Only the server's typed post-commit/ready failure proves an existing receipt.
+              // Never retry a generic 503 or a lost response by creating another operation.
+              if(!currentActor(actorId))throw error;
+              const mode=error?.status===503?(error?.code==="NPC_PREPARATION_PENDING"?true:error?.code==="NPC_CATALOG_PENDING"?"catalog":null):null;
+              if(mode===null){
+                if(error?.code==="NETWORK_ERROR"||error?.code==="NPC_INITIATIVE_UNKNOWN"||error?.status>=500)npcInitiativeRecovery={id,actorId,used:true};
+                throw error;
+              }
+              npcInitiativeRecovery={id,actorId,mode,used:false};
+              result=await recoverKnown(npcInitiativeRecovery);
+            }
+          }
+          if(!currentActor(actorId))return;
+          if(validCreated(result)){
+            state.expanded=result.battleId;await refreshAll();await refreshPlayers();render();
+          }
+        }catch(error){if(error?.status===401||error?.status===403)setError(error);}
+        finally{npcInitiativePending=false;scheduleOrdinaryNpcInitiative();}
+      },25000+Math.floor(Math.random()*30001));
+    }
     async function start() {
       if (disposed || accessRevoked || starting) return;
       starting = true;
+      ++playerListGeneration;
       root.clearInterval(listTimer);
       root.clearInterval(pollTimer);
       try {
         const me = await api.me();
         if (disposed || accessRevoked) return;
-        state.me = me;
+        if(root.Game?.OrdinaryGameplayEntry?.blocked?.()&&!ordinaryOwned(me)){
+          root.Game.OrdinaryProgressMode="server-owned";
+          root.Game.UI?.renderOrdinaryEntryUnavailable?.();
+          mount.body.replaceChildren(el("p","sb-empty","Сетевой профиль недоступен."));
+          return;
+        }
+        acceptOwnProfile(me);
         purgeForeignDrafts(scope());
-        const players = await api.players();
-        if (disposed || accessRevoked) return;
-        state.players = Array.isArray(players.players) ? players.players : [];
+        if (!await refreshPlayers()) return;
       } catch (error) {
         // A signed spectator may have no fighter profile. K2 has its own admission.
         if (error?.code === "PLAYER_PROFILE_UNAVAILABLE" && !state.me) return;
@@ -476,11 +646,17 @@
       }
       await refreshAll();
       if (disposed || accessRevoked) return;
+      scheduleOrdinaryNpcInitiative();
       pollTimer = root.setInterval(pollExpanded, POLL_MS);
       listTimer = root.setInterval(async () => {
         if (pollingList || state.editing || doc.hidden) return;
         pollingList = true;
-        try { await refreshAll(); } finally { pollingList = false; }
+        try {
+          await refreshAll();
+          if (ordinaryOwned(state.me) && !starting && !disposed && !accessRevoked && !state.editing) {
+            try { if (await refreshPlayers()) render(); } catch (error) { setError(error); render(); }
+          }
+        } finally { pollingList = false; }
       }, LIST_POLL_MS);
     }
 
@@ -529,6 +705,9 @@
         if (state.me.ranklessFirstBattle) state.players = [];
         initialOpen = false;
         state.expanded = res.battleId;
+        // Successful ordinary initiation may have charged the confirmed entry fee.
+        // Refresh from the existing canonical progress source, never the local wallet.
+        if (ownsOrdinaryProgress && ordinaryOwned(state.me)) ownProgressDirty = true;
         await refreshAll();
         focusCard();
       } catch (error) {
@@ -643,6 +822,7 @@
       mount.body.replaceChildren();
       mount.links?.replaceChildren();
       mount.links?.setAttribute("aria-label", "Споры в чате. Ждут хода: " + state.awaiting);
+      if(mount.ordinaryCounter)mount.ordinaryCounter.textContent="Ваш ход: "+state.awaiting;
       if (state.error) {
         const error = el("p", "sb-error", state.error);
         error.setAttribute("role", "alert");
@@ -653,7 +833,7 @@
         }
       }
       if (state.me) {
-        if (state.players.length || !state.battles.length) mount.body.append(renderChallenge());
+        if (state.players.length || !state.battles.length || (ordinaryOwned(state.me) && state.battles.every(summary => ["final", "expired"].includes(state.views.get(summary.battleId)?.phase || summary.phase)))) mount.body.append(renderChallenge());
         for (const summary of state.battles) {
           const card = renderCard(summary);
           if (state.expanded === summary.battleId) lastCard = card;
@@ -662,12 +842,14 @@
             const link = button("Показать в чате", () => openCard(summary.battleId, true), "sb-jump");
             const phase = state.views.get(summary.battleId)?.phase || summary.phase;
             const row = el("div", ["final", "expired"].includes(phase) ? "sb-link" : "sb-link sb-active");
+            if(mount.ordinaryCounter)row.dataset.battleId=summary.battleId;
             row.append(el("span", "", (summary.opponentName || "Соперник") + " · " + statusOf(summary)), link);
             mount.links.append(row);
           }
         }
       }
-      if (moveToEnd && mount.chat && state.battles.length) mount.chat.append(mount.block);
+      if (moveToEnd && mount.chat && state.battles.length &&
+          !(mount.ordinaryCounter && mount.block.closest("#ordinaryNetworkPublicChat"))) mount.chat.append(mount.block);
       root.Game.UI?.updateMobileCounters?.();
       root.Game.SocialSpectator?.syncResult?.();
       if (followResult) chat.scrollTop = chat.scrollHeight;
@@ -675,6 +857,10 @@
 
     function focusCard() {
       if (!lastCard || !mount.chat || disposed) return;
+      if(mount.ordinaryCounter){
+        lastCard.scrollIntoView({block:"nearest"});
+        const head=lastCard.querySelector(".sb-card-head");head?.focus({preventScroll:true});return;
+      }
       root.Game.UI?.focusSignedChatCard?.(lastCard, ".sb-card-head");
     }
 
@@ -702,6 +888,9 @@
       const go = button(state.creating ? "Вызываем…" : "Вызвать", () => challenge(select.value), "sb-challenge-btn");
       select.disabled = go.disabled = state.creating || !state.players.length;
       row.append(select, go);
+      if (ordinaryOwned(state.me) && !state.players.length && state.battles.length) {
+        row.append(el("small", "sb-cooldown-hint", "Список обновляется сам. Повторный вызов того же игрока — не раньше чем через 3 минуты после прошлого вызова."));
+      }
       return row;
     }
 
@@ -730,7 +919,7 @@
       // Keep the saved, recognized outcome readable when a result card is collapsed.
       const status = (!expanded && view && recognizedOutcomeLabel(view, view.participantNames || {})) ||
         statusOf(summary);
-      const head = button((expanded ? "▾ " : "▸ ") + "Спор · " + (summary.opponentName || "Соперник") + " · " + status,
+      const head = button((expanded ? "▾ " : "▸ ") + (view?.npcInitiated===true||summary.npcInitiated===true?"Входящий спор · ":"Спор · ") + (summary.opponentName || "Соперник") + " · " + status,
         () => openCard(id, false), "sb-card-head");
       head.setAttribute("aria-expanded", String(expanded));
       card.append(head);
@@ -783,7 +972,7 @@
         }
       }
       const grid = el("div", "sb-dialogue");
-      const slots = [[self, "attack", "left"], [rival, "defense", "right"], [rival, "attack", "right"], [self, "defense", "left"]];
+      const slots = view.npcInitiated===true ? [[rival, "attack", "right"], [self, "defense", "left"], [self, "attack", "left"], [rival, "defense", "right"]] : [[self, "attack", "left"], [rival, "defense", "right"], [rival, "attack", "right"], [self, "defense", "left"]];
       for (const [side, channel, dir] of slots) {
         const who = side === self ? (names.self || "Ты") : (names.opponent || "Соперник");
         grid.append(renderSlot(view, side === self, channel, dir, who, draft, side, !!restore));
@@ -952,6 +1141,28 @@
       } else if (view.socialOutcome === "PENDING" || ["DRAW", "AUTHORED_TEXT", "BOTH"].includes(view.socialVoteTrigger)) {
         box.append(el("p", "sb-social", "Толпа решает. Признанный итог появится после голосования."));
       }
+      // Approved V4 short copy, only after an authorized ordinary reveal.
+      if (ownsOrdinaryProgress && view.revealed === true) {
+        const mech = view.mechanicalOutcome, recognized = view.recognizedOutcome, social = view.socialOutcome;
+        const name = side => {
+          const value = side === view.selfSide ? names.self : names.opponent;
+          return typeof value === "string" && value.trim() ? value : null;
+        };
+        const copy = text => box.append(el("p", "sb-approved-copy", text));
+        if (mech === "DRAW") copy("Бой закончился вничью.");
+        else if (["A_WIN", "B_WIN"].includes(mech) && name(mech[0])) copy("Победитель боя: " + name(mech[0]) + ".");
+        if (view.phase === "final" && view.socialVoteTrigger === "NONE" && social === "NONE" &&
+            ["A_WIN", "B_WIN"].includes(mech) && recognized === mech) {
+          copy("Итог боя стал официальным итогом.");
+        } else if (view.phase === "final" && ["DRAW", "AUTHORED_TEXT", "BOTH"].includes(view.socialVoteTrigger) &&
+                   ["A_SUPPORT", "B_SUPPORT"].includes(social) && ["A_WIN", "B_WIN"].includes(mech) &&
+                   ["A_WIN", "B_WIN"].includes(recognized)) {
+          const supported = social[0];
+          if (supported === mech[0] && recognized === mech) copy("Зрители поддержали победителя боя.");
+          else if (supported !== mech[0] && recognized[0] === supported && name(supported)) copy("Зрители поддержали " + name(supported) + ". Официальная победа за ним.");
+          else if (supported !== mech[0] && recognized === mech && name(supported)) copy("Зрители поддержали " + name(supported) + ", но официальный итог не изменился.");
+        }
+      }
       box.append(why, details);
       return box;
     }
@@ -977,13 +1188,23 @@
       return true;
     }
 
-    function dispose() {
+    function dispose({ pagehide = false } = {}) {
+      if (disposed) return;
       disposed = true;
-      clearProtectedState();
-      if (typeof rawApi.dispose === "function") rawApi.dispose();
+      // The departing document owns cancellation of dispatched reads. Stop
+      // refresh handlers without deleting a same-session saved draft.
+      clearProtectedState({ purgeSavedDrafts: !pagehide });
+      if (ownsOrdinaryProgress && root.Game.OrdinaryProgressTopbar === ownSource) redrawOwnProgress();
+      if (typeof rawApi.dispose === "function") rawApi.dispose({ abortReads: !pagehide });
     }
 
-    return { start, render, refresh: refreshAll, state, showChatResult, dispose, get disposed() { return disposed; } };
+    function refreshAfterOrdinaryViewerVote(sourceSession){
+      if(disposed||accessRevoked||sourceSession!==sessionId||!ownsOrdinaryProgress||
+        !root.Game?.OrdinaryGameplayEntry?.acceptsSession?.(sourceSession))return;
+      ownProgressDirty=true;refreshOrdinaryOwnProgress();
+    }
+
+    return { start, render, refresh: refreshAll, state, showChatResult, refreshAfterOrdinaryViewerVote, dispose, get disposed() { return disposed; } };
   }
 
   let mounted = null;
@@ -994,18 +1215,27 @@
 
   function ensureMount() {
     if (mounted) return mounted;
-    const anchor = doc.getElementById("battlesBlock");
-    const chat = doc.getElementById("chatLog");
+    const entry = root.Game?.OrdinaryGameplayEntry;
+    const isolated = entry?.blocked?.() ? entry.networkMount?.() : null;
+    if (entry?.blocked?.() && !isolated) return null;
+    const anchor = isolated ? null : doc.getElementById("battlesBlock");
+    const chat = isolated || doc.getElementById("chatLog");
     if (!chat && !anchor?.parentNode) return null;
     const block = el("div", "sb-chat");
     block.id = "socialBattlesBlock";
     const body = el("div", "sb-root");
     body.id = "socialBattlesRoot";
     block.append(body);
-    let links = null;
+    let links = null,ordinaryCounter=null;
     if (chat) {
       chat.append(block);
-      if (anchor) {
+      if(isolated){
+        const panel=el("section","sb-ordinary-links");
+        panel.append(el("h3","","Споры"));
+        ordinaryCounter=el("p","sb-awaiting","Ваш ход: 0");
+        links=el("nav","sb-links");links.id="ordinaryNetworkOwnBattles";
+        panel.append(ordinaryCounter,links);chat.prepend(panel);
+      }else if (anchor) {
         links = el("nav", "sb-links");
         links.id = "socialBattleLinks";
         links.setAttribute("aria-label", "Споры в чате");
@@ -1014,7 +1244,7 @@
     } else {
       anchor.parentNode.insertBefore(block, anchor.nextSibling);
     }
-    mounted = { block, body, chat, links };
+    mounted = { block, body, chat, links, ordinaryCounter };
     return mounted;
   }
 
@@ -1023,19 +1253,24 @@
   let active = null;
   let bootSeq = 0;
   let listening = false;
+  let pageDeparted = false;
 
-  function teardown(mount) {
-    if (active) { active.dispose(); active = null; }
+  function teardown(mount, options) {
+    if (active) { active.dispose(options); active = null; }
     root.Game.SocialBattles.controller = null;
     if (mount) {
       mount.body.replaceChildren();
       mount.links?.replaceChildren();
+      if(mount.ordinaryCounter)mount.ordinaryCounter.textContent="Ваш ход: 0";
       root.Game.UI?.updateMobileCounters?.();
     }
   }
 
   async function boot() {
-    const config = root.Game && root.Game.SocialConfig ? root.Game.SocialConfig.read() : { enabled: false };
+    if (pageDeparted) return null;
+    const entry = root.Game?.OrdinaryGameplayEntry;
+    const modeBound = entry?.blocked?.();
+    const config = modeBound ? root.Game?.SocialConfig?.ordinaryDraftConfig?.() || {enabled:false} : root.Game && root.Game.SocialConfig ? root.Game.SocialConfig.read() : { enabled: false };
     if (!config.enabled) {
       ++bootSeq;
       teardown(mounted);
@@ -1051,6 +1286,12 @@
     teardown(mount);
     const session = await root.Game.SocialSession.getSession(config.apiOrigin).catch(() => null);
     if (seq !== bootSeq) return null; // a newer session change already took over
+    if (modeBound && !entry.acceptsSession?.(session?.sessionId)) {
+      root.Game.OrdinaryProgressMode = "server-owned";
+      root.Game.UI?.renderOrdinaryEntryUnavailable?.();
+      mount.body.replaceChildren(el("p", "sb-empty", "Сетевой профиль недоступен."));
+      return null;
+    }
     if (!session) {
       purgeForeignDrafts(null);
       mount.body.replaceChildren(el("p", "sb-empty", "Бои с людьми доступны после входа по приглашению."));
@@ -1059,7 +1300,7 @@
       return null;
     }
     const api = root.Game.SocialApi.create({ apiOrigin: config.apiOrigin, sessionId: session.sessionId });
-    const controller = createController({ api, mount, apiOrigin: config.apiOrigin, sessionId: session.sessionId });
+    const controller = createController({ api, mount, apiOrigin: config.apiOrigin, sessionId: session.sessionId, npcInitiative: config.npcInitiative===true });
     active = controller;
     root.Game.SocialBattles.controller = controller;
     await controller.start();
@@ -1068,6 +1309,14 @@
 
   root.Game = root.Game || {};
   root.Game.SocialBattles = { boot, controller: null, purgeForeignDrafts, recognizedOutcomeLabel, reattachChatCard };
+  root.addEventListener("pagehide", () => {
+    pageDeparted = true;
+    ++bootSeq;
+    teardown(mounted, { pagehide: true });
+  });
+  root.addEventListener("pageshow", event => {
+    if (event.persisted && pageDeparted) { pageDeparted = false; boot(); }
+  });
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", () => { boot(); });
   else boot();
 })(window);

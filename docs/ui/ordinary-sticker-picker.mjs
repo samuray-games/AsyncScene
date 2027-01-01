@@ -90,6 +90,7 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
   const favorites = new Set();
   const tabs = [["all", "Все"], ["recent", "Недавние"], ["favorites", "Избранные"]];
   let tab = "all";
+  const focusKeys = new WeakMap();
   const transportReady = canSend === true && typeof onSend === "function";
   const imagesAvailable = assetBase.trim().length > 0;
   const showStatus = (message) => { status.textContent = message; };
@@ -97,12 +98,24 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
   else if (!imagesAvailable) showStatus("Изображения не опубликованы. Отправка пока не выполняется.");
   const safeToSend = transportReady && imagesAvailable;
   function render() {
+    const priorFocus = focusKeys.get(shadow.activeElement);
+    let restoreFocus = null, activeFilter = null;
+    const restore = () => {
+      if (restoreFocus) restoreFocus.focus();
+      else if (tab === "favorites" && priorFocus?.startsWith("favorite:")) activeFilter?.focus();
+    };
+    const trackFocus = (key, button) => {
+      focusKeys.set(button, key);
+      if (key === priorFocus && !button.disabled) restoreFocus = button;
+    };
     filters.replaceChildren();
     for (const [id, label] of tabs) {
       const button = element("button", "", label);
       button.type = "button";
       button.setAttribute("aria-pressed", String(tab === id));
       button.addEventListener("click", () => { tab = id; render(); });
+      trackFocus("filter:" + id, button);
+      if (tab === id) activeFilter = button;
       filters.append(button);
     }
     grid.replaceChildren();
@@ -112,12 +125,13 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
     const list = source.filter(s => [s.character, s.title, s.alt, s.filename].join(" ").toLocaleLowerCase("ru").includes(query));
     if (!list.length) {
       grid.append(element("p", "", "Ничего не найдено."));
+      restore();
       return;
     }
     for (const sticker of list) {
       const card = element("article", "card");
       const art = element("div", "art");
-      const placeholder = element("span", "", sticker.title);
+      const placeholder = element("span", "", imagesAvailable ? sticker.title : sticker.alt);
       art.append(placeholder);
       if (imagesAvailable) {
         const image = element("img");
@@ -125,7 +139,7 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
         image.loading = "lazy";
         image.decoding = "async";
         image.addEventListener("load", () => { placeholder.hidden = true; });
-        image.addEventListener("error", () => { image.remove(); placeholder.hidden = false; });
+        image.addEventListener("error", () => { image.remove(); placeholder.textContent = sticker.alt; placeholder.hidden = false; });
         image.src = assetBase.replace(/\/$/, "") + "/" + encodeURIComponent(sticker.filename);
         art.append(image);
       }
@@ -135,22 +149,27 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
       const actions = element("div", "actions");
       const favorite = element("button", "", favorites.has(sticker.id) ? "Убрать из избранного" : "В избранное");
       favorite.type = "button";
+      favorite.setAttribute("aria-label", (favorites.has(sticker.id) ? "Убрать из избранного" : "В избранное") + ": " + sticker.title);
       favorite.setAttribute("aria-pressed", String(favorites.has(sticker.id)));
       favorite.addEventListener("click", () => {
         if (favorites.has(sticker.id)) favorites.delete(sticker.id);
         else favorites.add(sticker.id);
         render();
       });
+      trackFocus("favorite:" + sticker.id, favorite);
       actions.append(favorite);
       const send = element("button", "", "Отправить");
       send.type = "button";
+      send.setAttribute("aria-label", "Отправить: " + sticker.title);
       send.disabled = !safeToSend;
       send.title = safeToSend ? "Отправить стикер" : "Отправка пока недоступна";
-      send.addEventListener("click", async () => {
+      send.addEventListener("click", async event => {
         if (!safeToSend || send.disabled) return;
+        // Read native keyboard activation before disabling the focused control.
+        const keyboardActivation = event.isTrusted && event.detail === 0 && shadow.activeElement === send;
         send.disabled = true;
         try {
-          await onSend(stickerPayload(sticker.id));
+          await onSend(stickerPayload(sticker.id), { keyboardActivation });
           const previous = recent.indexOf(sticker.id);
           if (previous !== -1) recent.splice(previous, 1);
           recent.unshift(sticker.id);
@@ -162,10 +181,12 @@ export function createStickerPicker({ mount, assetBase = "", canSend = false, on
           send.disabled = false;
         }
       });
+      trackFocus("send:" + sticker.id, send);
       actions.append(send);
       card.append(actions);
       grid.append(card);
     }
+    restore();
   }
   search.addEventListener("input", render);
   render();

@@ -599,6 +599,8 @@ window.Game = window.Game || {};
       UI.trainingControls.refresh();
     }
 
+    Game.OrdinaryGameplayEntry?.renderMenu?.(S);
+
     // Re-measure after injecting controls so layout push is correct
     const right2 = document.getElementById("right");
     if (right2) {
@@ -651,6 +653,7 @@ window.Game = window.Game || {};
     ensureDevModeControls();
     ensureLoggerControls();
     Game.OrdinaryTerritory?.render?.();
+    Game.OrdinaryGameplayEntry?.renderMenu?.(S);
   };
 
   UI.__menuChromeRouteSources = () => ({
