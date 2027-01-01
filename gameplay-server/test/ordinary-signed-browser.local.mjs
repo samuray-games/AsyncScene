@@ -368,6 +368,9 @@ async function run(browser,tree,tls){
    // Block every off-origin request without intercepting the legitimate
    // same-origin transport: WebKit navigation manages that request lifetime.
    await context.route(url=>url.origin!==origin,r=>r.abort());
+   // Signed fixtures start from an independently named existing local profile.
+   // Fresh first-entry/OB scenarios stay in the separate mandatory lesson suite.
+   await context.addInitScript(({origin,i})=>{const key='AsyncScene_direct_default_nickname_v1';if(location.origin===origin&&localStorage.getItem(key)===null)localStorage.setItem(key,'Existing_fixture_local_'+i);},{origin,i});
    const page=await context.newPage();browserPhase.set(page,'initial');
    if(cTrace&&i===traceIndex){
     cTrace.page=page;cTrace.phase=()=>browserPhase.get(page);const byRequest=new WeakMap();
@@ -418,6 +421,7 @@ async function run(browser,tree,tls){
 
    if(explicit){
     await page.waitForFunction(()=>window.Game?.__S?.flags?.started===true||window.Game?.__S?.isStarted===true,null,{timeout:15000});
+    assert.equal(await page.evaluate(()=>Game.LightOnboardingUI?.active?.()===true),false,'existing local fixture must not run first lesson');
     await page.evaluate(()=>Game.UI.stopLoops());
     const local=await page.evaluate(()=>{
      const name=Game.__S.me.name,key='AsyncScene_ordinary_world_v1:'+encodeURIComponent(name);
@@ -2529,6 +2533,7 @@ async function run(browser,tree,tls){
     browserPhase.set(page,'return-local');
     await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:15000}),page.getByRole('button',{name:'Вернуться в локальную игру'}).click()]);
     await page.waitForFunction(()=>window.Game?.__S?.flags?.started===true||window.Game?.__S?.isStarted===true,null,{timeout:15000});
+    assert.equal(await page.evaluate(()=>Game.LightOnboardingUI?.active?.()===true),false,'existing local fixture must not run first lesson');
     await page.evaluate(()=>Game.UI.stopLoops());
     assert.equal(await page.evaluate(()=>Game.SocialConfig.read().reason),'FLAG_OFF');
     assert.equal(await page.evaluate(()=>Game.__S.me.name),local.name);

@@ -1408,8 +1408,10 @@ window.Game = window.Game || {};
       const storedPlayerName = (S.me && typeof S.me.name === "string" && S.me.name.trim())
         || (S.players && S.players.me && typeof S.players.me.name === "string" && S.players.me.name.trim())
         || "";
-      const playerName = storedPlayerName || getStartName(UI, true);
-      const ordinaryCheckpoint=G.OrdinaryWorld?.resumeAtBoot?.(playerName);
+      // Only unmistakably new ordinary profiles get the new lesson. A
+      // pre-existing nickname without a world is not silently re-onboarded.
+      let firstLocalIdentity=false;
+      try{firstLocalIdentity=!storedPlayerName&&window.localStorage.getItem(DEFAULT_NICKNAME_KEY)===null;}catch(_){}
       const blockOrdinaryStart=kind=>{
         markBootDiag("ORDINARY_WORLD_CHECKPOINT_UNAVAILABLE");
         const screen=document.getElementById("startCard")||document.getElementById("startScreen");
@@ -1425,6 +1427,17 @@ window.Game = window.Game || {};
         }
         return false;
       };
+      let playerName=storedPlayerName;
+      const W=G.OrdinaryWorld;
+      if(firstLocalIdentity&&G.SocialConfig?.read?.()?.reason==="FLAG_OFF"&&S.flags?.stage715Demo!==true){
+        if(!G.LightOnboardingUI)return blockOrdinaryStart("unavailable");
+        const prepared=W?.prepareLightOnboardingIdentity?.(getStartName(UI,false));
+        if(prepared?.kind!=="saved")return blockOrdinaryStart("unavailable");
+        playerName=prepared.name;
+      }else playerName=storedPlayerName||getStartName(UI,true);
+      const ordinaryCheckpoint=W?.resumeAtBoot?.(playerName);
+      const intent=W?.lightOnboardingIntent?.(playerName);
+      if(intent==="unavailable"||(intent==="pending"&&(!G.LightOnboardingUI||(ordinaryCheckpoint?.kind==="ready"&&!S.progress?.lightOnboarding))))return blockOrdinaryStart("unavailable");
       if(["unavailable","recovery","new-recovery"].includes(ordinaryCheckpoint?.kind))return blockOrdinaryStart(ordinaryCheckpoint.kind);
       if(["ready","missing"].includes(ordinaryCheckpoint?.kind)&&G.OrdinaryWorld.beginSession(playerName).kind!=="saved")return blockOrdinaryStart("unavailable");
 
@@ -1474,14 +1487,18 @@ window.Game = window.Game || {};
         if (UI.buildPlayers) UI.buildPlayers();
       }
       if (UI.applyMobilePanelDefaults) UI.applyMobilePanelDefaults();
+      if(intent==="pending"&&ordinaryCheckpoint?.kind==="missing"&&G.LightOnboardingUI){
+        if(G.OrdinaryWorld.beginLightOnboarding().kind!=="saved")return blockOrdinaryStart("unavailable");
+      }
 
       ensureStartScreenHidden(UI);
       markBootDiag("DIRECT_GAME_ENTRY_STARTED");
-      if (!directGameEntryLoopsStarted && UI.startLoops) {
-        UI.startLoops();
-        directGameEntryLoopsStarted = true;
-      }
-      if (UI.renderAll) UI.renderAll();
+      const startRegularLoops=()=>{
+        if(!directGameEntryLoopsStarted&&UI.startLoops){UI.startLoops();directGameEntryLoopsStarted=true;}
+        UI.renderAll?.();
+      };
+      if(!G.LightOnboardingUI?.resume?.(startRegularLoops))startRegularLoops();
+      else UI.renderAll?.();
       directGameEntryStarted = true;
       return true;
     } catch (err) {

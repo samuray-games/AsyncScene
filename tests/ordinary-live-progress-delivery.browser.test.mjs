@@ -35,6 +35,7 @@ async function normal(page){
  await page.waitForFunction(()=>Game.__S?.flags?.started===true||Game.__S?.isStarted===true,null,{timeout:15000});
  assert.equal(await page.evaluate(()=>Game.__S.flags?.stage715Demo===true),false);
  assert.equal(await page.evaluate(()=>Game.SocialConfig.read().reason),'FLAG_OFF');
+ assert.equal(await page.evaluate(()=>Game.LightOnboardingUI?.active?.()===true),false,'existing ordinary fixture must not run first lesson');
  await page.locator('#chatLog').waitFor({state:'visible',timeout:12000});
 }
 const readLocal=page=>page.evaluate(()=>{const s=Game.__S;return {points:s.me.points,rep:s.rep,wins:s.me.wins,influence:s.me.influence};});
@@ -65,6 +66,9 @@ try{
   const origin='http://127.0.0.1:'+server.address().port;
   const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  // This scenario exercises an existing ordinary profile, not the first lesson.
+  // Start with only the fictional nickname; the ordinary owner creates its real save.
+  await context.addInitScript(({origin})=>{const key='AsyncScene_direct_default_nickname_v1';if(location.origin===origin&&localStorage.getItem(key)===null)localStorage.setItem(key,'Existing_fixture_local');},{origin});
   try{
    const page=await context.newPage();await page.goto(origin+'/AsyncScene/',{waitUntil:'domcontentloaded'});await normal(page);
    await page.evaluate(()=>{if(typeof Game.UI.stopLoops!=='function')throw Error('existing scheduler stop unavailable');Game.UI.stopLoops();});

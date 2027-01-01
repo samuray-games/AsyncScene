@@ -1,0 +1,87 @@
+name: Light onboarding ordinary first entry
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  native:
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.pull_request.head.ref == 'dot/light-onboarding-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-fix-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-legacy-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-reveal-pause-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-first-intent-20270101' || github.event.pull_request.head.ref == 'dot/legacy-chat-personalization-20270101' || github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Exact native ordinary and training tests
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          for f in index.html ordinary-world.js conflict/conflict-core.js conflict/conflict-economy.js conflict/light-onboarding-state.js conflict/light-onboarding-tactics.js ui/ui-chat.js ui/ui-mobile.js ui/light-onboarding.js ui/light-onboarding.css ui/ui-stage7-personalization.js; do cmp "docs/$f" "AsyncScene/Web/$f"; done
+          # These four files already differ on main; preserve those unrelated differences.
+          for f in state.js conflict/conflict-api.js ui/ui-boot.js ui/ui-loops.js; do
+            diff -u <(git diff --unified=0 HEAD^ HEAD -- "docs/$f" | sed -n '/^@@/,$p' | grep -E '^[+-][^+-]') <(git diff --unified=0 HEAD^ HEAD -- "AsyncScene/Web/$f" | sed -n '/^@@/,$p' | grep -E '^[+-][^+-]')
+          done
+          for tree in docs AsyncScene/Web; do POLEMIA_TEST_TREE="$tree" node --test tools/test_light_onboarding_checkpoint.mjs tools/test_light_onboarding_first_entry.mjs tools/test_ordinary_personal_world.mjs tools/test_ordinary_personal_terminal_checkpoint.mjs tools/test_ordinary_personal_canonical.mjs; done
+          for tree in docs AsyncScene/Web; do POLEMIA_TEST_TREE="$tree" node tools/test_legacy_chat_personalization.cjs; done
+          python3 tools/test_stage7_4_personalization.py
+          node tools/test_tap_mobile_panels.local.cjs
+  browser:
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.pull_request.head.ref == 'dot/light-onboarding-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-fix-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-legacy-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-reveal-pause-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-first-intent-20270101' || github.event.pull_request.head.ref == 'dot/legacy-chat-personalization-20270101' || github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225')
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install pinned test browser dependencies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          BROWSER_ENGINE: ${{ matrix.engine }}
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          if [ "$BROWSER_ENGINE" = webkit ]; then npx playwright install --with-deps webkit; fi
+      - name: New-user light onboarding and existing-user ordinary panels
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          BROWSER_ENGINE: ${{ matrix.engine }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          if [ "$BROWSER_ENGINE" = chromium ]; then export CHROMIUM="$(command -v chromium || command -v google-chrome)"; test -n "$CHROMIUM"; fi
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/test_light_onboarding_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            for marker in LIGHT_OB_NEW_REAL_BROWSER_PASS LIGHT_OB_REMINDER_ONCE_BROWSER_PASS LIGHT_OB_OLD_PROFILE_BYPASS_BROWSER_PASS LIGHT_OB_UNINTERRUPTED_REVEAL_BROWSER_PASS LIGHT_OB_STALE_REVEAL_RECOVERY_BROWSER_PASS LIGHT_OB_RETAINED_LEGACY_BROWSER_PASS LIGHT_OB_REVEAL_PAUSE_RELOAD_BROWSER_PASS LIGHT_OB_FIRST_NICKNAME_INTERRUPTION_BROWSER_PASS LIGHT_OB_EMPTY_INTERRUPTED_RECOVERY_BROWSER_PASS LIGHT_OB_LITERAL_TEXT_BROWSER_PASS ORDINARY_CHAT_LITERAL_IDENTITY_BROWSER_PASS; do grep -Fxq "$tree $marker" "$log"; done
+          done
+          node tools/test_tap_mobile_panels_browser.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            for marker in CHAT_FOCUS_HINTS_ONCE_PASS FULLSCREEN_MOBILE_PANELS_PASS; do grep -Fxq "$tree $marker" "$log"; done
+          done

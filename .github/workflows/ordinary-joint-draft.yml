@@ -602,21 +602,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git hash-object docs/index.html)" = 37cad7119f6f452b614656b8080b8c1cbd361410
-          test "$(git hash-object docs/ui/ui-boot.js)" = d8dae05c541975114b611e471cf0ee1e299187e2
+          test "$(git hash-object docs/index.html)" = 4657da8b06215f656cddbb4ff540085c6e3f9d86
+          test "$(git hash-object docs/ui/ui-boot.js)" = 4f439e0ecd93e89da3bb5b59ce2b9d468d5f45c2
           test "$(git hash-object docs/ui/ui-menu.js)" = 8165f59201cbcef75525e3f7d40b912b26850b7e
           test "$(git hash-object docs/ui/ui-core.js)" = 64eb18fd47c9f3b06b5efaa5bc51976b7dab43ee
           test "$(git hash-object docs/ui/ordinary-gameplay-entry.local.js)" = 2e18a7f59cb114b5a685ac1abc8836232f6ce626
           test "$(git hash-object docs/social/ordinary-network-panels.local.mjs)" = 3b820de269e49603558e9a281122126f5fe15149
           test "$(git hash-object docs/social/social-config.js)" = 463f35fc800fbace8572b3252081d6f328e77673
-          test "$(git hash-object AsyncScene/Web/index.html)" = 37cad7119f6f452b614656b8080b8c1cbd361410
-          test "$(git hash-object AsyncScene/Web/ui/ui-boot.js)" = e1f016533b37be86e2b565336280b2f0b5d0ac3b
+          test "$(git hash-object AsyncScene/Web/index.html)" = 4657da8b06215f656cddbb4ff540085c6e3f9d86
+          test "$(git hash-object AsyncScene/Web/ui/ui-boot.js)" = a492fc604f8a61a9f90d69f2daf8360f35626075
           test "$(git hash-object AsyncScene/Web/ui/ui-menu.js)" = b1d7d0a86c21ccefd0007589ed182b7674fd02e7
           test "$(git hash-object AsyncScene/Web/ui/ui-core.js)" = 64eb18fd47c9f3b06b5efaa5bc51976b7dab43ee
           test "$(git hash-object AsyncScene/Web/ui/ordinary-gameplay-entry.local.js)" = 2e18a7f59cb114b5a685ac1abc8836232f6ce626
           test "$(git hash-object AsyncScene/Web/social/ordinary-network-panels.local.mjs)" = 3b820de269e49603558e9a281122126f5fe15149
           test "$(git hash-object AsyncScene/Web/social/social-config.js)" = 463f35fc800fbace8572b3252081d6f328e77673
-          test "$(git hash-object tests/ordinary-startup-mode.browser.test.mjs)" = f3e21dac0d89b0dfd2ce172309333668f698239c
+          test "$(git hash-object tests/ordinary-startup-mode.browser.test.mjs)" = ae7758315ddc3f960fe7108405034da7b72f7cd3
           export CHROMIUM="$(command -v chromium || command -v google-chrome)"
           test -n "$CHROMIUM"
           log="$(mktemp)"

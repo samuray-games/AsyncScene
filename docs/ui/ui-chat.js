@@ -390,7 +390,7 @@ window.Game = window.Game || {};
     };
   }
 
-  const renderNameWithInfluence = (msgName, isSystem = false) => {
+  const renderNameWithInfluence = (msgName, isSystem = false, speakerId = null) => {
     // System label in meta stays clean (no influence pill)
     if (isSystem) {
       const n = String(msgName || "").trim().toLowerCase();
@@ -398,7 +398,7 @@ window.Game = window.Game || {};
       return `${escapeHtml(label || "Система")}`;
     }
 
-    const p = getPlayerByNameSafe(msgName);
+    const p = speakerId==="npc_light_onboarding_rayhan" ? Game.__S?.players?.[speakerId] : getPlayerByNameSafe(msgName);
     // Prefer shared helper (keeps format identical across chat/battles/events/dm)
     if (p && typeof nameHTMLWithPill === "function") return nameHTMLWithPill(p);
 
@@ -489,6 +489,7 @@ window.Game = window.Game || {};
     for (const battle of (state.battles || [])) {
       if (!battle || battle.localDraftMode !== "two-role-v1"
           || !battle.finished || !battle.resolved || !battle.localDraftExchange) continue;
+      if(battle.opponentId==="npc_light_onboarding_rayhan"&&state.progress?.lightOnboarding?.sceneClosed!==true)continue;
       const id = String(battle.id || "");
       const targetId = String(battle.opponentId || "");
       const npc = state.players && state.players[targetId];
@@ -535,6 +536,8 @@ window.Game = window.Game || {};
 
     const state = getS();
     const speakerId = String(message.speakerId);
+    if(Game.LightOnboardingUI?.active?.())return Game.LightOnboardingUI.canChallenge(speakerId);
+    if(speakerId==="npc_light_onboarding_rayhan")return false;
     const meId = String((state.me && state.me.id) || "me");
     if (speakerId === "me" || speakerId === meId) return false;
 
@@ -552,9 +555,10 @@ window.Game = window.Game || {};
     menu.className = "chatChallengeMenu";
     menu.dataset.chatChallengeMenu = "true";
     menu.style.cssText = "display:flex;flex:0 0 auto;gap:8px;align-items:center;justify-content:flex-end;padding:4px 8px";
+    const lightGuide = Game.LightOnboardingUI?.canChallenge?.(targetId) === true;
     const caption = document.createElement("span");
-    caption.textContent = m.name ? "Спор: " + m.name : "Начать спор?";
-    menu.appendChild(caption);
+    caption.textContent = lightGuide ? "Райхана на спор!" : (m.name ? "Спор: " + m.name : "Начать спор?");
+    if(!lightGuide)menu.appendChild(caption);
 
     const confirm = document.createElement("button");
     confirm.type = "button";
@@ -598,6 +602,11 @@ window.Game = window.Game || {};
         showFailure("not_eligible");
         return;
       }
+      if(Game.LightOnboardingUI?.active?.()){
+        if(Game.LightOnboardingUI.beginChallenge(targetId))menu.remove();
+        else showFailure("not_eligible");
+        return;
+      }
       let result = null;
       try {
         if (typeof UI.startOrdinaryNpcChatChallenge === "function") {
@@ -636,7 +645,9 @@ window.Game = window.Game || {};
       menu.remove();
       UI.openDMBySpeakerId?.(targetId);
     };
-    menu.append(confirm, dm, dismiss);
+    if(lightGuide)menu.append(confirm,caption,dismiss);
+    else if(Game.LightOnboardingUI?.active?.())menu.append(confirm,dismiss);
+    else menu.append(confirm, dm, dismiss);
     // Chat repaints all bubbles frequently. Keep the pending button outside
     // that replaceable list so it cannot disappear between pointerdown and click.
     if (challengePanel) challengePanel.remove();
@@ -1096,7 +1107,7 @@ window.Game = window.Game || {};
 
       el.innerHTML = `
         <div class="meta">
-          <span class="name">${renderNameWithInfluence(m.name, sys)}</span>
+          <span class="name">${renderNameWithInfluence(m.name, sys, m.speakerId)}</span>
           <span class="time">${escapeHtml(m.t)}</span>
         </div>
         <div class="txt">${rendered}</div>
@@ -1218,6 +1229,9 @@ window.Game = window.Game || {};
 
         if (activeChallenge && activeChallenge.menu) activeChallenge.menu.remove();
         activeChallenge = null;
+        if(Game.LightOnboardingUI?.active?.()||m.speakerId==="npc_light_onboarding_rayhan"){
+          event?.stopPropagation?.();return;
+        }
 
         // For system bubbles: allow battle navigation, but do not open DM.
         const isSystem = sys;
@@ -1523,6 +1537,7 @@ window.Game = window.Game || {};
     const inp = $("chatInput");
     const txt = (inp ? (inp.value || "").trim() : "");
     if (!txt) return;
+    if(Game.LightOnboardingUI?.handleReply?.(txt))return;
 
     if (inp) inp.value = "";
     // Remove trailing @ if present (user typed "hi @" and sent)

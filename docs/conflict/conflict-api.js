@@ -647,9 +647,14 @@
      const p = Game.__S && Game.__S.players && Game.__S.players[opponentId];
      const stage7 = Game.Stage7FirstExperience;
      const stage715 = Game.Stage715Demo;
+     const legacyPending=()=>{
+       const config=Game.SocialConfig?.read?.();
+       return config?.enabled===false&&config.reason==="FLAG_OFF"&&typeof stage7?.isActivePending==="function"
+         ?stage7.isActivePending():stage7?.isPending?.();
+     };
      if (battle && opts && opts.inlineDraftExchange === true && Game.LocalDraftDuel
        && p && p.npc === true && p.role === "crowd"
-       && stage7 && stage7.isPending?.() === false && stage715 && stage715.isActive?.() === false) {
+       && stage7 && legacyPending() === false && stage715 && stage715.isActive?.() === false) {
        battle.localDraftMode = "two-role-v1";
        // Ordinary local NPCs choose the same catalog as the established NPC-vs-NPC cycle,
        // before the player selects or edits a reply. A rerender never rolls new moves.
@@ -817,6 +822,7 @@
        const cards = [], seen = new Set();
        for (const b of selected) {
          if (!b || b.localDraftMode !== "two-role-v1") continue;
+         if(b.opponentId==="npc_light_onboarding_rayhan"&&S.progress?.lightOnboarding?.historyVerified!==true)continue;
          const opponent = S.players[b.opponentId];
          if (!opponent || opponent.npc !== true || opponent.role !== "crowd") return {kind: "incomplete"};
          const anchor = b.localChatAnchor;
@@ -913,6 +919,13 @@
            return npc?.npc === true && npc.role === "crowd" ? npc.name : null;
          });
        } catch (_) { return {kind:"unavailable"}; }
+     },
+
+     settleLightOnboarding(){
+       if(typeof Core.settleLightOnboarding!=="function")return {ok:false};
+       const result=Core.settleLightOnboarding();
+       render();
+       return result;
      },
 
      commitLocalDraftExchange(battleId, attack, defense, playerLines) {

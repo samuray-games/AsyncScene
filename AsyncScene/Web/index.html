@@ -76,6 +76,7 @@
     console.warn("DEV_INDEX_HTML_PROOF_V1", window.__BUILD_TAG__, window.__COMMIT__, location.href, Date.now());
     console.warn("DEV_SW_DISABLED", true);
   </script>
+  <link rel="stylesheet" href="ui/light-onboarding.css?v=r250-local-rehearsal">
   <script src="ui/ordinary-gameplay-entry.local.js?v=ordinary-entry-mode-draft-r1"></script>
   <script>
     // The parser-blocking network entry module may fail to load. A stored
@@ -124,13 +125,15 @@
       <div id="chatHeader" class="chatHeader">
         <button id="chatFocusToggle" class="chatFocusToggle" type="button" aria-controls="chatLog" aria-pressed="false" aria-label="Развернуть чат" disabled>
           <span id="meBar">Площадь</span>
-          <span id="chatFocusHint" class="chatFocusHint" aria-hidden="true">Нажми чтобы развернуть чат</span>
+          <span id="chatFocusHint" class="chatFocusHint" aria-hidden="true" hidden>Нажми чтобы развернуть чат</span>
         </button>
         <button class="pill" id="locPill" type="button" aria-label="Локации">Локации</button>
         <button id="ordinaryTrophyInboxBtn" class="ordinaryTrophyInboxBtn" type="button" aria-label="Личка: трофеи" hidden>🏆 Трофеи</button>
       </div>
 
       <div id="chatLog" class="chatLog"></div>
+      <button id="lightObJump" class="btn" type="button" hidden>↓ Новые сообщения</button>
+      <section id="lightObCard" aria-label="Учебный спор" hidden></section>
 
       <div id="ordinaryTerritoryOffer" hidden style="display:none;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 8px" role="group" aria-label="Приглашение на спор">
         <span id="ordinaryTerritoryOfferLabel" style="flex:1 1 100%;font-size:13px"></span>
@@ -219,6 +222,7 @@
             </div>
             <div class="righty"></div>
           </div>
+          <button id="lightObBattleLink" class="btn" type="button" hidden>Спор с Райханом</button>
           <div class="blockBody panelBody scroll hidden" id="battlesBody"></div>
         </div>
 
@@ -271,39 +275,42 @@
   <script defer src="telemetry.js?v=behavioral_telemetry_session_metadata_20260818a"></script>
   <script defer src="system.js?v=start_essence_five_voices_20261014b"></script>
   <script defer src="social/social-config.js?v=forget-old-login-20261225"></script>
-  <script defer src="ordinary-world.js?v=ordinary_stickers_dm_text_20261225"></script>
+  <script defer src="conflict/light-onboarding-state.js?v=r250-local-rehearsal"></script>
+  <script defer src="conflict/light-onboarding-tactics.js?v=r250-local-rehearsal"></script>
+  <script defer src="ordinary-world.js?v=r250-local-rehearsal"></script>
   <script defer src="ui/ordinary-stickers.js?v=ordinary_own_dm_autosave_20261225"></script>
-  <script defer src="state.js?v=ordinary_stickers_20261225"></script>
+  <script defer src="state.js?v=r250-local-rehearsal"></script>
   <script defer src="data.js?v=r718_polemia_start_20261206a"></script>
-  <script defer src="ordinary-territory.js?v=ordinary-territory-invitation-r1"></script>
-  <script defer src="npcs.js?v=ordinary_rin_style_20261225"></script>
-  <script defer src="conflict/local-draft-duel.js?v=ordinary-personal-canonical-r1"></script>
-  <script defer src="conflict/conflict-core.js?v=ordinary-territory-r1"></script>
-  <script defer src="conflict/conflict-economy.js?v=ordinary-long-world-journal-r1"></script>
+  <script defer src="ordinary-territory.js?v=r250-local-rehearsal"></script>
+  <script defer src="npcs.js?v=ordinary-rin-judge-20261225"></script>
+  <script defer src="conflict/local-draft-duel.js?v=light-ob-v2"></script>
+  <script defer src="conflict/conflict-core.js?v=r250-local-rehearsal"></script>
+  <script defer src="conflict/conflict-economy.js?v=r250-local-rehearsal"></script>
   <script defer src="conflict/conflict-arguments.js?v=step6_2_conflict_result_pure_adapter_fix3_20260704a"></script>
-  <script defer src="conflict/conflict-api.js?v=ordinary-territory-r1"></script>
+  <script defer src="conflict/conflict-api.js?v=r250-local-rehearsal"></script>
   <script defer src="events.js?v=ordinary-npc-witness-memory-r1"></script>
 
   <script defer src="ui/ui-core.js?v=ordinary_entry_reconcile_636_20261225"></script>
-  <script defer src="ui/ui-chat.js?v=ordinary_own_public_autosave_bound_20261225"></script>
+  <script defer src="ui/ui-chat.js?v=r250-local-rehearsal"></script>
   <script defer src="ui/ui-dm.js?v=ordinary_own_dm_autosave_20261225"></script>
   <script defer src="ui/logger.js?v=1"></script>
   <script defer src="ui/ui-local-draft-duel.js?v=ordinary-style-judges-r1"></script>
-  <script defer src="ui/ui-battles.js?v=ordinary-territory-r1"></script>
+  <script defer src="ui/ui-battles.js?v=r250-local-rehearsal"></script>
   <script defer src="ui/ui-events.js?v=stage715_safari_presentation_20261013a_vote_labels_20261013b_rayhan_tutorial_vote_20261013a_first_event_mobile_empty_20261015a"></script>
   <script defer src="ui/ui-menu.js?v=ordinary-entry-mode-draft-r1"></script>
   <script defer src="ui/ui-console-panel.js?v=2"></script>
-  <script defer src="ui/ui-loops.js?v=ordinary_stickers_dm_text_20261225"></script>
-  <script defer src="ui/ui-stage7-first-experience.js?v=stage7_15_60a94bf2cc3cf52d"></script>
-  <script defer src="ui/ui-stage7-personalization.js?v=stage7_cosmetic_cleanup_20260808a"></script>
-  <script defer src="ui/ui-boot.js?v=ordinary_entry_reconcile_20261225"></script>
+  <script defer src="ui/ui-loops.js?v=r250-local-rehearsal"></script>
+  <script defer src="ui/ui-stage7-first-experience.js?v=r250-local-rehearsal"></script>
+  <script defer src="ui/ui-stage7-personalization.js?v=stage7_cosmetic_cleanup_20260808a-r256"></script>
+  <script defer src="ui/light-onboarding.js?v=r250-local-rehearsal"></script>
+  <script defer src="conflict/tactical-resolver.js?v=light-ob-v2"></script>
+  <script defer src="ui/ordinary-history.js?v=light-ob-v2"></script>
+  <script defer src="ui/ui-boot.js?v=r250-local-rehearsal"></script>
   <script defer src="ui/ui-stage7-essence.js?v=start_essence_five_voices_20261014b"></script>
-  <script defer src="ui/ui-mobile.js?v=fullscreen_mobile_panels_20261225"></script>
-  <script defer src="ui/ordinary-history.js?v=ordinary-npc-world-history-r3"></script>
+  <script defer src="ui/ui-mobile.js?v=r250-local-rehearsal"></script>
   <script defer src="ui/ordinary-trophies.js?v=ordinary-trophies-r3"></script>
   <script defer src="social/social-session.js?v=forget-old-login-20261225"></script>
   <script defer src="social/social-api.js?v=invited-vote-in-chat-20261211"></script>
-  <script defer src="conflict/tactical-resolver.js?v=tactical-v1"></script>
 <script defer src="conflict/tactical-lifecycle.js?v=ordinary-npc-canonical-cycle-r1"></script>
   <script defer src="social/social-battles-ui.js?v=ordinary-signed-startup-20261225"></script>
   <script defer src="social/social-spectator-ui.js?v=chat-disputes-20261214"></script>

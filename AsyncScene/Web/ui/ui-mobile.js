@@ -29,6 +29,40 @@ window.Game = window.Game || {};
   let visibleLongPressTarget = null;
   let tooltip = null;
   const panelScroll = new Map();
+  const chatHintSeen = new Set();
+  let activeChatHint = null;
+
+  // Device-local UI help only; do not touch saved game state.
+  function syncChatHint(){
+    const hint = document.getElementById("chatFocusHint");
+    const app = document.getElementById("app");
+    const start = document.getElementById("startScreen");
+    if (!hint || !app) return;
+    const covered = start && !start.hidden && !start.classList.contains("hidden");
+    if (!isMobile() || covered || app.hasAttribute("data-mobile-panel-focus")) {
+      activeChatHint = null;
+      hint.hidden = true;
+      return;
+    }
+    const direction = app.hasAttribute("data-chat-focus") ? "collapse" : "expand";
+    if (activeChatHint === direction) {
+      hint.hidden = false;
+      return;
+    }
+    activeChatHint = null;
+    const key = "polemia.ui.chat-hint.v1." + direction;
+    let seen = chatHintSeen.has(direction);
+    try { seen = seen || window.localStorage.getItem(key) === "1"; } catch (_) {}
+    if (seen) {
+      hint.hidden = true;
+      return;
+    }
+    chatHintSeen.add(direction);
+    try { window.localStorage.setItem(key, "1"); } catch (_) {}
+    activeChatHint = direction;
+    hint.textContent = direction === "collapse" ? "Нажми чтобы свернуть чат" : "Нажми чтобы развернуть чат";
+    hint.hidden = false;
+  }
 
   const isMobile = () => !!(window.matchMedia && window.matchMedia(QUERY).matches) || window.innerWidth <= 860;
   const textCount = (key) => {
@@ -93,7 +127,7 @@ window.Game = window.Game || {};
     const app = document.getElementById("app");
     if (!app) return;
     const log = document.getElementById("chatLog");
-    const next = mobile && panelOpen && !app.hasAttribute("data-chat-focus");
+    const next = mobile && panelOpen && !app.hasAttribute("data-chat-focus") && app.getAttribute("data-light-ob-phase") !== "choosing";
     const previous = app.hasAttribute("data-mobile-panel-focus");
     if (previous === next) return;
     if (next && log) panelChatScroll = {
@@ -153,6 +187,7 @@ window.Game = window.Game || {};
       }
     }
     syncPanelFocus(mobile);
+    syncChatHint();
     updateCounters();
   }
 
@@ -523,8 +558,7 @@ window.Game = window.Game || {};
     button.setAttribute("aria-pressed", String(next));
     button.setAttribute("aria-label", next ? "Свернуть чат" : "Развернуть чат");
     button.title = next ? "Свернуть чат" : "Развернуть чат";
-    const hint = document.getElementById("chatFocusHint");
-    if (hint && next) hint.hidden = true;
+    syncChatHint();
     if (log) window.requestAnimationFrame(() => {
       log.scrollTop = wasAtBottom ? log.scrollHeight : scrollTop;
     });
@@ -609,6 +643,7 @@ window.Game = window.Game || {};
     else if (mq && mq.addListener) mq.addListener(onViewportChange);
     window.addEventListener("resize", onViewportChange);
     window.addEventListener("pageshow", onViewportChange);
+    window.addEventListener("stage7:player-entered-game", syncChatHint);
   }
 
   if (Game.UI) {

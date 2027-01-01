@@ -3276,7 +3276,9 @@
     }, tickMs);
   }
 
+  let lightOnboardingStarting=false;
   C.startWith = function (opponentId, opts) {
+    if(opponentId==="npc_light_onboarding_rayhan"&&!lightOnboardingStarting)return {ok:false,reason:"training_only"};
     const territory=Game.OrdinaryTerritory?.checkPersonal(opponentId,"player",true);
     if(territory&&!territory.ok)return territory;
     const optz = (opts && typeof opts === "object") ? opts : {};
@@ -3365,6 +3367,7 @@
   }
 
   C.incoming = function (opponentId, opts) {
+    if(opponentId==="npc_light_onboarding_rayhan")return {ok:false,reason:"training_only"};
     const territory=Game.OrdinaryTerritory?.checkPersonal(opponentId,"npc",false);
     if(territory&&!territory.ok)return territory;
     const optz = (opts && typeof opts === "object") ? opts : {};
@@ -3617,6 +3620,13 @@
   function captureOrdinaryTerminalResult(b) {
     if (!b || b.localDraftMode !== "two-role-v1" || !b.finished || !b.resolved ||
         b.status !== "finished" || typeof b.id !== "string") return;
+    if(b.opponentId==="npc_light_onboarding_rayhan"){
+      const saved=Game.OrdinaryWorld?.completeLightOnboarding?.(b.id);
+      if(saved?.kind!=="saved")return {kind:"checkpoint_failed"};
+      // A history projection is derived only AFTER the native world commit.
+      const history=Game.OrdinaryWorld?.repairLightOnboardingHistory?.();
+      return {kind:history?.kind==="saved"?"saved":"history_pending"};
+    }
     // Preserve the verified terminal card first; then reuse the existing
     // settled-world owner, which refuses to overwrite on any unfinished work.
     try {
@@ -3653,6 +3663,35 @@
     b.crowd.endsAt = b.crowd.countdownEndMs;
     startCrowdVoteTimer(b);
   }
+
+  C.settleLightOnboarding = function(){
+    const S=Game.__S,record=S?.progress?.lightOnboarding,Schema=Game.LightOnboardingState;
+    if(!Schema||record?.phase!=="choosing"||S.players?.[Schema.ID]!==record.guide)return {ok:false,reason:"training_not_ready"};
+    if(Game.SocialConfig?.read?.()?.reason!=="FLAG_OFF"||S.flags?.stage715Demo===true||Game.Stage715Demo?.isActive?.()===true)
+      return {ok:false,reason:"training_mode_unavailable"};
+    const legacy=Game.Stage7FirstExperience;
+    if((typeof legacy?.isActivePending==="function"?legacy.isActivePending():legacy?.isPending?.())===true)return {ok:false,reason:"training_legacy_pending"};
+    if(Game.SecurityPolicy?.isActionBlocked?.("me","battle")===true||Game.SecurityPolicy?.isActionBlocked?.("me","call")===true)
+      return {ok:false,reason:"security_blocked"};
+    if(S.battles.length!==0)return {ok:false,reason:"training_existing_battle",requiresRecovery:true};
+    const checkpointStatus=Game.OrdinaryWorld?.lightOnboardingSettleStatus?.();
+    if(checkpointStatus!=="ready")return {ok:false,reason:checkpointStatus==="checkpoint_conflict"||checkpointStatus==="checkpoint_unavailable"?checkpointStatus:"training_not_ready"};
+    const D=Game.Data,rank=actor=>D.allowedColorsByInfluence(actor.influence,actor.role)?.[0];
+    const ranks={me:rank(S.me),npc:rank(record.guide)};
+    const moves=Game.LightOnboardingTactics?.chooseReply(Game.LocalDraftDuel,record.attack,record.defense,ranks);
+    if(!moves)return {ok:false,reason:"training_strategy_unavailable"};
+    let created;
+    try{lightOnboardingStarting=true;created=C.startWith(Schema.ID);}catch(_){return {ok:false,reason:"training_start_exception",requiresRecovery:true};}finally{lightOnboardingStarting=false;}
+    if(!created?.ok||!created.battle)return created||{ok:false,reason:"training_start_failed"};
+    const b=created.battle;
+    b.localDraftMode="two-role-v1";
+    b.localDraftNpcMoves=moves;
+    b.localChatAnchor={messageId:"light-ob-v1:challenge",targetId:Schema.ID};
+    try{
+      const result=C.resolveLocalDraftExchange(b.id,record.attack,record.defense);
+      return result?.ok===true?result:{...result,ok:false,requiresRecovery:true};
+    }catch(_){return {ok:false,reason:"training_settlement_exception",requiresRecovery:true};}
+  };
 
   C.resolveLocalDraftExchange = function (battleId, attack, defense, playerLines) {
     const b = (Game.__S.battles || []).find(row => row && String(row.id) === String(battleId));
@@ -3696,7 +3735,8 @@
     b.resultLine = exchange.verdict === "win" ? "Победа" : exchange.verdict === "lose" ? "Поражение" : "Ничья";
     // Decisive ordinary exchanges retain the existing direct settlement.
     if (exchange.verdict !== "draw") applyEconomyForOutcome(exchange.verdict, b, settlementColors);
-    captureOrdinaryTerminalResult(b);
+    const saved=captureOrdinaryTerminalResult(b);
+    if(b.opponentId==="npc_light_onboarding_rayhan")return {ok:saved?.kind==="saved",battle:b,reason:saved?.kind};
     return {ok: true, battle: b};
   };
 
@@ -4477,6 +4517,7 @@
   C.requestRematch = function(battleId, requesterId){
     const b = Game.__S.battles.find(x => x && x.id === battleId);
     if (!b) return { ok: false, reason: "not_found" };
+    if(b.opponentId==="npc_light_onboarding_rayhan")return {ok:false,reason:"training_only"};
     // Allow multiple rematch requests with escalating cost: only block if there's an undecided request.
     if (b.rematch && b.rematch.requestedAt && b.rematch.decided !== true) {
       return { ok: false, reason: "already_requested" };
