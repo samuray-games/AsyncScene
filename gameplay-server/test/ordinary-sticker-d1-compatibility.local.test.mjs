@@ -25,8 +25,24 @@ print(json.dumps(out))`],{input:script,encoding:'utf8'})).filter(st=>!/^PRAGMA f
 const execute=async(db,script)=>{for(const st of statements(script))await db.prepare(st).run();};
 const hashGit=s=>createHash('sha1').update('blob '+Buffer.byteLength(s)+'\0').update(s).digest('hex');
 const receipt=fixture('ordinary-message-operation-draft.sql');
-const oldReceipt=receipt.replaceAll(",'npc-private-sticker.create'","");
-const oldBlob='fbec1b3c5e641205e909834ec3e1f7d683ced17b',newBlob='3325bba2940875a7903ede376bc21dac49e80ab4';
+// Reconstruct the exact pre-sticker historical receipt, not a new schema.
+const addedIdentityFence=`-- An outer INSERT OR IGNORE/REPLACE on a message can override the unique
+-- index's conflict policy inside its receipt trigger. The explicit RAISE
+-- retains original identity and aborts that whole outer statement.
+CREATE TRIGGER ordinary_draft_message_operation_identity_fence
+BEFORE INSERT ON ordinary_draft_message_operation
+WHEN EXISTS(SELECT 1 FROM ordinary_draft_message_operation r
+ WHERE r.author_actor_id=NEW.author_actor_id AND r.client_operation_id=NEW.client_operation_id)
+ OR (NEW.kind IN ('public.create','private.create','npc-private-sticker.create') AND
+ EXISTS(SELECT 1 FROM ordinary_draft_message_operation r WHERE r.entity_id=NEW.entity_id
+   AND r.kind IN ('public.create','private.create','npc-private-sticker.create')))
+BEGIN SELECT RAISE(ABORT,'ORDINARY_MESSAGE_OPERATION_IDENTITY_IMMUTABLE'); END;
+`;
+assert.equal(receipt.split(addedIdentityFence).length,2,'exact identity fence must be present once');
+const preFenceReceipt=receipt.replace(addedIdentityFence,'');
+assert.equal(hashGit(preFenceReceipt),'3325bba2940875a7903ede376bc21dac49e80ab4');
+const oldReceipt=preFenceReceipt.replaceAll(",'npc-private-sticker.create'","");
+const oldBlob='fbec1b3c5e641205e909834ec3e1f7d683ced17b',newBlob='f82f19dbdaea1c55d3620d1d74f7f741d51601fe';
 const gameTables=['gameplay_battle_creations','gameplay_battle_creations_v6','gameplay_battle_persons','gameplay_battle_text_catalogs','gameplay_battle_text_commits','gameplay_battle_text_offers','gameplay_battles','gameplay_closed_draw_recognition','gameplay_command_receipts','gameplay_event_outbox','gameplay_social_ballots','gameplay_social_npc_ballots','gameplay_social_vote_deadlines','gameplay_social_votes'];
 const qid=s=>{assert.match(s,/^[a-z][a-z0-9_]*$/);return '"'+s+'"';};
 const sqls=async db=>(await db.prepare("SELECT type,name,sql FROM sqlite_master WHERE type IN ('trigger','view') ORDER BY name").all()).results;

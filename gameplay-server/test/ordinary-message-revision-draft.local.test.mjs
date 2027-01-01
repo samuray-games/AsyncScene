@@ -74,6 +74,27 @@ try{
  const pubHistory=await (await history(b,12,pm.messageId)).json();assert.deepEqual(pubHistory.versions.map(r=>r.text),[initialPublic,'Изменено публично']);
  const revised=(await (await publicList(c,13)).json()).messages[0];assert.equal(revised.messageId,pm.messageId);assert.equal(revised.revision,2);assert.equal(revised.content.text,'Изменено публично');
  const privateEdited=await edit(a,14,dm0.messageId,'ordinary_edit_private_0001',1,'Личное исправлено');assert.equal(privateEdited.status,200);
+ // Deliberately reuse only fictional server IDs across scopes, including
+ // SQLite's outer conflict policies which can override a nested INSERT's
+ // unique index policy. All four authoritative tables must stay unchanged.
+ const identitySnapshot=async()=>Object.fromEntries(await Promise.all(['ordinary_draft_public_messages','ordinary_draft_private_messages','ordinary_draft_message_operation','ordinary_draft_message_revision'].map(async table=>[table,(await db.prepare('SELECT * FROM '+table+' ORDER BY '+(table==='ordinary_draft_message_operation'?'author_actor_id,client_operation_id':table==='ordinary_draft_message_revision'?'message_id,revision':'sequence')).all()).results])));
+ const scopedBefore=await identitySnapshot();
+ for(const policy of ['', 'OR IGNORE', 'OR REPLACE']){
+  const suffix=policy.replaceAll(' ','_')||'plain';
+  await assert.rejects(async()=>await db.prepare(`INSERT ${policy} INTO ordinary_draft_private_messages(message_id,conversation_id,pair_lo,pair_hi,author_actor_id,author_display_name,recipient_actor_id,recipient_display_name,client_operation_id,canonical_operation,text,created_at_server)
+   SELECT ?,conversation_id,pair_lo,pair_hi,author_actor_id,author_display_name,recipient_actor_id,recipient_display_name,?,'{}','PRIVATE_COLLISION_SENTINEL',created_at_server FROM ordinary_draft_private_messages WHERE message_id=?`).bind(pm.messageId,'cross_scope_private_'+suffix,dm0.messageId).run(),/ORDINARY_MESSAGE_OPERATION_IDENTITY_IMMUTABLE/,'duplicate public ID must abort private insertion '+suffix);
+  assert.deepEqual(await identitySnapshot(),scopedBefore);
+  await assert.rejects(async()=>await db.prepare(`INSERT ${policy} INTO ordinary_draft_public_messages(message_id,author_actor_id,author_display_name,client_operation_id,canonical_operation,text,created_at_server)
+   SELECT ?,author_actor_id,author_display_name,?,'{}','PUBLIC_COLLISION_SENTINEL',created_at_server FROM ordinary_draft_public_messages WHERE message_id=?`).bind(dm0.messageId,'cross_scope_public_'+suffix,pm.messageId).run(),/ORDINARY_MESSAGE_OPERATION_IDENTITY_IMMUTABLE/,'duplicate private ID must abort public insertion '+suffix);
+  assert.deepEqual(await identitySnapshot(),scopedBefore);
+  await assert.rejects(async()=>await db.prepare(`INSERT ${policy} INTO ordinary_draft_message_operation(author_actor_id,client_operation_id,kind,entity_id)
+   SELECT author_actor_id,client_operation_id,kind,? FROM ordinary_draft_message_operation WHERE kind='public.create' AND entity_id=?`).bind(crypto.randomUUID(),pm.messageId).run(),/ORDINARY_MESSAGE_OPERATION_IDENTITY_IMMUTABLE/,'existing receipt cannot be replaced by another ID '+suffix);
+  assert.deepEqual(await identitySnapshot(),scopedBefore);
+ }
+ const sameOriginal=await (await history(c,46,pm.messageId)).json();assert.deepEqual(sameOriginal.versions.map(r=>r.text),[initialPublic,'Изменено публично']);
+ const hiddenOriginal=await history(c,47,dm0.messageId);assert.equal(hiddenOriginal.status,404);
+ assert.deepEqual((await (await history(b,48,dm0.messageId)).json()).versions.map(r=>r.text),[privateSentinel,'Личное исправлено']);
+ console.log(useD1?'ORDINARY_GLOBAL_MESSAGE_ID_CONFLICT_D1_PASS':'ORDINARY_GLOBAL_MESSAGE_ID_CONFLICT_SQLITE_PASS');
  const pDelta=await (await pub(await request(b,40,'GET',pubPath+'?after=1&revisionAfter=0'))).json();
  assert.deepEqual(pDelta.messages,[]);assert.equal(pDelta.changes.length,1);assert.equal(pDelta.changes[0].messageId,pm.messageId);assert.equal(pDelta.changes[0].revision,2);assert.equal(pDelta.nextRevisionAfter,1);
  const dDelta=await (await dm(await request(b,41,'GET',dmPath+'?after=1&revisionAfter=0'))).json();

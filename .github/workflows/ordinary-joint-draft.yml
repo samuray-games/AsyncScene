@@ -277,8 +277,10 @@ jobs:
           trap 'rm -f "$log"' EXIT
           node gameplay-server/test/ordinary-message-revision-draft.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_MESSAGE_REVISION_SIGNED_SQLITE_PASS' "$log"
+          grep -Fxq 'ORDINARY_GLOBAL_MESSAGE_ID_CONFLICT_SQLITE_PASS' "$log"
           ORDINARY_MESSAGE_REVISION_WORKERD=1 node gameplay-server/test/ordinary-message-revision-draft.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_MESSAGE_REVISION_SIGNED_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_GLOBAL_MESSAGE_ID_CONFLICT_D1_PASS' "$log"
       - name: Ordinary atomic move to private mailbox on disposable D1
         env:
           WRANGLER_SEND_METRICS: 'false'
