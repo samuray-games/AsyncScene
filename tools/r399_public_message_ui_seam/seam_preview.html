@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>R399-04.1 · Public Message UI Seam Preview</title>
+  <link rel="stylesheet" href="../chat04_1_general_chat.css">
+  <style>
+    :root { color-scheme: dark; --line:rgba(255,255,255,.13); --text:#f3f5fa; --muted:#a7b0c2; --surface:#161d2b; --surfaceSoft:#202a3c; --panel:#111827; --bg:#080d16; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 16px;
+           background: radial-gradient(ellipse at top, #17243a, var(--bg) 65%);
+           color: var(--text); font: 15px/1.4 system-ui, sans-serif; }
+    .previewShell { width: min(100%, 820px); height: min(88svh, 720px); min-height: 420px;
+                    display: flex; flex-direction: column; overflow: hidden;
+                    border: 1px solid var(--line); border-radius: 18px;
+                    background: var(--panel); box-shadow: 0 24px 80px #0008; }
+    .previewHeading { display: flex; justify-content: space-between; gap: 12px; align-items: center;
+                      padding: 12px 16px; border-bottom: 1px solid var(--line); }
+    .previewHeading h1 { margin: 0; font-size: 15px; }
+    .previewHeading span { color: var(--muted); font-size: 11px; text-align: right; }
+    .seamBadge { display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 11px;
+                 background: rgba(120,180,255,.18); color: rgba(140,200,255,.9); margin-left: 6px; }
+    @media (max-width: 600px) {
+      body { padding: 0; place-items: stretch; }
+      .previewShell { width: 100%; height: 100svh; min-height: 0; border: 0; border-radius: 0; }
+      .previewHeading span { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="previewShell" aria-label="R399-04.1 seam preview">
+    <header class="previewHeading">
+      <h1>R399-04.1 · Seam Preview <span class="seamBadge">ИЗОЛИРОВАНО</span></h1>
+      <span>Адаптер PR462 → PR453 · только для чтения · не подключён к серверу</span>
+    </header>
+
+    <section id="generalChatPanel" class="generalChatPanel" aria-label="Общий чат (seam)">
+      <div class="generalChatToolbar">
+        <div class="generalChatStatus" data-chat-status id="seamStatus" role="status" aria-live="polite">
+          Инициализация seam adapter…
+        </div>
+        <div class="generalChatActions">
+          <span id="seamInfo" style="font-size:12px;color:var(--muted)"></span>
+        </div>
+      </div>
+
+      <div class="generalChatPagination">
+        <button class="generalChatAction" type="button" id="olderBtn" disabled>
+          Загрузить предыдущую страницу
+        </button>
+        <span id="pageStatus" style="font-size:12px;color:var(--muted)"></span>
+      </div>
+
+      <div class="generalChatFeed" data-chat-feed id="seamFeed" tabindex="0"
+           aria-label="Сообщения общего чата (seam)"></div>
+
+      <div class="generalChatComposer" aria-describedby="seamComposerHelp">
+        <label class="generalChatComposerLabel" for="seamInput">Публичное сообщение</label>
+        <div class="generalChatComposerRow">
+          <textarea id="seamInput" rows="2" maxlength="2000"
+                    placeholder="Отправка недоступна: seam adapter только для чтения"
+                    disabled aria-disabled="true"></textarea>
+          <button type="button" disabled aria-disabled="true">Отправить</button>
+        </div>
+        <div id="seamComposerHelp" class="generalChatComposerHelp">
+          Отправка отключена. Seam adapter читает только contract-validated сообщения; доставка недоступна.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module">
+    import { adaptMessage, buildTimeline, escapeHtml } from './public_message_timeline_adapter.mjs';
+
+    // Synthetic public messages in PR462 contract format.
+    // These are test fixtures only; no real users, no server connection.
+    const RAW_MESSAGES = [
+      {
+        messageId: 'msg_seam_001', schemaVersion: 1, conversationId: 'public-main',
+        channel: 'public', authorActorId: 'actor_a1', authorDisplayName: 'Мира · seam',
+        kind: 'text', content: { text: 'Первое сообщение через адаптер R399.' },
+        createdAtServer: '2026-12-01T09:01:00.000Z', revision: 1, state: 'active',
+      },
+      {
+        messageId: 'msg_seam_002', schemaVersion: 1, conversationId: 'public-main',
+        channel: 'public', authorActorId: 'actor_b2', authorDisplayName: 'Юна · seam',
+        kind: 'text', content: { text: 'Данные проходят валидацию контракта PR462.' },
+        createdAtServer: '2026-12-01T09:02:30.000Z', revision: 1, state: 'active',
+      },
+      {
+        messageId: 'msg_seam_003', schemaVersion: 1, conversationId: 'public-main',
+        channel: 'public', authorActorId: 'actor_c3', authorDisplayName: 'Алекс · seam',
+        kind: 'text', content: { text: 'Хронологическая сортировка через buildTimeline.' },
+        createdAtServer: '2026-12-01T09:03:45.000Z', revision: 1, state: 'active',
+      },
+      {
+        messageId: 'msg_seam_004', schemaVersion: 1, conversationId: 'public-main',
+        channel: 'public', authorActorId: 'actor_d4', authorDisplayName: 'Сора · seam',
+        kind: 'text', content: { text: 'Формат совместим с рендерером PR453.' },
+        createdAtServer: '2026-12-01T09:04:00.000Z', revision: 1, state: 'active',
+      },
+      {
+        messageId: 'msg_seam_005', schemaVersion: 1, conversationId: 'public-main',
+        channel: 'public', authorActorId: 'actor_a1', authorDisplayName: 'Мира · seam',
+        kind: 'text', content: { text: 'Отправка отключена: seam только для чтения.' },
+        createdAtServer: '2026-12-01T09:05:15.000Z', revision: 1, state: 'active',
+      },
+    ];
+
+    const feed = document.getElementById('seamFeed');
+    const statusEl = document.getElementById('seamStatus');
+    const infoEl = document.getElementById('seamInfo');
+    const pageEl = document.getElementById('pageStatus');
+
+    const timeline = buildTimeline(RAW_MESSAGES, { page: 0, pageSize: 8 });
+
+    if (!timeline.ok || timeline.items.length === 0) {
+      feed.innerHTML = '<div class="generalChatEmpty"><strong>Ошибка seam adapter</strong>'
+        + '<span>Не удалось адаптировать сообщения.</span></div>';
+      statusEl.textContent = 'Seam adapter: ошибка';
+    } else {
+      feed.innerHTML = timeline.items.map((item) => `
+        <article class="generalChatMessage" data-kind="${escapeHtml(item.kind)}" data-entity-id="${escapeHtml(item.entityId)}" data-seam="true">
+          <div class="generalChatMessageMeta">
+            <strong>${escapeHtml(item.author)}</strong>
+            <time>${escapeHtml(item.time)}</time>
+          </div>
+          <div class="generalChatMessageText">${escapeHtml(item.text)}</div>
+          <span class="generalChatTestBadge">SEAM · R399</span>
+        </article>`).join('');
+
+      statusEl.textContent = `SEAM PREVIEW · contract PR462@${timeline.items.length > 0 ? '5b42ca7' : '?'} → renderer PR453`;
+      infoEl.textContent = `${timeline.items.length} из ${timeline.total} · страница ${timeline.page + 1}/${timeline.pageCount}`;
+      pageEl.textContent = `${timeline.rejected.length} отклонено`;
+      feed.scrollTop = feed.scrollHeight;
+    }
+  </script>
+</body>
+</html>
