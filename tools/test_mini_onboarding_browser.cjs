@@ -137,7 +137,7 @@ async function memoPrivateDesktopOverlay(browser,origin,tree){
   await p.evaluate(()=>{Game.UI.stopLoops();Game.UI.openDM("npc_meme");Game.UI.setPanelSize("dm","medium");Game.UI.renderAll();});
   assert.equal(await p.evaluate(()=>Game.UI.isMobilePanelMode()),false);
   assert.equal(await p.evaluate(()=>Game.OrdinaryStickers.validNpcDmInput(Game.__S,"npc_meme",Game.__S.players.npc_meme.name,"npc_meme","046-0001")),true);
-  await p.evaluate(()=>{Game.UI.setPanelSize("events","full");Game.UI.renderAll();Game.UI.updatePanelOverlayState();});
+  await p.evaluate(()=>{Game.UI.setPanelSize("events","max");Game.UI.renderAll();Game.UI.updatePanelOverlayState();});
   await p.waitForFunction(()=>document.getElementById("blocks").classList.contains("has-overlay-panel")&&!document.getElementById("dmBlock").classList.contains("panel--full"));
   const observed=await p.evaluate(()=>{const S=Game.__S,n=S.players.npc_meme,before=S.dm.logs.npc_meme?.length||0,old=Math.random;Math.random=()=>0.1;let emitted;try{emitted=Game.OrdinaryStickers.maybeNpcDmSticker(n);}finally{Math.random=old;}return {emitted,before,after:S.dm.logs.npc_meme?.length||0,open:S.dm.open,active:S.dm.activeId};});
   assert.equal(observed.emitted,false);assert.equal(observed.before,observed.after);assert.equal(observed.open,true);assert.equal(observed.active,"npc_meme");
