@@ -5,7 +5,7 @@ const read=n=>fs.readFileSync(new URL('../'+tree+'/'+rel[n],import.meta.url),'ut
 const fixtureCatalogue=await import(new URL("../"+tree+"/ui/ordinary-sticker-picker.mjs",import.meta.url));
 function fresh(mode="ordinary", existingStore, name="Fictional player", initialClock=1700000000000, failApply=false, earlyRoster=false, lateResolver=false){let clock=initialClock,q=[],fallback=0.5;class FixtureDate extends Date{constructor(...args){super(...(args.length?args:[clock]))}static now(){return clock;}}
  const math=Object.create(Math);math.random=()=>q.length?q.shift():fallback;const listeners=new Map();
- const Game={},store=existingStore||new Map(mode==="signed"?[["asynchronia.socialBattles.v1",JSON.stringify({enabled:true,apiOrigin:"http://127.0.0.1:4321"})]]:[]),ctx={Game,addEventListener:(name,fn)=>listeners.set(name,fn),location:{origin:"http://127.0.0.1:1234",hostname:"127.0.0.1",pathname:"/AsyncScene/"},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},Date:FixtureDate,Math:math,console:{log(){},warn(){},error(){}},URLSearchParams,setTimeout(){return 1},clearTimeout(){},setInterval(){return 1},clearInterval(){}};ctx.window=ctx;store.set("AsyncScene_direct_default_nickname_v1",name);vm.createContext(ctx);
+ const Game={},store=existingStore||new Map(mode==="signed"?[["asynchronia.socialBattles.v1",JSON.stringify({enabled:true,apiOrigin:"http://127.0.0.1:4321"})]]:[]),ctx={Game,addEventListener:(name,fn)=>listeners.set(name,fn),location:{origin:"http://127.0.0.1:1234",hostname:"127.0.0.1",pathname:"/AsyncScene/"},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},Date:FixtureDate,Math:math,URL,console:{log(){},warn(){},error(){}},URLSearchParams,setTimeout(){return 1},clearTimeout(){},setInterval(){return 1},clearInterval(){}};ctx.window=ctx;store.set("AsyncScene_direct_default_nickname_v1",name);vm.createContext(ctx);
  for(const n of ['util.js','social-config.js','ordinary-world.js','data.js','light-onboarding-state.js','light-onboarding-tactics.js','state.js','npcs.js','ordinary-territory.js','local-draft-duel.js','conflict-core.js','conflict-economy.js','events.js','tactical-resolver.js','tactical-lifecycle.js','ordinary-history.js']) {if(lateResolver&&n==='tactical-resolver.js')continue;let source=read(n);if(failApply&&n==="conflict-economy.js"){const needle='const S=Game.__S;if(S?.isStarted||S?.flags?.started)throw Error("ordinary economy restore after start");';assert.equal(source.split(needle).length,2);source=source.replace(needle,needle+'throw Error("fictional second owner failure");');}vm.runInContext(source,ctx,{filename:n});}
  vm.runInContext(fs.readFileSync(new URL('../'+tree+'/conflict/conflict-api.js',import.meta.url),'utf8'),ctx,{filename:'conflict-api.js'});
  vm.runInContext(fs.readFileSync(new URL('../'+tree+'/ui/mini-onboarding.js',import.meta.url),'utf8'),ctx,{filename:'mini-onboarding.js'});
@@ -129,4 +129,39 @@ test("Memologist sticker: existing ordinary sender, separate NPC provenance and 
  assert.equal(r.resume.kind,"ready");assert.equal(r.s.chat.at(-1).id,row.id);assert.equal(r.s.chat.at(-1).speakerId,n.id);
  assert.equal(r.Game._ConflictEconomy.sumPointsSnapshot().total,before);
  console.log(tree+" MINI_OB_NATIVE_MEMO_STICKER_PROVENANCE_PASS");
+});
+
+test("Memologist native private sticker: real typed peer, visible ordinary context and exact persistence",()=>{
+ const name="Мемолог",f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,S=f.s,O=G.OrdinaryStickers;
+ G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};const guide=G.LightOnboardingState.ID;
+ assert.equal(W.beginLightOnboarding().kind,"saved");const n=S.players.npc_meme;
+ assert.equal(O.maybeNpcDmSticker(n),false);
+ for(const [event,value] of [["reply","hi"],["challenge",guide],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
+ assert.equal(G.Conflict.settleLightOnboarding().ok,true);G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:guide,sourceTag:"light_onboarding"});assert.equal(W.closeLightOnboardingScene().kind,"saved");
+ const peer=S.players.npc_meme,balance=G._ConflictEconomy.sumPointsSnapshot().total,lastPlayer=S.lastPlayerMessageAt,rep=S.rep;S.dm.open=true;S.dm.activeId=peer.id;S.dm.withId=peer.id;
+ G.UI.isMobilePanelMode=()=>false;G.UI.isPanelCollapsed=()=>true;
+ assert.equal(O.maybeNpcDmSticker(peer),false);assert.equal(O.validNpcDmInput(S,peer.id,peer.name,peer.id,"046-0001"),false);
+ G.UI.isPanelCollapsed=()=>false;
+ assert.equal(O.maybeNpcDmSticker(peer),false); // no actual visible DOM
+ let overlay=false,full=false,selected=false,connected=true,offscreen=false;
+ const rect=()=>({left:0,right:200,top:offscreen?900:20,bottom:offscreen?1050:300}),log={get isConnected(){return connected;},getClientRects:()=>[rect()],getBoundingClientRect:rect},block={isConnected:true,contains:el=>el===log,getClientRects:()=>[rect()],getBoundingClientRect:rect,classList:{contains:k=>k==="panel--full"&&full}},blocks={classList:{contains:k=>k==="has-overlay-panel"&&overlay}},tab={getAttribute:k=>k==="aria-selected"&&selected?"true":"false"};
+ f.ctx.document={visibilityState:"visible",getElementById:id=>({dmBlock:block,dmLog:log,blocks,mobileTabDm:tab})[id]};f.ctx.innerWidth=390;f.ctx.innerHeight=844;
+ overlay=true;assert.equal(O.maybeNpcDmSticker(peer),false);overlay=false;
+ offscreen=true;assert.equal(O.maybeNpcDmSticker(peer),false);offscreen=false;
+ connected=false;assert.equal(O.maybeNpcDmSticker(peer),false);connected=true;
+ f.ctx.document.visibilityState="hidden";assert.equal(O.maybeNpcDmSticker(peer),false);f.ctx.document.visibilityState="visible";
+ G.UI.isMobilePanelMode=()=>true;assert.equal(O.maybeNpcDmSticker(peer),false);selected=true;assert.equal(O.validNpcDmInput(S,peer.id,peer.name,peer.id,"046-0001"),true);G.UI.isMobilePanelMode=()=>false;
+ assert.equal(O.maybeNpcDmSticker({...peer}),false);
+ const count=S.dm.logs[peer.id]?.length||0;
+ G.__A.pushDm(peer.id,peer.name,"",{isSystem:false,playerId:"me",stickerId:"046-0001"});
+ G.__A.pushDm(peer.id,peer.name,"not a sticker",{isSystem:false,playerId:peer.id,stickerId:"046-0001"});
+ G.__A.pushDm(peer.id,peer.name,"",{isSystem:false,playerId:peer.id,stickerId:"unknown"});
+ assert.equal(S.dm.logs[peer.id]?.length||0,count);
+ f.random([0.1,0.3,0.5]);assert.equal(O.maybeNpcDmSticker(peer),true);
+ const row=S.dm.logs[peer.id].at(-1);assert.equal(row.playerId,peer.id);assert.equal(row.name,peer.name);assert.equal(row.text,"");assert.ok(O.validNpcDmRow(row,peer,true));assert.equal(O.validNpcDmRow(row,peer,false),false);assert.equal(O.validNpcDmRow({...row,from:name},peer,true),false);assert.equal(O.savedIncomingDm(row,name,peer),false);assert.equal(O.validOwnDmText(row,name),false);assert.equal(S.progress.miniOnboarding?.learned?.sticker,undefined);assert.equal(S.progress.miniOnboarding?.learned?.privateChat,undefined);assert.equal(S.lastPlayerMessageAt,lastPlayer);assert.equal(S.rep,rep);assert.equal(G._ConflictEconomy.sumPointsSnapshot().total,balance);
+ const saved=JSON.parse(f.store.get("AsyncScene_ordinary_world_v1:"+encodeURIComponent(name))).checkpoint.state;assert.deepEqual(JSON.parse(JSON.stringify(row)),saved.ordinaryDmHistory[peer.id].at(-1));
+ assert.equal(O.validDmHistory(saved.ordinaryDmHistory,saved.players,name,false,false),false);assert.equal(O.validDmHistory(saved.ordinaryDmHistory,saved.players,name,false,true),true);
+ assert.equal(f.hide().kind,"saved");const r=fresh("ordinary",f.store,name,f.clock()+1);assert.equal(r.resume.kind,"ready");assert.equal(r.s.dm.logs[peer.id].filter(x=>x.id===row.id).length,1);
+ const img=r.Game.OrdinaryStickers.renderDmSticker({baseURI:"http://127.0.0.1:1234/AsyncScene/",createElement:()=>({dataset:{}})},r.s.dm.logs[peer.id].at(-1),peer.id);assert.ok(img);assert.match(img.src,/\/stickers\//);assert.equal(r.Game._ConflictEconomy.sumPointsSnapshot().total,balance);
+ console.log(tree+" MINI_OB_NATIVE_MEMO_PRIVATE_STICKER_PASS");
 });

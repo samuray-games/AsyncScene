@@ -82,6 +82,34 @@ for(const tree of ["docs","AsyncScene/Web"]){
   f.Game.OrdinaryWorld.captureConfirmed();assert.equal(f.saved().learned.colorO,true);assert.equal(f.saved().learned.authored,true);assert.equal(f.saved().learned.colorY,undefined);
   assert.ok(f.notice().includes("Оранжевый"));assert.ok(f.notice().includes("Судьи"));
  });
+ test(tree+" authored editor cue is optional, confirmed-world scoped and separate from completion",()=>{
+  const f=setup(tree),M=f.Game.MiniOnboarding;
+  assert.equal(M.authoredCueAvailable(battle(f,"before-confirm")),false);
+  f.s.battles=[];assert.equal(f.Game.OrdinaryWorld.captureConfirmed().kind,"saved");
+  const b=battle(f);assert.equal(M.authoredCueAvailable(b),true);
+  assert.equal(M.authoredCueDismissed(b),false);
+  assert.equal(M.authoredCueAvailable(battle(f,"b2","npc2")),true);
+  assert.equal(M.authoredCueAvailable(battle(f,"guide-battle","guide")),false);
+  assert.equal(M.authoredCueAvailable(battle(f,"villain-battle","villain")),false);
+  f.reason("FLAG_ON");assert.equal(M.authoredCueAvailable(b),false);f.reason("FLAG_OFF");
+  f.failWrite(true);assert.equal(M.dismissAuthoredCue(b),false);
+  assert.equal(M.authoredCueDismissed(b),true);f.failWrite(false);
+  const snapshot=f.storage.get(key);assert.equal(M.dismissAuthoredCue(b),true);
+  assert.equal(f.storage.get(key),snapshot);
+  assert.equal(M.authoredCueDismissed(b),true);
+  assert.equal(f.saved()?.learned?.authored,undefined);
+  f.close();
+  const re=setup(tree,f.storage),RM=re.Game.MiniOnboarding,pending=battle(re,"b3","npc2");
+  assert.equal(RM.authoredCueAvailable(pending),true);
+  assert.equal(RM.authoredCueDismissed(pending),true);
+  pending.localDraftExchange={actorRanks:{},authoredText:false};
+  assert.equal(RM.noteRevealed(pending),false);assert.equal(RM.authoredCueAvailable(pending),false);
+  assert.equal(re.saved()?.learned?.authored,undefined);
+  const unconfirmed=setup(tree);unconfirmed.s.progress.lightOnboarding.battleId="unconfirmed";
+  assert.equal(unconfirmed.Game.MiniOnboarding.authoredCueAvailable(battle(unconfirmed)),false);
+  const malformed=setup(tree);malformed.s.progress.miniOnboarding={version:1,learned:{fake:true}};
+  assert.equal(malformed.Game.MiniOnboarding.authoredCueAvailable(battle(malformed)),false);
+ });
  test(tree+" crowd guide uses confirmed world receipt without saving an active dispute",()=>{
   const f=setup(tree),M=f.Game.MiniOnboarding;
   assert.equal(f.Game.OrdinaryWorld.captureConfirmed().kind,"saved");const checkpoint=f.storage.get(key);
@@ -142,6 +170,15 @@ for(const tree of ["docs","AsyncScene/Web"]){
    vm.runInNewContext(src.slice(start,end)+"\nscheduleNpcDm();",{Game,UI,getStateSafe:()=>st,isLive:()=>mode!=="paused",autoNpcAllowed:()=>true,npcDmTimer:null,Date:{now:()=>100000},setTimeout:fn=>{timers.push(fn);return timers.length;}});
    assert.equal(timers.length,1);timers.shift()();assert.equal(timers.length,1);
    assert.deepEqual(calls,mode==="positive"?[["append","npc_sad","incoming"],["render"]]:[]);
+  }
+ });
+ test(tree+" scheduler uses one NPC sticker or existing text fallback, never both",()=>{
+  const src=readFileSync(resolve(repo,tree,"ui/ui-loops.js"),"utf8");const start=src.indexOf("    function scheduleNpcDm() {"),end=src.indexOf("    function pickBattleOpponentId",start);
+  for(const sent of [true,false]){
+   const calls=[],timers=[],npc={id:"npc_meme",name:"Мемолог",role:"crowd"},st={npc:{lastDmAt:0}};
+   const Game={NPC:{pickReactingNpc:()=>npc,generateDmLine:()=>"existing text"},OrdinaryStickers:{maybeNpcDmSticker(n){assert.equal(n,npc);if(sent)calls.push("sticker");return sent;}},__A:{pushDm(){calls.push("text");}}};
+   vm.runInNewContext(src.slice(start,end)+"\nscheduleNpcDm();",{Game,UI:{requestRenderAll(){calls.push("render");}},getStateSafe:()=>st,isLive:()=>true,autoNpcAllowed:()=>true,npcDmTimer:null,Date:{now:()=>100000},setTimeout:fn=>{timers.push(fn);return timers.length;}});
+   timers.shift()();assert.deepEqual(calls,sent?["sticker","render"]:["text","render"]);assert.equal(st.npc.lastDmAt,100000);assert.equal(timers.length,1);
   }
  });
  test(tree+" exact hook loading and no normal-game unrelated source changes",()=>{

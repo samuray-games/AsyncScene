@@ -209,6 +209,9 @@
     picks.set(battle, choice);
     const status = el("div");
     status.setAttribute("role", "status");
+    const authoredCueAllowed=Game.MiniOnboarding?.authoredCueAvailable?.(battle)===true&&
+      Game.MiniOnboarding?.authoredCueDismissed?.(battle)===false;
+    let authoredCue=null;
     const commitOpenEditors = [];
     const reveal = control("Раскрыть бой", () => {
       if (!choice.attack || !choice.defense) return;
@@ -226,7 +229,10 @@
       }
     });
     reveal.classList.add("localDraftReveal");
-    const update = () => { reveal.disabled = !choice.attack || !choice.defense; };
+    const update = () => {
+      reveal.disabled = !choice.attack || !choice.defense;
+      if(authoredCue)authoredCue.hidden=!choice.attack&&!choice.defense;
+    };
     const group = (key, label, options) => {
       const box = el("div", null, "localDraftBubble isMine isPick");
       box.dataset.duelSide = "me";
@@ -320,6 +326,24 @@
       group("defense", "Я защищаюсь", defenseChoices);
     }
     Array.from(turns.children).forEach((row, step) => { row.dataset.duelStep = String(step + 1); });
+    if(authoredCueAllowed){
+      authoredCue=el("aside",null,"localDraftAuthoredCue");
+      authoredCue.setAttribute("role","note");
+      authoredCue.style.gridColumn="1 / -1";
+      authoredCue.style.minWidth="0";
+      authoredCue.style.overflowWrap="anywhere";
+      const copy=el("p","Выбранную реплику можно отредактировать. Это необязательно.");
+      const dismiss=control("×",()=>{
+        // Even on storage refusal, do not trap the player in this optional UI.
+        Game.MiniOnboarding?.dismissAuthoredCue?.(battle);
+        authoredCue.remove();
+      });
+      dismiss.setAttribute("aria-label","Скрыть подсказку о редактировании реплики");
+      dismiss.style.minHeight="44px";
+      dismiss.style.minWidth="44px";
+      authoredCue.append(copy,dismiss);
+      turns.append(authoredCue);
+    }
     update();
     card.append(reveal, status);
     return true;

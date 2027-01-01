@@ -11,7 +11,7 @@ jobs:
       github.repository == 'samuray-games/AsyncScene' &&
       github.event.pull_request.base.repo.full_name == github.repository &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.pull_request.head.ref == 'dot/light-onboarding-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-fix-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-legacy-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-reveal-pause-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-first-intent-20270101' || github.event.pull_request.head.ref == 'dot/legacy-chat-personalization-20270101' || github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225' || github.event.pull_request.head.ref == 'dot/mini-onboarding-20270101')
+      (github.event.pull_request.head.ref == 'dot/light-onboarding-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-fix-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-legacy-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-reveal-pause-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-first-intent-20270101' || github.event.pull_request.head.ref == 'dot/legacy-chat-personalization-20270101' || github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225' || github.event.pull_request.head.ref == 'dot/mini-onboarding-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-private-stickers-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-authored-cue-20270101')
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -43,7 +43,7 @@ jobs:
       github.repository == 'samuray-games/AsyncScene' &&
       github.event.pull_request.base.repo.full_name == github.repository &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.pull_request.head.ref == 'dot/light-onboarding-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-fix-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-legacy-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-reveal-pause-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-first-intent-20270101' || github.event.pull_request.head.ref == 'dot/legacy-chat-personalization-20270101' || github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225' || github.event.pull_request.head.ref == 'dot/mini-onboarding-20270101')
+      (github.event.pull_request.head.ref == 'dot/light-onboarding-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-fix-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-legacy-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-reveal-pause-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-first-intent-20270101' || github.event.pull_request.head.ref == 'dot/legacy-chat-personalization-20270101' || github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225' || github.event.pull_request.head.ref == 'dot/mini-onboarding-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-private-stickers-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-authored-cue-20270101')
     strategy:
       fail-fast: false
       matrix:
@@ -90,7 +90,7 @@ jobs:
       github.repository == 'samuray-games/AsyncScene' &&
       github.event.pull_request.base.repo.full_name == github.repository &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.pull_request.head.ref == 'dot/mini-onboarding-20270101' || github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225')
+      (github.event.pull_request.head.ref == 'dot/mini-onboarding-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-private-stickers-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-authored-cue-20270101' || github.event.pull_request.head.ref == 'dot/ordinary-joint-server-draft-20261225')
     strategy:
       fail-fast: false
       matrix:
@@ -120,11 +120,11 @@ jobs:
           trap 'rm -f "$log"' EXIT
           for tree in docs AsyncScene/Web; do
             POLEMIA_TEST_TREE="$tree" node --test tools/test_mini_onboarding_native.mjs | tee "$log"
-            for marker in MINI_OB_FIRST_REAL_NATIVE_BOTH_INITIATORS_PASS MINI_OB_NATIVE_INCOMING_DISCOVERY_PASS MINI_OB_NATIVE_MEMO_STICKER_PROVENANCE_PASS; do grep -Fxq "$tree $marker" "$log"; done
+            for marker in MINI_OB_FIRST_REAL_NATIVE_BOTH_INITIATORS_PASS MINI_OB_NATIVE_INCOMING_DISCOVERY_PASS MINI_OB_NATIVE_MEMO_STICKER_PROVENANCE_PASS MINI_OB_NATIVE_MEMO_PRIVATE_STICKER_PASS; do grep -Fxq "$tree $marker" "$log"; done
           done
           npm ci --ignore-scripts --no-audit --no-fund
           if [ "$BROWSER_ENGINE" = webkit ]; then npx playwright install --with-deps webkit; else export CHROMIUM="$(command -v chromium || command -v google-chrome)"; test -n "$CHROMIUM"; fi
           node tools/test_mini_onboarding_browser.cjs | tee "$log"
           for tree in docs AsyncScene/Web; do
-            for marker in MINI_OB_BROWSER_GUIDE_AND_FIRST_BATTLE_PASS MINI_OB_BROWSER_INCOMING_VISIBLE_ONLY_PASS MINI_OB_BROWSER_MEMO_NATURAL_STICKER_PASS; do grep -Fxq "$tree $marker" "$log"; done
+            for marker in MINI_OB_BROWSER_GUIDE_AND_FIRST_BATTLE_PASS MINI_OB_BROWSER_INCOMING_VISIBLE_ONLY_PASS MINI_OB_BROWSER_MEMO_NATURAL_STICKER_PASS MINI_OB_BROWSER_MEMO_PRIVATE_STICKER_PASS MINI_OB_BROWSER_MEMO_PRIVATE_OVERLAY_DENIAL_PASS MINI_OB_BROWSER_AUTHORED_CUE_PASS; do grep -Fxq "$tree $marker" "$log"; done
           done
