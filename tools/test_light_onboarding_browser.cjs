@@ -71,6 +71,8 @@ async function run(browser,tree){
   await call.tap();
   await waitPhase(p,"choosing");
   await p.locator("#lightObCard").waitFor({state:"visible"});
+  assert.ok((await p.locator("#lightObCard").innerText()).includes("Емия (Ⓔ) — местная монета."));
+
   await p.locator("#lightObBattleLink").waitFor({state:"visible"});
   assert.ok(await p.locator("#chatLog").isVisible());
   await p.waitForFunction(()=>!document.getElementById("app").hasAttribute("data-chat-focus"));
@@ -110,6 +112,10 @@ async function run(browser,tree){
   console.log(tree+" LIGHT_OB_REVEAL_PAUSE_RELOAD_BROWSER_PASS");
   await p.waitForFunction(()=>Game.__S.progress.lightOnboarding.sceneClosed===true,null,{timeout:15000});
   await row(p,"farewell").waitFor({state:"visible"});
+  const coin=p.locator('#balance [data-profile-stat="points"] .emiaCoin');
+  assert.equal(await coin.textContent(),"Е");
+  const info=await coin.evaluate(el=>({bg:getComputedStyle(el).backgroundImage,aria:el.getAttribute("aria-label"),w:el.getBoundingClientRect().width,h:el.getBoundingClientRect().height}));
+  assert.ok(info.bg.includes("linear-gradient")&&info.aria.includes("емия")&&info.w>0&&info.h>0);
   assert.deepEqual(await p.evaluate(()=>Game.__S.chat.filter(x=>/^light-ob-v1:explain[1-5]$/.test(x.id)).map(x=>x.id)),["light-ob-v1:explain1","light-ob-v1:explain2","light-ob-v1:explain3","light-ob-v1:explain4","light-ob-v1:explain5"]);
   for(const id of ["greeting","expand","challenge","explain1","explain2","explain3","explain4","explain5","farewell"])assert.equal(await row(p,id).count(),1);
   assert.ok(await p.locator("#mobileTabDm").isVisible());assert.ok(await p.locator("#mobileTabEvents").isVisible());
