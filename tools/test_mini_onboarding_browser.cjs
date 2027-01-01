@@ -201,7 +201,26 @@ async function run(browser,tree){
   await p.evaluate(()=>{Game.Data.pick=window.fixturePick;});
   const host=p.locator(await p.evaluate(id=>"#chatLog .inlineNpcChatDuel[data-inline-npc-duel="+CSS.escape(id)+"]",bid));await host.waitFor({state:"visible"});
   const card=host.locator(".localDraftCard"),groups=card.locator(".isPick .localDraftChoices");
-  await groups.nth(0).locator("button").first().tap();await groups.nth(1).locator("button").first().tap();
+  const authoredCue=card.locator(".localDraftAuthoredCue");
+  assert.equal(await authoredCue.isVisible(),false);
+  await groups.nth(0).locator("button").first().tap();
+  await authoredCue.waitFor({state:"visible"});
+  assert.equal(await authoredCue.locator("p").innerText(),"Выбранную реплику можно отредактировать. Это необязательно.");
+  const geometry=await authoredCue.evaluate(el=>{
+   const a=el.getBoundingClientRect(),p=el.parentElement.getBoundingClientRect(),b=el.querySelector("button").getBoundingClientRect();
+   return {cue:a.width,turns:p.width,buttonW:b.width,buttonH:b.height,scroll:el.scrollWidth,client:el.clientWidth};
+  });
+  assert.ok(geometry.cue>=geometry.turns*0.9,"cue must span the 12-column turns grid");
+  assert.ok(geometry.buttonW>=44&&geometry.buttonH>=44);
+  assert.ok(geometry.scroll<=geometry.client+1,"cue must not overflow its own width");
+  assert.equal(await card.locator("textarea").count(),0);
+  assert.equal(await p.evaluate(()=>Game.__S.progress.miniOnboarding?.learned?.authored),undefined);
+  const ordinaryTemplate=await card.locator(".localDraftPreview").first().innerText();
+  await authoredCue.getByRole("button",{name:"Скрыть подсказку о редактировании реплики",exact:true}).tap();
+  assert.equal(await card.locator(".localDraftPreview").first().innerText(),ordinaryTemplate);
+  assert.equal(await authoredCue.count(),0);
+  assert.equal(await p.evaluate(()=>Game.__S.progress.miniOnboarding?.learned?.authored),undefined);
+  await groups.nth(1).locator("button").first().tap();
   assert.equal(await p.locator("#miniObNotice").count(),0);assert.equal(await p.locator("#miniObGuideButton").count(),0);
   await card.locator(".localDraftPreview").first().tap();await card.locator("textarea").fill("Мой вымышленный довод.");await card.locator("textarea").press("Enter");
   await card.getByRole("button",{name:"Раскрыть бой",exact:true}).tap();
@@ -235,6 +254,7 @@ async function run(browser,tree){
   },bid);
   assert.equal(saved.battle?.finished,true);assert.equal(saved.battle?.resolved,true);
   assert.equal(saved.lesson?.learned?.firstBattle,saved.battle.result);
+  assert.equal(saved.lesson?.learned?.authored,true);
   const notice=p.locator("#miniObNoticeText");
   await notice.waitFor({state:"visible"});const beforeNotice=await notice.innerText();assert.ok(beforeNotice.includes("самостоятельный спор")||beforeNotice.includes("ничьей"));
   // Readback after normal reload: one receipt, same battle and actual visible lessons.
@@ -252,6 +272,7 @@ async function run(browser,tree){
   await message.waitFor({state:"visible"});assert.ok((await message.innerText()).includes("Ты участник"));
   assert.deepEqual(errors,[]);
   console.log(tree+" MINI_OB_BROWSER_GUIDE_AND_FIRST_BATTLE_PASS");
+  console.log(tree+" MINI_OB_BROWSER_AUTHORED_CUE_PASS");
   await incomingVisibility(browser,origin,tree);
   await memoStickerVisibility(browser,origin,tree);
   await memoPrivateStickerVisibility(browser,origin,tree);

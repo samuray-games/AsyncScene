@@ -82,6 +82,34 @@ for(const tree of ["docs","AsyncScene/Web"]){
   f.Game.OrdinaryWorld.captureConfirmed();assert.equal(f.saved().learned.colorO,true);assert.equal(f.saved().learned.authored,true);assert.equal(f.saved().learned.colorY,undefined);
   assert.ok(f.notice().includes("Оранжевый"));assert.ok(f.notice().includes("Судьи"));
  });
+ test(tree+" authored editor cue is optional, confirmed-world scoped and separate from completion",()=>{
+  const f=setup(tree),M=f.Game.MiniOnboarding;
+  assert.equal(M.authoredCueAvailable(battle(f,"before-confirm")),false);
+  f.s.battles=[];assert.equal(f.Game.OrdinaryWorld.captureConfirmed().kind,"saved");
+  const b=battle(f);assert.equal(M.authoredCueAvailable(b),true);
+  assert.equal(M.authoredCueDismissed(b),false);
+  assert.equal(M.authoredCueAvailable(battle(f,"b2","npc2")),true);
+  assert.equal(M.authoredCueAvailable(battle(f,"guide-battle","guide")),false);
+  assert.equal(M.authoredCueAvailable(battle(f,"villain-battle","villain")),false);
+  f.reason("FLAG_ON");assert.equal(M.authoredCueAvailable(b),false);f.reason("FLAG_OFF");
+  f.failWrite(true);assert.equal(M.dismissAuthoredCue(b),false);
+  assert.equal(M.authoredCueDismissed(b),true);f.failWrite(false);
+  const snapshot=f.storage.get(key);assert.equal(M.dismissAuthoredCue(b),true);
+  assert.equal(f.storage.get(key),snapshot);
+  assert.equal(M.authoredCueDismissed(b),true);
+  assert.equal(f.saved()?.learned?.authored,undefined);
+  f.close();
+  const re=setup(tree,f.storage),RM=re.Game.MiniOnboarding,pending=battle(re,"b3","npc2");
+  assert.equal(RM.authoredCueAvailable(pending),true);
+  assert.equal(RM.authoredCueDismissed(pending),true);
+  pending.localDraftExchange={actorRanks:{},authoredText:false};
+  assert.equal(RM.noteRevealed(pending),false);assert.equal(RM.authoredCueAvailable(pending),false);
+  assert.equal(re.saved()?.learned?.authored,undefined);
+  const unconfirmed=setup(tree);unconfirmed.s.progress.lightOnboarding.battleId="unconfirmed";
+  assert.equal(unconfirmed.Game.MiniOnboarding.authoredCueAvailable(battle(unconfirmed)),false);
+  const malformed=setup(tree);malformed.s.progress.miniOnboarding={version:1,learned:{fake:true}};
+  assert.equal(malformed.Game.MiniOnboarding.authoredCueAvailable(battle(malformed)),false);
+ });
  test(tree+" crowd guide uses confirmed world receipt without saving an active dispute",()=>{
   const f=setup(tree),M=f.Game.MiniOnboarding;
   assert.equal(f.Game.OrdinaryWorld.captureConfirmed().kind,"saved");const checkpoint=f.storage.get(key);
