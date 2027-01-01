@@ -53,6 +53,22 @@ for(const tree of ["docs","AsyncScene/Web"]){
   const btn=f.document.getElementById("miniObNotice").children[1];btn.click();assert.equal(f.notice(),undefined);
   M.renderSavedLessons();assert.equal(f.notice(),undefined);
  });
+ test(tree+" crowd receipt labels are distinct and direct receipt is refused",()=>{
+  const f=setup(tree),W=f.Game.OrdinaryWorld,M=f.Game.MiniOnboarding;
+  const b=battle(f,"crowd-proof");Object.assign(b,{fromThem:false,localDraftExchange:{verdict:"draw"},wasDraw:true,crowd:{ordinaryLocalBallot:true,decided:true,votesA:2,votesB:5,voters:{a:"a",b:"a",c:"b",d:"b",e:"b",f:"b",g:"b"},votersIds:["a","b","c","d","e","f","g"]}});
+  for(const id of b.crowd.votersIds)f.s.players[id]={id,npc:true,role:"crowd"};
+  f.money({byBattle:{"crowd-proof":[0,1,2,3]},journal:[
+   {battleId:"crowd-proof",sourceId:"me",targetId:"sink",reason:"battle_entry",amount:1},
+   {battleId:"crowd-proof",sourceId:"me",targetId:"npc",reason:"battle_win_take",amount:2,currency:"points"},
+   {battleId:"crowd-proof",sourceId:"me",targetId:"npc",reason:"crowd_vote_loser_penalty",amount:2,currency:"points"},
+   {battleId:"crowd-proof",sourceId:"crowd:crowd-proof",targetId:"me",reason:"crowd_vote_remainder_split_attacker",amount:1}]});
+  finish(b,"lose");assert.equal(M.stageBattleResult(b),true);
+  assert.equal(W.miniSavedFirstBattleCrowdMoney(),null);assert.equal(f.notice(),undefined);
+  assert.equal(W.captureConfirmed().kind,"saved");
+  assert.equal(W.miniSavedFirstBattleMoney(),null);assert.ok(f.notice().includes("Штраф по решению толпы списан: 2 💰."));
+  assert.ok(f.notice().includes("Из остатка голосов получено: 1 💰."));
+  f.document.getElementById("miniObNotice").children[1].click();M.renderSavedLessons();assert.equal(f.notice(),undefined);
+ });
  test(tree+" no fake battle or tutorial/signed/special role or nonterminal result",()=>{
   const f=setup(tree);const M=f.Game.MiniOnboarding;
   assert.equal(M.stageBattleResult(finish({id:"unknown",opponentId:"npc",localDraftMode:"two-role-v1"},"win")),false);
