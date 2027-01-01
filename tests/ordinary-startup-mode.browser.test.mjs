@@ -184,7 +184,7 @@ async function blocked(page,key){
         window.Game={SocialConfig:{ordinaryDraftConfig:()=>({enabled:true,apiOrigin:location.origin})},
          SocialSession:{getSession:async()=>({sessionId:'fixture-local-session'})},
          SocialApi:{create:()=>({me:async()=>{fixtureCounts.me++;if(first&&phase==='me')await held;return {actorId:'fictional-citizen',role:'citizen',ordinaryProgressMode:'server-owned',ordinaryProgress:{kind:'available'}};}})},
-         SocialBattles:{boot:async()=>{fixtureCounts.battles++;}},
+         SocialBattles:{boot:async()=>{fixtureCounts.battles++;const mount=Game.OrdinaryGameplayEntry.networkMount();if(!mount)throw Error("fixture battle mount missing");const marker=document.createElement("p");marker.id="fixtureBattleRendered";marker.textContent="Fictional battle panel";mount.append(marker);}},
          SocialSpectator:{getActive:()=>active,boot:async()=>{fixtureCounts.spectators++;active={dispose(){disposed=true;fixtureCounts.disposals++;}};if(first&&phase==='spectator'){await held;if(!disposed)fixtureCounts.latePaints++;}}}};
        </script><script src="/AsyncScene/ui/ordinary-gameplay-entry.local.js"></script><script>Game.OrdinaryGameplayEntry.showUnavailable();</script></body>`});
      }
@@ -205,7 +205,7 @@ async function blocked(page,key){
     await page.getByText('Режим изменился. Выбери локальную игру явно.',{exact:true}).waitFor({state:'visible'});assert.equal(loads,1);
     await page.evaluate(k=>localStorage.setItem(k,'server-owned'),pref);
     await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),retry.click()]);
-    await page.locator('#ordinaryNetworkBattleMount').waitFor({state:'visible'});await page.waitForFunction(()=>fixtureCounts.spectators===1);
+    await page.locator('#ordinaryNetworkBattleMount').waitFor({state:'visible'});await page.locator('#ordinaryNetworkBattleMount #fixtureBattleRendered').waitFor({state:'visible'});await page.waitForFunction(()=>fixtureCounts.spectators===1);
     assert.equal(await page.evaluate(()=>Game.OrdinaryGameplayEntry.acceptsSession('fixture-local-session')),true);
     assert.deepEqual(await page.evaluate(()=>fixtureCounts),{me:1,battles:1,spectators:1,disposals:0,latePaints:0});assert.equal(loads,2);
     assert.deepEqual(await page.evaluate(k=>[localStorage.getItem(k),localStorage.getItem('fixture-local-world')],pref),['server-owned','unchanged']);assert.deepEqual(errors,[]);
