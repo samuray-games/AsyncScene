@@ -848,7 +848,7 @@ window.Game = window.Game || {};
       return Game.System.deliver(opts.kind, opts.code, opts.ctx || {}, opts);
     }
     // Route stat-related system messages to top toasts.
-    if (msg.includes("💰")) {
+    if (msg.includes("💰") || msg.includes("Ⓔ")) {
       if (UI.showStatToast) { UI.showStatToast("points", msg); return; }
     }
     if (msg.includes("⚡")) {
@@ -938,11 +938,13 @@ window.Game = window.Game || {};
     ["influence", "rep", "points", "wins"].forEach((kind) => {
       const chip = bal.querySelector(`[data-profile-stat="${kind}"]`);
       const icon = chip ? chip.querySelector(".statIcon") : null;
-      const hint = titles[kind] || TOPBAR_STAT_TITLES_DEFAULT[kind] || "";
+      const baseHint = titles[kind] || TOPBAR_STAT_TITLES_DEFAULT[kind] || "";
+      const hint = kind === "points" ? baseHint + " · емия" : baseHint;
       if (icon) {
         icon.removeAttribute("title");
         icon.setAttribute("data-stat-hover-hint", hint);
-        icon.setAttribute("aria-label", hint);
+        const amountLabel = kind === "points" ? Game.MoneyLabel?.format?.(S.me?.points) : null;
+        icon.setAttribute("aria-label", amountLabel ? hint + ": " + amountLabel : hint);
         icon.setAttribute("tabindex", "0");
         icon.setAttribute("role", "img");
       }
@@ -1139,7 +1141,7 @@ window.Game = window.Game || {};
     const anchor = statAnchor(kind);
     if (!anchor) return null;
 
-    const icons = { influence: "⚡", rep: "⭐", points: "💰", wins: "🏆" };
+    const icons = { influence: "⚡", rep: "⭐", points: "Ⓔ", wins: "🏆" };
     const icon = icons[kind] || "";
     const sign = d > 0 ? "+" : "";
     const flavorKey = kind === "points"

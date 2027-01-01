@@ -48,7 +48,7 @@ for(const tree of ["docs","AsyncScene/Web"]){
   finish(b,"win");assert.equal(M.stageBattleResult(b),true);
   assert.equal(f.notice(),undefined);assert.equal(W.miniSavedFirstBattleMoney(),null);
   f.failWrite(true);assert.equal(W.captureConfirmed().kind,"unavailable");assert.equal(W.miniSavedFirstBattleMoney(),null);assert.equal(f.notice(),undefined);
-  f.failWrite(false);assert.equal(W.captureConfirmed().kind,"saved");assert.ok(f.notice().includes("За вызов списано: 1 💰. За победу получено: 2 💰."));
+  f.failWrite(false);assert.equal(W.captureConfirmed().kind,"saved");assert.ok(f.notice().includes("За вызов списано: 1 Ⓔ. За победу получено: 2 Ⓔ."));
   assert.equal(f.saved().firstBattleProof.battleId,"direct");
   const btn=f.document.getElementById("miniObNotice").children[1];btn.click();assert.equal(f.notice(),undefined);
   M.renderSavedLessons();assert.equal(f.notice(),undefined);
@@ -65,8 +65,8 @@ for(const tree of ["docs","AsyncScene/Web"]){
   finish(b,"lose");assert.equal(M.stageBattleResult(b),true);
   assert.equal(W.miniSavedFirstBattleCrowdMoney(),null);assert.equal(f.notice(),undefined);
   assert.equal(W.captureConfirmed().kind,"saved");
-  assert.equal(W.miniSavedFirstBattleMoney(),null);assert.ok(f.notice().includes("Штраф по решению толпы списан: 2 💰."));
-  assert.ok(f.notice().includes("Из остатка голосов получено: 1 💰."));
+  assert.equal(W.miniSavedFirstBattleMoney(),null);assert.ok(f.notice().includes("Штраф по решению толпы списан: 2 Ⓔ."));
+  assert.ok(f.notice().includes("Из остатка голосов получено: 1 Ⓔ."));
   f.document.getElementById("miniObNotice").children[1].click();M.renderSavedLessons();assert.equal(f.notice(),undefined);
  });
  test(tree+" no fake battle or tutorial/signed/special role or nonterminal result",()=>{

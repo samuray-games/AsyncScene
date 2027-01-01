@@ -237,13 +237,13 @@ function renderSavedLessons(){
   const direct=G.OrdinaryWorld?.miniSavedFirstBattleMoney?.();
   const crowd=direct?null:G.OrdinaryWorld?.miniSavedFirstBattleCrowdMoney?.();
   const money=direct||crowd;
-  if(!money)return outcomes[v];
+  if(!money||!["win","lose"].includes(v))return outcomes[v];
   const lines=[];
-  if(money.entry!==null)lines.push("За вызов списано: "+money.entry+" 💰.");
-  lines.push(v==="win"?"За победу получено: "+money.resultAmount+" 💰.":"За поражение списано: "+money.resultAmount+" 💰.");
+  if(money.entry!==null)lines.push("За вызов списано: "+money.entry+" Ⓔ.");
+  lines.push(v==="win"?"За победу получено: "+money.resultAmount+" Ⓔ.":"За поражение списано: "+money.resultAmount+" Ⓔ.");
   if(crowd){
-   lines.push(v==="win"?"Штраф проигравшего получен: "+crowd.penaltyAmount+" 💰.":"Штраф по решению толпы списан: "+crowd.penaltyAmount+" 💰.");
-   if(crowd.remainderAmount!==null)lines.push("Из остатка голосов получено: "+crowd.remainderAmount+" 💰.");
+   lines.push(v==="win"?"Штраф проигравшего получен: "+crowd.penaltyAmount+" Ⓔ.":"Штраф по решению толпы списан: "+crowd.penaltyAmount+" Ⓔ.");
+   if(crowd.remainderAmount!==null)lines.push("Из остатка голосов получено: "+crowd.remainderAmount+" Ⓔ.");
   }
   return outcomes[v]+"\n"+lines.join(" ");
  }).join("\n");if(body.textContent!==txt)body.textContent=txt;}

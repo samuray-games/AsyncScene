@@ -11,7 +11,7 @@ jobs:
       github.repository == 'samuray-games/AsyncScene' &&
       github.event.pull_request.base.repo.full_name == github.repository &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.pull_request.head.ref == 'dot/light-onboarding-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-fix-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-legacy-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-reveal-pause-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-first-intent-20270101' || github.event.pull_request.head.ref == 'dot/legacy-chat-personalization-20270101' || (github.event.pull_request.head.ref == 'dot/mini-onboarding-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-private-stickers-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-authored-cue-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-real-viewer-test-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-direct-money-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-crowd-money-20270101'))
+      (github.event.pull_request.head.ref == 'dot/light-onboarding-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-fix-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-legacy-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-reveal-pause-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-first-intent-20270101' || github.event.pull_request.head.ref == 'dot/legacy-chat-personalization-20270101' || (github.event.pull_request.head.ref == 'dot/mini-onboarding-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-private-stickers-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-authored-cue-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-real-viewer-test-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-direct-money-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-crowd-money-20270101' || github.event.pull_request.head.ref == 'dot/emia-currency-20270102'))
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -43,7 +43,7 @@ jobs:
       github.repository == 'samuray-games/AsyncScene' &&
       github.event.pull_request.base.repo.full_name == github.repository &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.pull_request.head.ref == 'dot/light-onboarding-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-fix-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-legacy-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-reveal-pause-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-first-intent-20270101' || github.event.pull_request.head.ref == 'dot/legacy-chat-personalization-20270101' || (github.event.pull_request.head.ref == 'dot/mini-onboarding-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-private-stickers-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-authored-cue-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-real-viewer-test-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-direct-money-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-crowd-money-20270101'))
+      (github.event.pull_request.head.ref == 'dot/light-onboarding-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-fix-20261231' || github.event.pull_request.head.ref == 'dot/light-onboarding-legacy-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-reveal-pause-20270101' || github.event.pull_request.head.ref == 'dot/light-onboarding-first-intent-20270101' || github.event.pull_request.head.ref == 'dot/legacy-chat-personalization-20270101' || (github.event.pull_request.head.ref == 'dot/mini-onboarding-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-private-stickers-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-authored-cue-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-real-viewer-test-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-direct-money-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-crowd-money-20270101' || github.event.pull_request.head.ref == 'dot/emia-currency-20270102'))
     strategy:
       fail-fast: false
       matrix:
@@ -90,7 +90,7 @@ jobs:
       github.repository == 'samuray-games/AsyncScene' &&
       github.event.pull_request.base.repo.full_name == github.repository &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.pull_request.head.ref == 'dot/mini-onboarding-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-private-stickers-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-authored-cue-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-real-viewer-test-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-direct-money-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-crowd-money-20270101')
+      (github.event.pull_request.head.ref == 'dot/mini-onboarding-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-private-stickers-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-authored-cue-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-real-viewer-test-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-direct-money-20270101' || github.event.pull_request.head.ref == 'dot/mini-ob-crowd-money-20270101' || github.event.pull_request.head.ref == 'dot/emia-currency-20270102')
     strategy:
       fail-fast: false
       matrix:
@@ -115,7 +115,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           for f in ui/mini-onboarding.js ui/ordinary-stickers.js ui/ui-chat.js ui/ui-core.js ui/ui-dm.js ui/ui-events.js ui/ui-local-draft-duel.js ui/mobile-ui.css; do cmp "docs/$f" "AsyncScene/Web/$f"; done
-          node --test tests/mini-onboarding.local.test.mjs
+          node --test tests/mini-onboarding.local.test.mjs tests/emia-label.local.test.cjs
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
           for tree in docs AsyncScene/Web; do
