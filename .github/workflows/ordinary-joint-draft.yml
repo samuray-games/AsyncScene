@@ -185,6 +185,8 @@ jobs:
           grep -Fxq 'ORDINARY_NPC_WITNESS_FACT_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_NPC_WITNESS_FACT_D1_RESTART_PASS' "$log"
           grep -Fxq 'ORDINARY_HISTORY_ACTIVE_NONVOTER_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_PAID_VOTE_IDENTICAL_ENVELOPE_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_PAID_VOTE_REUSED_NONCE_NEW_VOTE_D1_PASS' "$log"
           ORDINARY_NPC_PAIR_D1=1 node gameplay-server/test/ordinary-npc-relationship-draft.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_NPC_OWN_RELATIONSHIP_D1_PASS' "$log"
           grep -Fxq 'ORDINARY_NPC_DIRECT_ROUND_D1_PASS' "$log"

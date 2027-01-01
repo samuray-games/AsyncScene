@@ -534,8 +534,23 @@ print(json.dumps(out))
    assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeCast);
    await db.prepare('DROP TRIGGER fixture_repeat_viewer_account_failure').run();
   }
-  const ballot=await cast(viewer,4,viewerChoice);assert.equal(ballot.status,200,await ballot.clone().text());
+  const acceptedEnvelope=await request(viewer,4,'POST','/v1/battles/'+battleId+'/votes',JSON.stringify({choice:viewerChoice}));
+  const acceptedNonce=acceptedEnvelope.headers.get('signature-nonce');assert.ok(acceptedNonce);
+  const ballot=await worker.fetch(acceptedEnvelope.clone(),env);assert.equal(ballot.status,200,await ballot.clone().text());
   const afterCast=paidViewerCast?await readOrdinaryProgressSnapshot(db):null;
+  if(witnessFixture){
+   // An exact copy of the successfully applied signed vote is refused.
+   // Snapshot all application tables, including nonce/economic receipts.
+   const image=async()=>{const names=(await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND substr(name,1,7)<>'sqlite_' AND substr(name,1,4)<>'_cf_' ORDER BY name").all()).results;const out=[];for(const {name} of names){assert.match(name,/^[a-zA-Z0-9_]+$/);out.push([name,(await db.prepare('SELECT * FROM "'+name+'"').all()).results.map(x=>JSON.stringify(x)).sort()]);}return out;};
+   const consumed=await db.prepare('SELECT * FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').bind(viewer.sessionId,acceptedNonce).all();
+   assert.equal(consumed.results.length,1);assert.equal(consumed.results[0].request_path,'/v1/battles/'+battleId+'/votes');
+   const beforeReplay=await image();
+   const identical=await worker.fetch(acceptedEnvelope.clone(),env);assert.equal(identical.status,503);assert.deepEqual(await identical.json(),{error:'COMMIT_REJECTED'});
+   assert.deepEqual(await image(),beforeReplay);assert.deepEqual(await readOrdinaryProgressSnapshot(db),afterCast);
+   assert.deepEqual((await db.prepare('SELECT person_id,choice FROM gameplay_social_ballots WHERE vote_id=?').bind(vote.vote_id).all()).results,[{person_id:viewer.personId,choice:viewerChoice}]);
+   assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_viewer_vote_charge WHERE vote_id=? AND person_id=?').bind(vote.vote_id,viewer.personId).first()).n,1);
+   console.log(useD1?'ORDINARY_PAID_VOTE_IDENTICAL_ENVELOPE_D1_PASS':'ORDINARY_PAID_VOTE_IDENTICAL_ENVELOPE_SQLITE_PASS');
+  }
   const again=await cast(viewer,5,viewerChoice==='A'?'B':'A');assert.notEqual(again.status,200);
   if(paidViewerCast){
    const account=afterCast.snapshot.players.find(p=>p.actorId==='ordinary-network-'+viewer.personId);
@@ -774,9 +789,24 @@ print(json.dumps(out))
    const eligible2=await worker.fetch(await request2(80,'GET','/v1/battles/'+repeatId+'/votes'),env);assert.equal((await eligible2.json()).eligible,true);
    const before2=await readOrdinaryProgressSnapshot(db),actorId='ordinary-network-'+viewer.personId;
    const oldAccount=before2.snapshot.players.find(p=>p.actorId===actorId);
+   if(witnessFixture){
+    // Different currently eligible vote, new valid signature/time/body/path,
+    // but a nonce already consumed by the same session's first paid ballot.
+    const reused=await request2(4,'POST','/v1/battles/'+repeatId+'/votes',JSON.stringify({choice:'B'}));
+    const nonce=reused.headers.get('signature-nonce');assert.ok(nonce);
+    const consumed=await db.prepare('SELECT * FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').bind(viewer.sessionId,nonce).all();
+    assert.equal(consumed.results.length,1);assert.equal(consumed.results[0].request_path,'/v1/battles/'+battleId+'/votes');
+    const image=async()=>{const names=(await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND substr(name,1,7)<>'sqlite_' AND substr(name,1,4)<>'_cf_' ORDER BY name").all()).results;const out=[];for(const {name} of names){assert.match(name,/^[a-zA-Z0-9_]+$/);out.push([name,(await db.prepare('SELECT * FROM "'+name+'"').all()).results.map(x=>JSON.stringify(x)).sort()]);}return out;};
+    const beforeReused=await image();
+    const refused=await worker.fetch(reused,env);assert.equal(refused.status,503);assert.deepEqual(await refused.json(),{error:'COMMIT_REJECTED'});
+    assert.deepEqual(await image(),beforeReused);assert.deepEqual(await readOrdinaryProgressSnapshot(db),before2);
+    assert.equal((await db.prepare('SELECT COUNT(*) n FROM gameplay_social_ballots WHERE vote_id=?').bind(next.vote_id).first()).n,0);
+    assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_viewer_vote_charge WHERE vote_id=?').bind(next.vote_id).first()).n,0);
+   }
    const cast2=await worker.fetch(await request2(81,'POST','/v1/battles/'+repeatId+'/votes',JSON.stringify({choice:'B'})),env);assert.equal(cast2.status,200,await cast2.clone().text());
    const castSnapshot=await readOrdinaryProgressSnapshot(db),castAccount=castSnapshot.snapshot.players.find(p=>p.actorId===actorId);
    assert.equal(castAccount.points,oldAccount.points-1);assert.equal(castAccount.rep,oldAccount.rep+1);assert.equal(castAccount.influence,1);
+   if(witnessFixture)console.log(useD1?'ORDINARY_PAID_VOTE_REUSED_NONCE_NEW_VOTE_D1_PASS':'ORDINARY_PAID_VOTE_REUSED_NONCE_NEW_VOTE_SQLITE_PASS');
    const duplicate2=await worker.fetch(await request2(82,'POST','/v1/battles/'+repeatId+'/votes',JSON.stringify({choice:'B'})),env);assert.notEqual(duplicate2.status,200);
    assert.deepEqual(await readOrdinaryProgressSnapshot(db),castSnapshot);
    clock=next.deadline_at_ms+1;await worker.scheduled({},env);
