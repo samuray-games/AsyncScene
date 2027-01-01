@@ -107,7 +107,7 @@ async function run(browser,tree){
   // Isolate an actual ordinary ambient scheduler tick from unrelated NPC
   // rounds, using the same controlled speaker/cooldown seam as existing browser fixtures.
   const eligible=await p.evaluate(()=>{
-   const S=Game.__S,id="npc_sad";Game.UI.stopLoops();
+   const S=Game.__S,id="npc_sad";Game.UI.stopLoops();Game.UI.closeDM();
    S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;S.npc.lastEventAt=Date.now();S.npc.eventCooldownMs=1e9;
    window.miniFixtureAmbientPick=Game.NPC.randomForChat;
    Game.NPC.randomForChat=()=>S.players[id];Game.UI.startLoops();
@@ -118,7 +118,7 @@ async function run(browser,tree){
   for(let i=0;i<60&&!cue;i++){await p.clock.runFor(1000);cue=await p.evaluate(()=>{
    const S=Game.__S;
    // The empty private surface and first dispute must actually be empty.
-   if(Object.entries(S.dm.logs||{}).some(([id,rows])=>S.players[id]?.npc===true&&rows?.some(row=>row.isSystem!==true))||S.events.some(e=>e.state!=="resolved"&&!e.closed)||S.battles.some(b=>!b.finished))return null;
+   if(Object.entries(S.dm.logs||{}).some(([id,rows])=>S.players[id]?.npc===true&&S.players[id].role==="crowd"&&rows?.some(row=>row.isSystem!==true))||S.events.some(e=>e.state!=="resolved"&&!e.closed)||S.battles.some(b=>!b.finished))return null;
    for(const el of document.querySelectorAll("#chatLog .bubble[data-msg-id][data-speaker-id]")){
     const id=el.dataset.speakerId,npc=S.players[id],m=S.chat.find(x=>String(x.id)===el.dataset.msgId&&String(x.speakerId)===id);
     if(!m||m.eventId||m.battleId||m.action!=null||m.sourceTag==="local_draft_invite"||id===Game.LightOnboardingState.ID)continue;

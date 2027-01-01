@@ -118,6 +118,20 @@ for(const tree of ["docs","AsyncScene/Web"]){
   assert.equal(re.notice(),undefined);re.Game.MiniOnboarding.renderSavedLessons();assert.equal(re.notice(),undefined);
   re.close();const re2=setup(tree,f.storage);re2.Game.MiniOnboarding.renderSavedLessons();assert.equal(re2.notice(),undefined);
  });
+ test(tree+" normal full render restores saved chat notice and empty private guide with DM closed",()=>{
+  const f=setup(tree),M=f.Game.MiniOnboarding;f.Game.OrdinaryWorld.captureConfirmed();M.observe("sticker");
+  const b=battle(f);Object.assign(b,{status:"crowd",crowd:{ordinaryLocalBallot:true,decided:false},localDraftExchange:{}});
+  assert.equal(M.noteCrowdParticipant(b),true);f.close();
+  const re=setup(tree,f.storage),Game=re.Game;re.s.dm={open:false};
+  const ui=readFileSync(resolve(repo,tree,"ui/ui-core.js"),"utf8");
+  const start=ui.indexOf("      if (UI.renderDM && S.dm.open) UI.renderDM();"),end=ui.indexOf("      Game.OrdinaryStickers?.refresh?.();",start);
+  assert.ok(start>=0&&end>start);
+  assert.equal(re.notice(),undefined);assert.equal(re.document.getElementById("miniObGuideEmptyButton"),undefined);
+  const UI={renderDM(){throw Error("closed private panel must not open");}};
+  vm.runInNewContext(ui.slice(start,end),{UI,S:re.s,Game});
+  assert.ok(re.notice()?.includes("Стикеры"));assert.ok(re.document.getElementById("miniObGuideEmptyButton"));
+  assert.equal(re.s.dm.open,false);
+ });
  test(tree+" exact hook loading and no normal-game unrelated source changes",()=>{
  const doc=readFileSync(resolve(repo,tree,"index.html"),"utf8");
  const code=readFileSync(resolve(repo,tree,"conflict/conflict-core.js"),"utf8");

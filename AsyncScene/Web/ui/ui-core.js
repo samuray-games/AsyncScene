@@ -2099,6 +2099,9 @@ window.Game = window.Game || {};
 
       if (UI.renderLocations) UI.renderLocations();
       if (UI.renderDM && S.dm.open) UI.renderDM();
+      // Restored confirmed tutorial receipts belong to the ordinary world;
+      // chat notices and the empty DM surface must render even when no DM is open.
+      try{Game.MiniOnboarding?.renderGuide?.();Game.MiniOnboarding?.renderSavedLessons?.();}catch(_){}
       Game.OrdinaryStickers?.refresh?.();
       ensureMobilePinnedChatLayout();
       ensureRightScrollBar();
