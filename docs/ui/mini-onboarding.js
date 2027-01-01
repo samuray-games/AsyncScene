@@ -21,9 +21,13 @@ const captions=Object.freeze({
 const keys=new Set(["firstBattle",...Object.keys(captions)]);
 const valueOK=(k,v)=>keys.has(k)&&(k==="firstBattle"?Object.hasOwn(outcomes,v):v===true);
 function validRecord(record){
- return !!record&&record.version===1&&Object.keys(record).length===2&&record.learned&&
- typeof record.learned==="object"&&!Array.isArray(record.learned)&&
- Object.entries(record.learned).every(([k,v])=>valueOK(k,v));
+ if(!record||!record.learned||typeof record.learned!=="object"||Array.isArray(record.learned)||
+    !Object.entries(record.learned).every(([k,v])=>valueOK(k,v)))return false;
+ if(record.version===1)return Object.keys(record).length===2;
+ const proof=record.firstBattleProof;
+ return record.version===2&&Object.keys(record).length===3&&proof&&Object.keys(proof).length===3&&
+   typeof proof.battleId==="string"&&proof.battleId.length>0&&typeof proof.opponentId==="string"&&proof.opponentId.length>0&&
+   Object.hasOwn(outcomes,proof.result)&&record.learned.firstBattle===proof.result;
 }
 let pending=[],tracking=null;
 function eligible(){
@@ -72,7 +76,10 @@ function stageBattleResult(b){
  // The first accepted ordinary dispute owns this lesson; an earlier pending
  // dispute may still resolve after a later one. Never expose its hidden info.
  if(t.firstId&&t.firstId!==b.id&&G.__S.battles.some(x=>x.id===t.firstId&&!x.finished))return false;
- return stage("firstBattle",b.result);
+ if(!stage("firstBattle",b.result))return false;
+ const old=G.__S.progress.miniOnboarding;
+ G.__S.progress.miniOnboarding={version:2,learned:old.learned,firstBattleProof:{battleId:b.id,opponentId:b.opponentId,result:b.result}};
+ return true;
 }
 // An existing native local DM only, not an empty tab, system row or forged
 // player message. The active private surface is checked by its real renderer.
@@ -225,7 +232,15 @@ function renderSavedLessons(){
   notice.append(body,close);host.parentNode.insertBefore(notice,host.nextSibling);
  }
  const body=d.getElementById("miniObNoticeText");
- if(body){const txt=items.map(([k,v])=>k==="firstBattle"?outcomes[v]:captions[k]).join("\n");if(body.textContent!==txt)body.textContent=txt;}
+ if(body){const txt=items.map(([k,v])=>{
+  if(k!=="firstBattle")return captions[k];
+  const money=G.OrdinaryWorld?.miniSavedFirstBattleMoney?.();
+  if(!money)return outcomes[v];
+  const lines=[];
+  if(money.entry!==null)lines.push("За вызов списано: "+money.entry+" 💰.");
+  lines.push(v==="win"?"За победу получено: "+money.resultAmount+" 💰.":"За поражение списано: "+money.resultAmount+" 💰.");
+  return outcomes[v]+"\n"+lines.join(" ");
+ }).join("\n");if(body.textContent!==txt)body.textContent=txt;}
 }
 function afterSaved(){
  if(!eligible()){pending=[];return;}
