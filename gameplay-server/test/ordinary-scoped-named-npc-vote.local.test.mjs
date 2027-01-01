@@ -9,7 +9,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {ordinaryCharacterJudgeIds} from '../src/ordinary-progress/ordinary-npc-style-judges.local.mjs';
+import {ordinaryCharacterJudgeIds,ordinaryNpcStyleChoice} from '../src/ordinary-progress/ordinary-npc-style-judges.local.mjs';
 import { createGameplayWorker,prepareSignedChatCommitForWorker,prepareSignedChatBattleReadForWorker,prepareNativeChatCatalogForWorker } from '../src/worker.js';
 import { registerScopedOrdinaryFixture } from '../src/ordinary-progress/ordinary-joint-draft.local.mjs';
 import { createOrdinaryNetworkEntry } from '../src/ordinary-progress/ordinary-network-entry.mjs';
@@ -647,6 +647,35 @@ print(json.dumps(out))
   }else console.log(useD1?'ORDINARY_PAID_PERSONAL_D1_PASS':'ORDINARY_PAID_PERSONAL_SQLITE_PASS');
  }
  const nativeSaved=JSON.parse((await db.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first()).state_json);
+ // Explain three distinct existing style preferences from the actual saved
+ // move pair. The v1 schema stores judge identity/version/choice, not prose.
+ // This independent fixture oracle fixes the expected per-profile numbers:
+ // A=N/C (pressure 2, humor 0), B=T/S (pressure -2, humor 2).
+ async function readThreeJudgeReasons(){
+  const actual=JSON.parse((await db.prepare('SELECT state_json FROM gameplay_battles WHERE battle_id=?').bind(battleId).first()).state_json);
+  const moveA=actual.commits.A.selection,moveB=actual.commits.B.selection;
+  assert.deepEqual([moveA.attackType,moveA.defenseType,moveB.attackType,moveB.defenseType],['N','C','T','S']);
+  const rows=(await db.prepare('SELECT ordinary_npc_id,ordinary_judge_version,choice FROM gameplay_social_npc_ballots WHERE vote_id=? ORDER BY fixture_slot').bind(vote.vote_id).all()).results;
+  const oracle=[
+   {id:'npc_hot',preference:'pressure and seriousness',scoreA:4,scoreB:-6,choice:'A',pressureOnly:'A',humorOnly:'A'},
+   {id:'npc_meme',preference:'humor',scoreA:0,scoreB:4,choice:'B',pressureOnly:null,humorOnly:'B'},
+   {id:'npc_weak',preference:'calm',scoreA:-4,scoreB:4,choice:'B',pressureOnly:'B',humorOnly:null}
+  ];
+  for(const expected of oracle){
+   const npc=namedJudgeRoster.find(x=>x.id===expected.id);
+   assert.ok(npc?.npc===true&&npc.role==='crowd');
+   const direct=ordinaryNpcStyleChoice(npc,moveA,moveB);
+   assert.equal(direct,expected.choice,'not a fallback or tied preference');
+   // Independent controls change pressure and humor separately, leaving the
+   // other style dimension neutral. These are pure probes, not new ballots.
+   assert.equal(ordinaryNpcStyleChoice(npc,{attackType:'N',defenseType:'C'},{attackType:'P',defenseType:'C'}),expected.pressureOnly);
+   assert.equal(ordinaryNpcStyleChoice(npc,{attackType:'P',defenseType:'C'},{attackType:'T',defenseType:'C'}),expected.humorOnly);
+   assert.deepEqual(rows.filter(x=>x.ordinary_npc_id===expected.id),[{ordinary_npc_id:expected.id,ordinary_judge_version:'ordinary_style_v1',choice:expected.choice}]);
+   assert.equal(expected.scoreA>expected.scoreB?'A':'B',expected.choice);
+  }
+  return oracle;
+ }
+ const threeJudgeReasons=restartD1?await readThreeJudgeReasons():null;
  assert.equal(nativeSaved.participants.A.id,nativeA);assert.equal(nativeSaved.participants.B.id,nativeB);
  if(equalRank!=='y'){
   assert.equal(nativeSaved.participants.A.ordinaryColor,equalRank);
@@ -664,6 +693,7 @@ print(json.dumps(out))
   assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
   assert.deepEqual(await db.prepare('SELECT status,human_count,npc_count,count_a,count_b,final_choice FROM gameplay_social_vote_deadlines WHERE vote_id=?').bind(vote.vote_id).first(),close);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_result WHERE battle_id=?').bind(battleId).first()).n,1);
+  assert.deepEqual(await readThreeJudgeReasons(),threeJudgeReasons);
   console.log('ORDINARY_D1_FINAL_RESTART_PASS');
   console.log('ORDINARY_D1_MISSED_VOTE_RESTART_PASS');
   // After the old same-directory restart has passed, restore a separate copy
@@ -843,6 +873,9 @@ print(json.dumps(out))
   assert.deepEqual(directoryManifest(backupEvidence.source),backupEvidence.manifest);
   assert.deepEqual(directoryManifest(backupEvidence.backup),backupEvidence.manifest);
   assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+  assert.deepEqual(await readThreeJudgeReasons(),threeJudgeReasons);
+  console.log('ORDINARY_THREE_NPC_STYLE_REASON_REOPEN_D1_PASS');
+  console.log('ORDINARY_THREE_NPC_STYLE_REASON_ROWS',JSON.stringify(threeJudgeReasons));
   console.log('ORDINARY_D1_PRIVATE_BACKUP_RESTORE_PASS');
  }
  console.log('ORDINARY_NAMED_FIXTURE_ROWS',JSON.stringify(named.results));
