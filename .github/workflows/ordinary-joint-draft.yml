@@ -228,8 +228,9 @@ jobs:
           trap 'rm -f "$log"' EXIT
           node gameplay-server/test/ordinary-public-chat-draft.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_PUBLIC_CHAT_SIGNED_SQLITE_PASS' "$log"
-          ORDINARY_PUBLIC_CHAT_WORKERD=1 node gameplay-server/test/ordinary-public-chat-draft.local.test.mjs | tee "$log"
+          ORDINARY_PUBLIC_CHAT_WORKERD=1 ORDINARY_PUBLIC_REVOKE_REOPEN=1 node gameplay-server/test/ordinary-public-chat-draft.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_PUBLIC_CHAT_SIGNED_D1_PASS' "$log"
+          grep -Fxq 'ORDINARY_UNEXPIRED_REVOKE_REOPEN_WRITE_D1_PASS' "$log"
       - name: Ordinary private text and participant-only history on disposable D1
         env:
           WRANGLER_SEND_METRICS: 'false'

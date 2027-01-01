@@ -11,8 +11,9 @@ import {validateMessageAcknowledgement} from '../../messaging-server/src/message
 
 const origin='https://ordinary-chat.example',now=Date.now(),settings={maxClockSkewMs:60000,maxBodyBytes:16384};
 const useD1=process.env.ORDINARY_PUBLIC_CHAT_WORKERD==='1';
+const revokeReopen=process.env.ORDINARY_PUBLIC_REVOKE_REOPEN==='1';if(revokeReopen)assert.ok(useD1);
 const sql=useD1?null:new DatabaseSync(':memory:');
-let platform=null,tmp=null,db;
+let platform=null,tmp=null,db,reopenPlatform=null;
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 const files=[...readdirSync(new URL('../migrations/',import.meta.url)).sort().map(name=>'../migrations/'+name),'../production/identity-session-schema.sql',...['ordinary-storage-draft.sql','ordinary-d1-revision-draft.sql','ordinary-profile-admission-draft.sql','ordinary-message-operation-draft.sql','ordinary-public-chat-draft.sql'].map(name=>'./fixtures/ordinary-progress/'+name)];
 if(useD1){
@@ -21,7 +22,8 @@ if(useD1){
  const configPath=join(tmp,'wrangler.json');
  writeFileSync(join(tmp,'fixture.mjs'),'export default {fetch(){return new Response("disposable ordinary public chat")}};');
  writeFileSync(configPath,JSON.stringify({name:'ordinary-public-chat-fixture',main:'fixture.mjs',compatibility_date:'2026-12-24',workers_dev:false,d1_databases:[{binding:'DB',database_name:'fictional-public-chat',database_id:'00000000-0000-4000-8000-000000000001',remote:false}]}));
- platform=await getPlatformProxy({configPath,persist:false});db=platform.env.DB;
+ reopenPlatform=()=>getPlatformProxy({configPath,persist:revokeReopen?{path:join(tmp,'persisted-d1')}:false,remoteBindings:false});
+ platform=await reopenPlatform();db=platform.env.DB;
  for(const file of files){
   const statements=JSON.parse(execFileSync('python3',['-c',`import sys,sqlite3,json
 buffer=''; out=[]
@@ -50,7 +52,7 @@ try{
  const a=await identity('alpha'),b=await identity('bravo'),pilot=await identity('pilot'),unadmitted=await identity('unadmitted');
  const owners=new Map([a,b,unadmitted].map((i,n)=>[i.personId,{personId:i.personId,role:'citizen',displayName:['Альфа','Браво','Третий'][n]}]));
  const args={db,expectedDestinationOrigin:origin,approvedSettings:settings,now:()=>now,resolveOrdinaryAdmission:id=>owners.get(id)};
- const admission=createOrdinaryProfileAdmissionDraft(args),chat=createOrdinaryPublicChatDraft(args);
+ const admission=createOrdinaryProfileAdmissionDraft(args);let chat=createOrdinaryPublicChatDraft(args);
  for(const [i,n] of [[a,1],[b,2]])assert.equal((await admission.enter(await signedProfileFixtureRequest(i,{n,now,origin}))).status,200);
  const path='/v1/ordinary/public-messages',operation='ordinary_public_alpha_0001';
  const content=(text,key=operation)=>({type:'message.create',clientOperationId:key,content:{text}});
@@ -96,6 +98,30 @@ try{
  const page1=await (await list(b,200)).json();assert.equal(page1.messages.length,50);assert.equal(page1.hasMore,true);
  const page2=await (await list(b,201,page1.nextAfter)).json();assert.equal(page2.messages.length,2);assert.equal(page2.hasMore,false);
  assert.equal(new Set([...page1.messages,...page2.messages].map(x=>x.messageId)).size,52);
+ if(revokeReopen){
+  // One current admitted session is revoked in the native disposable store;
+  // after an actual platform close/reopen the same still-unexpired signed
+  // protected write must fail, not merely be rejected by a removed mock owner.
+  const session=async()=>db.prepare('SELECT * FROM gameplay_identity_sessions WHERE session_id=?').bind(a.sessionId).first();
+  const active=await session();assert.ok(active.expires_at_ms>now&&active.revoked_at_ms===null);assert.ok(owners.has(a.personId));
+  const positive=await list(a,202);assert.equal(positive.status,200);
+  const attempted=await signedProfileFixtureRequest(a,{n:203,now,origin,path,body:JSON.stringify(content('Fictional revoked write','ordinary_public_revoked_reopen_1'))});
+  const image=async()=>{const names=(await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND substr(name,1,7)<>'sqlite_' AND substr(name,1,4)<>'_cf_' ORDER BY name").all()).results;const out=[];for(const {name} of names){assert.match(name,/^[a-zA-Z0-9_]+$/);out.push([name,(await db.prepare('SELECT * FROM "'+name+'"').all()).results.map(x=>JSON.stringify(x)).sort()]);}return out;};
+  const beforeRevoke=await image();
+  const revoked=await db.prepare('UPDATE gameplay_identity_sessions SET revoked_at_ms=? WHERE session_id=? AND revoked_at_ms IS NULL').bind(now,a.sessionId).run();assert.equal(revoked.meta.changes,1);
+  const revokedSession=await session();assert.deepEqual(revokedSession,{...active,revoked_at_ms:now});
+  const afterRevoke=await image();assert.deepEqual(afterRevoke.filter((x,i)=>JSON.stringify(x)!==JSON.stringify(beforeRevoke[i])).map(x=>x[0]),['gameplay_identity_sessions']);
+  await platform.dispose();platform=null;platform=await reopenPlatform();db=platform.env.DB;
+  chat=createOrdinaryPublicChatDraft({...args,db});
+  assert.deepEqual(await session(),revokedSession);assert.ok(revokedSession.expires_at_ms>now&&owners.has(a.personId));assert.deepEqual(await image(),afterRevoke);
+  const refused=await chat(attempted.clone());assert.equal(refused.status,403);assert.deepEqual(await refused.json(),{error:'MESSAGE_REJECTED'});
+  assert.deepEqual(await image(),afterRevoke);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_message_operation WHERE client_operation_id=?').bind('ordinary_public_revoked_reopen_1').first()).n,0);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').bind(a.sessionId,attempted.headers.get('signature-nonce')).first()).n,0);
+  const other=await list(b,204);assert.equal(other.status,200);assert.deepEqual((await other.json()).messages,page1.messages);assert.deepEqual(await image(),afterRevoke);
+  assert.equal((await db.prepare('PRAGMA foreign_key_check').all()).results.length,0);
+  console.log('ORDINARY_UNEXPIRED_REVOKE_REOPEN_WRITE_D1_PASS');
+ }
  owners.delete(b.personId);assert.equal((await list(b,15)).status,401);assert.equal((await send(b,16,content('Не должно дойти','ordinary_public_revoked_1'))).status,403);
  assert.equal(await count(),52);
  console.log(useD1?'ORDINARY_PUBLIC_CHAT_SAME_ENVELOPE_D1_PASS':'ORDINARY_PUBLIC_CHAT_SAME_ENVELOPE_SQLITE_PASS');
