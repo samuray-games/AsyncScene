@@ -861,6 +861,8 @@ jobs:
           grep -Fxq 'AsyncScene/Web ORDINARY_CHAT_PAGEHIDE_RELOAD_BROWSER_PASS' "$log"
           grep -Fxq 'docs ORDINARY_NETWORK_STICKERS_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_NETWORK_STICKERS_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_PUBLIC_STICKER_LOST_ACK_RECOVERY_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_PUBLIC_STICKER_LOST_ACK_RECOVERY_BROWSER_PASS' "$log"
 
       - name: Actual ordinary network game panels and canonical navigation
         env:
@@ -924,7 +926,7 @@ jobs:
           test -n "$CHROMIUM"
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
-          ORDINARY_BROWSER_TOPBAR_RECOVERY=1 ORDINARY_BROWSER_LEGACY_CHECKPOINT_ISOLATION=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          ORDINARY_BROWSER_TOPBAR_RECOVERY=1 ORDINARY_BROWSER_LEGACY_CHECKPOINT_ISOLATION=1 ORDINARY_BROWSER_REVOKED_RELOAD_NEGATIVE=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           for tree in docs AsyncScene/Web; do
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_ENTRY_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_DIRECT_BROWSER_PASS" "$log"
@@ -932,6 +934,7 @@ jobs:
             grep -Fxq "$tree ORDINARY_PLAYER_NPC_RELOAD_DURING_READ_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_SIGNED_TOPBAR_EXPLICIT_RECOVERY_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_LEGACY_STAGE715_CHECKPOINT_ISOLATION_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_REVOKED_SESSION_RESULT_RELOAD_NATIVE_NEGATIVE_BROWSER_PASS status=401" "$log"
           done
           ORDINARY_BROWSER_OUTGOING_CHALLENGE_ACK_LOSS=1 ORDINARY_BROWSER_PLAYER_NPC_DRAW=1 node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           for tree in docs AsyncScene/Web; do
@@ -1173,6 +1176,7 @@ jobs:
             grep -Fxq "$tree ORDINARY_MESSAGE_MOVE_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_CHAT_PAGEHIDE_RELOAD_BROWSER_PASS" "$log"
             grep -Fxq "$tree ORDINARY_NETWORK_STICKERS_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PUBLIC_STICKER_LOST_ACK_RECOVERY_BROWSER_PASS" "$log"
           done
 
 

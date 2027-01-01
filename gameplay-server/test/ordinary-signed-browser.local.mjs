@@ -131,7 +131,7 @@ async function run(browser,tree,tls){
  if(repeatVoter){assert.ok(mixed);await installOrdinaryRepeatViewerEffect(db);}
  let clock=Date.now(),origin,profileOwner,publicChat,privateChat,revisionOwner,moveOwner,worker,env,staging;
  let holdNextOwnRead=null,heldControl=null;
- let privateStickerAckLoss=null,privateTextAckLoss=null;
+ let privateStickerAckLoss=null,publicStickerAckLoss=null,privateTextAckLoss=null;
  let privateNavigationProbe=null;
  let incomingReadyFaultPending=incomingReadyRecovery;const incomingReadyAttempts=[];
  let incomingCatalogFaultPending=incomingCatalogRecovery;
@@ -230,6 +230,19 @@ async function run(browser,tree,tls){
      const op=JSON.parse(body.toString('utf8')),probe=privateStickerAckLoss;
      if(op.type==='message.create'&&op.recipientActorId===probe.recipient&&op.content?.stickerId===probe.stickerId){
       const ack=await response.clone().json(),saved=sqlite.prepare('SELECT message_id,recipient_actor_id,sticker_id,client_operation_id FROM ordinary_draft_private_messages WHERE client_operation_id=? AND author_actor_id=?').get(op.clientOperationId,probe.sender);
+      const receipt=sqlite.prepare('SELECT kind,entity_id FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id=?').get(probe.sender,op.clientOperationId);
+      const nonce=req.headers['signature-nonce'];
+      const consumed=sqlite.prepare('SELECT COUNT(*) n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').get(probe.sessionId,nonce).n;
+      const envelope={url:url.href,method:req.method,body:body.toString('base64'),session:req.headers['session-id'],nonce,signature:req.headers.signature,timestamp:req.headers['signature-timestamp']};
+      probe.attempts.push({body:body.toString('utf8'),nonce,envelope,signed:typeof req.headers.signature==='string'&&req.headers.signature.length>0,status:response.status,ack,saved:saved?{...saved}:null,receipt:receipt?{...receipt}:null,consumed,drop:false});
+     }
+    }
+    // R266: capture the genuine public sticker commit before browser delivery.
+    // The page route below loses the ACK, not this TLS request.
+    if(publicStickerAckLoss&&req.method==='POST'&&url.pathname==='/v1/ordinary/public-messages'&&req.headers['session-id']===publicStickerAckLoss.sessionId){
+     const op=JSON.parse(body.toString('utf8')),probe=publicStickerAckLoss;
+     if(op.type==='message.create'&&op.content?.stickerId===probe.stickerId){
+      const ack=await response.clone().json(),saved=sqlite.prepare('SELECT message_id,author_actor_id,sticker_id,client_operation_id FROM ordinary_draft_public_messages WHERE client_operation_id=? AND author_actor_id=?').get(op.clientOperationId,probe.sender);
       const receipt=sqlite.prepare('SELECT kind,entity_id FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id=?').get(probe.sender,op.clientOperationId);
       const nonce=req.headers['signature-nonce'];
       const consumed=sqlite.prepare('SELECT COUNT(*) n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').get(probe.sessionId,nonce).n;
@@ -1069,6 +1082,41 @@ async function run(browser,tree,tls){
     assert.deepEqual(expiryState(),expired);assert.deepEqual(counts(),{result:0,vote:0,ownCommit:0});assert.deepEqual(await readOrdinaryProgressSnapshot(db),afterCreate);
     assert.deepEqual(sqlite.prepare('SELECT battle_id FROM gameplay_battles ORDER BY battle_id').all().map(x=>x.battle_id),[...oldIds,expiryId].sort());
     console.log(tree+' ORDINARY_PLAYER_NPC_NATIVE_EXPIRY_BROWSER_PASS');
+   }
+   if(process.env.ORDINARY_BROWSER_REVOKED_RELOAD_NEGATIVE==='1'){
+    // Negative control for an already-settled, previously authenticated
+    // ordinary profile. Only the disposable fixture session is revoked;
+    // the real signed HTTP path must refuse the NEW document's own read.
+    assert.ok(playerNpcDirect&&!playerNpcDraw&&!playerNpcIncoming&&!privateChatEnabled&&!publicChatEnabled&&!mixed&&!panelLayout);
+    const local=localSaves[0],savedLocal=await A.evaluate(key=>localStorage.getItem(key),local.key);
+    assert.ok(savedLocal);assert.ok(await A.locator('#ordinaryNetworkBattleMount').count());
+    const business=()=>({battles:sqlite.prepare('SELECT * FROM gameplay_battles ORDER BY battle_id').all(),results:sqlite.prepare('SELECT * FROM ordinary_draft_result ORDER BY sequence').all(),ledger:sqlite.prepare('SELECT * FROM ordinary_draft_ledger ORDER BY sequence').all()});
+    const before=business(),beforeProgress=await readOrdinaryProgressSnapshot(db);
+    assert.ok(before.results.length>=1,'positive control: same profile has a settled result');
+    // Attribute the denied read to the new main-frame document, not a poll
+    // from the old document that happened to finish during navigation.
+    let epoch=0;const issued=new WeakMap(),writes=[];
+    const navigated=frame=>{if(frame===A.mainFrame())epoch++;};
+    const record=req=>{const u=new URL(req.url());if(u.origin!==origin||!u.pathname.startsWith('/v1/'))return;
+     if(u.pathname==='/v1/me'&&req.method()==='GET')issued.set(req,epoch);
+     if(!['GET','HEAD','OPTIONS'].includes(req.method()))writes.push(u.pathname);};
+    await A.evaluate(()=>{window.__fixtureR268OldDocument=true;});
+    A.on('framenavigated',navigated);A.on('request',record);
+    try{
+     const revoked=sqlite.prepare('UPDATE gameplay_identity_sessions SET revoked_at_ms=? WHERE session_id=? AND revoked_at_ms IS NULL').run(clock,'ordinary-browser-session-0');assert.equal(Number(revoked.changes),1);
+     const denied=A.waitForResponse(r=>{const u=new URL(r.url());return u.origin===origin&&u.pathname==='/v1/me'&&r.request().method()==='GET'&&issued.get(r.request())===1&&r.status()===401;},{timeout:15000});
+     const [response]=await Promise.all([denied,reloadPhase(A,'npc-personal-revoked-reload')]);
+     assert.equal(epoch,1);assert.equal(await A.evaluate(()=>window.__fixtureR268OldDocument),undefined);
+     assert.equal(issued.get(response.request()),1);assert.equal(response.status(),401);
+     const h=await response.request().allHeaders();assert.equal(h['session-id'],'ordinary-browser-session-0');assert.ok(h['signature-nonce']);
+     assert.deepEqual(await response.json(),{error:'UNAUTHORIZED'});
+     await A.getByText('Сетевой вход не подтверждён. Войди штатным способом.',{exact:true}).waitFor({state:'visible',timeout:15000});
+     await A.getByRole('button',{name:'Повторить подключение',exact:true}).waitFor({state:'visible',timeout:15000});
+     const visible=await A.evaluate(key=>({local:localStorage.getItem(key),inert:document.getElementById('app').inert,started:Game.__S?.flags?.started===true||Game.__S?.isStarted===true,counters:['mePoints','meRep','meWins','meInfluence'].map(id=>document.getElementById(id)?.textContent),cards:document.querySelectorAll('.sb-card[data-battle-id]').length,mount:!!document.querySelector('#ordinaryNetworkBattleMount')}),local.key);
+     assert.deepEqual(visible,{local:savedLocal,inert:true,started:false,counters:['—','—','—','—'],cards:0,mount:false});
+     assert.deepEqual(writes,[]);assert.deepEqual(business(),before);assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeProgress);
+     console.log(tree+' ORDINARY_REVOKED_SESSION_RESULT_RELOAD_NATIVE_NEGATIVE_BROWSER_PASS status='+response.status());
+    }finally{A.off('request',record);A.off('framenavigated',navigated);}
    }
    for(const [i,p] of pages.entries()){
     const local=localSaves[i],checkpoint=await p.evaluate(key=>JSON.parse(localStorage.getItem(key)).checkpoint,local.key);
@@ -2053,6 +2101,89 @@ async function run(browser,tree,tls){
        const publicImage=row(B,chat,pubSticker).getByAltText(publicAlt,{exact:true});
        await publicImage.scrollIntoViewIfNeeded();
        await B.waitForFunction(id=>{const image=document.querySelector('#ordinaryNetworkPublicChat article[data-message-id="'+id+'"] img');return image?.complete&&image.naturalWidth>0;},pubSticker,{timeout:15000});
+       // R266: exercise public lost-ACK recovery through the real UI and server.
+       const publicLoss={sessionId:'ordinary-browser-session-0',sender:'ordinary-network-'+a,stickerId:'046-0001',attempts:[],intercepted:[],routeError:false};
+       publicStickerAckLoss=publicLoss;
+       const publicStickerRouteUrl=origin+'/v1/ordinary/public-messages';
+       const losePublicStickerAck=async route=>{
+        try{
+         const request=route.request(),headers=await request.allHeaders(),body=request.postDataBuffer();
+         if(request.method()!=='POST'||request.url()!==publicStickerRouteUrl||headers['session-id']!==publicLoss.sessionId||!body){await route.continue();return;}
+         const op=JSON.parse(body.toString('utf8'));
+         if(op.type!=='message.create'||op.content?.stickerId!==publicLoss.stickerId){await route.continue();return;}
+         const envelope={url:request.url(),method:request.method(),body:body.toString('base64'),session:headers['session-id'],nonce:headers['signature-nonce'],signature:headers.signature,timestamp:headers['signature-timestamp']};
+         assert.ok(envelope.nonce&&envelope.signature&&envelope.timestamp,'missing original public signed envelope');
+         const i=publicLoss.intercepted.push(envelope)-1;
+         if(i>=3){await route.continue();return;}
+         // One real upstream commit per browser retry; discard only its ACK.
+         const upstream=await route.fetch({maxRetries:0,maxRedirects:0});
+         assert.equal(upstream.url(),publicStickerRouteUrl);assert.equal(upstream.status(),200);
+         const ack=await upstream.json();
+         assert.equal(publicLoss.attempts.length,i+1);
+         const actual=publicLoss.attempts[i];
+         assert.ok(JSON.stringify(actual.envelope)===JSON.stringify(envelope),'upstream did not preserve original public signed envelope');
+         assert.deepEqual(actual.ack,ack);assert.ok(actual.saved&&actual.receipt&&actual.consumed===1);
+         actual.drop=true;await route.abort('failed');
+        }catch{
+         publicLoss.routeError=true;
+         await route.abort('failed').catch(()=>{});
+        }
+       };
+       const publicPicker=chat(A).locator('.ordinary-network-sticker-picker');
+       const retryPublicSticker=publicPicker.getByRole('button',{name:'Отправить: О, свои!',exact:true});
+       const beforeLostAckProgress=await readOrdinaryProgressSnapshot(db);
+       const priorStickerOperation=sqlite.prepare('SELECT client_operation_id FROM ordinary_draft_public_messages WHERE message_id=?').get(pubSticker).client_operation_id;
+       const publicRowCount=operationId=>sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_public_messages WHERE author_actor_id=? AND client_operation_id=?').get(publicLoss.sender,operationId).n;
+       const publicReceiptCount=operationId=>sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id=?').get(publicLoss.sender,operationId).n;
+       try{
+        await A.route(publicStickerRouteUrl,losePublicStickerAck);
+        await sendSticker(A,chat,'О, свои!');
+        await publicPicker.getByText('Не удалось отправить. Проверьте соединение.',{exact:true}).waitFor({state:'visible',timeout:20000});
+        await chat(A).getByText('Не удалось подтвердить стикер.',{exact:true}).waitFor({state:'visible',timeout:15000});
+        assert.equal(publicLoss.routeError,false);assert.equal(publicLoss.intercepted.length,3);assert.equal(publicLoss.attempts.length,3);
+        assert.ok(publicLoss.attempts.every(x=>x.drop&&x.status===200&&x.signed&&x.consumed===1));
+        assert.equal(new Set(publicLoss.attempts.map(x=>x.body)).size,1);
+        assert.equal(new Set(publicLoss.attempts.map(x=>x.nonce)).size,3);
+        assert.equal(new Set(publicLoss.attempts.map(x=>x.envelope.signature)).size,3);
+        const first=publicLoss.attempts[0],op=JSON.parse(first.body),messageId=first.ack.message.messageId;
+        assert.ok(first.ack.ok&&messageId);assert.equal(first.ack.clientOperationId,op.clientOperationId);
+        assert.deepEqual(op,{type:'message.create',clientOperationId:op.clientOperationId,content:{stickerId:publicLoss.stickerId}});
+        assert.notEqual(op.clientOperationId,priorStickerOperation);
+        assert.deepEqual(first.saved,{message_id:messageId,author_actor_id:publicLoss.sender,sticker_id:publicLoss.stickerId,client_operation_id:op.clientOperationId});
+        assert.deepEqual(first.receipt,{kind:'public.create',entity_id:messageId});
+        for(const attempt of publicLoss.attempts){assert.deepEqual(attempt.ack,first.ack);assert.deepEqual(attempt.saved,first.saved);assert.deepEqual(attempt.receipt,first.receipt);}
+        assert.equal(publicRowCount(op.clientOperationId),1);assert.equal(publicReceiptCount(op.clientOperationId),1);
+        await retryPublicSticker.click();
+        await publicPicker.waitFor({state:'hidden',timeout:15000});
+        assert.equal(publicLoss.routeError,false);assert.equal(publicLoss.intercepted.length,4);assert.equal(publicLoss.attempts.length,4);
+        const recovered=publicLoss.attempts[3];
+        assert.ok(JSON.stringify(recovered.envelope)===JSON.stringify(publicLoss.intercepted[3]),'normal retry changed the public signed envelope');
+        assert.equal(recovered.drop,false);assert.equal(recovered.status,200);assert.equal(recovered.signed,true);assert.equal(recovered.consumed,1);
+        assert.equal(recovered.body,first.body);assert.equal(new Set(publicLoss.attempts.map(x=>x.nonce)).size,4);
+        assert.equal(new Set(publicLoss.attempts.map(x=>x.envelope.signature)).size,4);
+        assert.deepEqual(recovered.ack,first.ack);assert.deepEqual(recovered.saved,first.saved);assert.deepEqual(recovered.receipt,first.receipt);
+        assert.equal(publicRowCount(op.clientOperationId),1);assert.equal(publicReceiptCount(op.clientOperationId),1);
+        for(const page of [A,B,C]){
+         const recoveredRow=row(page,chat,messageId);
+         await recoveredRow.getByAltText(publicAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
+         assert.equal(await recoveredRow.count(),1);assert.equal(await recoveredRow.getByAltText(publicAlt,{exact:true}).count(),1);
+        }
+        for(const page of [A,B,C]){
+         await page.reload({waitUntil:'domcontentloaded'});
+         const recoveredRow=row(page,chat,messageId);
+         await recoveredRow.getByAltText(publicAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
+         assert.equal(await recoveredRow.count(),1);assert.equal(await recoveredRow.getByAltText(publicAlt,{exact:true}).count(),1);
+        }
+        assert.equal(publicRowCount(op.clientOperationId),1);assert.equal(publicReceiptCount(op.clientOperationId),1);
+        assert.deepEqual(await readOrdinaryProgressSnapshot(db),beforeLostAckProgress);
+        console.log(tree+' ORDINARY_PUBLIC_STICKER_LOST_ACK_RECOVERY_BROWSER_PASS');
+       }finally{publicStickerAckLoss=null;await A.unroute(publicStickerRouteUrl,losePublicStickerAck);}
+       // Public recovery reloads dispose the previously selected DM contacts.
+       // Restore them by the same ordinary controls before the unchanged DM send.
+       for(const [page,peer] of [[A,'Fictional Bravo'],[B,'Fictional Alpha']]){
+        const contact=dm(page).locator('#ordinaryNetworkPrivateContacts').getByRole('button',{name:peer,exact:true});
+        await contact.waitFor({state:'visible',timeout:15000});await contact.click();assert.equal(await contact.getAttribute('aria-pressed'),'true');
+       }
        await sendSticker(A,dm,'Я в домике');
        for(const page of [A,B])await preview(page).getByAltText(privateAlt,{exact:true}).waitFor({state:'visible',timeout:15000});
        const dmSticker=sqlite.prepare("SELECT message_id FROM ordinary_draft_private_messages WHERE sticker_id='046-0012'").get().message_id;
@@ -2072,7 +2203,7 @@ async function run(browser,tree,tls){
        await C.waitForFunction(()=>document.getElementById('ordinaryNetworkPrivateChat')?.dataset.historyReady==='true',null,{timeout:15000});
        assert.equal(await C.locator('article[data-message-id="'+dmSticker+'"]').count(),0);
        assert.equal(await C.locator("#ordinaryNetworkPublicChatLog,#ordinaryNetworkPrivatePreview,#ordinaryNetworkPrivateChatLog").getByAltText(privateAlt,{exact:true}).count(),0);
-       assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM ordinary_draft_public_messages WHERE sticker_id IS NOT NULL").get().n,1);
+       assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM ordinary_draft_public_messages WHERE sticker_id IS NOT NULL").get().n,2);
        assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM ordinary_draft_private_messages WHERE sticker_id IS NOT NULL").get().n,1);
        console.log(tree+' ORDINARY_NETWORK_STICKERS_BROWSER_PASS');
       }
