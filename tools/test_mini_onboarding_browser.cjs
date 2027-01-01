@@ -105,6 +105,45 @@ async function memoStickerVisibility(browser,origin,tree){
   console.log(tree+" MINI_OB_BROWSER_MEMO_NATURAL_STICKER_PASS");
  }finally{await ctx.close();}
 }
+async function memoPrivateStickerVisibility(browser,origin,tree){
+ const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:"block"});
+ await ctx.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ try{
+  const p=await ctx.newPage(),errors=[];p.on("pageerror",e=>errors.push(e.message));await p.clock.install();await completeLight(p,origin+"/AsyncScene/?play=local");
+  await p.waitForFunction(()=>{const b=document.getElementById("ordinaryChatStickerBtn");return b&&!b.hidden&&b.title.startsWith("Стикеры")&&!b.title.includes("недоступны");});
+  await p.evaluate(()=>{
+   const S=Game.__S;Game.UI.stopLoops();Game.UI.openDM("npc_meme");Game.UI.setPanelSize("dm","medium");Game.UI.renderDM();
+   S.npc.lastDmAt=0;S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;S.npc.lastEventAt=Date.now();S.npc.eventCooldownMs=1e9;
+   window.memoPrivateFixture={pick:Game.NPC.pickReactingNpc,chat:Game.NPC.randomForChat,random:Math.random,coins:Game._ConflictEconomy.sumPointsSnapshot().total,lastPlayer:S.lastPlayerMessageAt};
+   Game.NPC.pickReactingNpc=()=>S.players.npc_meme;Game.NPC.randomForChat=()=>null;Math.random=()=>0.1;Game.UI.startLoops();
+  });
+  assert.equal(await p.locator("#mobileTabDm").getAttribute("aria-selected"),"true");
+  let row=null;for(let i=0;i<125&&!row;i++){await p.clock.runFor(1000);row=await p.evaluate(()=>Game.__S.dm.logs.npc_meme?.find(x=>x.stickerId&&x.playerId==="npc_meme")||null);}
+  assert.ok(row,"natural private sticker did not arrive");await p.clock.runFor(100);
+  const state=await p.evaluate(()=>{const S=Game.__S;Game.UI.stopLoops();Game.NPC.pickReactingNpc=window.memoPrivateFixture.pick;Game.NPC.randomForChat=window.memoPrivateFixture.chat;Math.random=window.memoPrivateFixture.random;const saved=JSON.parse(localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(S.me.name))).checkpoint.state;return {rows:S.dm.logs.npc_meme,saved:saved.ordinaryDmHistory.npc_meme,learned:S.progress.miniOnboarding?.learned,coinsSame:Game._ConflictEconomy.sumPointsSnapshot().total===window.memoPrivateFixture.coins,lastSame:S.lastPlayerMessageAt===window.memoPrivateFixture.lastPlayer};});
+  assert.equal(state.rows.filter(x=>x.id===row.id).length,1);assert.deepEqual(state.saved.find(x=>x.id===row.id),row);assert.equal(state.learned?.sticker,undefined);assert.equal(state.learned?.privateChat,undefined);assert.equal(state.coinsSame,true);assert.equal(state.lastSame,true);
+  const img=p.locator('#dmLog .dmLine img.ordinaryStickerImage[data-sticker-id="'+row.stickerId+'"]').last();await img.waitFor({state:"visible"});await p.waitForFunction(id=>[...document.querySelectorAll('#dmLog img.ordinaryStickerImage')].some(x=>x.dataset.stickerId===id&&x.complete&&x.naturalWidth>0),row.stickerId);
+  await p.reload({waitUntil:"domcontentloaded"});await p.waitForFunction(()=>Game.__S.progress.lightOnboarding?.sceneClosed===true);await p.evaluate(()=>{Game.UI.stopLoops();Game.UI.openDM("npc_meme");Game.UI.setPanelSize("dm","medium");Game.UI.renderDM();});
+  assert.equal(await p.evaluate(id=>Game.__S.dm.logs.npc_meme.filter(x=>x.id===id).length,row.id),1);await img.waitFor({state:"visible"});assert.deepEqual(errors,[]);
+  console.log(tree+" MINI_OB_BROWSER_MEMO_PRIVATE_STICKER_PASS");
+ }finally{await ctx.close();}
+}
+async function memoPrivateDesktopOverlay(browser,origin,tree){
+ const ctx=await browser.newContext({viewport:{width:1440,height:900},hasTouch:true,serviceWorkers:"block"});
+ await ctx.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ try{
+  const p=await ctx.newPage();await p.clock.install();await completeLight(p,origin+"/AsyncScene/?play=local");
+  await p.waitForFunction(()=>{const b=document.getElementById("ordinaryChatStickerBtn");return b&&!b.hidden&&b.title.startsWith("Стикеры")&&!b.title.includes("недоступны");});
+  await p.evaluate(()=>{Game.UI.stopLoops();Game.UI.openDM("npc_meme");Game.UI.setPanelSize("dm","medium");Game.UI.renderAll();});
+  assert.equal(await p.evaluate(()=>Game.UI.isMobilePanelMode()),false);
+  assert.equal(await p.evaluate(()=>Game.OrdinaryStickers.validNpcDmInput(Game.__S,"npc_meme",Game.__S.players.npc_meme.name,"npc_meme","046-0001")),true);
+  await p.evaluate(()=>{Game.UI.setPanelSize("events","max");Game.UI.renderAll();Game.UI.updatePanelOverlayState();});
+  await p.waitForFunction(()=>document.getElementById("blocks").classList.contains("has-overlay-panel")&&!document.getElementById("dmBlock").classList.contains("panel--full"));
+  const observed=await p.evaluate(()=>{const S=Game.__S,n=S.players.npc_meme,before=S.dm.logs.npc_meme?.length||0,old=Math.random;Math.random=()=>0.1;let emitted;try{emitted=Game.OrdinaryStickers.maybeNpcDmSticker(n);}finally{Math.random=old;}return {emitted,before,after:S.dm.logs.npc_meme?.length||0,open:S.dm.open,active:S.dm.activeId};});
+  assert.equal(observed.emitted,false);assert.equal(observed.before,observed.after);assert.equal(observed.open,true);assert.equal(observed.active,"npc_meme");
+  console.log(tree+" MINI_OB_BROWSER_MEMO_PRIVATE_OVERLAY_DENIAL_PASS");
+ }finally{await ctx.close();}
+}
 async function run(browser,tree){
  const server=serve(tree);await new Promise((ok,err)=>{server.once("error",err);server.listen(0,"127.0.0.1",ok);});
  const origin="http://127.0.0.1:"+server.address().port;
@@ -215,6 +254,8 @@ async function run(browser,tree){
   console.log(tree+" MINI_OB_BROWSER_GUIDE_AND_FIRST_BATTLE_PASS");
   await incomingVisibility(browser,origin,tree);
   await memoStickerVisibility(browser,origin,tree);
+  await memoPrivateStickerVisibility(browser,origin,tree);
+  await memoPrivateDesktopOverlay(browser,origin,tree);
  }finally{await ctx.close();await new Promise(r=>server.close(r));}
 }
 (async()=>{const engine=process.env.BROWSER_ENGINE||"chromium";const browser=engine==="webkit"?await webkit.launch({headless:true}):await chromium.launch({headless:true,executablePath:process.env.CHROMIUM});try{for(const tree of ["docs","AsyncScene/Web"])await run(browser,tree);}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

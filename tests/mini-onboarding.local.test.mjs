@@ -144,6 +144,15 @@ for(const tree of ["docs","AsyncScene/Web"]){
    assert.deepEqual(calls,mode==="positive"?[["append","npc_sad","incoming"],["render"]]:[]);
   }
  });
+ test(tree+" scheduler uses one NPC sticker or existing text fallback, never both",()=>{
+  const src=readFileSync(resolve(repo,tree,"ui/ui-loops.js"),"utf8");const start=src.indexOf("    function scheduleNpcDm() {"),end=src.indexOf("    function pickBattleOpponentId",start);
+  for(const sent of [true,false]){
+   const calls=[],timers=[],npc={id:"npc_meme",name:"Мемолог",role:"crowd"},st={npc:{lastDmAt:0}};
+   const Game={NPC:{pickReactingNpc:()=>npc,generateDmLine:()=>"existing text"},OrdinaryStickers:{maybeNpcDmSticker(n){assert.equal(n,npc);if(sent)calls.push("sticker");return sent;}},__A:{pushDm(){calls.push("text");}}};
+   vm.runInNewContext(src.slice(start,end)+"\nscheduleNpcDm();",{Game,UI:{requestRenderAll(){calls.push("render");}},getStateSafe:()=>st,isLive:()=>true,autoNpcAllowed:()=>true,npcDmTimer:null,Date:{now:()=>100000},setTimeout:fn=>{timers.push(fn);return timers.length;}});
+   timers.shift()();assert.deepEqual(calls,sent?["sticker","render"]:["text","render"]);assert.equal(st.npc.lastDmAt,100000);assert.equal(timers.length,1);
+  }
+ });
  test(tree+" exact hook loading and no normal-game unrelated source changes",()=>{
  const doc=readFileSync(resolve(repo,tree,"index.html"),"utf8");
  const code=readFileSync(resolve(repo,tree,"conflict/conflict-core.js"),"utf8");
