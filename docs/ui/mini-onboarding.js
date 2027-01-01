@@ -108,6 +108,30 @@ function noteRevealed(b){
  if(changed)G.OrdinaryWorld?.captureConfirmed?.();
  return changed;
 }
+// Optional editor cue: confirmed-world UI receipt, never authored completion.
+function authoredCueAvailable(b){
+ if(!ordinaryBattle(b)||b.localDraftMode!=="two-role-v1"||b.localDraftExchange||b.resolved||b.finished)return false;
+ const scope=guideScope(),record=scope?G.OrdinaryWorld?.miniSavedLessons?.():null;
+ const live=G.__S?.progress?.miniOnboarding;
+ return !!scope&&(!live||(validRecord(live)&&live.learned.authored!==true))&&
+   (!record||(validRecord(record)&&record.learned.authored!==true));
+}
+function authoredCueDismissed(b){
+ if(!authoredCueAvailable(b))return true;
+ const scope=guideScope();if(!scope)return true;
+ if(resetOwner().dismissedAuthoredScope===scope)return true;
+ try{return root.localStorage.getItem(scope+":cue:authored-editor")==="1";}catch(_){return true;}
+}
+function dismissAuthoredCue(b){
+ if(!authoredCueAvailable(b))return false;
+ const scope=guideScope();if(!scope)return false;
+ resetOwner().dismissedAuthoredScope=scope;
+ try{
+  const key=scope+":cue:authored-editor";
+  root.localStorage.setItem(key,"1");
+  return root.localStorage.getItem(key)==="1";
+ }catch(_){return false;}
+}
 // Crowd is learned while the real vote is open. Its separate, typed UI
 // receipt is bound to the confirmed tutorial world, never an economic effect.
 const guideRoles=Object.freeze(["crowdParticipant","crowdViewer"]);
@@ -209,5 +233,5 @@ function afterSaved(){
  pending=[];
  renderSavedLessons();
 }
-G.MiniOnboarding=Object.freeze({validRecord,stage,observe,noteBattleStart,stageBattleResult,noteIncomingDm,sadDmIntroduction,noteRevealed,noteCrowdParticipant,noteCrowdViewer,renderGuide,renderSavedLessons,afterSaved});
+G.MiniOnboarding=Object.freeze({validRecord,stage,observe,noteBattleStart,stageBattleResult,noteIncomingDm,sadDmIntroduction,noteRevealed,authoredCueAvailable,authoredCueDismissed,dismissAuthoredCue,noteCrowdParticipant,noteCrowdViewer,renderGuide,renderSavedLessons,afterSaved});
 })(window);
