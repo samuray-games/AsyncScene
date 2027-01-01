@@ -92,7 +92,7 @@ test("actual native NPC incoming DM learned only from open thread, persisted wit
  assert.equal(r.resume.kind,"ready");assert.equal(r.s.dm.logs[sad.id].at(-1).id,row.id);
  assert.equal(r.s.progress.miniOnboarding.learned.privateChat,true);
  assert.equal(r.Game._ConflictEconomy.sumPointsSnapshot().total,before);
- console.log(tree+" MINI_OB_NATIVE_INCOMING_DISOVERY_PASS");
+ console.log(tree+" MINI_OB_NATIVE_INCOMING_DISCOVERY_PASS");
 });
 
 
