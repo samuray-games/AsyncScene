@@ -193,3 +193,54 @@ test("normal native NPC event scheduler creates a real viewer event without play
  // No DOM renderer was run: do not call noteCrowdViewer by hand.
  assert.equal(f.store.has(W.miniGuideScope()+":crowdViewer"),false);
 });
+
+test("actual first ordinary money ledger rows at saved checkpoint",()=>{
+ for(const incoming of [false,true])for(const desired of ["win","lose"]){
+ const name="Fictional receipt "+incoming+" "+desired,f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,S=f.s;
+ G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};const id=G.LightOnboardingState.ID;
+ assert.equal(W.beginLightOnboarding().kind,"saved");
+ for(const [event,value] of [["reply","hi"],["challenge",id],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
+ assert.equal(G.Conflict.settleLightOnboarding().ok,true);
+ G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:id,sourceTag:"light_onboarding"});assert.equal(W.closeLightOnboardingScene().kind,"saved");
+ const npc=S.players.npc_sad;f.advance(1000);const points=S.me.points;assert.equal(W.miniSavedFirstBattleMoney(),null);
+ if(incoming)G.NPC.pickAttackByInfluence=()=>({id:"canon_mini_native_fixture",type:"yesno",text:"Вымышленная реплика",_color:"y"});
+ const res=incoming?G.Conflict.incoming(npc.id,{inlineDraftExchange:true}):G.Conflict.startWith(npc.id,{inlineDraftExchange:true});
+ assert.equal(res.ok,true,JSON.stringify(res));const b=res.battle;b.localChatAnchor={messageId:"money-native-anchor",targetId:b.opponentId};
+ let chosen;for(let a=0;a<3;a++)for(let d=0;d<3;d++){const turn=G.LocalDraftDuel.reveal(a,d,incoming,undefined,{me:"y",npc:"y"},b.localDraftNpcMoves);if(turn?.verdict===desired)chosen={a,d};}
+ assert.ok(chosen);assert.equal(G.Conflict.commitLocalDraftExchange(b.id,chosen.a,chosen.d).ok,true);assert.equal(b.result,desired);
+ const cp=JSON.parse(f.store.get("AsyncScene_ordinary_world_v1:"+encodeURIComponent(name))).checkpoint;
+ assert.equal(cp.state.progress.miniOnboarding.learned.firstBattle,desired);
+ const view=cp.economy.byBattle[b.id].map(i=>cp.economy.journal[i]);
+ const rows=view.filter(x=>x.battleId===b.id&&x.kind!=="debug"&&x.currency!=="rep"&&x.sourceId!==x.targetId&&(x.sourceId==="me"||x.targetId==="me")&&Number.isSafeInteger(x.amount)&&x.amount>0);
+ const debit=rows.filter(x=>x.sourceId==="me").reduce((s,x)=>s+x.amount,0),credit=rows.filter(x=>x.targetId==="me").reduce((s,x)=>s+x.amount,0);
+ assert.equal(credit-debit,S.me.points-points);
+ const expected={entry:incoming?null:1,resultAmount:2};
+ assert.deepEqual(JSON.parse(JSON.stringify(W.miniSavedFirstBattleMoney())),expected);
+ assert.equal(cp.state.progress.miniOnboarding.version,2);
+ assert.deepEqual(JSON.parse(JSON.stringify(cp.state.progress.miniOnboarding.firstBattleProof)),{battleId:b.id,opponentId:npc.id,result:desired});
+ assert.equal(f.hide().kind,"saved");const cleanCopy=new Map(f.store);const restored=fresh("ordinary",f.store,name,f.clock()+1);assert.equal(restored.resume.kind,"ready");
+ assert.deepEqual(JSON.parse(JSON.stringify(restored.Game.__D.moneyLogByBattle[b.id])),view);
+ assert.deepEqual(JSON.parse(JSON.stringify(restored.Game.OrdinaryWorld.miniSavedFirstBattleMoney())),expected);
+ const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(name);
+ function negative(mutator,old=false){
+  const alt=new Map(cleanCopy),wrapper=JSON.parse(alt.get(key));mutator(wrapper.checkpoint);alt.set(key,JSON.stringify(wrapper));
+  const r=fresh("ordinary",alt,name,f.clock()+2);
+  assert.equal(r.resume.kind,"ready");
+  assert.equal(r.Game.OrdinaryWorld.miniSavedFirstBattleMoney(),null);
+  if(old)assert.equal(r.Game.OrdinaryWorld.miniSavedLessons().learned.firstBattle,desired);
+ }
+ negative(c=>{const r=c.state.progress.miniOnboarding;c.state.progress.miniOnboarding={version:1,learned:r.learned};},true);
+ negative(c=>{c.state.progress.miniOnboarding.firstBattleProof.battleId="unrelated";});
+ negative(c=>{c.state.progress.miniOnboarding.firstBattleProof.result=desired==="win"?"lose":"win";});
+ negative(c=>{delete c.economy.byBattle[b.id];});
+ negative(c=>{c.economy.byBattle[b.id].push(c.economy.byBattle[b.id][0]);});
+ negative(c=>{const r=c.economy.byBattle[b.id].map(i=>c.economy.journal[i]).find(r=>r.reason==="battle_win_take");r.currency="rep";});
+ negative(c=>{const r=c.economy.byBattle[b.id].map(i=>c.economy.journal[i]).find(r=>r.reason==="battle_win_take");r.sourceId=r.targetId;});
+ negative(c=>{const r=c.economy.byBattle[b.id].map(i=>c.economy.journal[i]).find(r=>r.reason==="battle_win_take");r.battleId="wrong";});
+ negative(c=>{c.state.battles.find(x=>x.id===b.id).wasDraw=true;});
+ console.log(tree+" R343_MONEY_DIRECT_RECEIPT_PASS "+incoming+" "+desired);
+ console.log(tree,JSON.stringify({incoming,desired,debit,credit,net:credit-debit,rows:rows.map(x=>({reason:x.reason,amount:x.amount,sourceId:x.sourceId,targetId:x.targetId,currency:x.currency??null})),fullRows:view.length}));
+ }
+ console.log(tree+" MINI_OB_NATIVE_DIRECT_MONEY_RECEIPT_PASS");
+});
+

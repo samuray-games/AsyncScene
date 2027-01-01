@@ -234,6 +234,46 @@ async function actualViewerEvent(browser,origin,tree){
   console.log(tree+" MINI_OB_BROWSER_REAL_VIEWER_EVENT_PASS");
  }finally{await ctx.close();}
 }
+async function actualDirectMoney(browser,origin,tree){
+ const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:"block"});
+ await ctx.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ try{
+  const p=await ctx.newPage(),errors=[];p.on("pageerror",e=>errors.push(e.message));await p.clock.install();await completeLight(p,origin+"/AsyncScene/?play=local");
+  assert.equal(await p.locator("#miniObNotice").count(),0);
+  const first=await p.evaluate(()=>{
+   Game.UI.stopLoops();const S=Game.__S,id="npc_sad",before=S.me.points;
+   const res=Game.Conflict.startWith(id,{inlineDraftExchange:true});if(!res.ok)throw Error(JSON.stringify(res));
+   const b=res.battle;
+   Game.UI.pushChat({id:"fixture-direct-money-anchor",name:S.players[id].name,text:"Вымышленная реплика",speakerId:id,sourceTag:"npc"});
+   b.localChatAnchor={messageId:"fixture-direct-money-anchor",targetId:id};
+   const ranks={me:Game.Data.allowedColorsByInfluence(S.me.influence,S.me.role)?.[0],npc:Game.Data.allowedColorsByInfluence(S.players[id].influence,S.players[id].role)?.[0]};
+   if(ranks.me!=="y"||ranks.npc!=="y"||!b.localDraftNpcMoves)throw Error("ordinary first-dispute fixture unavailable");
+   let chosen;for(let a=0;a<3;a++)for(let d=0;d<3;d++){
+    const turn=Game.LocalDraftDuel.reveal(a,d,false,undefined,ranks,b.localDraftNpcMoves);
+    if(turn?.verdict==="win"||(!chosen&&turn?.verdict==="lose"))chosen={a,d,result:turn.verdict};
+   }
+   if(!chosen)throw Error("direct decisive outcome unavailable");
+   if(Game.OrdinaryWorld.miniSavedFirstBattleMoney()!==null)throw Error("premature money receipt");
+   const settled=Game.Conflict.commitLocalDraftExchange(b.id,chosen.a,chosen.d);
+   if(!settled.ok||b.result!==chosen.result)throw Error("direct settlement failed");
+   return {id:b.id,before,after:S.me.points,result:b.result};
+  });
+  const notice=p.locator("#miniObNoticeText");await notice.waitFor({state:"visible"});
+  const text=await notice.innerText();
+  assert.ok(text.includes("За вызов списано: 1 💰."));
+  assert.ok(text.includes(first.result==="win"?"За победу получено: 2 💰.":"За поражение списано: 2 💰."));
+  assert.equal(first.after-first.before,first.result==="win"?1:-3);
+  const beforeReload=await p.evaluate(()=>({proof:Game.OrdinaryWorld.miniSavedLessons().firstBattleProof,money:Game.OrdinaryWorld.miniSavedFirstBattleMoney()}));
+  assert.equal(beforeReload.proof.battleId,first.id);assert.deepEqual(beforeReload.money,{entry:1,resultAmount:2});
+  await p.reload({waitUntil:"domcontentloaded"});await p.waitForFunction(()=>Game.__S.progress.lightOnboarding?.sceneClosed===true);await p.evaluate(()=>Game.UI.stopLoops());
+  await notice.waitFor({state:"visible"});assert.equal(await notice.innerText(),text);
+  assert.deepEqual(await p.evaluate(()=>({proof:Game.OrdinaryWorld.miniSavedLessons().firstBattleProof,money:Game.OrdinaryWorld.miniSavedFirstBattleMoney()})),beforeReload);
+  await p.locator("#miniObNotice button").tap();assert.equal(await p.locator("#miniObNotice").count(),0);
+  await p.evaluate(()=>Game.MiniOnboarding.renderSavedLessons());assert.equal(await p.locator("#miniObNotice").count(),0);
+  assert.deepEqual(errors,[]);
+  console.log(tree+" MINI_OB_BROWSER_DIRECT_MONEY_RECEIPT_PASS");
+ }finally{await ctx.close();}
+}
 async function run(browser,tree){
  const server=serve(tree);await new Promise((ok,err)=>{server.once("error",err);server.listen(0,"127.0.0.1",ok);});
  const origin="http://127.0.0.1:"+server.address().port;
@@ -368,6 +408,7 @@ async function run(browser,tree){
   await memoPrivateStickerVisibility(browser,origin,tree);
   await memoPrivateDesktopOverlay(browser,origin,tree);
   await actualViewerEvent(browser,origin,tree);
+  await actualDirectMoney(browser,origin,tree);
  }finally{await ctx.close();await new Promise(r=>server.close(r));}
 }
 (async()=>{const engine=process.env.BROWSER_ENGINE||"chromium";const browser=engine==="webkit"?await webkit.launch({headless:true}):await chromium.launch({headless:true,executablePath:process.env.CHROMIUM});try{for(const tree of ["docs","AsyncScene/Web"])await run(browser,tree);}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
