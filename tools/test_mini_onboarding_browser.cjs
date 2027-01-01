@@ -7,7 +7,7 @@ const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=u
 function serve(tree){
  const base=path.resolve(root,tree);
  return http.createServer((req,res)=>{
-  const pathname=new URL(req.url,"http://127.0.0.1").pathname;
+  let pathname;try{pathname=decodeURIComponent(new URL(req.url,"http://127.0.0.1").pathname);}catch(_){return res.writeHead(400).end();}
   if(!pathname.startsWith("/AsyncScene/"))return res.writeHead(404).end();
   const file=path.resolve(base,pathname==="/AsyncScene/"?"index.html":pathname.slice("/AsyncScene/".length));
   if(!file.startsWith(base+path.sep))return res.writeHead(404).end();
