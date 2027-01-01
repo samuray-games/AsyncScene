@@ -165,3 +165,31 @@ test("Memologist native private sticker: real typed peer, visible ordinary conte
  const img=r.Game.OrdinaryStickers.renderDmSticker({baseURI:"http://127.0.0.1:1234/AsyncScene/",createElement:()=>({dataset:{}})},r.s.dm.logs[peer.id].at(-1),peer.id);assert.ok(img);assert.match(img.src,/\/stickers\//);assert.equal(r.Game._ConflictEconomy.sumPointsSnapshot().total,balance);
  console.log(tree+" MINI_OB_NATIVE_MEMO_PRIVATE_STICKER_PASS");
 });
+
+test("normal native NPC event scheduler creates a real viewer event without player's vote",()=>{
+ const name="Fictional viewer probe",f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,S=f.s;
+ G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};
+ const guide=G.LightOnboardingState.ID;assert.equal(W.beginLightOnboarding().kind,"saved");
+ for(const [event,value] of [["reply","hi"],["challenge",guide],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
+ assert.equal(G.Conflict.settleLightOnboarding().ok,true);
+ G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:guide,sourceTag:"light_onboarding"});
+ assert.equal(W.closeLightOnboardingScene().kind,"saved");
+ const stat=()=>({points:S.me.points,rep:S.rep,wins:S.me.wins,influence:S.me.influence});
+ const before=stat();let seed=29427,seen=null;
+ const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+ for(let i=0;i<30&&!seen;i++){
+  f.advance(24000);f.random(Array.from({length:100},rand),0.5);
+  const res=G.UI.__fixtureRunEvent({source:"timer"});
+  seen=S.events.find(e=>e.canonicalNpcRound===true&&e.state==="open"&&!e.closed&&!e.crowd?.decided);
+  if(i<4)console.log("R334_SCHEDULER",i,JSON.stringify(res));
+ }
+ assert.ok(seen,"actual native scheduler did not produce an open NPC round");
+ assert.ok(S.players[seen.aId]?.npc&&S.players[seen.bId]?.npc&&seen.aId!==seen.bId);
+ assert.ok(!Object.hasOwn(seen.crowd.voters||{},S.me.id));
+ assert.deepEqual(stat(),before);
+ const publicRows=S.chat.filter(x=>x.battleId===seen.id||x.eventId===seen.id);
+ assert.ok(publicRows.some(x=>x.sourceTag==="npc_canonical_exchange"));
+ console.log(tree+" MINI_OB_NATIVE_REAL_VIEWER_EVENT_PASS");
+ // No DOM renderer was run: do not call noteCrowdViewer by hand.
+ assert.equal(f.store.has(W.miniGuideScope()+":crowdViewer"),false);
+});
