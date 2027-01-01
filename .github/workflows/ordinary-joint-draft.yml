@@ -837,6 +837,8 @@ jobs:
           node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
           grep -Fxq 'docs ORDINARY_PRIVATE_CHAT_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_PRIVATE_CHAT_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_SETTLED_OUTSIDER_PROJECTION_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_SETTLED_OUTSIDER_PROJECTION_BROWSER_PASS' "$log"
 
       - name: Actual ordinary message revisions propagate to open browser views
         env:

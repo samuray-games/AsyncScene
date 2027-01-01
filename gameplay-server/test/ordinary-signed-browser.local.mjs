@@ -2431,13 +2431,35 @@ async function run(browser,tree,tls){
   if(C&&!mixed){
    await C.reload({waitUntil:'domcontentloaded'});
    await C.locator('#ordinaryNetworkEvents').waitFor({state:'attached',timeout:15000});
-   const remote=await C.evaluate(async ()=>{
+   const readParticipant=page=>page.evaluate(async id=>{
     const cfg=Game.SocialConfig.ordinaryDraftConfig(),session=await Game.SocialSession.getSession(cfg.apiOrigin);
     const api=Game.SocialApi.create({apiOrigin:cfg.apiOrigin,sessionId:session.sessionId});
-    try{return (await api.listPublicBattles()).ordinaryHistory;}finally{api.dispose();}
-   });
-   assert.deepEqual(remote,[]);
+    try{return await api.getBattle(id);}finally{api.dispose();}
+   },id);
+   const [detailA,detailB]=await Promise.all([readParticipant(A),readParticipant(B)]);
+   const summary=view=>({battleId:view.battleId,phase:view.phase,recognizedOutcome:view.recognizedOutcome});
+   assert.deepEqual(summary(detailA),{battleId:id,phase:'final',recognizedOutcome:event.recognizedOutcome});
+   assert.deepEqual(summary(detailB),summary(detailA));
+   assert.ok(detailA.committedTexts&&detailB.committedTexts);
+   assert.deepEqual(detailA.committedTexts,detailB.committedTexts);
+   const outsider=await C.evaluate(async id=>{
+    const cfg=Game.SocialConfig.ordinaryDraftConfig(),session=await Game.SocialSession.getSession(cfg.apiOrigin);
+    const api=Game.SocialApi.create({apiOrigin:cfg.apiOrigin,sessionId:session.sessionId});
+    try{
+     const path='/v1/battles/'+id,headers=await Game.SocialSession.signRequest({method:'GET',path,sessionId:session.sessionId});
+     const response=await fetch(path,{method:'GET',headers});
+     return {detailStatus:response.status,detail:await response.json(),own:await api.listBattles(),publicList:await api.listPublicBattles()};
+    }finally{api.dispose();}
+   },id);
+   assert.equal(outsider.detailStatus,404);
+   assert.deepEqual(outsider.detail,{error:'NOT_FOUND'});
+   assert.equal(outsider.own.battles.some(row=>row.battleId===id),false);
+   assert.equal(outsider.publicList.battles.some(row=>row.battleId===id),false);
+   assert.ok(!outsider.publicList.chatResult||outsider.publicList.chatResult.battleId!==id);
+   assert.deepEqual(outsider.publicList.ordinaryHistory,[]);
    assert.equal(await C.locator('#ordinaryNetworkEvents [data-event-id="ordinary-result:'+id+'"]').count(),0);
+   assert.deepEqual(await readOrdinaryProgressSnapshot(db),saved);
+   console.log(tree+' ORDINARY_SETTLED_OUTSIDER_PROJECTION_BROWSER_PASS');
   }
   await worker.scheduled({},env);assert.deepEqual(await history(a),ownHistory);
   if(mixed)console.log(tree+' ORDINARY_TERMINAL_EVENT_HISTORY_PASS');
