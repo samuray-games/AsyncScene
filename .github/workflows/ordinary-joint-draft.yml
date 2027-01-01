@@ -1357,6 +1357,33 @@ jobs:
             grep -Fxq "$tree ORDINARY_NETWORK_PRIVACY_SESSION_UI_BROWSER_PASS" "$log"
           done
 
+      - name: Actual ordinary player NPC saved cycle at desktop viewport
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          ORDINARY_EXPLICIT_MODE: '1'
+          ORDINARY_BROWSER_DESKTOP: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_ENTRY: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DIRECT: '1'
+          ORDINARY_BROWSER_PLAYER_NPC_DRAW: '1'
+          ORDINARY_BROWSER_PUBLIC_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_CHAT: '1'
+          ORDINARY_BROWSER_PRIVATE_NPC_REPLY: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          export CHROMIUM="$(command -v chromium || command -v google-chrome)"
+          test -n "$CHROMIUM"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node gameplay-server/test/ordinary-signed-browser.local.mjs | tee "$log"
+          for tree in docs AsyncScene/Web; do
+            grep -Fxq "$tree ORDINARY_DESKTOP_NPC_PERSISTED_CYCLE_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_PLAYER_NPC_ENTRY_BROWSER_PASS" "$log"
+            grep -Fxq "$tree ORDINARY_RETURN_BATTLE_AND_NPC_MAILBOX_BROWSER_PASS" "$log"
+          done
+
   ordinary-joint-ci-terminal:
     name: Ordinary joint draft (terminal signal)
     needs: [ordinary-joint-native, ordinary-joint-mobile, ordinary-joint-draft, ordinary-joint-webkit, ordinary-joint-draft-desktop]

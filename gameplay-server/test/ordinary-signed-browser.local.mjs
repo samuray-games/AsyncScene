@@ -1008,6 +1008,19 @@ async function run(browser,tree,tls){
      assert.deepEqual(await readOrdinaryProgressSnapshot(db),before);
      console.log(tree+' ORDINARY_PRIVATE_NPC_NATIVE_CONTACT_BROWSER_PASS');
      console.log(tree+' ORDINARY_RETURN_BATTLE_AND_NPC_MAILBOX_BROWSER_PASS');
+     if(desktop){
+      assert.deepEqual(A.viewportSize(),{width:1440,height:900});
+      await A.waitForFunction(actor=>Game.SocialBattles.controller?.state?.me?.actorId===actor,a,{timeout:15000});
+      const returnedSession=await A.evaluate(async ()=>{const cfg=Game.SocialConfig.ordinaryDraftConfig();return (await Game.SocialSession.getSession(cfg.apiOrigin)).sessionId;});
+      assert.equal(returnedSession,'ordinary-browser-session-0');
+      await publicPanel.getByText(text,{exact:true}).waitFor({state:'visible',timeout:15000});
+      assert.equal(await publicPanel.getByText(text,{exact:true}).count(),1);
+      const returnedVote=sqlite.prepare('SELECT vote_id FROM gameplay_social_votes WHERE battle_id=?').get(id);
+      assert.ok(returnedVote);const returnedBallots=sqlite.prepare('SELECT ordinary_npc_id FROM gameplay_social_npc_ballots WHERE vote_id=?').all(returnedVote.vote_id);
+      assert.equal(returnedBallots.length,7);assert.equal(new Set(returnedBallots.map(x=>x.ordinary_npc_id)).size,7);assert.ok(returnedBallots.every(x=>x.ordinary_npc_id!==target));
+      assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_result WHERE battle_id=? AND recognized_outcome=?').get(id,recognized).n,1);
+      console.log(tree+' ORDINARY_DESKTOP_NPC_PERSISTED_CYCLE_BROWSER_PASS');
+     }
     }
     if(entryPricing){assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM ordinary_draft_ledger WHERE entry_id=?').get(id+':entry-debit:fee').n,1);console.log(tree+(playerNpcIncoming?' ORDINARY_INCOMING_PRICE_BROWSER_PASS':' ORDINARY_OUTGOING_PRICE_BROWSER_PASS'));}
     if(heldOwn)console.log(tree+' ORDINARY_PLAYER_NPC_RELOAD_DURING_READ_BROWSER_PASS');
