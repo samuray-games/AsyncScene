@@ -1,0 +1,132 @@
+import fs from 'node:fs';import vm from 'node:vm';import test from 'node:test';import assert from 'node:assert/strict';
+const tree=process.env.POLEMIA_TEST_TREE||'docs';assert.ok(['docs','AsyncScene/Web'].includes(tree));
+const rel={'ordinary-territory.js':'ordinary-territory.js','light-onboarding-state.js':'conflict/light-onboarding-state.js','light-onboarding-tactics.js':'conflict/light-onboarding-tactics.js','state.js':'state.js','util.js':'util.js','data.js':'data.js','npcs.js':'npcs.js','events.js':'events.js','ui-loops.js':'ui/ui-loops.js','ui-core.js':'ui/ui-core.js','local-draft-duel.js':'conflict/local-draft-duel.js','ordinary-history.js':'ui/ordinary-history.js','ordinary-world.js':'ordinary-world.js','tactical-resolver.js':'conflict/tactical-resolver.js','tactical-lifecycle.js':'conflict/tactical-lifecycle.js','conflict-core.js':'conflict/conflict-core.js','conflict-economy.js':'conflict/conflict-economy.js','social-config.js':'social/social-config.js'};
+const read=n=>fs.readFileSync(new URL('../'+tree+'/'+rel[n],import.meta.url),'utf8');
+const fixtureCatalogue=await import(new URL("../"+tree+"/ui/ordinary-sticker-picker.mjs",import.meta.url));
+function fresh(mode="ordinary", existingStore, name="Fictional player", initialClock=1700000000000, failApply=false, earlyRoster=false, lateResolver=false){let clock=initialClock,q=[],fallback=0.5;class FixtureDate extends Date{constructor(...args){super(...(args.length?args:[clock]))}static now(){return clock;}}
+ const math=Object.create(Math);math.random=()=>q.length?q.shift():fallback;const listeners=new Map();
+ const Game={},store=existingStore||new Map(mode==="signed"?[["asynchronia.socialBattles.v1",JSON.stringify({enabled:true,apiOrigin:"http://127.0.0.1:4321"})]]:[]),ctx={Game,addEventListener:(name,fn)=>listeners.set(name,fn),location:{origin:"http://127.0.0.1:1234",hostname:"127.0.0.1",pathname:"/AsyncScene/"},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},Date:FixtureDate,Math:math,console:{log(){},warn(){},error(){}},URLSearchParams,setTimeout(){return 1},clearTimeout(){},setInterval(){return 1},clearInterval(){}};ctx.window=ctx;store.set("AsyncScene_direct_default_nickname_v1",name);vm.createContext(ctx);
+ for(const n of ['util.js','social-config.js','ordinary-world.js','data.js','light-onboarding-state.js','light-onboarding-tactics.js','state.js','npcs.js','ordinary-territory.js','local-draft-duel.js','conflict-core.js','conflict-economy.js','events.js','tactical-resolver.js','tactical-lifecycle.js','ordinary-history.js']) {if(lateResolver&&n==='tactical-resolver.js')continue;let source=read(n);if(failApply&&n==="conflict-economy.js"){const needle='const S=Game.__S;if(S?.isStarted||S?.flags?.started)throw Error("ordinary economy restore after start");';assert.equal(source.split(needle).length,2);source=source.replace(needle,needle+'throw Error("fictional second owner failure");');}vm.runInContext(source,ctx,{filename:n});}
+ vm.runInContext(fs.readFileSync(new URL('../'+tree+'/conflict/conflict-api.js',import.meta.url),'utf8'),ctx,{filename:'conflict-api.js'});
+ vm.runInContext(fs.readFileSync(new URL('../'+tree+'/ui/mini-onboarding.js',import.meta.url),'utf8'),ctx,{filename:'mini-onboarding.js'});
+ ctx.__fixtureCatalogue=fixtureCatalogue;
+ const stickerSource=fs.readFileSync(new URL('../'+tree+'/ui/ordinary-stickers.js',import.meta.url),'utf8');
+ assert.equal(stickerSource.split("let catalogue=null,").length,2);
+ vm.runInContext(stickerSource.replace("let catalogue=null,","let catalogue=window.__fixtureCatalogue,"),ctx,{filename:'ordinary-stickers.js'});
+ const s=Game.__S;if(mode==='demo')s.flags.stage715Demo=true;let resume=Game.OrdinaryWorld.resumeAtBoot(name);if(['ready','missing'].includes(resume.kind)&&Game.OrdinaryWorld.beginSession(name).kind!=='saved')resume={kind:'unavailable'};if(!['ready','unavailable','recovery','new-recovery'].includes(resume.kind)&&!earlyRoster)Game.__A.seedPlayers();s.me.name=name;if(!['unavailable','recovery','new-recovery'].includes(resume.kind))s.flags.started=true;Game.UI={S:s,requestRenderAll(){}};
+ const u=read('ui-core.js'),a=u.indexOf('  function pushChat({ name, text'),b=u.indexOf('  UI.pushChat = pushChat;',a)+'  UI.pushChat = pushChat;'.length;
+ vm.runInContext('(function(){const S=Game.__S,UI=Game.UI;const nowHHMM=()=>"12:00";const getPlayerByName=name=>Object.values(S.players).find(p=>p.name===name);const isCopSpeaker=()=>false;const normalizePublic=x=>String(x);'+u.slice(a,b)+'})()',ctx,{filename:'exact-ui-pushChat-seam.js'});
+ // The existing scheduler invocation is exposed only to simulate one timer tick;
+ // no interception of its pair selection, canonical branch, effects or crowd.
+ const loops=read('ui-loops.js').replace('    if (Game.__DEV && typeof Game.__DEV === "object") {','    UI.__fixtureRunEvent = runNpcEventOnce;\n    if (Game.__DEV && typeof Game.__DEV === "object") {');vm.runInContext(loops,ctx,{filename:'ui-loops.js'});
+ return {Game,s,store,ctx,resume,hide:(persisted=false)=>listeners.get("pagehide")?.({persisted}),E:Game._ConflictEconomy,A:Game.__A,clock:()=>clock,advance(dt){clock+=dt;},random(values,otherwise=0.5){q=[...values];fallback=otherwise;}};
+}
+
+
+test("real native light onboarding then first natural ordinary dispute, both initiators",()=>{
+ for(const incoming of [false,true])for(const desired of ["win","lose"]){
+  const name="Fictional mini "+incoming+" "+desired,f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,S=f.s;
+  G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};
+  const id=G.LightOnboardingState.ID;
+  assert.equal(W.beginLightOnboarding().kind,"saved");
+  for(const [event,value] of [["reply","hi"],["challenge",id],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
+  assert.equal(G.Conflict.settleLightOnboarding().ok,true);
+  assert.equal(S.progress.miniOnboarding,undefined);
+  G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:id,sourceTag:"light_onboarding"});
+  assert.equal(W.closeLightOnboardingScene().kind,"saved");assert.ok(W.miniGuideScope());
+  const weak=S.players.npc_sad;assert.ok(weak?.npc===true&&weak.role==="crowd"&&G.Data.allowedColorsByInfluence(weak.influence,weak.role)?.[0]==="y");
+  f.advance(1000);const before=f.E.sumPointsSnapshot().total;
+  if(incoming)G.NPC.pickAttackByInfluence=()=>({id:"canon_mini_native_fixture",type:"yesno",text:"Вымышленная реплика",_color:"y"});
+  const started=incoming?G.Conflict.incoming(weak.id,{inlineDraftExchange:true}):G.Conflict.startWith(weak.id,{inlineDraftExchange:true});
+  assert.equal(started.ok,true,JSON.stringify(started));const b=started.battle;b.localChatAnchor={messageId:"mini-native-fixture-anchor",targetId:b.opponentId};
+  assert.equal(S.progress.miniOnboarding,undefined);
+  let chosen=null;
+  for(let a=0;a<3;a++)for(let d=0;d<3;d++){
+    const turn=G.LocalDraftDuel.reveal(a,d,incoming,undefined,{me:"y",npc:"y"},b.localDraftNpcMoves);
+    if(turn?.verdict===desired)chosen={a,d};
+  }
+  assert.ok(chosen);
+  assert.equal(G.Conflict.commitLocalDraftExchange(b.id,chosen.a,chosen.d).ok,true);assert.equal(b.result,desired);
+  assert.equal(S.progress.miniOnboarding?.learned.firstBattle,desired);
+  assert.ok(G.MiniOnboarding.sadDmIntroduction(weak)?.includes("нормально поговорить"));
+  assert.equal(G.MiniOnboarding.sadDmIntroduction({...weak}),null);
+  const raw=JSON.parse(f.store.get("AsyncScene_ordinary_world_v1:"+encodeURIComponent(name)));
+  assert.equal(raw.checkpoint.state.progress.miniOnboarding.learned.firstBattle,desired);
+  assert.equal(f.E.sumPointsSnapshot().total,before);
+  const log=JSON.stringify(G.__D.moneyLog);
+  assert.equal(G.Conflict.commitLocalDraftExchange(b.id,chosen.a,chosen.d).ok,false);
+  assert.equal(JSON.stringify(G.__D.moneyLog),log);
+  assert.equal(f.hide().kind,"saved");
+  const r=fresh("ordinary",f.store,name,f.clock()+1);
+  assert.equal(r.resume.kind,"ready");assert.equal(r.s.progress.miniOnboarding.learned.firstBattle,desired);
+  assert.equal(r.Game.MiniOnboarding.observe("firstBattle",desired),false);
+  assert.equal(JSON.stringify(r.Game.__D.moneyLog),log);assert.equal(r.E.sumPointsSnapshot().total,before);
+ }
+ console.log(tree+" MINI_OB_FIRST_REAL_NATIVE_BOTH_INITIATORS_PASS");
+});
+
+
+test("actual native NPC incoming DM learned only from open thread, persisted without fake sender",()=>{
+ const name="Fictional private mini",f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,S=f.s,M=G.MiniOnboarding;
+ G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};const id=G.LightOnboardingState.ID;
+ assert.equal(W.beginLightOnboarding().kind,"saved");
+ for(const [event,value] of [["reply","hi"],["challenge",id],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
+ assert.equal(G.Conflict.settleLightOnboarding().ok,true);
+ G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:id,sourceTag:"light_onboarding"});
+ assert.equal(W.closeLightOnboardingScene().kind,"saved");
+ const sad=S.players.npc_sad;assert.ok(sad);assert.equal(M.sadDmIntroduction(sad),null);
+ const before=G._ConflictEconomy.sumPointsSnapshot().total;
+ G.__A.pushDm(sad.id,sad.name,"реальная тестовая реплика",{isSystem:false,playerId:sad.id});
+ const row=S.dm.logs[sad.id].at(-1);assert.ok(row.id);
+ assert.equal(M.noteIncomingDm(sad.id,row),false);
+ S.dm.open=true;S.dm.activeId=sad.id;S.dm.withId=sad.id;
+ assert.equal(M.noteIncomingDm(sad.id,{...row}),false);
+ assert.equal(M.noteIncomingDm(sad.id,row),true);
+ assert.equal(M.noteIncomingDm(sad.id,row),false);
+ const saved=JSON.parse(f.store.get("AsyncScene_ordinary_world_v1:"+encodeURIComponent(name))).checkpoint.state;
+ assert.equal(saved.progress.miniOnboarding.learned.privateChat,true);
+ assert.equal(saved.ordinaryDmHistory[sad.id].at(-1).playerId,sad.id);
+ assert.equal(saved.ordinaryDmHistory[sad.id].at(-1).text,row.text);
+ assert.equal(G._ConflictEconomy.sumPointsSnapshot().total,before);
+ assert.equal(f.hide().kind,"saved");const r=fresh("ordinary",f.store,name,f.clock()+1);
+ assert.equal(r.resume.kind,"ready");assert.equal(r.s.dm.logs[sad.id].at(-1).id,row.id);
+ assert.equal(r.s.progress.miniOnboarding.learned.privateChat,true);
+ assert.equal(r.Game._ConflictEconomy.sumPointsSnapshot().total,before);
+ console.log(tree+" MINI_OB_NATIVE_INCOMING_DISOVERY_PASS");
+});
+
+
+test("Memologist sticker: existing ordinary sender, separate NPC provenance and exact reload",()=>{
+ const name="Мемолог",f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,S=f.s,O=G.OrdinaryStickers;
+ G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};const guide=G.LightOnboardingState.ID;
+ assert.equal(W.beginLightOnboarding().kind,"saved");const meme=S.players.npc_meme;
+ assert.equal(O.maybeNpcChatSticker(meme),false);
+ for(const [event,value] of [["reply","hi"],["challenge",guide],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
+ assert.equal(G.Conflict.settleLightOnboarding().ok,true);
+ G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:guide,sourceTag:"light_onboarding"});
+ assert.equal(W.closeLightOnboardingScene().kind,"saved");
+ const n=S.players.npc_meme,before=G._ConflictEconomy.sumPointsSnapshot().total;
+ assert.ok(n);assert.equal(O.maybeNpcChatSticker({...n}),false);
+ f.advance(1000);f.random([0.9]);assert.equal(O.maybeNpcChatSticker(n),false);
+ const clockBefore=S.lastPlayerMessageAt, reactions=S.chat.filter(m=>m.sourceTag==="player_reaction").length;
+ f.random([0.1,0.3,0.5]);assert.equal(O.maybeNpcChatSticker(n),true);
+ assert.equal(S.lastPlayerMessageAt,clockBefore);
+ assert.equal(S.chat.filter(m=>m.sourceTag==="player_reaction").length,reactions);
+ // Rejected typed NPC append also must not fall through the same-name player path.
+ G.UI.pushChat({id:"invalid-memo",name:n.name,speakerId:n.id,sourceTag:"ordinary_npc_sticker",text:"",preserveText:true,stickerId:"invalid"});
+ assert.equal(S.chat.some(m=>m.id==="invalid-memo"),false);
+ assert.equal(S.lastPlayerMessageAt,clockBefore);
+ assert.equal(S.chat.filter(m=>m.sourceTag==="player_reaction").length,reactions);
+ const row=S.chat.at(-1);assert.equal(row.speakerId,n.id);assert.equal(row.name,n.name);assert.equal(row.sourceTag,"ordinary_npc_sticker");
+ assert.equal(O.validNpcChatRow(row,S.players,true),true);assert.equal(O.validChatRow(row,name),false);
+ assert.equal(O.validNpcChatRow({...row,speakerId:"me"},S.players,true),false);
+ assert.equal(O.validNpcChatRow({...row,stickerId:"unknown"},S.players,true),false);
+ assert.equal(O.validNpcChatRow(row,S.players,false),false);assert.equal(S.progress.miniOnboarding?.learned?.sticker,undefined);
+ assert.equal(G._ConflictEconomy.sumPointsSnapshot().total,before);
+ const saved=JSON.parse(f.store.get("AsyncScene_ordinary_world_v1:"+encodeURIComponent(name))).checkpoint.state;
+ assert.equal(saved.chat.at(-1).id,row.id);
+ assert.equal(f.hide().kind,"saved");const r=fresh("ordinary",f.store,name,f.clock()+1);
+ assert.equal(r.resume.kind,"ready");assert.equal(r.s.chat.at(-1).id,row.id);assert.equal(r.s.chat.at(-1).speakerId,n.id);
+ assert.equal(r.Game._ConflictEconomy.sumPointsSnapshot().total,before);
+ console.log(tree+" MINI_OB_NATIVE_MEMO_STICKER_PROVENANCE_PASS");
+});

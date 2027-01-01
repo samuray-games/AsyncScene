@@ -617,7 +617,7 @@ window.Game = window.Game || {};
                     return;
                   }
                 } catch (_) {}
-                if(emitOwnOrdinaryRoundReaction(npc)||emitOrdinaryWitnessReaction(npc)){
+                if(emitOwnOrdinaryRoundReaction(npc)||emitOrdinaryWitnessReaction(npc)||Game.OrdinaryStickers?.maybeNpcChatSticker?.(npc)){
                   try { if (Game.__A && typeof Game.__A.markNpcChat === "function") Game.__A.markNpcChat(); } catch (_) {}
                 }else{
                   const text = Game.NPC.generateChatLine(npc,{ordinaryAddressedAmbient:true});
@@ -671,7 +671,7 @@ window.Game = window.Game || {};
               st.dm.villainQuestion = st.dm.villainQuestion || {};
               if (text) st.dm.villainQuestion[npc.id] = true;
             } else if (typeof Game.NPC.generateDmLine === "function") {
-              text = Game.NPC.generateDmLine(npc, { source: "dm", block: "neutral", channel: "dm" });
+              text = Game.MiniOnboarding?.sadDmIntroduction?.(npc) || Game.NPC.generateDmLine(npc, { source: "dm", block: "neutral", channel: "dm" });
             }
           }
           if (text && Game.__A && typeof Game.__A.pushDm === "function") {
@@ -1498,6 +1498,9 @@ window.Game = window.Game || {};
       // A typed ordinary local sticker is not a textual player message.
       // The existing append owner has already accepted/rejected its row.
       if (msg?.sourceTag === "ordinary_sticker" && Game.OrdinaryStickers?.validId?.(msg.stickerId)) return;
+      // The new typed NPC sticker is never a text message by the player,
+      // including a rejected append or a nickname identical to Мемолог.
+      if (msg?.sourceTag === "ordinary_npc_sticker") return;
       // A first-lesson script owns these exact rows. Do not generate an
       // unrelated bystander reaction, even if the user's nickname is Райхан.
       if(msg?.sourceTag==="light_onboarding"&&Game.LightOnboardingUI?.active?.()&&

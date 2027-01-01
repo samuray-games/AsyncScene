@@ -1,0 +1,188 @@
+"use strict";
+// Actual browser UI, isolated fictional loopback identity; not a physical iPhone.
+const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),http=require("node:http");
+const {chromium,webkit}=require(process.env.PLAYWRIGHT_MODULE||"playwright");
+const root=process.env.POLEMIA_REPO||path.resolve(__dirname,"..");
+const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json",".png":"image/png",".svg":"image/svg+xml",".ico":"image/x-icon",".webp":"image/webp"};
+function serve(tree){
+ const base=path.resolve(root,tree);
+ return http.createServer((req,res)=>{
+  const pathname=new URL(req.url,"http://127.0.0.1").pathname;
+  if(!pathname.startsWith("/AsyncScene/"))return res.writeHead(404).end();
+  const file=path.resolve(base,pathname==="/AsyncScene/"?"index.html":pathname.slice("/AsyncScene/".length));
+  if(!file.startsWith(base+path.sep))return res.writeHead(404).end();
+  fs.readFile(file,(e,b)=>{if(e)return res.writeHead(404).end();res.writeHead(200,{"Content-Type":mime[path.extname(file)]||"application/octet-stream","Cache-Control":"no-store"});res.end(b);});
+ });
+}
+const row=(p,id)=>p.locator('[data-msg-id="light-ob-v1:'+id+'"]');
+async function completeLight(p,url){
+ await p.goto(url,{waitUntil:"domcontentloaded"});
+ await row(p,"expand").waitFor({state:"visible",timeout:15000});
+ await p.locator("#chatInput").fill("Привет");await p.locator("#btnSend").tap();await row(p,"challenge").waitFor({state:"visible"});
+ await row(p,"challenge").tap();await p.locator('[data-chat-challenge-action="confirm"]').tap();
+ await p.locator('[data-light-ob-choice="attack-1"]').tap();await p.locator('[data-light-ob-choice="defense-2"]').tap();
+ await row(p,"explain5").waitFor({state:"attached"});await p.waitForFunction(()=>document.getElementById("lightObReveal")?.disabled===false);
+ await p.locator("#lightObReveal").tap();await p.waitForFunction(()=>Game.__S.progress.lightOnboarding?.sceneClosed===true,null,{timeout:20000});
+ await p.evaluate(()=>{const S=Game.__S;S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;});
+}
+async function incomingVisibility(browser,origin,tree){
+ const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:"block"});
+ await ctx.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ try{
+  const p=await ctx.newPage(),errors=[];p.on("pageerror",e=>errors.push(e.message));await p.clock.install();await completeLight(p,origin+"/AsyncScene/?play=local");
+  // Fixture only: use the genuine existing native incoming API to seed an
+  // offscreen message and actual ordinary thread filler, not a mock renderer.
+  await p.evaluate(()=>{
+   Game.UI.stopLoops();Game.__A.setPanelSize("dm","collapsed");
+   const s=Game.__S,n=s.players.npc_sad;
+   Game.__A.pushDm(n.id,n.name,"Вымышленная старая реплика",{isSystem:false,playerId:n.id});
+   for(let i=0;i<40;i++)Game.UI.dmPushLine(n.id,s.me.name,"Вымышленная строка "+i+" — "+"текст ".repeat(15));
+  });
+  assert.equal(await p.locator("#mobileTabDm").getAttribute("aria-selected"),"false");
+  assert.equal(await p.evaluate(()=>Game.__S.progress.miniOnboarding?.learned?.privateChat??false),false);
+  await p.evaluate(()=>{Game.UI.openDM("npc_sad");Game.__A.setPanelSize("dm","collapsed");Game.UI.renderDM();});
+  await p.locator("#dmLog").waitFor({state:"visible"});
+  assert.equal(await p.locator("#mobileTabDm").getAttribute("aria-selected"),"true");
+  assert.equal(await p.evaluate(()=>Game.UI.getPanelSize("dm")),"collapsed");
+  const old=p.locator("#dmLog .dmLine").filter({hasText:"Вымышленная старая реплика"});
+  assert.equal(await old.count(),1);
+  assert.equal(await old.evaluate(el=>{const r=el.getBoundingClientRect(),c=el.parentNode.getBoundingClientRect();return Math.min(r.bottom,c.bottom,window.innerHeight)>Math.max(r.top,c.top,0);}),false);
+  assert.equal(await p.evaluate(()=>Game.__S.progress.miniOnboarding?.learned?.privateChat??false),false);
+  // Positive: genuinely appended end-of-thread incoming row while mobile open.
+  await p.evaluate(()=>{const n=Game.__S.players.npc_sad;Game.__A.pushDm(n.id,n.name,"Вымышленная видимая реплика",{isSystem:false,playerId:n.id});});
+  const latest=p.locator("#dmLog .dmLine").filter({hasText:"Вымышленная видимая реплика"});
+  await latest.waitFor({state:"visible"});
+  assert.equal(await latest.evaluate(el=>{const r=el.getBoundingClientRect(),c=el.parentNode.getBoundingClientRect();return Math.min(r.bottom,c.bottom,window.innerHeight)>Math.max(r.top,c.top,0);}),true);
+  await p.waitForFunction(()=>Game.OrdinaryWorld.miniSavedLessons()?.learned?.privateChat===true);
+  assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(Game.__S.me.name))).checkpoint.state.ordinaryDmHistory.npc_sad.at(-1).text),"Вымышленная видимая реплика");
+  assert.deepEqual(errors,[]);
+  console.log(tree+" MINI_OB_BROWSER_INCOMING_VISIBLE_ONLY_PASS");
+ }finally{await ctx.close();}
+}
+async function memoStickerVisibility(browser,origin,tree){
+ const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:"block"});
+ await ctx.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ try{
+  const p=await ctx.newPage(),errors=[];p.on("pageerror",e=>errors.push(e.message));await p.clock.install();await completeLight(p,origin+"/AsyncScene/?play=local");
+  await p.waitForFunction(()=>{const b=document.getElementById("ordinaryChatStickerBtn");return b&&!b.hidden&&b.title.startsWith("Стикеры")&&!b.title.includes("недоступны");});
+  await p.evaluate(()=>{
+   Game.UI.stopLoops();
+   // The fixture controls only random selection. Real original scheduler,
+   // catalog, native append, rendering, storage and image assets remain used.
+   const n=Game.__S.players.npc_meme;
+   window.memoFixture={pick:Game.NPC.randomForChat,random:Math.random,lastPlayer:Game.__S.lastPlayerMessageAt,reactions:Game.__S.chat.filter(m=>m.sourceTag==="player_reaction").length,coins:Game._ConflictEconomy.sumPointsSnapshot().total};
+   Game.NPC.randomForChat=()=>n;Math.random=()=>0.1;
+   Game.UI.startLoops();
+  });
+  const sticker=p.locator('#chatLog .bubble[data-speaker-id="npc_meme"] img.ordinaryStickerImage').first();
+  for(let i=0;i<20&&!await sticker.isVisible();i++)await p.clock.runFor(1000);
+  await sticker.waitFor({state:"visible",timeout:3000});
+  const before=await p.evaluate(()=>{
+   Game.UI.stopLoops();Game.NPC.randomForChat=window.memoFixture.pick;Math.random=window.memoFixture.random;
+   const row=Game.__S.chat.find(m=>m.sourceTag==="ordinary_npc_sticker");
+   const saved=JSON.parse(localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(Game.__S.me.name))).checkpoint.state;
+   return {row,rowSaved:saved.chat.find(m=>m.id===row?.id),learned:Game.__S.progress.miniOnboarding?.learned?.sticker??false,
+    lastPlayerUnchanged:Game.__S.lastPlayerMessageAt===window.memoFixture.lastPlayer,reactionsSame:Game.__S.chat.filter(m=>m.sourceTag==="player_reaction").length===window.memoFixture.reactions,
+    coinsSame:Game._ConflictEconomy.sumPointsSnapshot().total===window.memoFixture.coins};
+  });
+  assert.equal(before.row?.speakerId,"npc_meme");assert.deepEqual(before.rowSaved,before.row);assert.equal(before.learned,false);assert.equal(before.lastPlayerUnchanged,true);assert.equal(before.reactionsSame,true);assert.equal(before.coinsSame,true);
+  await p.waitForFunction(()=>[...document.querySelectorAll('#chatLog .bubble[data-speaker-id="npc_meme"] img.ordinaryStickerImage')].some(img=>img.complete&&img.naturalWidth>0));
+  await p.reload({waitUntil:"domcontentloaded"});await p.waitForFunction(()=>Game.__S.progress.lightOnboarding?.sceneClosed===true);await p.evaluate(()=>Game.UI.stopLoops());
+  assert.equal(await p.evaluate(id=>Game.__S.chat.filter(m=>m.id===id&&m.speakerId==="npc_meme").length,before.row.id),1);
+  await sticker.waitFor({state:"visible"});
+  assert.deepEqual(errors,[]);
+  console.log(tree+" MINI_OB_BROWSER_MEMO_NATURAL_STICKER_PASS");
+ }finally{await ctx.close();}
+}
+async function run(browser,tree){
+ const server=serve(tree);await new Promise((ok,err)=>{server.once("error",err);server.listen(0,"127.0.0.1",ok);});
+ const origin="http://127.0.0.1:"+server.address().port;
+ const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:"block"});
+ await ctx.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ try{
+  const p=await ctx.newPage();const errors=[];p.on("pageerror",e=>errors.push(e.message));
+  await p.clock.install(); // install before any product scheduler is started
+  await completeLight(p,origin+"/AsyncScene/?play=local");
+  assert.equal(await p.locator("#miniObNotice").count(),0);
+  let cue=null;
+  for(let i=0;i<60&&!cue;i++){await p.clock.runFor(1000);cue=await p.evaluate(()=>{
+   const S=Game.__S;
+   // The empty private surface and first dispute must actually be empty.
+   if(Object.entries(S.dm.logs||{}).some(([id,rows])=>S.players[id]?.npc===true&&rows?.some(row=>row.isSystem!==true))||S.events.some(e=>e.state!=="resolved"&&!e.closed)||S.battles.some(b=>!b.finished))return null;
+   for(const el of document.querySelectorAll("#chatLog .bubble[data-msg-id][data-speaker-id]")){
+    const id=el.dataset.speakerId,npc=S.players[id],m=S.chat.find(x=>String(x.id)===el.dataset.msgId&&String(x.speakerId)===id);
+    if(!m||m.eventId||m.battleId||m.action!=null||m.sourceTag==="local_draft_invite"||id===Game.LightOnboardingState.ID)continue;
+    if(m.sourceTag&&m.sourceTag!=="ambient_npc_chat"&&m.sourceTag!=="player_reaction")continue;
+    const r=el.getBoundingClientRect();if(npc?.npc===true&&npc.role==="crowd"&&Game.UI.canStartOrdinaryNpcChatChallenge?.(id)&&r.width&&r.height)return{id,messageId:el.dataset.msgId};
+   }return null;
+  });}
+  assert.ok(cue,"real ordinary cue missing");
+  const selector=await p.evaluate(({id,messageId})=>"#chatLog .bubble[data-speaker-id="+CSS.escape(id)+"][data-msg-id="+CSS.escape(messageId)+"]",cue);
+  await p.locator(selector).first().tap();const confirm=p.locator('[data-chat-challenge-action="confirm"]');await confirm.waitFor({state:"visible"});
+  // Control fictional move selection only; actual render, resolver, economy, timer,
+  // vote and save remain real. Authored text intentionally opens existing crowd.
+  await p.evaluate(({id})=>{const S=Game.__S;Game.UI.stopLoops();S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;
+   S.players[id].influence=S.me.influence;const old=Game.Data.pick,q=[0,1];window.fixturePick=old;
+   Game.Data.pick=arr=>Array.isArray(arr)&&arr.length===3&&arr.every((x,i)=>x===i)&&q.length?q.shift():old(arr);
+  },cue);
+  await confirm.tap();
+  const bid=await (await p.waitForFunction(({id,messageId})=>Game.__S.battles.find(x=>x.localDraftMode==="two-role-v1"&&!x.fromThem&&x.opponentId===id&&x.localChatAnchor?.messageId===messageId)?.id||false,cue)).jsonValue();
+  await p.evaluate(()=>{Game.Data.pick=window.fixturePick;});
+  const host=p.locator(await p.evaluate(id=>"#chatLog .inlineNpcChatDuel[data-inline-npc-duel="+CSS.escape(id)+"]",bid));await host.waitFor({state:"visible"});
+  const card=host.locator(".localDraftCard"),groups=card.locator(".isPick .localDraftChoices");
+  await groups.nth(0).locator("button").first().tap();await groups.nth(1).locator("button").first().tap();
+  assert.equal(await p.locator("#miniObNotice").count(),0);assert.equal(await p.locator("#miniObGuideButton").count(),0);
+  await card.locator(".localDraftPreview").first().tap();await card.locator("textarea").fill("Мой вымышленный довод.");await card.locator("textarea").press("Enter");
+  await card.getByRole("button",{name:"Раскрыть бой",exact:true}).tap();
+  await p.waitForFunction(id=>Game.__S.battles.find(x=>x.id===id)?.status==="crowd",bid);
+  const before=await p.evaluate(()=>({world:localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(Game.__S.me.name)),dm:JSON.stringify(Game.__S.dm.logs),money:JSON.stringify(Game.__D.moneyLog)}));
+  // Existing mobile empty DM screen displays the guide without adding a contact.
+  await p.locator("#mobileTabDm").tap();
+  const guide=p.locator("#miniObGuideEmptyButton");await guide.waitFor({state:"visible"});
+  await guide.tap();const message=p.locator("#miniObGuideEmptyMessage");await message.waitFor({state:"visible"});
+  assert.ok((await message.innerText()).includes("Ты участник"));
+  assert.equal(await p.evaluate(()=>JSON.stringify(Game.__S.dm.logs)),before.dm);
+  assert.equal(await p.evaluate(()=>JSON.stringify(Game.__D.moneyLog)),before.money);
+  assert.equal(await p.evaluate(()=>localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(Game.__S.me.name))),before.world);
+  // Open a real ordinary peer and verify guide also exists inline in full private UI.
+  await p.evaluate(id=>Game.UI.openDM(id),cue.id);const full=p.locator("#miniObGuideButton");
+  await full.waitFor({state:"visible"});await full.tap();assert.ok((await p.locator("#miniObGuideMessage").innerText()).includes("Ты участник"));
+  await p.evaluate(()=>Game.UI.closeDM());
+  // Close the independent fullscreen mobile panel via its real tab.
+  if(await p.locator("#mobileTabDm").getAttribute("aria-selected")==="true")await p.locator("#mobileTabDm").tap();
+  await p.locator("#chatHeader").waitFor({state:"visible"});
+  // Normal native timer settles the actual authored crowd; no manual outcome.
+  for(let i=0;i<70;i++){await p.clock.runFor(1000);if(await p.evaluate(id=>Game.__S.battles.find(x=>x.id===id)?.finished,bid))break;}
+  assert.equal(await p.evaluate(id=>Game.__S.battles.find(x=>x.id===id)?.finished,bid),true);
+  await p.waitForFunction(()=>Game.__S.progress.miniOnboarding?.learned.firstBattle!=null);
+  const key=await p.evaluate(()=>Game.OrdinaryWorld.miniGuideScope());assert.ok(key);
+  assert.equal(await p.evaluate(k=>localStorage.getItem(k+":crowdParticipant"),key),"1");
+  // Require the actual native saved checkpoint, not only live JS state.
+  const saved=await p.evaluate(id=>{
+   const w=JSON.parse(localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(Game.__S.me.name))),s=w?.checkpoint?.state;
+   const b=s?.battles?.find(x=>x.id===id);return {battle:b&&{id:b.id,result:b.result,finished:b.finished,resolved:b.resolved},lesson:s?.progress?.miniOnboarding};
+  },bid);
+  assert.equal(saved.battle?.finished,true);assert.equal(saved.battle?.resolved,true);
+  assert.equal(saved.lesson?.learned?.firstBattle,saved.battle.result);
+  const notice=p.locator("#miniObNoticeText");
+  await notice.waitFor({state:"visible"});const beforeNotice=await notice.innerText();assert.ok(beforeNotice.includes("самостоятельный спор")||beforeNotice.includes("ничьей"));
+  // Readback after normal reload: one receipt, same battle and actual visible lessons.
+  await p.reload({waitUntil:"domcontentloaded"});await p.waitForFunction(()=>Game.__S.progress.lightOnboarding?.sceneClosed===true);
+  await p.evaluate(()=>Game.UI.stopLoops());
+  assert.equal(await p.evaluate(k=>localStorage.getItem(k+":crowdParticipant"),key),"1");
+  assert.equal(await p.evaluate(()=>Game.__S.dm.logs[Game.LightOnboardingState.ID]?.length||0),0);
+  assert.deepEqual(await p.evaluate(id=>{
+   const b=Game.__S.battles.find(x=>x.id===id);
+   return {battle:b&&{id:b.id,result:b.result,finished:b.finished,resolved:b.resolved},lesson:Game.OrdinaryWorld.miniSavedLessons()};
+  },bid),saved);
+  await notice.waitFor({state:"visible"});assert.equal(await notice.innerText(),beforeNotice);
+  await p.locator("#mobileTabDm").tap();
+  await guide.waitFor({state:"visible"});await guide.tap();
+  await message.waitFor({state:"visible"});assert.ok((await message.innerText()).includes("Ты участник"));
+  assert.deepEqual(errors,[]);
+  console.log(tree+" MINI_OB_BROWSER_GUIDE_AND_FIRST_BATTLE_PASS");
+  await incomingVisibility(browser,origin,tree);
+  await memoStickerVisibility(browser,origin,tree);
+ }finally{await ctx.close();await new Promise(r=>server.close(r));}
+}
+(async()=>{const engine=process.env.BROWSER_ENGINE||"chromium";const browser=engine==="webkit"?await webkit.launch({headless:true}):await chromium.launch({headless:true,executablePath:process.env.CHROMIUM});try{for(const tree of ["docs","AsyncScene/Web"])await run(browser,tree);}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

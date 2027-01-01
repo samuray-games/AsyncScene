@@ -438,6 +438,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
   // checkpoint leaves the current visible send intact; no retry or toast.
   function captureOwnDmComposerText(peerId, row) {
     if (!row || findEditableOwnDmText(getS(), peerId, row.id) !== row) return;
+    try { if(peerId!==Game.LightOnboardingState?.ID)Game.MiniOnboarding?.stage?.("privateChat"); } catch (_) {}
     try { Game.OrdinaryWorld.captureConfirmed(); } catch (_) {}
   }
   function findEditableOwnDmText(S, peerId, messageId) {
@@ -832,6 +833,7 @@ console.warn("UI_RESPECT_HOOKS_READY", {
 
   UI.renderDM = () => {
     const S = getS();
+    try{Game.MiniOnboarding?.renderGuide?.();Game.MiniOnboarding?.renderSavedLessons?.();}catch(_){}
     Game.OrdinaryStickers?.refresh?.();
     S.dm = S.dm || { open:false, withId:null, openIds:[], activeId:null, logs:{}, inviteOpen:false };
     if (!Array.isArray(S.dm.openIds)) S.dm.openIds = [];
@@ -1209,6 +1211,20 @@ console.warn("UI_RESPECT_HOOKS_READY", {
       box.appendChild(d);
     });
     box.scrollTop = box.scrollHeight;
+    // The incoming row was truly rendered on the open private surface.
+    try {
+      const mobile=UI.isMobilePanelMode?.()===true;
+      const panelVisible=mobile?document.getElementById("mobileTabDm")?.getAttribute("aria-selected")==="true":!UI.isPanelCollapsed?.("dm");
+      if (panelVisible&&box.getClientRects().length) {
+        const clip=box.getBoundingClientRect(),rows=Array.from(box.children),source=lines.slice(-120);
+        for (let i=0;i<source.length;i++) {
+          const el=rows[i],r=el?.getBoundingClientRect();
+          if (!r||!el.getClientRects().length||Math.min(r.bottom,clip.bottom,window.innerHeight)<=Math.max(r.top,clip.top,0)||
+              Math.min(r.right,clip.right,window.innerWidth)<=Math.max(r.left,clip.left,0))continue;
+          if (Game.MiniOnboarding?.noteIncomingDm?.(withId,source[i])) break;
+        }
+      }
+    } catch (_) {}
 
     const actions = $("dmActions");
     if (!actions) return;

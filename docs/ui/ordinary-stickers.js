@@ -11,6 +11,34 @@ function validChatRow(row,name){
   row.name===name&&row.text===""&&row.system===false&&row.isSystem===false&&row.preserveText===true&&
   row.action==null&&row.battleId==null&&row.eventId==null&&!own(row,"trophyCard")&&!own(row,"trophyId");
 }
+const NPC_TAG="ordinary_npc_sticker";
+function validNpcChatRow(row,players,lightClosed){
+ const npc=players?.npc_meme;
+ return lightClosed===true&&npc?.id==="npc_meme"&&npc.npc===true&&npc.role==="crowd"&&
+   row?.speakerId===npc.id&&row.name===npc.name&&row.sourceTag===NPC_TAG&&validId(row.stickerId)&&
+   row.text===""&&row.system===false&&row.isSystem===false&&row.preserveText===true&&
+   row.action==null&&row.battleId==null&&row.eventId==null&&!own(row,"trophyCard")&&!own(row,"trophyId");
+}
+function validNpcChatInput(S,name,speakerId,sourceTag,stickerId){
+ return eligible(S)&&validNpcChatRow({name,speakerId,sourceTag,stickerId,text:"",system:false,isSystem:false,preserveText:true},
+    S.players,S.progress?.lightOnboarding?.sceneClosed===true);
+}
+function maybeNpcChatSticker(npc){
+ const S=Game.__S,UI=Game.UI;
+ if(!eligible(S)||!catalogue||!UI?.pushChat||S.players?.npc_meme!==npc||
+    !validNpcChatInput(S,npc?.name,npc?.id,NPC_TAG,"046-0002"))return false;
+ // Ordinary ambient scheduler makes the choice, no extra timers or reward.
+ const learned=S.progress?.miniOnboarding?.learned?.sticker===true;
+ if(Math.random()>=(learned?0.125:0.3333333333333333))return false;
+ const ids=["046-0001","046-0002","046-0003","046-0007"];
+ const stickerId=ids[Math.floor(Math.random()*ids.length)];
+ if(!catalogue.stickerById(stickerId))return false;
+ const id=Game.Util?.safeId?.();if(!id||S.chat.some(row=>row.id===id))return false;
+ UI.pushChat({id,name:npc.name,speakerId:npc.id,sourceTag:NPC_TAG,text:"",preserveText:true,stickerId});
+ if(S.chat.filter(row=>row.id===id&&validNpcChatRow(row,S.players,true)).length!==1)return false;
+ try{Game.OrdinaryWorld?.captureConfirmed?.();}catch(_){}
+ return true;
+}
 function ordinaryPeer(players,id){
  const peer=typeof id==="string"?players?.[id]:null;
  return peer?.id===id&&peer.npc===true&&peer.role==="crowd"?peer:null;
@@ -29,7 +57,14 @@ function validOwnDmText(row,name){
  }
  return Object.keys(row).length===keys.length&&keys.every(key=>own(row,key));
 }
-const dmHistoryMaterial=row=>own(row,"stickerId")||row?.ownOrdinaryText===true;
+// Once the contextual DM lesson has been reached, retain the real native
+// incoming messages too. No player ownership, special NPC or synthetic row.
+function savedIncomingDm(row,name,peer){
+ return validDmRow(row,name,peer)&&row?.playerId===peer.id&&row.name===peer.name&&
+   row.isSystem===false&&typeof row.text==="string"&&!!row.text.trim()&&!own(row,"stickerId")&&!own(row,"ownOrdinaryText");
+}
+const dmHistoryMaterial=(row,name,peer,learnedDm=false)=>own(row,"stickerId")||row?.ownOrdinaryText===true||
+ (learnedDm&&savedIncomingDm(row,name,peer));
 const ownDmIdsUnique=rows=>rows.filter(row=>own(row,"ownOrdinaryText")).every(row=>rows.filter(other=>other?.id===row.id).length===1);
 function validDmRow(row,name,peer){
  if(!row||typeof row!=="object"||Array.isArray(row)||!str(row.t,32)||!str(row.text,MAX_WORLD_TEXT))return false;
@@ -47,11 +82,11 @@ function validDmRow(row,name,peer){
 // Optional extension of the existing settled world snapshot. No separate
 // storage, account import, UI flags, system conversations, or special NPCs.
 function captureDmHistory(state){
- const output={},name=state?.me?.name;
+ const output={},name=state?.me?.name,learnedDm=state?.progress?.lightOnboarding?.sceneClosed===true&&state?.progress?.miniOnboarding?.learned?.privateChat===true;
  for(const [id,log] of Object.entries(state?.dm?.logs||{})){
   const peer=ordinaryPeer(state.players,id);if(!peer||!Array.isArray(log))continue;
   const visible=log.slice(-DM_LIMIT);
-  if(!visible.some(dmHistoryMaterial))continue;
+  if(!visible.some(row=>dmHistoryMaterial(row,name,peer,learnedDm)))continue;
   if(visible.some(row=>(own(row,"stickerId")||own(row,"ownOrdinaryText"))&&!validDmRow(row,name,peer)))throw Error("ordinary typed DM row");
   const rows=visible.filter(row=>row?.isSystem!==true&&[name,peer.name].includes(row?.from??row?.name));
   if(!ownDmIdsUnique(rows)||!rows.every(row=>validDmRow(row,name,peer)))throw Error("ordinary saved DM thread");
@@ -59,12 +94,12 @@ function captureDmHistory(state){
  }
  return output;
 }
-function validDmHistory(history,players,name){
+function validDmHistory(history,players,name,learnedDm=false){
  if(!history||typeof history!=="object"||Array.isArray(history)||!Object.keys(history).length)return false;
  return Object.entries(history).every(([id,rows])=>{
   const peer=ordinaryPeer(players,id);
   return !!peer&&Array.isArray(rows)&&rows.length>0&&rows.length<=DM_LIMIT&&
-   rows.some(dmHistoryMaterial)&&ownDmIdsUnique(rows)&&rows.every(row=>validDmRow(row,name,peer));
+   rows.some(row=>dmHistoryMaterial(row,name,peer,learnedDm))&&ownDmIdsUnique(rows)&&rows.every(row=>validDmRow(row,name,peer));
  });
 }
 function ordinaryMode(state=Game.__S){
@@ -137,7 +172,8 @@ function image(document,stickerId){
  return img;
 }
 function renderChatSticker(document,row){
- if(!eligible()||!validChatRow(row,Game.__S?.me?.name))return null;
+ const S=Game.__S;
+ if(!eligible(S)||(!validChatRow(row,S.me?.name)&&!validNpcChatRow(row,S.players,S.progress?.lightOnboarding?.sceneClosed===true)))return null;
  return image(document,row.stickerId);
 }
 function renderDmSticker(document,row,id){
@@ -162,6 +198,7 @@ function send(channel,id,stickerId){
   if(rows?.length!==Math.min(oldCount+1,DM_LIMIT)||last?.stickerId!==stickerId||!validDmRow(last,S.me.name,S.players[id]))return false;
  }else return false;
  // Existing settled world contract; pending rounds keep their previous recovery point.
+ try{Game.MiniOnboarding?.stage?.("sticker");if(channel==="dm"&&id!==Game.LightOnboardingState?.ID)Game.MiniOnboarding?.stage?.("privateChat");}catch(_){}
  lastStickerSave=false;
  if(canPersist(S)){
   try{lastStickerSave=Game.OrdinaryWorld.captureConfirmed().kind==="saved";}catch(_){}
@@ -206,7 +243,7 @@ async function openPicker(channel,button){
  showPickerStatus(saveHint(),false);
 }
 
-Game.OrdinaryStickers=Object.freeze({validId,validChatRow,validOwnDmText,validDmHistory,captureDmHistory,eligible,canSendDm,refresh,renderChatSticker,renderDmSticker,send});
+Game.OrdinaryStickers=Object.freeze({validId,validChatRow,validNpcChatRow,validNpcChatInput,maybeNpcChatSticker,validOwnDmText,validDmHistory,savedIncomingDm,captureDmHistory,eligible,canSendDm,refresh,renderChatSticker,renderDmSticker,send});
 if(root.document){
  root.document.addEventListener("DOMContentLoaded",refresh,{once:true});
  root.addEventListener?.("stage7:player-entered-game",refresh);

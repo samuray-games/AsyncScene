@@ -1345,6 +1345,7 @@ window.Game = window.Game || {};
       }
 
       body.appendChild(card);
+      if(ne.crowd&&!resolvedNow&&!isMyEvent(e)){try{Game.MiniOnboarding?.noteCrowdViewer?.(e);}catch(_){}}
     };
 
     if (open.length) {

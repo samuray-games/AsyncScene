@@ -3352,6 +3352,7 @@
       }
     } catch (_) {}
 
+    try{Game.MiniOnboarding?.noteBattleStart?.(battle);}catch(_){}
     return { ok: true, battle };
   };
 
@@ -3466,6 +3467,7 @@
         Game._ConflictEconomy.applyStart(battle);
       }
     } catch (_) {}
+    try{Game.MiniOnboarding?.noteBattleStart?.(battle);}catch(_){}
     logProvokedIncomingDiag({ npcId: opponentId, mePoints, lowEconomyFree, ok: true, reason: "ok", rawKeys: ["battle"], returnedId: battle.id || null });
     return battle;
   };
@@ -3631,7 +3633,10 @@
     // settled-world owner, which refuses to overwrite on any unfinished work.
     try {
       const history=Game.Conflict?.captureOrdinaryLocalDraftHistory?.(b.id);
-      if(history?.kind==="saved-history"||history?.kind==="unchanged")Game.OrdinaryWorld?.captureConfirmed?.();
+      if(history?.kind==="saved-history"||history?.kind==="unchanged"){
+        try{Game.MiniOnboarding?.stageBattleResult?.(b);}catch(_){}
+        Game.OrdinaryWorld?.captureConfirmed?.();
+      }
     } catch (_) {}
   }
 
@@ -3662,6 +3667,7 @@
     b.crowd.endAt = b.crowd.countdownEndMs;
     b.crowd.endsAt = b.crowd.countdownEndMs;
     startCrowdVoteTimer(b);
+    try{Game.MiniOnboarding?.noteCrowdParticipant?.(b);}catch(_){}
   }
 
   C.settleLightOnboarding = function(){

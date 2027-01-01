@@ -201,6 +201,8 @@
       details.append(coach);
       result.append(details);
       card.append(result);
+      // These lessons follow the actual revealed exchange, not a hidden rank or a public chat line.
+      try{Game.MiniOnboarding?.noteRevealed?.(battle);}catch(_){}
       return true;
     }
     const choice = picks.get(battle) || {};

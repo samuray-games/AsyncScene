@@ -798,7 +798,8 @@ window.Game = window.Game || {};
   function pushChat({ name, text, system=false, id=null, action=null, battleId=null, speakerId=null, sourceTag=null, preserveText=false, eventId=null, trophyId=null, trophyCard=null, stickerId=null }) {
     const sticker = stickerId!==null;
     if (sticker && (!Game.OrdinaryStickers?.eligible?.(S)||!Game.OrdinaryStickers.validId(stickerId)||
-        name!==S.me?.name||speakerId!=="me"||sourceTag!=="ordinary_sticker"||text!==""||system||
+        (!(name===S.me?.name&&speakerId==="me"&&sourceTag==="ordinary_sticker")&&
+         !Game.OrdinaryStickers.validNpcChatInput?.(S,name,speakerId,sourceTag,stickerId))||text!==""||system||
         action||battleId||eventId||trophyId||trophyCard||!preserveText)) return;
     let msgName = name;
     if (system) {
