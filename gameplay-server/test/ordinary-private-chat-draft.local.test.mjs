@@ -344,5 +344,73 @@ try{
  console.log(useD1?'ORDINARY_PRIVATE_NPC_REPLY_OWN_D1_PASS':'ORDINARY_PRIVATE_NPC_REPLY_OWN_SQLITE_PASS');
  owners.delete(a.personId);assert.equal((await list(a,27)).status,401);assert.equal((await list(a,52,null,0,privateNpc)).status,401);assert.equal((await send(a,28,content(c,'Отозван','ordinary_dm_revoked_0001'))).status,403);
  assert.equal(await count(),3);
+ {
+  // R302: pause the real private SEND effect batch after signature verification.
+  const delta=await identity('delta');
+  owners.set(delta.personId,{personId:delta.personId,role:'citizen',displayName:'Дельта'});
+  assert.equal((await admission.enter(await signedProfileFixtureRequest(delta,{n:200,now,origin}))).status,200);
+  const deltaSecondSessionId='fictional_session_dm_delta_second',deltaSecondDeviceId='fictional_device_dm_delta_second';
+  const deltaSecondKey=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+  const deltaSecondJwk=await crypto.subtle.exportKey('jwk',deltaSecondKey.publicKey);
+  await db.batch([
+   db.prepare('INSERT INTO gameplay_identity_devices VALUES (?,?,1,?,NULL,?)').bind(deltaSecondDeviceId,delta.personId,JSON.stringify(deltaSecondJwk),now),
+   db.prepare('INSERT INTO gameplay_identity_sessions VALUES (?,?,?,?,1,1,1,?,?,NULL)').bind(deltaSecondSessionId,delta.personId,deltaSecondDeviceId,origin,now,now+900000)
+  ]);
+  const deltaSecond={personId:delta.personId,sessionId:deltaSecondSessionId,key:deltaSecondKey};
+  const prior=await send(delta,201,content(c,'До отзыва','ordinary_dm_delta_prior_0001'));
+  assert.equal(prior.status,200);
+  const priorMessage=(await prior.json()).message;
+  const revokeOperation='ordinary_dm_delta_precommit_0001',revokeText='Отправка до отзыва';
+  const beforeRevokeState=await envelopeState(),beforeRevokeCount=await count();
+  let enteredResolve,releaseResolve;
+  const entered=new Promise(resolve=>{enteredResolve=resolve;});
+  const gate=new Promise(resolve=>{releaseResolve=resolve;});
+  const sqlByStatement=new WeakMap(),heldBatches=[];
+  const heldDb={
+   prepare(sqlText){
+    const prepared=db.prepare(sqlText);
+    return {bind(...values){const statement=prepared.bind(...values);sqlByStatement.set(statement,sqlText);return statement;}};
+   },
+   async batch(statements){
+    heldBatches.push(statements.map(statement=>sqlByStatement.get(statement)));
+    enteredResolve();
+    await gate;
+    return db.batch(statements);
+   }
+  };
+  const heldChat=createOrdinaryPrivateChatDraft({...args,db:heldDb});
+  const pending=heldChat(await signedProfileFixtureRequest(delta,{n:202,now,origin,path,body:JSON.stringify(content(c,revokeText,revokeOperation))}));
+  await Promise.race([entered,pending.then(async response=>{throw Error('private batch did not start: '+response.status+' '+await response.clone().text());})]);
+  let revoked;
+  try{
+   revoked=await db.prepare('UPDATE gameplay_identity_sessions SET revoked_at_ms=? WHERE session_id=? AND person_id=? AND revoked_at_ms IS NULL').bind(now+1,delta.sessionId,delta.personId).run();
+  }finally{releaseResolve();}
+  const denied=await pending;
+  assert.equal(revoked.meta.changes,1);
+  assert.equal(heldBatches.length,1);
+  assert.equal(heldBatches[0].length,4);
+  assert.match(heldBatches[0][0],/INSERT INTO gameplay_identity_consumed_nonces/);
+  assert.match(heldBatches[0][1],/INSERT INTO ordinary_draft_private_messages/);
+  assert.match(heldBatches[0][2],/INSERT INTO gameplay_identity_effect_batch_guards/);
+  assert.match(heldBatches[0][3],/DELETE FROM gameplay_identity_effect_batch_guards/);
+  assert.equal(denied.status,403);assert.deepEqual(await denied.json(),{error:'MESSAGE_REJECTED'});
+  assert.deepEqual(await envelopeState(),beforeRevokeState);assert.equal(await count(),beforeRevokeCount);
+  const stale=await send(delta,203,content(c,revokeText,revokeOperation));
+  assert.equal(stale.status,403);assert.deepEqual(await stale.json(),{error:'MESSAGE_REJECTED'});
+  assert.deepEqual(await envelopeState(),beforeRevokeState);assert.equal(await count(),beforeRevokeCount);
+  const recipientRows=await (await list(c,204)).json();
+  assert.ok(recipientRows.messages.some(row=>row.messageId===priorMessage.messageId));
+  const accepted=await send(deltaSecond,205,content(c,revokeText,revokeOperation));
+  assert.equal(accepted.status,200);
+  const acceptedAck=await accepted.json();
+  const committed=(await db.prepare('SELECT kind,entity_id FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id=?').bind(actor(delta),revokeOperation).all()).results.map(row=>({...row}));
+  assert.deepEqual(committed,[{kind:'private.create',entity_id:acceptedAck.message.messageId}]);
+  assert.equal(await count(),beforeRevokeCount+1);
+  const freshRetry=await send(deltaSecond,206,content(c,revokeText,revokeOperation));
+  assert.equal(freshRetry.status,200);assert.deepEqual(await freshRetry.json(),acceptedAck);
+  assert.equal(await count(),beforeRevokeCount+1);
+  assert.deepEqual((await db.prepare('SELECT kind,entity_id FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id=?').bind(actor(delta),revokeOperation).all()).results.map(row=>({...row})),committed);
+  console.log(useD1?'ORDINARY_PRIVATE_CHAT_REVOKE_PRECOMMIT_D1_PASS':'ORDINARY_PRIVATE_CHAT_REVOKE_PRECOMMIT_SQLITE_PASS');
+ }
  console.log(useD1?'ORDINARY_PRIVATE_CHAT_SIGNED_D1_PASS':'ORDINARY_PRIVATE_CHAT_SIGNED_SQLITE_PASS');
 }finally{try{if(platform)await platform.dispose();}finally{if(tmp)rmSync(tmp,{recursive:true,force:true});if(sql)sql.close();}}
