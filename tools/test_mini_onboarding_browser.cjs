@@ -246,20 +246,23 @@ async function actualDirectMoney(browser,origin,tree){
    const b=res.battle;
    Game.UI.pushChat({id:"fixture-direct-money-anchor",name:S.players[id].name,text:"Вымышленная реплика",speakerId:id,sourceTag:"npc"});
    b.localChatAnchor={messageId:"fixture-direct-money-anchor",targetId:id};
+   const ranks={me:Game.Data.allowedColorsByInfluence(S.me.influence,S.me.role)?.[0],npc:Game.Data.allowedColorsByInfluence(S.players[id].influence,S.players[id].role)?.[0]};
+   if(ranks.me!=="y"||ranks.npc!=="y"||!b.localDraftNpcMoves)throw Error("ordinary first-dispute fixture unavailable");
    let chosen;for(let a=0;a<3;a++)for(let d=0;d<3;d++){
-    const turn=Game.LocalDraftDuel.reveal(a,d,false,undefined,{me:"y",npc:"y"},b.localDraftNpcMoves);
-    if(turn?.verdict==="win")chosen={a,d};
+    const turn=Game.LocalDraftDuel.reveal(a,d,false,undefined,ranks,b.localDraftNpcMoves);
+    if(turn?.verdict==="win"||(!chosen&&turn?.verdict==="lose"))chosen={a,d,result:turn.verdict};
    }
-   if(!chosen)throw Error("direct win unavailable");
+   if(!chosen)throw Error("direct decisive outcome unavailable");
    if(Game.OrdinaryWorld.miniSavedFirstBattleMoney()!==null)throw Error("premature money receipt");
    const settled=Game.Conflict.commitLocalDraftExchange(b.id,chosen.a,chosen.d);
-   if(!settled.ok||b.result!=="win")throw Error("direct settlement failed");
-   return {id:b.id,before,after:S.me.points};
+   if(!settled.ok||b.result!==chosen.result)throw Error("direct settlement failed");
+   return {id:b.id,before,after:S.me.points,result:b.result};
   });
   const notice=p.locator("#miniObNoticeText");await notice.waitFor({state:"visible"});
   const text=await notice.innerText();
-  assert.ok(text.includes("За вызов списано: 1 💰."));assert.ok(text.includes("За победу получено: 2 💰."));
-  assert.equal(first.after-first.before,1);
+  assert.ok(text.includes("За вызов списано: 1 💰."));
+  assert.ok(text.includes(first.result==="win"?"За победу получено: 2 💰.":"За поражение списано: 2 💰."));
+  assert.equal(first.after-first.before,first.result==="win"?1:-3);
   const beforeReload=await p.evaluate(()=>({proof:Game.OrdinaryWorld.miniSavedLessons().firstBattleProof,money:Game.OrdinaryWorld.miniSavedFirstBattleMoney()}));
   assert.equal(beforeReload.proof.battleId,first.id);assert.deepEqual(beforeReload.money,{entry:1,resultAmount:2});
   await p.reload({waitUntil:"domcontentloaded"});await p.waitForFunction(()=>Game.__S.progress.lightOnboarding?.sceneClosed===true);await p.evaluate(()=>Game.UI.stopLoops());
