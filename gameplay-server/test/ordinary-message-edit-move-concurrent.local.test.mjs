@@ -114,6 +114,99 @@ try{
   assert.deepEqual(await businessImage(),snapshot);
   cases.push({label,editStatus:e.status,moveStatus:mv.status,loserCode:loserBody.error,replayLoser:replayLoser.status,barrierBoth:true,canonicalSingleRevision:true,privacy:true,noLoserReceipt:true,replayNoGameWrites:true});
  }
+  // R308 reuses R302's held native-batch boundary for revision, delete and move.
+  const fullImage=async(sessionId)=>{
+   const names=(await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all()).results;
+   const image=[];
+   for(const {name} of names){
+    assert.match(name,/^[A-Za-z0-9_]+$/);
+    const rows=(await db.prepare('SELECT * FROM "'+name+'"').all()).results.map(row=>
+     name==='gameplay_identity_sessions'&&row.session_id===sessionId?{...row,revoked_at_ms:null}:row);
+    image.push([name,rows.map(row=>JSON.stringify(row)).sort()]);
+   }
+   return image;
+  };
+  for(const action of ['edit','delete','move']){
+   const primary=await identity('r308_'+action);
+   owners.set(primary.personId,{personId:primary.personId,role:'citizen',displayName:'Ревизия'});
+   assert.equal((await admission.enter(await signedProfileFixtureRequest(primary,{n:nonce++,now,origin}))).status,200);
+   const secondSessionId='fictional_session_r308_'+action+'_second';
+   const secondDeviceId='fictional_device_r308_'+action+'_second';
+   const secondKey=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+   const secondJwk=await crypto.subtle.exportKey('jwk',secondKey.publicKey);
+   await db.batch([
+    db.prepare('INSERT INTO gameplay_identity_devices VALUES (?,?,1,?,NULL,?)').bind(secondDeviceId,primary.personId,JSON.stringify(secondJwk),now),
+    db.prepare('INSERT INTO gameplay_identity_sessions VALUES (?,?,?,?,1,1,1,?,?,NULL)').bind(secondSessionId,primary.personId,secondDeviceId,origin,now,now+900000)
+   ]);
+   const second={personId:primary.personId,sessionId:secondSessionId,key:secondKey};
+   const originalText='R308 source '+action,editedText='R308 edit '+action;
+   const created=await pub(await request(primary,'POST',pubPath,{type:'message.create',clientOperationId:'r308_create_'+action+'_0001',content:{text:originalText}}));
+   assert.equal(created.status,200);const message=(await created.json()).message;
+   const path='/v1/ordinary/messages/'+message.messageId,operation='r308_revoke_'+action+'_0001';
+   const method=action==='move'?'POST':action==='edit'?'PATCH':'DELETE';
+   const target=action==='move'?path+'/move-to-dm':path;
+   const payload=action==='move'?{clientOperationId:operation,expectedRevision:1,recipientActorId:actor(b)}:
+    action==='edit'?{clientOperationId:operation,expectedRevision:1,content:{text:editedText}}:
+     {clientOperationId:operation,expectedRevision:1};
+   const makeRequest=i=>request(i,method,target,payload);
+   let enteredResolve,releaseResolve;
+   const entered=new Promise(resolve=>{enteredResolve=resolve;});
+   const gate=new Promise(resolve=>{releaseResolve=resolve;});
+   const sqlByStatement=new WeakMap(),heldBatches=[];
+   function heldStatement(st,sqlText){
+    const wrapped={bind(...v){return heldStatement(st.bind(...v),sqlText)},first:(...v)=>st.first(...v),all:(...v)=>st.all(...v),run:(...v)=>st.run(...v)};
+    sqlByStatement.set(wrapped,{st,sqlText});return wrapped;
+   }
+   const heldDb={
+    prepare(sqlText){return heldStatement(db.prepare(sqlText),sqlText);},
+    async batch(statements){
+     const items=statements.map(statement=>sqlByStatement.get(statement));assert.ok(items.every(Boolean));
+     heldBatches.push(items.map(x=>x.sqlText));
+     enteredResolve();await gate;return db.batch(items.map(x=>x.st));
+    }
+   };
+   const handler=action==='move'?createOrdinaryMessageMoveDraft({...args,db:heldDb}):createOrdinaryMessageRevisionDraft({...args,db:heldDb});
+   const before=await fullImage(primary.sessionId),pending=handler(await makeRequest(primary));
+   let timeout;
+   try{await Promise.race([entered,pending.then(async response=>{throw Error('guarded batch did not start: '+response.status+' '+await response.clone().text());}),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('R308_BARRIER_NOT_REACHED')),15000)})]);}
+   catch(err){releaseResolve();await Promise.allSettled([pending]);throw err;}finally{clearTimeout(timeout);}
+   let revoked;
+   try{revoked=await db.prepare('UPDATE gameplay_identity_sessions SET revoked_at_ms=? WHERE session_id=? AND person_id=? AND revoked_at_ms IS NULL').bind(now+1,primary.sessionId,primary.personId).run();}
+   finally{releaseResolve();}
+   const denied=await pending;
+   assert.equal(revoked.meta.changes,1);assert.equal(heldBatches.length,1);assert.equal(heldBatches[0].length,4);
+   assert.match(heldBatches[0][0],/INSERT INTO gameplay_identity_consumed_nonces/);
+   assert.match(heldBatches[0][1],action==='move'?/INSERT INTO ordinary_draft_message_move/:/INSERT INTO ordinary_draft_message_revision/);
+   assert.match(heldBatches[0][2],/INSERT INTO gameplay_identity_effect_batch_guards/);
+   assert.match(heldBatches[0][3],/DELETE FROM gameplay_identity_effect_batch_guards/);
+   assert.equal(denied.status,action==='move'?403:401);
+   assert.deepEqual(await fullImage(primary.sessionId),before);
+   const positiveRequest=await makeRequest(second),positiveNonce=positiveRequest.headers.get('Signature-Nonce');
+   const accepted=await (action==="move"?move:rev)(positiveRequest);assert.equal(accepted.status,200);
+   const ack=await accepted.json();assert.equal(ack.messageId,message.messageId);assert.equal(ack.revision,2);
+   assert.equal(ack.state,action==='move'||action==='delete'?'deleted':'active');
+   const receiptRows=(await db.prepare('SELECT kind,entity_id FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id=?').bind(actor(primary),operation).all()).results;
+   assert.equal(receiptRows.length,1);
+   if(action==='move'){
+    const moves=(await db.prepare('SELECT private_message_id,private_operation_id,revision_operation_id FROM ordinary_draft_message_move WHERE author_actor_id=? AND client_operation_id=?').bind(actor(primary),operation).all()).results;
+    assert.equal(moves.length,1);
+    assert.deepEqual(receiptRows,[{kind:'message.move',entity_id:message.messageId}]);
+    const childReceipts=(await db.prepare('SELECT kind FROM ordinary_draft_message_operation WHERE author_actor_id=? AND client_operation_id IN (?,?)').bind(actor(primary),moves[0].private_operation_id,moves[0].revision_operation_id).all()).results;
+    assert.deepEqual(childReceipts.map(row=>row.kind).sort(),['message.change','private.create']);
+    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_private_messages WHERE message_id=?').bind(moves[0].private_message_id).first()).n,1);
+    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM ordinary_draft_message_revision WHERE message_id=? AND revision=2 AND client_operation_id=?').bind(message.messageId,moves[0].revision_operation_id).first()).n,1);
+   }else{
+    const revisions=(await db.prepare('SELECT action,revision FROM ordinary_draft_message_revision WHERE author_actor_id=? AND client_operation_id=?').bind(actor(primary),operation).all()).results;
+    assert.deepEqual(revisions,[{action,revision:2}]);
+    assert.deepEqual(receiptRows,[{kind:'message.change',entity_id:message.messageId}]);
+   }
+   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').bind(second.sessionId,positiveNonce).first()).n,1);
+   const canonical=await businessImage();
+   const replay=await (action==="move"?move:rev)(await makeRequest(second));
+   assert.equal(replay.status,200);assert.deepEqual(await replay.json(),ack);assert.deepEqual(await businessImage(),canonical);
+   cases.push({label:'revoke_'+action,oldSessionDenied:true,rollbackImageUnchanged:true,secondSessionCommittedOnce:true,replayNoBusinessWrites:true});
+  }
  assert.equal((await db.prepare('PRAGMA foreign_key_check').all()).results.length,0);
- console.log(JSON.stringify({marker:'R53_SIGNED_EDIT_MOVE_NATIVE_D1_BARRIER_PASS',cases,localGeneratedOnly:true,hosted:false}));
+ console.log(JSON.stringify({marker:'R308_SIGNED_EDIT_DELETE_MOVE_PRECOMMIT_REVOKE_D1_PASS',cases:cases.filter(x=>x.label.startsWith('revoke_')),localGeneratedOnly:true,hosted:false}));
+  console.log(JSON.stringify({marker:'R53_SIGNED_EDIT_MOVE_NATIVE_D1_BARRIER_PASS',cases,localGeneratedOnly:true,hosted:false}));
 }finally{try{if(platform)await platform.dispose();}finally{if(tmp)rmSync(tmp,{recursive:true,force:true});if(sql)sql.close();}}

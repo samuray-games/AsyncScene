@@ -296,6 +296,7 @@ jobs:
           grep -Fxq 'ORDINARY_MESSAGE_MOVE_SIGNED_D1_PASS' "$log"
           node gameplay-server/test/ordinary-message-edit-move-concurrent.local.test.mjs | tee "$log"
           grep -Fq '"marker":"R53_SIGNED_EDIT_MOVE_NATIVE_D1_BARRIER_PASS"' "$log"
+          grep -Fq '"marker":"R308_SIGNED_EDIT_DELETE_MOVE_PRECOMMIT_REVOKE_D1_PASS"' "$log"
           ORDINARY_MESSAGE_MOVE_WORKERD=1 node gameplay-server/test/ordinary-message-concurrent-move.local.test.mjs | tee "$log"
           grep -Fxq 'ORDINARY_MESSAGE_CONCURRENT_MOVE_NATIVE_D1_PASS' "$log"
       - name: Official sticker message delivery on disposable D1
