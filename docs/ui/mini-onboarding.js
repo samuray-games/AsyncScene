@@ -234,11 +234,17 @@ function renderSavedLessons(){
  const body=d.getElementById("miniObNoticeText");
  if(body){const txt=items.map(([k,v])=>{
   if(k!=="firstBattle")return captions[k];
-  const money=G.OrdinaryWorld?.miniSavedFirstBattleMoney?.();
+  const direct=G.OrdinaryWorld?.miniSavedFirstBattleMoney?.();
+  const crowd=direct?null:G.OrdinaryWorld?.miniSavedFirstBattleCrowdMoney?.();
+  const money=direct||crowd;
   if(!money)return outcomes[v];
   const lines=[];
   if(money.entry!==null)lines.push("За вызов списано: "+money.entry+" 💰.");
   lines.push(v==="win"?"За победу получено: "+money.resultAmount+" 💰.":"За поражение списано: "+money.resultAmount+" 💰.");
+  if(crowd){
+   lines.push(v==="win"?"Штраф проигравшего получен: "+crowd.penaltyAmount+" 💰.":"Штраф по решению толпы списан: "+crowd.penaltyAmount+" 💰.");
+   if(crowd.remainderAmount!==null)lines.push("Из остатка голосов получено: "+crowd.remainderAmount+" 💰.");
+  }
   return outcomes[v]+"\n"+lines.join(" ");
  }).join("\n");if(body.textContent!==txt)body.textContent=txt;}
 }

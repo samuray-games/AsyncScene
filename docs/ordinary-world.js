@@ -143,6 +143,46 @@ function miniSavedLessons(){if(!miniGuideScope())return null;try{return clone(ch
  // This presentation reads only positive, specifically identified direct-battle
  // transfers in the same confirmed checkpoint. No arithmetic for unknown/zero
  // operations or crowd, no wallet delta, no changes to economy or history.
+ function miniSavedFirstBattleCrowdMoney(){
+  if(!miniGuideScope())return null;
+  try{
+   const state=checkpoint.state,econ=checkpoint.economy,record=state.progress.miniOnboarding;
+   if(!Game.MiniOnboarding?.validRecord?.(record)||record.version!==2)return null;
+   const proof=record.firstBattleProof,b=state.battles.find(x=>x.id===proof.battleId),op=state.players[proof.opponentId];
+   if(!b||!op||op.npc!==true||op.role!=="crowd"||b.opponentId!==proof.opponentId||
+      b.opponentId===Game.LightOnboardingState?.ID||b.finished!==true||b.resolved!==true||b.status!=="finished"||
+      b.result!==proof.result||!["win","lose"].includes(b.result)||b.localDraftMode!=="two-role-v1"||
+      b.localDraftExchange?.verdict!=="draw"||b.wasDraw!==true||typeof b.fromThem!=="boolean")return null;
+   const crowd=b.crowd;
+   if(!crowd||crowd.ordinaryLocalBallot!==true||crowd.decided!==true||
+      !Number.isInteger(crowd.votesA)||!Number.isInteger(crowd.votesB)||crowd.votesA+crowd.votesB!==7||
+      !crowd.voters||Object.keys(crowd.voters).length!==7||Object.hasOwn(crowd.voters,"me")||Object.hasOwn(crowd.voters,op.id)||
+      !Array.isArray(crowd.votersIds))return null;
+   const ballots=Object.entries(crowd.voters);
+   if(ballots.some(([id,side])=>!crowd.votersIds.includes(id)||state.players[id]?.npc!==true||state.players[id]?.role!=="crowd"||!["a","b"].includes(side))||
+      ballots.filter(([,side])=>side==="a").length!==crowd.votesA||ballots.filter(([,side])=>side==="b").length!==crowd.votesB||
+      (b.result==="win")!==(b.fromThem?crowd.votesB>crowd.votesA:crowd.votesA>crowd.votesB))return null;
+   const indices=econ.byBattle?.[b.id];
+   if(!Array.isArray(indices)||!indices.length||new Set(indices).size!==indices.length)return null;
+   const rows=indices.map(i=>Number.isInteger(i)&&i>=0?econ.journal[i]:null);
+   if(rows.some(r=>!r||r.battleId!==b.id||r.meta?.battleId!=null&&r.meta.battleId!==b.id))return null;
+   const point=r=>r.kind!=="debug"&&(r.currency==null||r.currency==="points")&&Number.isSafeInteger(r.amount)&&r.amount>0&&r.sourceId!==r.targetId;
+   const own=r=>r.sourceId==="me"||r.targetId==="me";
+   const from=b.result==="win"?op.id:"me",to=b.result==="win"?"me":op.id;
+   const result=rows.filter(r=>r.reason==="battle_win_take"&&own(r)),penalty=rows.filter(r=>r.reason==="crowd_vote_loser_penalty"&&own(r));
+   if(result.length!==1||!point(result[0])||result[0].sourceId!==from||result[0].targetId!==to||
+      penalty.length!==1||!point(penalty[0])||penalty[0].sourceId!==from||penalty[0].targetId!==to)return null;
+   const entries=rows.filter(r=>["battle_entry","battle_entry_rich"].includes(r.reason)&&own(r));
+   if(b.fromThem?entries.length!==0:entries.length!==1||!point(entries[0])||entries[0].sourceId!=="me"||entries[0].targetId!=="sink")return null;
+   if(rows.some(r=>r.reason==="crowd_vote_cost"&&own(r)))return null;
+   const remainder=rows.filter(r=>["crowd_vote_remainder_win","crowd_vote_remainder_split_attacker","crowd_vote_remainder_split_defender"].includes(r.reason)&&own(r));
+   const attackerWon=b.fromThem?b.result==="lose":b.result==="win";
+   if(remainder.length>1||remainder.some(r=>!point(r)||r.sourceId!=="crowd:"+b.id||r.targetId!=="me"||
+     (attackerWon?(b.fromThem||r.reason!=="crowd_vote_remainder_win"):
+      r.reason!==(b.fromThem?"crowd_vote_remainder_split_defender":"crowd_vote_remainder_split_attacker"))))return null;
+   return {entry:b.fromThem?null:entries[0].amount,resultAmount:result[0].amount,penaltyAmount:penalty[0].amount,remainderAmount:remainder.length?remainder[0].amount:null};
+  }catch(_){return null;}
+ }
  function miniSavedFirstBattleMoney(){
   if(!miniGuideScope())return null;
   try{
@@ -231,7 +271,7 @@ function closeLightOnboardingScene(){
  if(result.kind!=="saved")rollback();
  return result;
 }
-Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,miniGuideScope,miniSavedLessons,miniSavedFirstBattleMoney,captureConfirmed:()=>captureConfirmed(false),captureStatus:()=>lastCaptureStatus?{...lastCaptureStatus}:null,recoverLastConfirmed,startEmptyInterruptedWorld,prepareLightOnboardingIdentity,lightOnboardingIntent,beginLightOnboarding,advanceLightOnboarding,lightOnboardingCanSettle,lightOnboardingSettleStatus,completeLightOnboarding,repairLightOnboardingHistory,closeLightOnboardingScene});
+Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,miniGuideScope,miniSavedLessons,miniSavedFirstBattleMoney,miniSavedFirstBattleCrowdMoney,captureConfirmed:()=>captureConfirmed(false),captureStatus:()=>lastCaptureStatus?{...lastCaptureStatus}:null,recoverLastConfirmed,startEmptyInterruptedWorld,prepareLightOnboardingIdentity,lightOnboardingIntent,beginLightOnboarding,advanceLightOnboarding,lightOnboardingCanSettle,lightOnboardingSettleStatus,completeLightOnboarding,repairLightOnboardingHistory,closeLightOnboardingScene});
 if(typeof root.addEventListener==="function"){
  root.addEventListener("pagehide",event=>{if(sessionActive)return event.persisted===true?captureConfirmed(false):closeSession();});
  root.addEventListener("pageshow",event=>{if(event.persisted!==true||!sessionActive)return;

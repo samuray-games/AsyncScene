@@ -274,6 +274,53 @@ async function actualDirectMoney(browser,origin,tree){
   console.log(tree+" MINI_OB_BROWSER_DIRECT_MONEY_RECEIPT_PASS");
  }finally{await ctx.close();}
 }
+async function actualCrowdMoney(browser,origin,tree){
+ const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:"block"});
+ await ctx.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ try{
+  const p=await ctx.newPage(),errors=[];p.on("pageerror",e=>errors.push(e.message));await p.clock.install();await completeLight(p,origin+"/AsyncScene/?play=local");
+  const bid=await p.evaluate(()=>{
+   Game.UI.stopLoops();const S=Game.__S,id="npc_sad";
+   const res=Game.Conflict.startWith(id,{inlineDraftExchange:true});if(!res.ok)throw Error(JSON.stringify(res));
+   const b=res.battle;
+   Game.UI.pushChat({id:"fixture-crowd-money-anchor",name:S.players[id].name,text:"Вымышленная реплика",speakerId:id,sourceTag:"npc"});
+   b.localChatAnchor={messageId:"fixture-crowd-money-anchor",targetId:id};
+   const ranks={me:Game.Data.allowedColorsByInfluence(S.me.influence,S.me.role)?.[0],npc:Game.Data.allowedColorsByInfluence(S.players[id].influence,S.players[id].role)?.[0]};
+   if(ranks.me!=="y"||ranks.npc!=="y"||!b.localDraftNpcMoves)throw Error("ordinary crowd fixture unavailable");
+   let chosen;for(let a=0;a<3;a++)for(let d=0;d<3;d++){const t=Game.LocalDraftDuel.reveal(a,d,false,undefined,ranks,b.localDraftNpcMoves);if(t?.verdict==="draw")chosen={a,d};}
+   if(!chosen)throw Error("draw unavailable");
+   let seed=29427;window.crowdMoneyRandom=Math.random;Math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+   const settled=Game.Conflict.commitLocalDraftExchange(b.id,chosen.a,chosen.d);
+   if(!settled.ok||b.status!=="crowd")throw Error("crowd unavailable");
+   if(Game.OrdinaryWorld.miniSavedFirstBattleCrowdMoney()!==null)throw Error("premature crowd receipt");
+   return b.id;
+  });
+  for(let i=0;i<70;i++){await p.clock.runFor(1000);if(await p.evaluate(id=>Game.__S.battles.find(x=>x.id===id)?.finished,bid))break;}
+  const got=await p.evaluate(id=>{
+   Math.random=window.crowdMoneyRandom;
+   const b=Game.__S.battles.find(x=>x.id===id),rows=Game.__D.moneyLogByBattle[id]||[];
+   const owned=rows.filter(x=>x.battleId===id&&(x.sourceId==="me"||x.targetId==="me")&&x.currency!=="rep");
+   return {finished:b?.finished,votes:b?.crowd?.votesA+b?.crowd?.votesB,result:b?.result,receipt:Game.OrdinaryWorld.miniSavedFirstBattleCrowdMoney(),
+    entry:owned.find(x=>x.reason==="battle_entry")?.amount,resultAmount:owned.find(x=>x.reason==="battle_win_take")?.amount,
+    penaltyAmount:owned.find(x=>x.reason==="crowd_vote_loser_penalty")?.amount,remainderAmount:owned.find(x=>x.reason.startsWith("crowd_vote_remainder"))?.amount??null,
+    direct:Game.OrdinaryWorld.miniSavedFirstBattleMoney()};
+  },bid);
+  assert.equal(got.finished,true);assert.equal(got.votes,7);assert.equal(got.direct,null);
+  assert.deepEqual(got.receipt,{entry:got.entry,resultAmount:got.resultAmount,penaltyAmount:got.penaltyAmount,remainderAmount:got.remainderAmount});
+  assert.ok(got.receipt);
+  const notice=p.locator("#miniObNoticeText");await notice.waitFor({state:"visible"});
+  const text=await notice.innerText();
+  assert.ok(text.includes("За вызов списано: "+got.entry+" 💰."));
+  assert.ok(text.includes(got.result==="win"?"За победу получено: "+got.resultAmount+" 💰.":"За поражение списано: "+got.resultAmount+" 💰."));
+  assert.ok(text.includes(got.result==="win"?"Штраф проигравшего получен: "+got.penaltyAmount+" 💰.":"Штраф по решению толпы списан: "+got.penaltyAmount+" 💰."));
+  if(got.remainderAmount!==null)assert.ok(text.includes("Из остатка голосов получено: "+got.remainderAmount+" 💰."));
+  await p.reload({waitUntil:"domcontentloaded"});await p.waitForFunction(()=>Game.__S.progress.lightOnboarding?.sceneClosed===true);await p.evaluate(()=>Game.UI.stopLoops());
+  await notice.waitFor({state:"visible"});assert.equal(await notice.innerText(),text);
+  assert.deepEqual(await p.evaluate(()=>Game.OrdinaryWorld.miniSavedFirstBattleCrowdMoney()),got.receipt);
+  assert.deepEqual(errors,[]);
+  console.log(tree+" MINI_OB_BROWSER_CROWD_MONEY_RECEIPT_PASS");
+ }finally{await ctx.close();}
+}
 async function run(browser,tree){
  const server=serve(tree);await new Promise((ok,err)=>{server.once("error",err);server.listen(0,"127.0.0.1",ok);});
  const origin="http://127.0.0.1:"+server.address().port;
@@ -409,6 +456,7 @@ async function run(browser,tree){
   await memoPrivateDesktopOverlay(browser,origin,tree);
   await actualViewerEvent(browser,origin,tree);
   await actualDirectMoney(browser,origin,tree);
+  await actualCrowdMoney(browser,origin,tree);
  }finally{await ctx.close();await new Promise(r=>server.close(r));}
 }
 (async()=>{const engine=process.env.BROWSER_ENGINE||"chromium";const browser=engine==="webkit"?await webkit.launch({headless:true}):await chromium.launch({headless:true,executablePath:process.env.CHROMIUM});try{for(const tree of ["docs","AsyncScene/Web"])await run(browser,tree);}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
