@@ -144,6 +144,136 @@ async function memoPrivateDesktopOverlay(browser,origin,tree){
   console.log(tree+" MINI_OB_BROWSER_MEMO_PRIVATE_OVERLAY_DENIAL_PASS");
  }finally{await ctx.close();}
 }
+async function actualViewerEvent(browser,origin,tree){
+ const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:"block"});
+ await ctx.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ try{
+  const p=await ctx.newPage(),errors=[];p.on("pageerror",e=>errors.push(e.message));
+  await p.clock.install();await completeLight(p,origin+"/AsyncScene/?play=local");
+  const scope=await p.evaluate(()=>Game.OrdinaryWorld.miniGuideScope());assert.ok(scope);
+  assert.equal(await p.locator("#mobileTabEvents").getAttribute("aria-selected"),"false");
+  assert.equal(await p.evaluate(k=>localStorage.getItem(k+":crowdViewer"),scope),null);
+  const before=await p.evaluate(()=>{
+   const S=Game.__S;Game.UI.stopLoops();Game.UI.closeDM();
+   // Isolate the existing event scheduler from unrelated player challenges,
+   // chat and DM. Use seeded randomness, not a forced actor or outcome.
+   S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;S.npc.lastEventAt=0;
+   window.viewerFixture={random:Math.random,chat:Game.NPC.randomForChat,dm:Game.NPC.pickReactingNpc};
+   let seed=29427;Math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+   Game.NPC.randomForChat=()=>null;Game.NPC.pickReactingNpc=()=>null;
+   Game.UI.startLoops();return {points:S.me.points,rep:S.rep,wins:S.me.wins,influence:S.me.influence};
+  });
+  let event=null;
+  for(let i=0;i<300&&!event;i++){
+   await p.clock.runFor(1000);
+   event=await p.evaluate(()=>{const S=Game.__S,e=S.events.find(e=>e.canonicalNpcRound===true&&e.state==="open"&&!e.closed&&!e.crowd?.decided&&e.aId!==e.bId&&S.players[e.aId]?.npc===true&&S.players[e.bId]?.npc===true&&S.players[e.aId]?.role==="crowd"&&S.players[e.bId]?.role==="crowd");return e&&{id:e.id,a:e.aId,b:e.bId};});
+  }
+  assert.ok(event,"ordinary native timer did not produce an undecided NPC-NPC event");
+  await p.clock.runFor(100);
+  await p.evaluate(()=>Game.UI.stopLoops());
+  const card=p.locator('#eventsBody [data-event-id="'+event.id+'"]');
+  await card.waitFor({state:"attached"});
+  assert.equal(await p.locator("#mobileTabEvents").getAttribute("aria-selected"),"false");
+  assert.equal(await p.locator("#eventsBlock").getAttribute("aria-hidden"),"true");
+  assert.equal(await card.isVisible(),false);
+  // The existing behavior prepares a guide after the actual public reveal,
+  // even if the event-card panel itself is still hidden. Observe both surfaces.
+  const publicRows=await p.evaluate(id=>Game.__S.chat.filter(m=>m.battleId===id&&m.sourceTag==="npc_canonical_exchange").map(m=>m.id),event.id);
+  assert.equal(publicRows.length,4);
+  const chatPresence=await p.evaluate(ids=>ids.map(id=>{const el=[...document.querySelectorAll("#chatLog [data-msg-id]")].find(x=>x.dataset.msgId===id),r=el?.getBoundingClientRect(),log=document.getElementById("chatLog")?.getBoundingClientRect();return {present:!!el,onscreen:!!(r&&log&&r.width&&Math.min(r.bottom,log.bottom,innerHeight)>Math.max(r.top,log.top,0))};}),publicRows);
+  assert.ok(chatPresence.some(x=>x.present));
+  console.log(tree+" VIEWER_PUBLIC_CHAT_OBSERVATION "+JSON.stringify(chatPresence));
+  assert.equal(await p.evaluate(k=>localStorage.getItem(k+":crowdViewer"),scope),"1");
+  assert.equal(await p.evaluate(k=>localStorage.getItem(k+":crowdParticipant"),scope),null);
+  const unchanged=await p.evaluate(id=>{const S=Game.__S,e=S.events.find(x=>x.id===id);return {voted:Object.hasOwn(e.crowd.voters||{},S.me.id),stats:{points:S.me.points,rep:S.rep,wins:S.me.wins,influence:S.me.influence}};},event.id);
+  assert.equal(unchanged.voted,false);assert.deepEqual(unchanged.stats,before);
+  await p.locator("#mobileTabEvents").tap();await card.waitFor({state:"visible"});
+  await p.locator("#mobileTabDm").tap();
+  const guide=p.locator("#miniObGuideEmptyButton"),msg=p.locator("#miniObGuideEmptyMessage");
+  await guide.waitFor({state:"visible"});await guide.tap();await msg.waitFor({state:"visible"});
+  assert.ok((await msg.innerText()).includes("воздержаться"));
+  assert.equal(await guide.count(),1);
+  await p.evaluate(()=>Game.UI.renderAll());assert.equal(await p.evaluate(k=>localStorage.getItem(k+":crowdViewer"),scope),"1");
+  // Finish via the existing timer without any player vote; save the settled
+  // normal world so reload proves the separate guide receipt remains.
+  await p.evaluate(()=>{const S=Game.__S;S.npc.lastEventAt=Date.now();S.npc.eventCooldownMs=1e9;Game.UI.startLoops();});
+  for(let i=0;i<75;i++){
+   if(await p.evaluate(id=>Game.__S.events.find(x=>x.id===id)?.canonicalNpcStage==="complete",event.id))break;
+   await p.clock.runFor(1000);
+  }
+  const finalState=await p.evaluate(id=>{
+   const S=Game.__S,e=S.events.find(x=>x.id===id);
+   return {id:e?.id,stage:e?.canonicalNpcStage,state:e?.state,outcome:e?.canonicalLocalTerminal?.recognizedOutcome,
+    voted:Object.hasOwn(e?.crowd?.voters||{},S.me.id),stats:{points:S.me.points,rep:S.rep,wins:S.me.wins,influence:S.me.influence}};
+  },event.id);
+  assert.equal(finalState.id,event.id);assert.equal(finalState.stage,"complete");assert.equal(finalState.state,"resolved");
+  assert.ok(["A_WIN","B_WIN","DRAW"].includes(finalState.outcome));assert.equal(finalState.voted,false);assert.deepEqual(finalState.stats,before);
+  await p.evaluate(()=>{Game.UI.stopLoops();Math.random=window.viewerFixture.random;Game.NPC.randomForChat=window.viewerFixture.chat;Game.NPC.pickReactingNpc=window.viewerFixture.dm;});
+  assert.equal(await p.evaluate(()=>Game.OrdinaryWorld.captureConfirmed().kind),"saved");
+  const saved=await p.evaluate(id=>{
+    const S=JSON.parse(localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(Game.__S.me.name))).checkpoint.state,e=S.events.find(x=>x.id===id);
+    return {id:e?.id,stage:e?.canonicalNpcStage,state:e?.state,outcome:e?.canonicalLocalTerminal?.recognizedOutcome,
+     voted:Object.hasOwn(e?.crowd?.voters||{},S.me.id),stats:{points:S.me.points,rep:S.rep,wins:S.me.wins,influence:S.me.influence}};
+  },event.id);
+  assert.deepEqual(saved,finalState);
+  await p.reload({waitUntil:"domcontentloaded"});await p.waitForFunction(()=>Game.__S.progress.lightOnboarding?.sceneClosed===true);
+  await p.evaluate(()=>Game.UI.stopLoops());
+  assert.equal(await p.evaluate(()=>Game.OrdinaryWorld.miniGuideScope()),scope);
+  assert.equal(await p.evaluate(k=>localStorage.getItem(k+":crowdViewer"),scope),"1");
+  const restored=await p.evaluate(id=>{
+   const S=Game.__S,e=S.events.find(x=>x.id===id);
+   return {id:e?.id,stage:e?.canonicalNpcStage,state:e?.state,outcome:e?.canonicalLocalTerminal?.recognizedOutcome,
+    voted:Object.hasOwn(e?.crowd?.voters||{},S.me.id),stats:{points:S.me.points,rep:S.rep,wins:S.me.wins,influence:S.me.influence}};
+  },event.id);
+  assert.deepEqual(restored,finalState);
+  if(await p.locator("#mobileTabDm").getAttribute("aria-selected")!=="true")await p.locator("#mobileTabDm").tap();
+  await guide.waitFor({state:"visible"});assert.equal(await guide.count(),1);
+  if(!await msg.isVisible())await guide.tap();await msg.waitFor({state:"visible"});
+  assert.ok((await msg.innerText()).includes("воздержаться"));
+  assert.deepEqual(errors,[]);
+  console.log(tree+" MINI_OB_BROWSER_REAL_VIEWER_EVENT_PASS");
+ }finally{await ctx.close();}
+}
+async function actualDirectMoney(browser,origin,tree){
+ const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:"block"});
+ await ctx.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ try{
+  const p=await ctx.newPage(),errors=[];p.on("pageerror",e=>errors.push(e.message));await p.clock.install();await completeLight(p,origin+"/AsyncScene/?play=local");
+  assert.equal(await p.locator("#miniObNotice").count(),0);
+  const first=await p.evaluate(()=>{
+   Game.UI.stopLoops();const S=Game.__S,id="npc_sad",before=S.me.points;
+   const res=Game.Conflict.startWith(id,{inlineDraftExchange:true});if(!res.ok)throw Error(JSON.stringify(res));
+   const b=res.battle;
+   Game.UI.pushChat({id:"fixture-direct-money-anchor",name:S.players[id].name,text:"Вымышленная реплика",speakerId:id,sourceTag:"npc"});
+   b.localChatAnchor={messageId:"fixture-direct-money-anchor",targetId:id};
+   const ranks={me:Game.Data.allowedColorsByInfluence(S.me.influence,S.me.role)?.[0],npc:Game.Data.allowedColorsByInfluence(S.players[id].influence,S.players[id].role)?.[0]};
+   if(ranks.me!=="y"||ranks.npc!=="y"||!b.localDraftNpcMoves)throw Error("ordinary first-dispute fixture unavailable");
+   let chosen;for(let a=0;a<3;a++)for(let d=0;d<3;d++){
+    const turn=Game.LocalDraftDuel.reveal(a,d,false,undefined,ranks,b.localDraftNpcMoves);
+    if(turn?.verdict==="win"||(!chosen&&turn?.verdict==="lose"))chosen={a,d,result:turn.verdict};
+   }
+   if(!chosen)throw Error("direct decisive outcome unavailable");
+   if(Game.OrdinaryWorld.miniSavedFirstBattleMoney()!==null)throw Error("premature money receipt");
+   const settled=Game.Conflict.commitLocalDraftExchange(b.id,chosen.a,chosen.d);
+   if(!settled.ok||b.result!==chosen.result)throw Error("direct settlement failed");
+   return {id:b.id,before,after:S.me.points,result:b.result};
+  });
+  const notice=p.locator("#miniObNoticeText");await notice.waitFor({state:"visible"});
+  const text=await notice.innerText();
+  assert.ok(text.includes("За вызов списано: 1 💰."));
+  assert.ok(text.includes(first.result==="win"?"За победу получено: 2 💰.":"За поражение списано: 2 💰."));
+  assert.equal(first.after-first.before,first.result==="win"?1:-3);
+  const beforeReload=await p.evaluate(()=>({proof:Game.OrdinaryWorld.miniSavedLessons().firstBattleProof,money:Game.OrdinaryWorld.miniSavedFirstBattleMoney()}));
+  assert.equal(beforeReload.proof.battleId,first.id);assert.deepEqual(beforeReload.money,{entry:1,resultAmount:2});
+  await p.reload({waitUntil:"domcontentloaded"});await p.waitForFunction(()=>Game.__S.progress.lightOnboarding?.sceneClosed===true);await p.evaluate(()=>Game.UI.stopLoops());
+  await notice.waitFor({state:"visible"});assert.equal(await notice.innerText(),text);
+  assert.deepEqual(await p.evaluate(()=>({proof:Game.OrdinaryWorld.miniSavedLessons().firstBattleProof,money:Game.OrdinaryWorld.miniSavedFirstBattleMoney()})),beforeReload);
+  await p.locator("#miniObNotice button").tap();assert.equal(await p.locator("#miniObNotice").count(),0);
+  await p.evaluate(()=>Game.MiniOnboarding.renderSavedLessons());assert.equal(await p.locator("#miniObNotice").count(),0);
+  assert.deepEqual(errors,[]);
+  console.log(tree+" MINI_OB_BROWSER_DIRECT_MONEY_RECEIPT_PASS");
+ }finally{await ctx.close();}
+}
 async function run(browser,tree){
  const server=serve(tree);await new Promise((ok,err)=>{server.once("error",err);server.listen(0,"127.0.0.1",ok);});
  const origin="http://127.0.0.1:"+server.address().port;
@@ -277,6 +407,8 @@ async function run(browser,tree){
   await memoStickerVisibility(browser,origin,tree);
   await memoPrivateStickerVisibility(browser,origin,tree);
   await memoPrivateDesktopOverlay(browser,origin,tree);
+  await actualViewerEvent(browser,origin,tree);
+  await actualDirectMoney(browser,origin,tree);
  }finally{await ctx.close();await new Promise(r=>server.close(r));}
 }
 (async()=>{const engine=process.env.BROWSER_ENGINE||"chromium";const browser=engine==="webkit"?await webkit.launch({headless:true}):await chromium.launch({headless:true,executablePath:process.env.CHROMIUM});try{for(const tree of ["docs","AsyncScene/Web"])await run(browser,tree);}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -13,18 +13,18 @@ function setup(tree,storage=new Map([[nick,profile]])){
  const walk=(n,id)=>n.id===id?n:n.children?.map(x=>walk(x,id)).find(Boolean);
  const document={getElementById:id=>walk(root,id),createElement:node};
  const s={flags:{started:false},me:{name:profile,points:12,wins:1,influence:0},rep:2,progress:{lightOnboarding:{sceneClosed:true,battleId:"fixture-guide-settlement",reminderAt:10000}},players:{npc:{id:"npc",npc:true,role:"crowd"},npc2:{id:"npc2",npc:true,role:"crowd"},guide:{id:"guide",npc:true,role:"crowd"},villain:{npc:true,role:"villain"}},battles:[],events:[]};
- let reason="FLAG_OFF",blocked=false,failWrite=false;
+ let reason="FLAG_OFF",blocked=false,failWrite=false,moneySnapshot=null;
  const Game={__S:s,SocialConfig:{read:()=>({reason,enabled:reason!=="FLAG_OFF"})},LightOnboardingState:{ID:"guide"},_ConflictEconomy:{sumPointsSnapshot:()=>({total:12})}};
  const window={Game,document,localStorage:{getItem:k=>storage.get(k)??null,setItem(k,v){if(failWrite)throw Error("write failed");storage.set(k,v);},removeItem:k=>storage.delete(k)},addEventListener:(n,f)=>events.set(n,f),location:{reload(){throw Error("unexpected reload");}}};
  const sandbox=vm.createContext({window});
  for(const f of ["ordinary-world.js","ui/mini-onboarding.js"])vm.runInContext(readFileSync(resolve(repo,tree,f),"utf8"),sandbox,{filename:f});
- Game.OrdinaryWorld.register("state",{capture:()=>blocked?null:copy({progress:s.progress,me:s.me,rep:s.rep}),prepare:r=>r?.me?.name===profile?{total:12,apply(){s.progress=copy(r.progress);s.me=copy(r.me);s.rep=r.rep;}}:null});
- Game.OrdinaryWorld.register("economy",{capture:()=>({}),prepare:r=>r?{total:0,apply(){}}:null});
+ Game.OrdinaryWorld.register("state",{capture:()=>blocked?null:copy({progress:s.progress,me:s.me,rep:s.rep,...(moneySnapshot?{players:s.players,battles:s.battles}:{})}),prepare:r=>r?.me?.name===profile?{total:12,apply(){s.progress=copy(r.progress);s.me=copy(r.me);s.rep=r.rep;}}:null});
+ Game.OrdinaryWorld.register("economy",{capture:()=>moneySnapshot||{},prepare:r=>r?{total:0,apply(){}}:null});
  const resumed=Game.OrdinaryWorld.resumeAtBoot(profile).kind;
  assert.ok(["missing","ready"].includes(resumed),resumed);
  assert.equal(Game.OrdinaryWorld.beginSession(profile).kind,"saved");
  s.flags.started=true;
- return {Game,s,document,storage,resumed,reason:v=>reason=v,blocked:v=>blocked=v,failWrite:v=>failWrite=v,close:()=>events.get("pagehide")({persisted:false}),saved:()=>JSON.parse(storage.get(key)).checkpoint?.state?.progress?.miniOnboarding,notice:()=>document.getElementById("miniObNoticeText")?.textContent};
+ return {Game,s,document,storage,resumed,reason:v=>reason=v,blocked:v=>blocked=v,failWrite:v=>failWrite=v,money:v=>moneySnapshot=v,close:()=>events.get("pagehide")({persisted:false}),saved:()=>JSON.parse(storage.get(key)).checkpoint?.state?.progress?.miniOnboarding,notice:()=>document.getElementById("miniObNoticeText")?.textContent};
 }
 function battle(f,id="b",other="npc"){const b={id,opponentId:other,localDraftMode:"two-role-v1",finished:false,resolved:false};f.s.battles.push(b);f.Game.MiniOnboarding.noteBattleStart(b);return b;}
 function finish(b,result){Object.assign(b,{finished:true,resolved:true,status:"finished",result});return b;}
@@ -40,6 +40,18 @@ for(const tree of ["docs","AsyncScene/Web"]){
    f.close();const reboot=setup(tree,f.storage);assert.equal(reboot.resumed,"ready");
    assert.equal(reboot.Game.MiniOnboarding.observe("firstBattle",result),false);assert.equal(reboot.notice(),undefined);
   }
+ });
+ test(tree+" direct money copy is scoped to the actual confirmed result and acknowledged once",()=>{
+  const f=setup(tree),W=f.Game.OrdinaryWorld,M=f.Game.MiniOnboarding;
+  const b=battle(f,"direct");Object.assign(b,{fromThem:false,localDraftExchange:{verdict:"win"}});
+  f.money({byBattle:{direct:[0,1]},journal:[{battleId:"direct",sourceId:"me",targetId:"sink",reason:"battle_entry",amount:1},{battleId:"direct",sourceId:"npc",targetId:"me",reason:"battle_win_take",amount:2,currency:"points"}]});
+  finish(b,"win");assert.equal(M.stageBattleResult(b),true);
+  assert.equal(f.notice(),undefined);assert.equal(W.miniSavedFirstBattleMoney(),null);
+  f.failWrite(true);assert.equal(W.captureConfirmed().kind,"unavailable");assert.equal(W.miniSavedFirstBattleMoney(),null);assert.equal(f.notice(),undefined);
+  f.failWrite(false);assert.equal(W.captureConfirmed().kind,"saved");assert.ok(f.notice().includes("За вызов списано: 1 💰. За победу получено: 2 💰."));
+  assert.equal(f.saved().firstBattleProof.battleId,"direct");
+  const btn=f.document.getElementById("miniObNotice").children[1];btn.click();assert.equal(f.notice(),undefined);
+  M.renderSavedLessons();assert.equal(f.notice(),undefined);
  });
  test(tree+" no fake battle or tutorial/signed/special role or nonterminal result",()=>{
   const f=setup(tree);const M=f.Game.MiniOnboarding;

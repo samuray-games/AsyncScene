@@ -140,6 +140,34 @@ function miniGuideScope(){
  }catch(_){return null;}
 }
 function miniSavedLessons(){if(!miniGuideScope())return null;try{return clone(checkpoint.state.progress.miniOnboarding)||null;}catch(_){return null;}}
+ // This presentation reads only positive, specifically identified direct-battle
+ // transfers in the same confirmed checkpoint. No arithmetic for unknown/zero
+ // operations or crowd, no wallet delta, no changes to economy or history.
+ function miniSavedFirstBattleMoney(){
+  if(!miniGuideScope())return null;
+  try{
+   const state=checkpoint.state,econ=checkpoint.economy,record=state.progress.miniOnboarding;
+   if(!Game.MiniOnboarding?.validRecord?.(record)||record.version!==2)return null;
+   const proof=record.firstBattleProof,b=state.battles.find(x=>x.id===proof.battleId);
+   const op=state.players[proof.opponentId];
+   if(!b||!op||op.npc!==true||op.role!=="crowd"||b.opponentId!==proof.opponentId||
+      b.opponentId===Game.LightOnboardingState?.ID||b.finished!==true||b.resolved!==true||b.status!=="finished"||
+      b.result!==proof.result||!["win","lose"].includes(b.result)||b.localDraftMode!=="two-role-v1"||
+      b.localDraftExchange?.verdict!==b.result||b.wasDraw===true||typeof b.fromThem!=="boolean")return null;
+   const indices=econ.byBattle?.[b.id];
+   if(!Array.isArray(indices)||!indices.length||new Set(indices).size!==indices.length)return null;
+   const rows=indices.map(i=>Number.isInteger(i)&&i>=0?econ.journal[i]:null);
+   if(rows.some(r=>!r||r.battleId!==b.id||r.meta?.battleId!=null&&r.meta.battleId!==b.id))return null;
+   const specific=rows.filter(r=>r.reason==="battle_win_take"&&(r.sourceId==="me"||r.targetId==="me"));
+   const point=r=>r.kind!=="debug"&&(r.currency==null||r.currency==="points")&&
+      Number.isSafeInteger(r.amount)&&r.amount>0&&r.sourceId!==r.targetId;
+   const result=specific[0],from=b.result==="win"?op.id:"me",to=b.result==="win"?"me":op.id;
+   if(specific.length!==1||!point(result)||result.sourceId!==from||result.targetId!==to)return null;
+   const entries=rows.filter(r=>["battle_entry","battle_entry_rich"].includes(r.reason)&&(r.sourceId==="me"||r.targetId==="me"));
+   if(b.fromThem?entries.length!==0:entries.length!==1||!point(entries[0])||entries[0].sourceId!=="me"||entries[0].targetId!=="sink")return null;
+   return {entry:b.fromThem?null:entries[0].amount,resultAmount:result.amount};
+  }catch(_){return null;}
+ }
 function beginLightOnboarding(){
  if(!ordinary()||!sessionActive||bootResult?.kind!=="missing"||checkpoint!==null)return {kind:"unavailable"};
  const rollback=owners.state.initializeLightOnboarding?.();
@@ -203,7 +231,7 @@ function closeLightOnboardingScene(){
  if(result.kind!=="saved")rollback();
  return result;
 }
-Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,miniGuideScope,miniSavedLessons,captureConfirmed:()=>captureConfirmed(false),captureStatus:()=>lastCaptureStatus?{...lastCaptureStatus}:null,recoverLastConfirmed,startEmptyInterruptedWorld,prepareLightOnboardingIdentity,lightOnboardingIntent,beginLightOnboarding,advanceLightOnboarding,lightOnboardingCanSettle,lightOnboardingSettleStatus,completeLightOnboarding,repairLightOnboardingHistory,closeLightOnboardingScene});
+Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,miniGuideScope,miniSavedLessons,miniSavedFirstBattleMoney,captureConfirmed:()=>captureConfirmed(false),captureStatus:()=>lastCaptureStatus?{...lastCaptureStatus}:null,recoverLastConfirmed,startEmptyInterruptedWorld,prepareLightOnboardingIdentity,lightOnboardingIntent,beginLightOnboarding,advanceLightOnboarding,lightOnboardingCanSettle,lightOnboardingSettleStatus,completeLightOnboarding,repairLightOnboardingHistory,closeLightOnboardingScene});
 if(typeof root.addEventListener==="function"){
  root.addEventListener("pagehide",event=>{if(sessionActive)return event.persisted===true?captureConfirmed(false):closeSession();});
  root.addEventListener("pageshow",event=>{if(event.persisted!==true||!sessionActive)return;

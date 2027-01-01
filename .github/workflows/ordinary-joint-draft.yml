@@ -614,14 +614,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git hash-object docs/index.html)" = 9e0bdb430c9facc3f991753caede1d9fed21a5dc
+          test "$(git hash-object docs/index.html)" = 125a9d4a9c122de289e552a993c42a883ab39703
           test "$(git hash-object docs/ui/ui-boot.js)" = 4f439e0ecd93e89da3bb5b59ce2b9d468d5f45c2
           test "$(git hash-object docs/ui/ui-menu.js)" = 8165f59201cbcef75525e3f7d40b912b26850b7e
           test "$(git hash-object docs/ui/ui-core.js)" = cca49f81f75883249b684b454a0dcaa29f4a2818
           test "$(git hash-object docs/ui/ordinary-gameplay-entry.local.js)" = 48b1e8ff63d506cef4cf770245a5de213ad7dd48
           test "$(git hash-object docs/social/ordinary-network-panels.local.mjs)" = 3b820de269e49603558e9a281122126f5fe15149
           test "$(git hash-object docs/social/social-config.js)" = 463f35fc800fbace8572b3252081d6f328e77673
-          test "$(git hash-object AsyncScene/Web/index.html)" = 9e0bdb430c9facc3f991753caede1d9fed21a5dc
+          test "$(git hash-object AsyncScene/Web/index.html)" = 125a9d4a9c122de289e552a993c42a883ab39703
           test "$(git hash-object AsyncScene/Web/ui/ui-boot.js)" = a492fc604f8a61a9f90d69f2daf8360f35626075
           test "$(git hash-object AsyncScene/Web/ui/ui-menu.js)" = b1d7d0a86c21ccefd0007589ed182b7674fd02e7
           test "$(git hash-object AsyncScene/Web/ui/ui-core.js)" = cca49f81f75883249b684b454a0dcaa29f4a2818
