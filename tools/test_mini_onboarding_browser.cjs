@@ -104,6 +104,16 @@ async function run(browser,tree){
   await p.clock.install(); // install before any product scheduler is started
   await completeLight(p,origin+"/AsyncScene/?play=local");
   assert.equal(await p.locator("#miniObNotice").count(),0);
+  // Isolate an actual ordinary ambient scheduler tick from unrelated NPC
+  // rounds, using the same controlled speaker/cooldown seam as existing browser fixtures.
+  const eligible=await p.evaluate(()=>{
+   const S=Game.__S,id="npc_sad";Game.UI.stopLoops();
+   S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;S.npc.lastEventAt=Date.now();S.npc.eventCooldownMs=1e9;
+   window.miniFixtureAmbientPick=Game.NPC.randomForChat;
+   Game.NPC.randomForChat=()=>S.players[id];Game.UI.startLoops();
+   return Game.UI.canStartOrdinaryNpcChatChallenge?.(id)===true;
+  });
+  assert.equal(eligible,true,"real Sad NPC not eligible after actual light onboarding");
   let cue=null;
   for(let i=0;i<60&&!cue;i++){await p.clock.runFor(1000);cue=await p.evaluate(()=>{
    const S=Game.__S;
@@ -116,7 +126,18 @@ async function run(browser,tree){
     const r=el.getBoundingClientRect();if(npc?.npc===true&&npc.role==="crowd"&&Game.UI.canStartOrdinaryNpcChatChallenge?.(id)&&r.width&&r.height)return{id,messageId:el.dataset.msgId};
    }return null;
   });}
+  if(!cue){
+   const diagnostic=await p.evaluate(()=>{const S=Game.__S;return {eligible:Game.UI.canStartOrdinaryNpcChatChallenge?.("npc_sad"),
+    started:S.flags?.started,sceneClosed:S.progress.lightOnboarding?.sceneClosed,
+    recent:S.chat.slice(-10).map(m=>({speakerId:m.speakerId,sourceTag:m.sourceTag,action:m.action})),
+    bubbles:[...document.querySelectorAll("#chatLog .bubble[data-msg-id][data-speaker-id]")].slice(-8).map(el=>({id:el.dataset.speakerId,visible:!!el.getClientRects().length})),
+    pendingEvents:S.events.filter(e=>e.state!=="resolved"&&!e.closed).map(e=>({state:e.state,kind:e.kind})),
+    pendingBattles:S.battles.filter(b=>!b.finished).map(b=>({status:b.status,mode:b.localDraftMode})),
+    ordinaryDmPeers:Object.keys(S.dm.logs||{}).filter(id=>S.players[id]?.npc===true&&S.dm.logs[id].some(row=>row.isSystem!==true))};});
+   console.log("MINI_OB_CUE_DIAGNOSTIC "+JSON.stringify(diagnostic));
+  }
   assert.ok(cue,"real ordinary cue missing");
+  await p.evaluate(()=>{Game.NPC.randomForChat=window.miniFixtureAmbientPick;delete window.miniFixtureAmbientPick;});
   const selector=await p.evaluate(({id,messageId})=>"#chatLog .bubble[data-speaker-id="+CSS.escape(id)+"][data-msg-id="+CSS.escape(messageId)+"]",cue);
   await p.locator(selector).first().tap();const confirm=p.locator('[data-chat-challenge-action="confirm"]');await confirm.waitFor({state:"visible"});
   // Control fictional move selection only; actual render, resolver, economy, timer,
