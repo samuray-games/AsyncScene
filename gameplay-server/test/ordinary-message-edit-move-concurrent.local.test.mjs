@@ -116,7 +116,11 @@ try{
  }
   // R308 reuses R302's held native-batch boundary for revision, delete and move.
   const fullImage=async(sessionId)=>{
-   const names=(await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all()).results;
+   // Scope to every application-owned fixture table. Wrangler D1 reserves
+   // _cf_* metadata and SQLite reserves sqlite_*; preserve sqlite_sequence for app counters.
+   const names=(await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND ((substr(name,1,4)<>'_cf_' AND substr(name,1,7)<>'sqlite_') OR name='sqlite_sequence') ORDER BY name").all()).results;
+   for(const required of ['gameplay_identity_sessions','gameplay_identity_consumed_nonces','gameplay_identity_effect_batch_guards','ordinary_draft_message_operation','ordinary_draft_message_revision','ordinary_draft_message_move','ordinary_draft_private_messages'])
+    assert.ok(names.some(row=>row.name===required),required);
    const image=[];
    for(const {name} of names){
     assert.match(name,/^[A-Za-z0-9_]+$/);
