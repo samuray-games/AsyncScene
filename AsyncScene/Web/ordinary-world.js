@@ -125,8 +125,21 @@ function captureInternal(closing=false){
   return writeWrapper(name,record,!closing);
  }catch(_){return {kind:"unavailable"};}
 }
-function captureConfirmed(closing=false){lastCaptureStatus=captureInternal(closing);return lastCaptureStatus;}
+function captureConfirmed(closing=false){lastCaptureStatus=captureInternal(closing);if(lastCaptureStatus?.kind==="saved"&&!closing){try{Game.MiniOnboarding?.afterSaved?.();}catch(_){}}return lastCaptureStatus;}
 function closeSession(){return captureConfirmed(true);}
+// Tutorial presentation only. The confirmed world owns the scope; these
+// receipts do not update the checkpoint, economy, or canonical history.
+function miniGuideScope(){
+ const S=Game.__S,name=profile(),live=S?.progress?.lightOnboarding,saved=checkpoint?.state?.progress?.lightOnboarding;
+ if(!ordinary()||!sessionActive||!name||S?.me?.name!==name||live?.sceneClosed!==true||
+    saved?.sceneClosed!==true||typeof live.battleId!=="string"||!live.battleId||
+    saved.battleId!==live.battleId||saved.reminderAt!==live.reminderAt||!Number.isSafeInteger(saved.reminderAt))return null;
+ try{
+  if(root.localStorage.getItem(KEY+encodeURIComponent(name))!==lastSeenRaw)return null;
+  return "AsyncScene_mini_ob_guide_v1:"+encodeURIComponent(name)+":"+encodeURIComponent(live.battleId)+":"+saved.reminderAt;
+ }catch(_){return null;}
+}
+function miniSavedLessons(){if(!miniGuideScope())return null;try{return clone(checkpoint.state.progress.miniOnboarding)||null;}catch(_){return null;}}
 function beginLightOnboarding(){
  if(!ordinary()||!sessionActive||bootResult?.kind!=="missing"||checkpoint!==null)return {kind:"unavailable"};
  const rollback=owners.state.initializeLightOnboarding?.();
@@ -190,7 +203,7 @@ function closeLightOnboardingScene(){
  if(result.kind!=="saved")rollback();
  return result;
 }
-Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,captureConfirmed:()=>captureConfirmed(false),captureStatus:()=>lastCaptureStatus?{...lastCaptureStatus}:null,recoverLastConfirmed,startEmptyInterruptedWorld,prepareLightOnboardingIdentity,lightOnboardingIntent,beginLightOnboarding,advanceLightOnboarding,lightOnboardingCanSettle,lightOnboardingSettleStatus,completeLightOnboarding,repairLightOnboardingHistory,closeLightOnboardingScene});
+Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,miniGuideScope,miniSavedLessons,captureConfirmed:()=>captureConfirmed(false),captureStatus:()=>lastCaptureStatus?{...lastCaptureStatus}:null,recoverLastConfirmed,startEmptyInterruptedWorld,prepareLightOnboardingIdentity,lightOnboardingIntent,beginLightOnboarding,advanceLightOnboarding,lightOnboardingCanSettle,lightOnboardingSettleStatus,completeLightOnboarding,repairLightOnboardingHistory,closeLightOnboardingScene});
 if(typeof root.addEventListener==="function"){
  root.addEventListener("pagehide",event=>{if(sessionActive)return event.persisted===true?captureConfirmed(false):closeSession();});
  root.addEventListener("pageshow",event=>{if(event.persisted!==true||!sessionActive)return;

@@ -531,7 +531,7 @@ window.Game = window.Game || {};
   };
 
   const isChallengeEligibleMessage = (message) => {
-    if (!message || isSystemMsg(message) || !message.id || !message.speakerId) return false;
+    if (!message || isSystemMsg(message) || !message.id || !message.speakerId || Object.hasOwn(message,"stickerId")) return false;
     if ((message.battleId && message.action === "battle") || message.eventId || message.sourceTag === "local_draft_invite") return false;
 
     const state = getS();
