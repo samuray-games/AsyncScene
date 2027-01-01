@@ -661,6 +661,11 @@ window.Game = window.Game || {};
             return;
           }
 
+          if(Game.OrdinaryStickers?.maybeNpcDmSticker?.(npc)){
+            st.npc.lastDmAt=Date.now();
+            if(typeof UI.requestRenderAll==="function")UI.requestRenderAll();
+            scheduleNpcDm();return;
+          }
           let text = "";
           if (Game.NPC) {
             if (npc.role === "toxic" || npc.role === "bandit") {

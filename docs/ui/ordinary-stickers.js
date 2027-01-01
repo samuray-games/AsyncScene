@@ -65,11 +65,19 @@ function savedIncomingDm(row,name,peer){
 }
 const dmHistoryMaterial=(row,name,peer,learnedDm=false)=>own(row,"stickerId")||row?.ownOrdinaryText===true||
  (learnedDm&&savedIncomingDm(row,name,peer));
-const ownDmIdsUnique=rows=>rows.filter(row=>own(row,"ownOrdinaryText")).every(row=>rows.filter(other=>other?.id===row.id).length===1);
-function validDmRow(row,name,peer){
+const ownDmIdsUnique=rows=>rows.filter(row=>own(row,"ownOrdinaryText")||(own(row,"stickerId")&&own(row,"playerId"))).every(row=>rows.filter(other=>other?.id===row.id).length===1);
+const npcDmKeys=["id","t","timeMs","name","text","isSystem","playerId","mentions","isMentionedMe","stickerId"];
+function validNpcDmRow(row,peer,lightClosed){
+ return lightClosed===true&&peer?.id==="npc_meme"&&peer.npc===true&&peer.role==="crowd"&&
+  row?.name===peer.name&&row.playerId===peer.id&&row.text===""&&row.isSystem===false&&validId(row.stickerId)&&
+  Object.keys(row).length===npcDmKeys.length&&npcDmKeys.every(key=>own(row,key))&&
+  str(row.id,128)&&row.id.length>0&&str(row.t,32)&&Number.isSafeInteger(row.timeMs)&&row.timeMs>=0&&
+  Array.isArray(row.mentions)&&row.mentions.length===0&&row.isMentionedMe===false;
+}
+function validDmRow(row,name,peer,lightClosed=false){
  if(!row||typeof row!=="object"||Array.isArray(row)||!str(row.t,32)||!str(row.text,MAX_WORLD_TEXT))return false;
  if(own(row,"ownOrdinaryText"))return validOwnDmText(row,name);
- if(own(row,"stickerId"))return Object.keys(row).length===4&&row.from===name&&row.text===""&&validId(row.stickerId);
+ if(own(row,"stickerId"))return own(row,"playerId")?validNpcDmRow(row,peer,lightClosed):Object.keys(row).length===4&&row.from===name&&row.text===""&&validId(row.stickerId);
  if(own(row,"from"))return Object.keys(row).length===3&&[name,peer.name].includes(row.from);
  // Native incoming ordinary DM messages also carry the existing mention metadata.
  const nativeKeys=["id","t","timeMs","name","text","isSystem","playerId","mentions","isMentionedMe"];
@@ -82,24 +90,24 @@ function validDmRow(row,name,peer){
 // Optional extension of the existing settled world snapshot. No separate
 // storage, account import, UI flags, system conversations, or special NPCs.
 function captureDmHistory(state){
- const output={},name=state?.me?.name,learnedDm=state?.progress?.lightOnboarding?.sceneClosed===true&&state?.progress?.miniOnboarding?.learned?.privateChat===true;
+ const output={},name=state?.me?.name,lightClosed=state?.progress?.lightOnboarding?.sceneClosed===true,learnedDm=lightClosed&&state?.progress?.miniOnboarding?.learned?.privateChat===true;
  for(const [id,log] of Object.entries(state?.dm?.logs||{})){
   const peer=ordinaryPeer(state.players,id);if(!peer||!Array.isArray(log))continue;
   const visible=log.slice(-DM_LIMIT);
   if(!visible.some(row=>dmHistoryMaterial(row,name,peer,learnedDm)))continue;
-  if(visible.some(row=>(own(row,"stickerId")||own(row,"ownOrdinaryText"))&&!validDmRow(row,name,peer)))throw Error("ordinary typed DM row");
+  if(visible.some(row=>(own(row,"stickerId")||own(row,"ownOrdinaryText"))&&!validDmRow(row,name,peer,lightClosed)))throw Error("ordinary typed DM row");
   const rows=visible.filter(row=>row?.isSystem!==true&&[name,peer.name].includes(row?.from??row?.name));
-  if(!ownDmIdsUnique(rows)||!rows.every(row=>validDmRow(row,name,peer)))throw Error("ordinary saved DM thread");
+  if(!ownDmIdsUnique(rows)||!rows.every(row=>validDmRow(row,name,peer,lightClosed)))throw Error("ordinary saved DM thread");
   output[id]=rows.map(row=>({...row,...(Array.isArray(row.mentions)?{mentions:row.mentions.slice()}: {})}));
  }
  return output;
 }
-function validDmHistory(history,players,name,learnedDm=false){
+function validDmHistory(history,players,name,learnedDm=false,lightClosed=false){
  if(!history||typeof history!=="object"||Array.isArray(history)||!Object.keys(history).length)return false;
  return Object.entries(history).every(([id,rows])=>{
   const peer=ordinaryPeer(players,id);
   return !!peer&&Array.isArray(rows)&&rows.length>0&&rows.length<=DM_LIMIT&&
-   rows.some(row=>dmHistoryMaterial(row,name,peer,learnedDm))&&ownDmIdsUnique(rows)&&rows.every(row=>validDmRow(row,name,peer));
+   rows.some(row=>dmHistoryMaterial(row,name,peer,learnedDm))&&ownDmIdsUnique(rows)&&rows.every(row=>validDmRow(row,name,peer,lightClosed));
  });
 }
 function ordinaryMode(state=Game.__S){
@@ -132,6 +140,36 @@ function ordinaryDmContext(id,state=Game.__S){
 }
 function canSendDm(id,state=Game.__S){
  return eligible(state)&&ordinaryDmContext(id,state);
+}
+function visibleNpcDm(id,state){
+ const UI=Game.UI,d=root.document;
+ if(!UI||!d||d.visibilityState==="hidden"||!ordinaryDmContext(id,state))return false;
+ const block=d.getElementById("dmBlock"),log=d.getElementById("dmLog"),blocks=d.getElementById("blocks");
+ if(!block?.isConnected||!log?.isConnected||!block.contains(log)||!block.getClientRects().length||!log.getClientRects().length)return false;
+ if(UI.isMobilePanelMode?.()===true){if(d.getElementById("mobileTabDm")?.getAttribute("aria-selected")!=="true")return false;}
+ else if(UI.isPanelCollapsed?.("dm")!==false||(blocks?.classList.contains("has-overlay-panel")&&!block.classList.contains("panel--full")))return false;
+ const r=log.getBoundingClientRect(),c=block.getBoundingClientRect();
+ return Math.min(r.right,c.right,root.innerWidth)>Math.max(r.left,c.left,0)&&Math.min(r.bottom,c.bottom,root.innerHeight)>Math.max(r.top,c.top,0);
+}
+function validNpcDmInput(state,id,name,playerId,stickerId){
+ const n=state?.players?.npc_meme;
+ return eligible(state)&&state.progress?.lightOnboarding?.sceneClosed===true&&id==="npc_meme"&&playerId===id&&
+  n?.id===id&&n.npc===true&&n.role==="crowd"&&name===n.name&&visibleNpcDm(id,state)&&
+  validId(stickerId)&&!!catalogue?.stickerById(stickerId);
+}
+function maybeNpcDmSticker(npc){
+ const S=Game.__S;
+ if(S?.players?.npc_meme!==npc||!validNpcDmInput(S,npc?.id,npc?.name,npc?.id,"046-0002"))return false;
+ const learned=S.progress?.miniOnboarding?.learned?.sticker===true;
+ if(Math.random()>=(learned?0.125:0.3333333333333333))return false;
+ const ids=["046-0001","046-0002","046-0003","046-0007"],stickerId=ids[Math.floor(Math.random()*ids.length)];
+ if(!validNpcDmInput(S,npc.id,npc.name,npc.id,stickerId)||!Game.__A?.pushDm)return false;
+ const before=S.dm.logs?.[npc.id]?.at(-1)?.id;
+ Game.__A.pushDm(npc.id,npc.name,"",{isSystem:false,playerId:npc.id,stickerId});
+ const rows=S.dm.logs?.[npc.id],row=rows?.at(-1);
+ if(!validNpcDmRow(row,npc,true)||row.id===before||rows.filter(item=>item.id===row.id).length!==1)return false;
+ try{Game.OrdinaryWorld?.captureConfirmed?.();}catch(_){}
+ return true;
 }
 let catalogue=null,loading=null,attempted=false,retryUsed=false,dialog=null,picker=null,selection=null,opener=null,status=null,mount=null;
 const CATALOGUE_URL="./ordinary-sticker-picker.mjs?v=ordinary_stickers_catalogue_20261225";
@@ -178,7 +216,7 @@ function renderChatSticker(document,row){
 }
 function renderDmSticker(document,row,id){
  const state=Game.__S,peer=ordinaryPeer(state?.players,id);
- if(!eligible(state)||!peer||!own(row,"stickerId")||!validDmRow(row,state.me.name,peer))return null;
+ if(!eligible(state)||!peer||!own(row,"stickerId")||!validDmRow(row,state.me.name,peer,state.progress?.lightOnboarding?.sceneClosed===true))return null;
  return image(document,row.stickerId);
 }
 function send(channel,id,stickerId){
@@ -243,7 +281,7 @@ async function openPicker(channel,button){
  showPickerStatus(saveHint(),false);
 }
 
-Game.OrdinaryStickers=Object.freeze({validId,validChatRow,validNpcChatRow,validNpcChatInput,maybeNpcChatSticker,validOwnDmText,validDmHistory,savedIncomingDm,captureDmHistory,eligible,canSendDm,refresh,renderChatSticker,renderDmSticker,send});
+Game.OrdinaryStickers=Object.freeze({validId,validChatRow,validNpcChatRow,validNpcChatInput,maybeNpcChatSticker,validOwnDmText,validDmHistory,savedIncomingDm,captureDmHistory,validNpcDmInput,maybeNpcDmSticker,validNpcDmRow,eligible,canSendDm,refresh,renderChatSticker,renderDmSticker,send});
 if(root.document){
  root.document.addEventListener("DOMContentLoaded",refresh,{once:true});
  root.addEventListener?.("stage7:player-entered-game",refresh);

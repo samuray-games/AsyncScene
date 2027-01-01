@@ -3547,6 +3547,9 @@ window.Game = window.Game || {};
   }
 
   function pushDm(targetId, name, text, opts = {}){
+    const stickerId=opts.stickerId;
+    if(stickerId!==undefined&&(text!==""||opts.isSystem!==false||
+      !Game.OrdinaryStickers?.validNpcDmInput?.(State,targetId,name,opts.playerId,stickerId)))return;
     migrateDmState();
     if (!State.dm.logs[targetId]) State.dm.logs[targetId] = [];
     // Deduplicate: avoid pushing identical DM from same sender within short window
@@ -3554,7 +3557,7 @@ window.Game = window.Game || {};
       const arr = State.dm.logs[targetId];
       const last = Array.isArray(arr) && arr.length ? arr[arr.length - 1] : null;
       const nowMs = Date.now();
-      if (last && String(last.name) === String(name) && String(last.text) === String(text)) {
+      if (last && String(last.name) === String(name) && String(last.text) === String(text) && last.stickerId===stickerId) {
         const lastTime = Number(last.timeMs || 0);
         if (nowMs - lastTime < 2500) {
           // skip duplicate within 2.5s window
@@ -3571,6 +3574,7 @@ window.Game = window.Game || {};
       text,
       isSystem: !!opts.isSystem,
       playerId: opts.playerId || null,
+      ...(stickerId!==undefined?{stickerId}:{}),
 
       // Mentions metadata (optional, for UI highlights)
       mentions: extractMentionedIds(text),
@@ -4854,7 +4858,7 @@ window.Game = window.Game || {};
     for(const records of [data.chat,data.battles,data.events])if(records.some(r=>!r||typeof r.id!=="string"||!r.id)||new Set(records.map(r=>r.id)).size!==records.length)return null;
     checkpointStateIssue="ordinary-stickers";
     if(data.chat.some(row=>Object.hasOwn(row,"stickerId")&&!Game.OrdinaryStickers?.validChatRow?.(row,name)&&!Game.OrdinaryStickers?.validNpcChatRow?.(row,data.players,data.progress?.lightOnboarding?.sceneClosed===true)))return null;
-    if(Object.hasOwn(data,"ordinaryDmHistory")&&!Game.OrdinaryStickers?.validDmHistory?.(data.ordinaryDmHistory,data.players,name,data.progress?.lightOnboarding?.sceneClosed===true&&data.progress?.miniOnboarding?.learned?.privateChat===true))return null;
+    if(Object.hasOwn(data,"ordinaryDmHistory")&&!Game.OrdinaryStickers?.validDmHistory?.(data.ordinaryDmHistory,data.players,name,data.progress?.lightOnboarding?.sceneClosed===true&&data.progress?.miniOnboarding?.learned?.privateChat===true,data.progress?.lightOnboarding?.sceneClosed===true))return null;
     checkpointStateIssue="player-fields";
     const meKeys=["id","name","points","influence","wins","winsSinceInfluence","unlockOrange","unlockRed","unlockBlack","argumentTier","locationId","territoryId"];
     if(Object.hasOwn(data.me,"territoryId")&&!["pond","yard","district","center"].includes(data.me.territoryId))return null;
