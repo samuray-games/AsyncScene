@@ -7,6 +7,17 @@ let choice=null;
 try{choice=root.localStorage.getItem(key);}catch(_){}
 const blocked=choice==="server-owned";
 let boundSessionId=null, target=null, reportBoundFailure=null;
+// A departed document must never finish an earlier asynchronous entry.
+let entryDeparted=false, entryComplete=false;
+if(blocked)root.addEventListener("pagehide",()=>{
+ entryDeparted=true;
+ if(!entryComplete&&target){
+  target.hidden=true;target.inert=true;target=null;
+  // A spectator can already be awaiting its first poll while entry is
+  // incomplete. Dispose the native controller so late replies cannot paint.
+  try{G.SocialSpectator?.getActive?.()?.dispose?.();}catch(_){}
+ }
+},{once:true});
 if(blocked){
  G.OrdinaryProgressMode="server-owned";
  // Blocking script runs before ordinary markup or any deferred game render.
@@ -54,31 +65,42 @@ function showUnavailable(UI){
  const status=d.createElement("p");status.setAttribute("role","status");
  const b=d.createElement("button");b.type="button";b.className="btn";b.textContent="Вернуться в локальную игру";b.addEventListener("click",()=>returnLocal(status));
  const retry=d.createElement("button");retry.type="button";retry.className="btn";retry.id="ordinaryNetworkRetry";
- retry.textContent="Повторить подключение";retry.hidden=true;retry.addEventListener("click",()=>root.location.reload());
+ retry.textContent="Повторить подключение";retry.hidden=true;retry.addEventListener("click",()=>{
+  if(entryDeparted){try{if(root.localStorage.getItem(key)!=="server-owned"){status.textContent="Режим изменился. Выбери локальную игру явно.";return;}}catch(_){status.textContent="Не удалось проверить режим.";return;}}
+  root.location.reload();
+ });
  const unavailable=text=>{status.textContent=text;retry.hidden=false;};
  reportBoundFailure=unavailable;
+ // No second automatic boot from a retained document. An interrupted
+ // initial connection must be retried through the normal entry path.
+ root.addEventListener("pageshow",event=>{if(event.persisted&&entryDeparted&&!entryComplete){unavailable("Подключение было прервано. Повтори подключение.");}});
  const sessionChanged=()=>unavailable("Сетевой вход изменился. Повтори подключение.");
  panel.append(title,info,b,retry,status);d.body.appendChild(panel);b.focus();
  // Existing session and native own-profile read are mandatory. No signup,
  // key allocation, admission, local-wallet import, or production requests.
  const connect=()=>void (async()=>{
+  if(entryDeparted)return;
   const cfg=G.SocialConfig?.ordinaryDraftConfig?.();
   if(!cfg?.enabled)return;
   status.textContent="Подключаем сетевой профиль…";
   const session=await G.SocialSession?.getSession(cfg.apiOrigin);
+  if(entryDeparted)return;
   if(!session?.sessionId){unavailable("Сетевой вход не подтверждён. Войди штатным способом.");return;}
   const api=G.SocialApi?.create({apiOrigin:cfg.apiOrigin,sessionId:session.sessionId});
   let me;
   try{me=await api?.me();}catch(error){
+   if(entryDeparted)return;
    unavailable(error?.code==="NETWORK_ERROR"||error?.status>=500
      ?"Нет связи с сервером. Попробуй подключиться снова."
      :error?.status===401||error?.status===403
       ?"Сетевой вход не подтверждён. Войди штатным способом."
       :"Не удалось подтвердить сетевой профиль. Попробуй подключиться снова.");return;
   }
+  if(entryDeparted)return;
   if(me?.role!=="citizen"||me?.ranklessFirstBattle===true||me?.ordinaryProgressMode!=="server-owned"||
      me?.ordinaryProgress?.kind!=="available"){unavailable("Сетевой профиль пока не подтверждён.");return;}
   const current=await G.SocialSession.getSession(cfg.apiOrigin);
+  if(entryDeparted)return;
   if(current?.sessionId!==session.sessionId){unavailable("Сетевой вход изменился. Повтори подключение.");return;}
   status.textContent="";retry.hidden=true;
   boundSessionId=session.sessionId;target=d.createElement("div");
@@ -86,7 +108,9 @@ function showUnavailable(UI){
   panel.classList.add("ordinary-network-connected");title.textContent="Сетевой режим";
   info.textContent="Отдельный сетевой профиль. Локальная игра не запущена.";
   panel.append(target);await G.SocialBattles?.boot?.();
+  if(entryDeparted)return;
   const territorySession=await G.SocialSession.getSession(cfg.apiOrigin);
+  if(entryDeparted)return;
   if(territorySession?.sessionId!==session.sessionId){sessionChanged();return;}
   const zones=G.OrdinaryTerritory?.zones;
   if(zones&&Object.hasOwn(zones,me.ordinaryTerritoryId)&&typeof api.moveOrdinaryTerritory==="function"){
@@ -113,16 +137,22 @@ function showUnavailable(UI){
    section.append(label,select,notice);panel.insertBefore(section,target);
   }
   await G.SocialSpectator?.boot?.();
+  if(entryDeparted)return;
   if(cfg.publicChat===true){
    const module=await import("../social/ordinary-public-chat.local.mjs");
+   if(entryDeparted)return;
    const privateModule=cfg.privateChat===true?await import("../social/ordinary-private-chat.local.mjs"):null;
+   if(entryDeparted)return;
    const fresh=await G.SocialSession.getSession(cfg.apiOrigin);
+   if(entryDeparted)return;
    if(fresh?.sessionId!==session.sessionId){sessionChanged();return;}
    {
     let privateUI=null,panelUI=null;
     if(cfg.networkPanels===true){
      const layout=await import("../social/ordinary-network-panels.local.mjs");
+     if(entryDeparted)return;
      const latest=await G.SocialSession.getSession(cfg.apiOrigin);
+     if(entryDeparted)return;
      if(latest?.sessionId!==session.sessionId){sessionChanged();return;}
      panelUI=layout.mountOrdinaryNetworkPanels(target,panel,{privateChat:!!privateModule});
     }
@@ -132,9 +162,10 @@ function showUnavailable(UI){
     if(privateModule&&publicUI)privateUI=privateModule.mountOrdinaryPrivateChat(target,cfg,session.sessionId,ownActorId,publicUI);
    }
   }
- })().catch(()=>unavailable(boundSessionId
+  entryComplete=true;
+ })().catch(()=>{if(!entryDeparted)unavailable(boundSessionId
    ?"Не удалось завершить подключение. Повтори подключение."
-   :"Не удалось подтвердить сетевой профиль. Попробуй подключиться снова."));
+   :"Не удалось подтвердить сетевой профиль. Попробуй подключиться снова.");});
  // ui-boot is deferred before the social session/API/renderer scripts.
  // At readyState "interactive" they may not have executed yet.
  if(G.SocialSession&&G.SocialApi&&G.SocialBattles&&G.SocialSpectator)connect();
@@ -150,7 +181,7 @@ function renderMenu(state){
  const b=d.createElement("button");b.type="button";b.className="btn";b.textContent=label;
  const status=d.createElement("p");status.setAttribute("role","status");b.addEventListener("click",()=>chooseNetwork(state,status));row.append(b,status);body.appendChild(row);
 }
-G.OrdinaryGameplayEntry=Object.freeze({blocked:()=>blocked,showUnavailable,renderMenu,networkMount:()=>target,acceptsSession:id=>!!boundSessionId&&id===boundSessionId,
+G.OrdinaryGameplayEntry=Object.freeze({blocked:()=>blocked,showUnavailable,renderMenu,networkMount:()=>target,acceptsSession:id=>!(entryDeparted&&!entryComplete)&&!!boundSessionId&&id===boundSessionId,
  notifyOwnPresentationFailure(id,source){
   if(!blocked||!boundSessionId||id!==boundSessionId||!source||G.OrdinaryProgressTopbar!==source||!reportBoundFailure)return false;
   reportBoundFailure("Не удалось показать сетевые показатели. Повтори подключение.");return true;

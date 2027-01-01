@@ -162,6 +162,58 @@ async function blocked(page,key){
    console.log(tree+' ORDINARY_POST_BINDING_RETRY_COMPONENT_BROWSER_PASS');
  }
 
+
+ // Real browser DOM, simulated own-profile read and synthetic lifecycle events.
+ // This is NOT proof that a browser restored a page from its history cache.
+ async function interruptedEntryComponent(tree,origin){
+  for(const phase of ['me','spectator']){
+   const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
+   const url=origin+'/interrupted-entry-component';let loads=0;
+   try{
+    await ctx.route('**/*',route=>{
+     const request=route.request().url();
+     if(request===url){
+      loads++;const first=loads===1;
+      return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:`<!doctype html><meta charset="utf-8"><body>
+       <div id="app">Локальная игра</div><div id="balance"><span id="mePoints">—</span><span id="meRep">—</span><span id="meWins">—</span><span id="meInfluence">—</span></div>
+       <script>
+        if(!localStorage.getItem(${JSON.stringify(pref)}))localStorage.setItem(${JSON.stringify(pref)},'server-owned');
+        if(!localStorage.getItem('fixture-local-world'))localStorage.setItem('fixture-local-world','unchanged');
+        const phase=${JSON.stringify(phase)},first=${first};window.fixtureCounts={me:0,battles:0,spectators:0,disposals:0,latePaints:0};
+        let disposed=false,active=null;const held=new Promise(resolve=>{window.fixtureRelease=resolve;});
+        window.Game={SocialConfig:{ordinaryDraftConfig:()=>({enabled:true,apiOrigin:location.origin})},
+         SocialSession:{getSession:async()=>({sessionId:'fixture-local-session'})},
+         SocialApi:{create:()=>({me:async()=>{fixtureCounts.me++;if(first&&phase==='me')await held;return {actorId:'fictional-citizen',role:'citizen',ordinaryProgressMode:'server-owned',ordinaryProgress:{kind:'available'}};}})},
+         SocialBattles:{boot:async()=>{fixtureCounts.battles++;}},
+         SocialSpectator:{getActive:()=>active,boot:async()=>{fixtureCounts.spectators++;active={dispose(){disposed=true;fixtureCounts.disposals++;}};if(first&&phase==='spectator'){await held;if(!disposed)fixtureCounts.latePaints++;}}}};
+       </script><script src="/AsyncScene/ui/ordinary-gameplay-entry.local.js"></script><script>Game.OrdinaryGameplayEntry.showUnavailable();</script></body>`});
+     }
+     return new URL(request).origin===origin?route.continue():route.abort();
+    });
+    const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(url,{waitUntil:'domcontentloaded'});
+    await page.waitForFunction(phase=>phase==='me'?fixtureCounts.me===1:fixtureCounts.spectators===1,phase);
+    // Release the response in the same living document; no navigation or fake BFCache claim.
+    await page.evaluate(async()=>{window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));window.fixtureRelease();for(let n=0;n<20;n++)await Promise.resolve();});
+    await page.getByText('Подключение было прервано. Повтори подключение.',{exact:true}).waitFor({state:'visible'});
+    assert.deepEqual(await page.evaluate(()=>({mount:!!Game.OrdinaryGameplayEntry.networkMount(),accepted:Game.OrdinaryGameplayEntry.acceptsSession('fixture-local-session'),counts:fixtureCounts,inert:document.getElementById('app').inert})),{mount:false,accepted:false,counts:{me:1,battles:phase==='me'?0:1,spectators:phase==='me'?0:1,disposals:phase==='me'?0:1,latePaints:0},inert:true});
+    if(phase==='spectator')await page.locator('#ordinaryNetworkBattleMount').waitFor({state:'hidden'});else assert.equal(await page.locator('#ordinaryNetworkBattleMount').count(),0);
+    assert.deepEqual(await page.evaluate(k=>[localStorage.getItem(k),localStorage.getItem('fixture-local-world')],pref),['server-owned','unchanged']);
+    const retry=page.getByRole('button',{name:'Повторить подключение'});assert.equal(await retry.isVisible(),true);
+    // A changed choice must not be converted to an implicit local boot by Retry.
+    await page.evaluate(k=>localStorage.removeItem(k),pref);await retry.click();
+    await page.getByText('Режим изменился. Выбери локальную игру явно.',{exact:true}).waitFor({state:'visible'});assert.equal(loads,1);
+    await page.evaluate(k=>localStorage.setItem(k,'server-owned'),pref);
+    await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),retry.click()]);
+    await page.locator('#ordinaryNetworkBattleMount').waitFor({state:'visible'});await page.waitForFunction(()=>fixtureCounts.spectators===1);
+    assert.equal(await page.evaluate(()=>Game.OrdinaryGameplayEntry.acceptsSession('fixture-local-session')),true);
+    assert.deepEqual(await page.evaluate(()=>fixtureCounts),{me:1,battles:1,spectators:1,disposals:0,latePaints:0});assert.equal(loads,2);
+    assert.deepEqual(await page.evaluate(k=>[localStorage.getItem(k),localStorage.getItem('fixture-local-world')],pref),['server-owned','unchanged']);assert.deepEqual(errors,[]);
+   }finally{await ctx.close();}
+  }
+  console.log(tree+' ORDINARY_INTERRUPTED_ENTRY_COMPONENT_BROWSER_PASS');
+ }
+
 try{
  for(const tree of ['docs','AsyncScene/Web']){
   const server=serve(tree);await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
@@ -173,6 +225,7 @@ try{
   try{
    await startupRecoveryComponent(tree,origin);
    await postBindingRecoveryComponent(tree,origin);
+   await interruptedEntryComponent(tree,origin);
    const page=await context.newPage();await page.goto(origin+'/AsyncScene/',{waitUntil:'domcontentloaded'});await normal(page);
    await page.evaluate(()=>Game.UI.stopLoops()); // existing test isolation only
    const local=await readLocal(page);

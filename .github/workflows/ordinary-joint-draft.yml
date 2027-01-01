@@ -40,6 +40,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           node --test tools/test_social_contract.mjs
+          for tree in docs AsyncScene/Web; do POLEMIA_TEST_TREE="$tree" node --test tests/ordinary-interrupted-network-entry.local.test.mjs; done
           node --test gameplay-server/test/dot-combined-outcome-regression.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-candidate.probe.mjs gameplay-server/test/dot-ordinary-turn-expiry-valid-session.probe.mjs gameplay-server/test/ordinary-progress-plan.test.mjs gameplay-server/test/ordinary-storage-draft.local.test.mjs gameplay-server/test/ordinary-d1-batch-plan.local.test.mjs gameplay-server/test/ordinary-first-fictional-battle.test.mjs gameplay-server/test/ordinary-incremental-fictional-citizen.test.mjs gameplay-server/test/ordinary-progress-view.local.test.mjs gameplay-server/test/ordinary-progress-store.local.test.mjs gameplay-server/test/ordinary-profile-admission-draft.test.mjs gameplay-server/test/rankless-first-battle.test.mjs
       - name: Explicit ordinary mode and actual native NPC-only scheduler (local fixtures)
         shell: bash
@@ -612,21 +613,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git hash-object docs/index.html)" = 4657da8b06215f656cddbb4ff540085c6e3f9d86
+          test "$(git hash-object docs/index.html)" = f43276215ad097f701941c2280d24d44b2b3c666
           test "$(git hash-object docs/ui/ui-boot.js)" = 4f439e0ecd93e89da3bb5b59ce2b9d468d5f45c2
           test "$(git hash-object docs/ui/ui-menu.js)" = 8165f59201cbcef75525e3f7d40b912b26850b7e
           test "$(git hash-object docs/ui/ui-core.js)" = 64eb18fd47c9f3b06b5efaa5bc51976b7dab43ee
-          test "$(git hash-object docs/ui/ordinary-gameplay-entry.local.js)" = 2e18a7f59cb114b5a685ac1abc8836232f6ce626
+          test "$(git hash-object docs/ui/ordinary-gameplay-entry.local.js)" = 48b1e8ff63d506cef4cf770245a5de213ad7dd48
           test "$(git hash-object docs/social/ordinary-network-panels.local.mjs)" = 3b820de269e49603558e9a281122126f5fe15149
           test "$(git hash-object docs/social/social-config.js)" = 463f35fc800fbace8572b3252081d6f328e77673
-          test "$(git hash-object AsyncScene/Web/index.html)" = 4657da8b06215f656cddbb4ff540085c6e3f9d86
+          test "$(git hash-object AsyncScene/Web/index.html)" = f43276215ad097f701941c2280d24d44b2b3c666
           test "$(git hash-object AsyncScene/Web/ui/ui-boot.js)" = a492fc604f8a61a9f90d69f2daf8360f35626075
           test "$(git hash-object AsyncScene/Web/ui/ui-menu.js)" = b1d7d0a86c21ccefd0007589ed182b7674fd02e7
           test "$(git hash-object AsyncScene/Web/ui/ui-core.js)" = 64eb18fd47c9f3b06b5efaa5bc51976b7dab43ee
-          test "$(git hash-object AsyncScene/Web/ui/ordinary-gameplay-entry.local.js)" = 2e18a7f59cb114b5a685ac1abc8836232f6ce626
+          test "$(git hash-object AsyncScene/Web/ui/ordinary-gameplay-entry.local.js)" = 48b1e8ff63d506cef4cf770245a5de213ad7dd48
           test "$(git hash-object AsyncScene/Web/social/ordinary-network-panels.local.mjs)" = 3b820de269e49603558e9a281122126f5fe15149
           test "$(git hash-object AsyncScene/Web/social/social-config.js)" = 463f35fc800fbace8572b3252081d6f328e77673
-          test "$(git hash-object tests/ordinary-startup-mode.browser.test.mjs)" = ae7758315ddc3f960fe7108405034da7b72f7cd3
+          test "$(git hash-object tests/ordinary-startup-mode.browser.test.mjs)" = 9b1f06b52390b13a95b6efe2bd9caf4cb4b55585
           export CHROMIUM="$(command -v chromium || command -v google-chrome)"
           test -n "$CHROMIUM"
           log="$(mktemp)"
@@ -642,6 +643,8 @@ jobs:
           grep -Fxq 'AsyncScene/Web ORDINARY_STARTUP_RETRY_COMPONENT_BROWSER_PASS' "$log"
           grep -Fxq 'docs ORDINARY_POST_BINDING_RETRY_COMPONENT_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_POST_BINDING_RETRY_COMPONENT_BROWSER_PASS' "$log"
+          grep -Fxq 'docs ORDINARY_INTERRUPTED_ENTRY_COMPONENT_BROWSER_PASS' "$log"
+          grep -Fxq 'AsyncScene/Web ORDINARY_INTERRUPTED_ENTRY_COMPONENT_BROWSER_PASS' "$log"
           node tests/ordinary-private-npc-ui.browser.test.mjs | tee "$log"
           grep -Fxq 'docs ORDINARY_PRIVATE_NPC_CONTACT_COMPONENT_BROWSER_PASS' "$log"
           grep -Fxq 'AsyncScene/Web ORDINARY_PRIVATE_NPC_CONTACT_COMPONENT_BROWSER_PASS' "$log"
