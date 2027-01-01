@@ -1,0 +1,44 @@
+name: Isolated owner test trace browser
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  trace:
+    if: >-
+      github.repository == 'samuray-games/AsyncScene' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/owner-test-trace-20270101'
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Exact isolated trace test
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          BROWSER_ENGINE: ${{ matrix.engine }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node --test tools/owner-test-trace/browser-observers.test.mjs
+          npm ci --ignore-scripts --no-audit --no-fund
+          if [ "$BROWSER_ENGINE" = webkit ]; then npx playwright install --with-deps webkit; else export CHROMIUM="$(command -v chromium || command -v google-chrome)"; test -n "$CHROMIUM"; fi
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          node tools/owner-test-trace/browser-trace-check.cjs | tee "$log"
+          for tree in docs AsyncScene/Web; do grep -Eq "^$tree TEST_OWNER_BROWSER_TRACE_PASS [0-9]+ safe observations$" "$log"; done

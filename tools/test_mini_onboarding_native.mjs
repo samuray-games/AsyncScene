@@ -244,3 +244,67 @@ test("actual first ordinary money ledger rows at saved checkpoint",()=>{
  console.log(tree+" MINI_OB_NATIVE_DIRECT_MONEY_RECEIPT_PASS");
 });
 
+
+test("actual ordinary first draw seven-vote receipt, each initiator and result",()=>{
+ for(const incoming of [false,true])for(const selectedSeed of [2,29427]){
+ const name="Fictional crowd receipt "+incoming+" "+selectedSeed,f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,S=f.s;
+ G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};const id=G.LightOnboardingState.ID;
+ assert.equal(W.beginLightOnboarding().kind,"saved");
+ for(const [event,value] of [["reply","hi"],["challenge",id],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
+ assert.equal(G.Conflict.settleLightOnboarding().ok,true);
+ G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:id,sourceTag:"light_onboarding"});assert.equal(W.closeLightOnboardingScene().kind,"saved");
+ const npc=S.players.npc_sad;f.advance(1000);
+ if(incoming)G.NPC.pickAttackByInfluence=()=>({id:"canon_mini_native_fixture",type:"yesno",text:"Вымышленная реплика",_color:"y"});
+ const res=incoming?G.Conflict.incoming(npc.id,{inlineDraftExchange:true}):G.Conflict.startWith(npc.id,{inlineDraftExchange:true});assert.equal(res.ok,true);const b=res.battle;b.localChatAnchor={messageId:"crowd-money-native-anchor",targetId:b.opponentId};
+ let chosen;for(let a=0;a<3;a++)for(let d=0;d<3;d++){const turn=G.LocalDraftDuel.reveal(a,d,incoming,undefined,{me:"y",npc:"y"},b.localDraftNpcMoves);if(turn?.verdict==="draw")chosen={a,d};}
+ assert.ok(chosen);assert.equal(G.Conflict.commitLocalDraftExchange(b.id,chosen.a,chosen.d).ok,true);assert.equal(b.status,"crowd");
+ assert.equal(W.miniSavedFirstBattleMoney(),null);assert.equal(W.miniSavedFirstBattleCrowdMoney(),null);
+ let seed=selectedSeed;f.random(Array.from({length:2000},()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}));
+ for(let i=0;i<150&&!b.finished;i++){f.advance(1000);G.Conflict.applyCrowdVoteTick(b.id);}
+ assert.equal(b.finished,true);assert.equal(b.resolved,true);assert.equal(b.wasDraw,true);assert.equal(b.crowd.decided,true);assert.equal(b.crowd.votesA+b.crowd.votesB,7);
+ const cp=JSON.parse(f.store.get("AsyncScene_ordinary_world_v1:"+encodeURIComponent(name))).checkpoint;
+ assert.equal(cp.state.progress.miniOnboarding.firstBattleProof.battleId,b.id);
+ assert.equal(W.miniSavedFirstBattleMoney(),null);
+ const expected={entry:incoming?null:1,resultAmount:2,penaltyAmount:2,remainderAmount:incoming?(selectedSeed===2?null:2):(selectedSeed===2?3:1)};
+ assert.equal(b.result,incoming?(selectedSeed===2?"lose":"win"):(selectedSeed===2?"win":"lose"));
+ assert.deepEqual(JSON.parse(JSON.stringify(W.miniSavedFirstBattleCrowdMoney())),expected);
+ const rows=cp.economy.byBattle[b.id].map(i=>cp.economy.journal[i]);
+ assert.ok(rows.length>0);
+ assert.equal(f.hide().kind,"saved");const clean=new Map(f.store);const restored=fresh("ordinary",f.store,name,f.clock()+1);assert.equal(restored.resume.kind,"ready");assert.equal(restored.Game.OrdinaryWorld.miniSavedFirstBattleMoney(),null);
+ assert.deepEqual(JSON.parse(JSON.stringify(restored.Game.OrdinaryWorld.miniSavedFirstBattleCrowdMoney())),expected);
+ const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(name);
+ function negative(mutator){const alt=new Map(clean),wrapper=JSON.parse(alt.get(key));mutator(wrapper.checkpoint);alt.set(key,JSON.stringify(wrapper));const r=fresh("ordinary",alt,name,f.clock()+2);assert.equal(r.resume.kind,"ready");assert.equal(r.Game.OrdinaryWorld.miniSavedFirstBattleCrowdMoney(),null);}
+ negative(c=>{c.state.battles.find(x=>x.id===b.id).crowd.votesA=0;c.state.battles.find(x=>x.id===b.id).crowd.votesB=1;});
+ negative(c=>{delete c.economy.byBattle[b.id];});
+ negative(c=>{const v=c.state.battles.find(x=>x.id===b.id).crowd.voters,k=Object.keys(v)[0];v[k]="invalid";});
+ negative(c=>{const penalty=c.economy.byBattle[b.id].map(i=>c.economy.journal[i]).find(r=>r.reason==="crowd_vote_loser_penalty");penalty.amount=0;});
+ negative(c=>{const penalty=c.economy.byBattle[b.id].map(i=>c.economy.journal[i]).find(r=>r.reason==="crowd_vote_loser_penalty");penalty.currency="rep";});
+ if(b.result==="win")negative(c=>{const row=c.economy.byBattle[b.id].map(i=>c.economy.journal[i]).find(r=>r.reason.startsWith("crowd_vote_remainder")&&r.targetId==="me");assert.ok(row);row.reason=incoming?"crowd_vote_remainder_win":"crowd_vote_remainder_split_attacker";});
+ console.log(tree+" R355_CROWD_MONEY_PASS "+incoming+" "+selectedSeed+" "+JSON.stringify(expected));
+ }
+
+ console.log(tree+" MINI_OB_NATIVE_CROWD_MONEY_RECEIPT_PASS");
+});
+
+test("actual ordinary crowd timeout omits unverified amounts",()=>{
+ const name="Fictional crowd receipt",f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,S=f.s;
+ G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};const id=G.LightOnboardingState.ID;
+ assert.equal(W.beginLightOnboarding().kind,"saved");
+ for(const [event,value] of [["reply","hi"],["challenge",id],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
+ assert.equal(G.Conflict.settleLightOnboarding().ok,true);
+ G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:id,sourceTag:"light_onboarding"});assert.equal(W.closeLightOnboardingScene().kind,"saved");
+ const npc=S.players.npc_sad;f.advance(1000);
+ const res=G.Conflict.startWith(npc.id,{inlineDraftExchange:true});assert.equal(res.ok,true);const b=res.battle;b.localChatAnchor={messageId:"crowd-money-native-anchor",targetId:b.opponentId};
+ let chosen;for(let a=0;a<3;a++)for(let d=0;d<3;d++){const turn=G.LocalDraftDuel.reveal(a,d,false,undefined,{me:"y",npc:"y"},b.localDraftNpcMoves);if(turn?.verdict==="draw")chosen={a,d};}
+ assert.ok(chosen);assert.equal(G.Conflict.commitLocalDraftExchange(b.id,chosen.a,chosen.d).ok,true);assert.equal(b.status,"crowd");
+ assert.equal(W.miniSavedFirstBattleMoney(),null);assert.equal(W.miniSavedFirstBattleCrowdMoney(),null);
+ for(let i=0;i<150&&!b.finished;i++){f.advance(1000);G.Conflict.applyCrowdVoteTick(b.id);}
+ assert.equal(b.finished,true);assert.equal(b.resolved,true);assert.equal(b.wasDraw,true);assert.equal(b.crowd.decided,true);assert.ok(b.crowd.votesA+b.crowd.votesB<7);
+ const cp=JSON.parse(f.store.get("AsyncScene_ordinary_world_v1:"+encodeURIComponent(name))).checkpoint;
+ assert.equal(cp.state.progress.miniOnboarding.firstBattleProof.battleId,b.id);
+ assert.equal(W.miniSavedFirstBattleMoney(),null);assert.equal(W.miniSavedFirstBattleCrowdMoney(),null);
+ const rows=cp.economy.byBattle[b.id].map(i=>cp.economy.journal[i]);
+ assert.ok(rows.length>0);
+ assert.equal(f.hide().kind,"saved");const restored=fresh("ordinary",f.store,name,f.clock()+1);assert.equal(restored.resume.kind,"ready");assert.equal(restored.Game.OrdinaryWorld.miniSavedFirstBattleMoney(),null);assert.equal(restored.Game.OrdinaryWorld.miniSavedFirstBattleCrowdMoney(),null);
+ console.log(tree+" MINI_OB_NATIVE_CROWD_TIMEOUT_NO_RECEIPT_PASS");
+});
