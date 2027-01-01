@@ -171,3 +171,87 @@ test('ordinary signed create rejects territory changed before native write',{ski
   }finally{clearTimeout(deadline);release();await pending;}
  }finally{await dispose();}
 });
+
+test('ordinary signed create rejects session revoked before native write and preserves legal same-actor create',async()=>{
+ const {db,dispose}=await openNative();
+ try{
+  await import('../../docs/conflict/tactical-resolver.js');await import('../../docs/conflict/tactical-lifecycle.js');
+  const {createOrdinaryChallengeDraft}=await import('../src/ordinary-progress/ordinary-challenge-draft.mjs');
+  const lc=globalThis.TacticalCombatLifecycleV1.createLifecycle(globalThis.Game.TacticalCombatV1);
+  const box={Game:{}};box.window=box;vm.runInNewContext(readFileSync(new URL('../../docs/ordinary-territory.js',import.meta.url),'utf8'),box);
+  const clock=Date.now();
+  const a=await insertFictionalProfileSession(db,{personId:'fictional_revoke_race_a',tag:'revoke_race_a',now:clock,origin});
+  const b=await insertFictionalProfileSession(db,{personId:'fictional_revoke_race_b',tag:'revoke_race_b',now:clock,origin});
+  const people=new Map([[a.personId,{personId:a.personId,role:'citizen',displayName:'Fictional A'}],[b.personId,{personId:b.personId,role:'citizen',displayName:'Fictional B'}]]);
+  for(const id of ['sink','worldBank'])await db.prepare("INSERT INTO ordinary_draft_progress(actor_id,role,points,rep,wins,influence) VALUES (?,'fixture-pool',0,0,0,0)").bind(id).run();
+  const args={db,expectedDestinationOrigin:origin,approvedSettings:settings,now:()=>clock,resolveOrdinaryAdmission:id=>people.get(id),isOrdinaryPairAvailable:()=>true,checkPair:box.Game.OrdinaryTerritory.checkPair};
+  const owner=createOrdinaryProfileAdmissionDraft(args);
+  const req=(p,n,path,body)=>signedProfileFixtureRequest(p,{n,now:clock,origin,path,body:JSON.stringify(body)});
+  for(const [p,n] of [[a,1],[b,2]])assert.equal((await owner.enter(await req(p,n,'/v1/ordinary-profile',{action:'enter'}))).status,200);
+  const image=async()=>{
+   const tables=(await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND (substr(name,1,7)<>'sqlite_' AND substr(name,1,4)<>'_cf_' OR name='sqlite_sequence') ORDER BY name").all()).results;
+   const out=[];for(const {name} of tables){assert.match(name,/^[A-Za-z0-9_]+$/);const rows=(await db.prepare('SELECT * FROM "'+name+'"').all()).results;out.push([name,rows.map(row=>JSON.stringify(row)).sort()]);}return out;
+  };
+  // Pre-existing second valid session of the same fictional actor; no login,
+  // regrant, credential renewal or new permission is inferred from this test.
+  const otherA={...a,sessionId:'fictional_session_revoke_race_a_second'};
+  assert.equal((await db.prepare(`INSERT INTO gameplay_identity_sessions SELECT ?,person_id,device_id,api_origin,session_epoch,actor_epoch,device_key_epoch,issued_at_ms,expires_at_ms,NULL FROM gameplay_identity_sessions WHERE session_id=?`).bind(otherA.sessionId,a.sessionId).run()).meta.changes,1);
+  const before=await image(),facts=[],writes=new WeakSet();
+  let release,reach,deadline,timedOut=false,nativeWrites=0,nativeRejected=false,battleId,catalogCalls=0;
+  const gate=new Promise(r=>release=r),reached=new Promise(r=>reach=r);
+  const wrapped={prepare(sql){
+   const statement=db.prepare(sql);
+   if(sql.includes('SELECT s.person_id,s.territory_id,p.role,p.influence')&&sql.includes('WHERE s.person_id=?')){
+    return {bind(...values){const bound=statement.bind(...values);return {async first(){const row=await bound.first();facts.push({personId:row?.person_id,zone:row?.territory_id,role:row?.role,influence:row?.influence});return row;}}}};
+   }
+   if(/^\s*INSERT INTO ordinary_draft_chat_battle_creates\(actor_id,operation_id,opponent_id,battle_id,created_at_ms,genesis_json\)/.test(sql)){
+    return {bind(...values){const bound=statement.bind(...values);battleId=values[3];const genesis=JSON.parse(values[5]);assert.equal(genesis.participants.A.ordinaryColor,'y');assert.equal(genesis.participants.B.ordinaryColor,'y');writes.add(bound);return bound;}};
+   }
+   return statement;
+  },async batch(stmts){
+   if(!stmts.some(x=>writes.has(x)))return db.batch(stmts);
+   assert.equal(stmts.length,4,'native signed nonce/effect/guard/cleanup batch');reach();
+   await gate;assert.equal(timedOut,false);nativeWrites++;
+   try{return await db.batch(stmts);}catch(error){nativeRejected=String(error).includes('K1_SESSION_AUTHORITY_CHANGED');throw error;}
+  }};
+  const catalog=prepareNativeChatCatalogForWorker({DB:db},playerLine);
+  const challenge=createOrdinaryChallengeDraft({...args,db:wrapped,ensureCatalog:async(...values)=>{catalogCalls++;return catalog(...values);},
+   buildGenesis({participants,createdAt}){const r=lc.createBattle({battleId:crypto.randomUUID(),participants,createdAt,deadlineAt:createdAt+60000});return r.ok?r.state:null;}});
+  const command={opponentActorId:b.personId,clientOperationId:'revoke-race-create-one'};
+  deadline=setTimeout(()=>{timedOut=true;release();reach();},10000);
+  const original=await req(a,20,'/v1/battles',command);const pending=challenge(original.clone());
+  try{
+   await Promise.race([reached,pending.then(()=>{throw Error('create returned before native write barrier');})]);
+   assert.equal(timedOut,false);assert.equal(nativeWrites,0);assert.ok(typeof battleId==='string');
+   assert.equal(facts.length,2);
+   for(const person of [a,b])assert.deepEqual(facts.find(x=>x.personId===person.personId),{personId:person.personId,zone:'pond',role:'citizen',influence:0});
+   const heldBattleId=battleId;
+   const revoked=await db.prepare('UPDATE gameplay_identity_sessions SET revoked_at_ms=? WHERE session_id=? AND revoked_at_ms IS NULL').bind(clock,a.sessionId).run();
+   assert.equal(revoked.meta.changes,1);
+   const changed=await image();assert.deepEqual(changed.filter((v,i)=>JSON.stringify(v)!==JSON.stringify(before[i])).map(v=>v[0]),['gameplay_identity_sessions']);
+   clearTimeout(deadline);release();
+   const rejected=await pending;assert.equal(rejected.status,503);assert.deepEqual(await rejected.json(),{error:'COMMIT_REJECTED'});
+   assert.equal(nativeWrites,1);assert.equal(nativeRejected,true,'specific native session authority guard rejected transaction');assert.equal(catalogCalls,0);
+   assert.deepEqual(await image(),changed,'no battle, receipt, scope, either occupancy, debit, nonce, outbox, guard or counter residue');
+   const nonce=async(p,n)=>(await db.prepare('SELECT COUNT(*) n FROM gameplay_identity_consumed_nonces WHERE session_id=? AND nonce=?').bind(p.sessionId,'fictional_nonce_'+String(n).padStart(4,'0')).first()).n;
+   assert.equal(await nonce(a,20),0);
+   assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_chat_battle_creates WHERE battle_id=?').bind(heldBattleId).first()).n,0);
+   for(const stale of [original.clone(),await req(a,22,'/v1/battles',command)]){
+    const denied=await challenge(stale);assert.equal(denied.status,401);assert.deepEqual(await denied.json(),{error:'UNAUTHORIZED'});
+   }
+   assert.equal(await nonce(a,22),0);assert.equal(nativeWrites,1);assert.equal(catalogCalls,0);assert.deepEqual(await image(),changed);
+   const accepted=await challenge(await req(otherA,23,'/v1/battles',command));assert.equal(accepted.status,201,await accepted.clone().text());const own=await accepted.json();assert.equal(own.replayed,false);assert.notEqual(own.battleId,heldBattleId);
+   assert.equal(nativeWrites,2);assert.equal(catalogCalls,1);assert.equal(await nonce(otherA,23),1);
+   assert.equal((await db.prepare('SELECT COUNT(*) n FROM gameplay_battles').first()).n,1);
+   assert.equal((await db.prepare('SELECT COUNT(*) n FROM ordinary_draft_chat_battle_creates WHERE battle_id=? AND actor_id=? AND opponent_id=?').bind(own.battleId,a.personId,b.personId).first()).n,1);
+   assert.equal((await db.prepare('SELECT COUNT(*) n FROM gameplay_battle_persons WHERE battle_id=? AND person_id IN (?,?)').bind(own.battleId,a.personId,b.personId).first()).n,2);
+   assert.equal((await db.prepare("SELECT COUNT(*) n FROM ordinary_draft_ledger WHERE battle_id=? AND reason='battle_entry'").bind(own.battleId).first()).n,1);
+   assert.equal((await db.prepare('SELECT points FROM ordinary_draft_progress WHERE actor_id=?').bind('ordinary-network-'+a.personId).first()).points,9);
+   assert.equal((await db.prepare('SELECT points FROM ordinary_draft_progress WHERE actor_id=?').bind('ordinary-network-'+b.personId).first()).points,10);
+   const stable=await image();const repeat=await challenge(await req(otherA,24,'/v1/battles',command));assert.equal(repeat.status,200);assert.deepEqual(await repeat.json(),{battleId:own.battleId,replayed:true});
+   const repeated=await image();assert.deepEqual(repeated.filter((v,i)=>JSON.stringify(v)!==JSON.stringify(stable[i])).map(v=>v[0]),['gameplay_identity_consumed_nonces']);
+   assert.equal((await db.prepare('PRAGMA foreign_key_check').all()).results.length,0);
+   console.log(process.env.ORDINARY_INCOMING_NPC_D1==='1'?'ORDINARY_SIGNED_CREATE_REVOKE_NATIVE_D1_PASS':'ORDINARY_SIGNED_CREATE_REVOKE_SQLITE_PASS');
+  }finally{clearTimeout(deadline);release();await pending;}
+ }finally{await dispose();}
+});
