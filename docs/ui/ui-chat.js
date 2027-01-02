@@ -548,6 +548,21 @@ window.Game = window.Game || {};
       && UI.canStartOrdinaryNpcChatChallenge(speakerId));
   };
 
+  // Only known visible names have an explicit accusative form. Never infer
+  // gender/role from a player record or guess the spelling of an arbitrary nick.
+  const ordinaryChallengeNames = new Map([
+    ["Слабак","Слабака"],["Грустный","Грустного"],["Мемолог","Мемолога"],
+    ["Рин","Рин"],["Троль","Троля"],["Горячий","Горячего"],["Юна","Юну"],
+    ["Королева","Королеву"],["Ветеран","Ветерана"],["Слава","Славу"],
+    ["Глеб","Глеба"],["Ксю","Ксю"],["Олег","Олега"],["Егор","Егора"],["Макс","Макса"],
+    ["Владимир Иванович","Владимира Ивановича"],["Кирилл Олегович","Кирилла Олеговича"],
+    ["Алексей Петрович","Алексея Петровича"],["Аркадий Петрович","Аркадия Петровича"]
+  ]);
+  const ordinaryChallengeCaption = name => {
+    if(typeof name!=="string"||!name.trim())return "собеседника на спор!";
+    return (ordinaryChallengeNames.get(name) || "«"+name+"»")+" на спор!";
+  };
+
   const openChallengeMenu = (box, m) => {
     const messageId = String(m.id);
     const targetId = String(m.speakerId);
@@ -558,7 +573,6 @@ window.Game = window.Game || {};
     const lightGuide = Game.LightOnboardingUI?.canChallenge?.(targetId) === true;
     const caption = document.createElement("span");
     caption.textContent = lightGuide ? "Райхана на спор!" : (m.name ? "Спор: " + m.name : "Начать спор?");
-    if(!lightGuide)menu.appendChild(caption);
 
     const confirm = document.createElement("button");
     confirm.type = "button";
@@ -646,8 +660,23 @@ window.Game = window.Game || {};
       UI.openDMBySpeakerId?.(targetId);
     };
     if(lightGuide)menu.append(confirm,caption,dismiss);
-    else if(Game.LightOnboardingUI?.active?.())menu.append(confirm,dismiss);
-    else menu.append(confirm, dm, dismiss);
+    else if(Game.LightOnboardingUI?.active?.())menu.append(caption,confirm,dismiss);
+    else {
+      // Keep the real button and its caption adjacent. The private-chat and
+      // dismiss actions can wrap together, without squeezing a long nickname.
+      caption.textContent=ordinaryChallengeCaption(m.name);
+      menu.style.flexWrap="wrap";
+      const phrase=document.createElement("div");phrase.className="chatChallengePhrase";
+      phrase.style.cssText="display:flex;align-items:center;gap:8px;flex:1 1 195px;min-width:0;max-width:100%";
+      confirm.style.flex="0 0 auto";confirm.style.minWidth="44px";
+      caption.style.cssText="min-width:0;flex:1 1 auto;overflow-wrap:anywhere;white-space:pre-wrap";
+      phrase.append(confirm,caption);
+      const actions=document.createElement("div");actions.className="chatChallengeActions";
+      actions.style.cssText="display:flex;align-items:center;gap:8px;flex:0 0 auto;max-width:100%";
+      dm.style.minWidth="44px";
+      actions.append(dm,dismiss);
+      menu.append(phrase,actions);
+    }
     // Chat repaints all bubbles frequently. Keep the pending button outside
     // that replaceable list so it cannot disappear between pointerdown and click.
     if (challengePanel) challengePanel.remove();
