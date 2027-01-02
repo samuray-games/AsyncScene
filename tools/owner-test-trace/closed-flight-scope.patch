@@ -1,0 +1,38 @@
+--- a/docs/ordinary-world.js
++++ b/docs/ordinary-world.js
+@@ -291,6 +291,16 @@
+  if(result.kind!=="saved")rollback();
+  return result;
+ }
++// Closed local test recorder signal only: confirmed local session marker,
++ // not an exclusive writer lease, authentication or authority to transmit data.
++ try{root.__closedOwnerFlightHooksV1?.bindOwnLocalScope?.(()=>{
++  try{
++   const name=profile(),S=Game.__S;
++   return ordinary()&&sessionActive&&["ready","missing"].includes(bootResult?.kind)&&
++    !!name&&S?.me?.name===name&&(S.flags?.started===true||S.isStarted===true)&&
++    typeof lastSeenRaw==="string"&&root.localStorage.getItem(KEY+encodeURIComponent(name))===lastSeenRaw;
++  }catch(_){return false;}
++ });}catch(_){}
+ Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,miniGuideScope,miniSavedLessons,miniSavedFirstBattleMoney,miniSavedFirstBattleCrowdMoney,captureConfirmed:()=>captureConfirmed(false),captureStatus:()=>lastCaptureStatus?{...lastCaptureStatus}:null,recoverLastConfirmed,startEmptyInterruptedWorld,prepareLightOnboardingIdentity,lightOnboardingIntent,existingLocalIdentity,lightOnboardingFormRequired,lightOnboardingUiProfile,validUiProfile,beginLightOnboarding,advanceLightOnboarding,lightOnboardingCanSettle,lightOnboardingSettleStatus,completeLightOnboarding,repairLightOnboardingHistory,closeLightOnboardingScene});
+ if(typeof root.addEventListener==="function"){
+  root.addEventListener("pagehide",event=>{if(sessionActive)return event.persisted===true?captureConfirmed(false):closeSession();});
+--- a/AsyncScene/Web/ordinary-world.js
++++ b/AsyncScene/Web/ordinary-world.js
+@@ -291,6 +291,16 @@
+  if(result.kind!=="saved")rollback();
+  return result;
+ }
++// Closed local test recorder signal only: confirmed local session marker,
++ // not an exclusive writer lease, authentication or authority to transmit data.
++ try{root.__closedOwnerFlightHooksV1?.bindOwnLocalScope?.(()=>{
++  try{
++   const name=profile(),S=Game.__S;
++   return ordinary()&&sessionActive&&["ready","missing"].includes(bootResult?.kind)&&
++    !!name&&S?.me?.name===name&&(S.flags?.started===true||S.isStarted===true)&&
++    typeof lastSeenRaw==="string"&&root.localStorage.getItem(KEY+encodeURIComponent(name))===lastSeenRaw;
++  }catch(_){return false;}
++ });}catch(_){}
+ Game.OrdinaryWorld=Object.freeze({register,resumeAtBoot,beginSession,miniGuideScope,miniSavedLessons,miniSavedFirstBattleMoney,miniSavedFirstBattleCrowdMoney,captureConfirmed:()=>captureConfirmed(false),captureStatus:()=>lastCaptureStatus?{...lastCaptureStatus}:null,recoverLastConfirmed,startEmptyInterruptedWorld,prepareLightOnboardingIdentity,lightOnboardingIntent,existingLocalIdentity,lightOnboardingFormRequired,lightOnboardingUiProfile,validUiProfile,beginLightOnboarding,advanceLightOnboarding,lightOnboardingCanSettle,lightOnboardingSettleStatus,completeLightOnboarding,repairLightOnboardingHistory,closeLightOnboardingScene});
+ if(typeof root.addEventListener==="function"){
+  root.addEventListener("pagehide",event=>{if(sessionActive)return event.persisted===true?captureConfirmed(false):closeSession();});
