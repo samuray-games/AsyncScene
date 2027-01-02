@@ -45,22 +45,30 @@ window.Game = window.Game || {};
       return;
     }
     const direction = app.hasAttribute("data-chat-focus") ? "collapse" : "expand";
-    if (activeChatHint === direction) {
+    const lessonCollapse = direction === "collapse" && Game.LightOnboardingUI?.active?.() === true;
+    const key = "polemia.ui.chat-hint.v1." + (lessonCollapse ? "light-ob.collapse" : direction);
+    if (activeChatHint === key) {
       hint.hidden = false;
       return;
     }
     activeChatHint = null;
-    const key = "polemia.ui.chat-hint.v1." + direction;
-    let seen = chatHintSeen.has(direction);
+    let seen = chatHintSeen.has(key);
     try { seen = seen || window.localStorage.getItem(key) === "1"; } catch (_) {}
     if (seen) {
       hint.hidden = true;
       return;
     }
-    chatHintSeen.add(direction);
+    chatHintSeen.add(key);
     try { window.localStorage.setItem(key, "1"); } catch (_) {}
-    activeChatHint = direction;
-    hint.textContent = direction === "collapse" ? "Нажми чтобы свернуть чат" : "Нажми чтобы развернуть чат";
+    // A lesson-specific first collapse hint is not suppressed by an earlier
+    // ordinary session; showing it also satisfies the ordinary device hint.
+    if (lessonCollapse) {
+      const ordinaryKey = "polemia.ui.chat-hint.v1.collapse";
+      chatHintSeen.add(ordinaryKey);
+      try { window.localStorage.setItem(ordinaryKey, "1"); } catch (_) {}
+    }
+    activeChatHint = key;
+    hint.textContent = lessonCollapse ? "Нажми, чтобы свернуть" : direction === "collapse" ? "Нажми чтобы свернуть чат" : "Нажми чтобы развернуть чат";
     hint.hidden = false;
   }
 

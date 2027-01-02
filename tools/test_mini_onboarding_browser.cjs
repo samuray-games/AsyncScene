@@ -26,6 +26,8 @@ async function completeLight(p,url){
  await p.locator('[data-light-ob-choice="attack-1"]').tap();await p.locator('[data-light-ob-choice="defense-2"]').tap();
  await row(p,"explain5").waitFor({state:"attached"});await p.waitForFunction(()=>document.getElementById("lightObReveal")?.disabled===false);
  await p.locator("#lightObReveal").tap();await p.waitForFunction(()=>Game.__S.progress.lightOnboarding?.sceneClosed===true,null,{timeout:20000});
+ // This helper now explicitly returns to ordinary lower-panel layout on mobile.
+ if(await focus.isEnabled()&&await p.evaluate(()=>document.getElementById("app").hasAttribute("data-chat-focus")))await focus.tap();
  await p.evaluate(()=>{const S=Game.__S;S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;});
 }
 async function incomingVisibility(browser,origin,tree){

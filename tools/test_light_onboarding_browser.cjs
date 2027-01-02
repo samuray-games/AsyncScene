@@ -53,8 +53,16 @@ async function run(browser,tree){
   const observed=await p.evaluate(()=>lightObVisibleTimes["light-ob-v1:expand"]-lightObVisibleTimes["light-ob-v1:greeting"]);
   assert.ok(observed>=650,"guide greeting/expand were not delivered separately: "+observed);
   assert.equal(await p.evaluate(()=>Game.__S.battles.length),0);
+  // A generic hint shown in an earlier ordinary visit must not swallow the once-only lesson hint.
+  await p.evaluate(()=>localStorage.setItem("polemia.ui.chat-hint.v1.collapse","1"));
   await p.locator("#chatFocusToggle").tap();
   await p.waitForFunction(()=>document.getElementById("btnSend")?.disabled===false);
+  const collapseHint=p.locator("#chatFocusHint");
+  assert.equal(await collapseHint.isVisible(),true);
+  assert.equal(await collapseHint.textContent(),"Нажми, чтобы свернуть");
+  await p.locator("#chatFocusToggle").tap();
+  await p.locator("#chatFocusToggle").tap();
+  assert.equal(await collapseHint.isVisible(),false);
   const initialChat=await p.evaluate(()=>Game.__S.chat.map(x=>x.id));
   const oldLastPlayerAt=await p.evaluate(()=>Game.__S.lastPlayerMessageAt??null);
   const literalLessonReply="Привет Кен и Мика";
@@ -76,9 +84,21 @@ async function run(browser,tree){
   await p.locator("#lightObCard").waitFor({state:"visible"});
   assert.ok((await p.locator("#lightObCard").innerText()).includes("Емия (Ⓔ) — местная монета."));
 
-  await p.locator("#lightObBattleLink").waitFor({state:"visible"});
+  await p.waitForFunction(()=>document.getElementById("app").hasAttribute("data-chat-focus"));
+  assert.equal(await p.locator("#lightObBattleLink").isVisible(),false);
   assert.ok(await p.locator("#chatLog").isVisible());
-  await p.waitForFunction(()=>!document.getElementById("app").hasAttribute("data-chat-focus"));
+  // Measure the actual training card and chat surface, not CSS declarations.
+  const measure=()=>p.evaluate(()=>{const rect=id=>document.getElementById(id).getBoundingClientRect();const l=rect("left"),c=rect("lightObCard"),m=rect("chatLog"),i=rect("chatInputRow");return {left:l.height,card:c.height,log:m.height,input:i.height,cardBottom:c.bottom,inputTop:i.top,focus:document.getElementById("app").hasAttribute("data-chat-focus")};});
+  let geometry=await measure();
+  assert.ok(geometry.focus&&geometry.card>geometry.left*.5&&geometry.log>=64&&geometry.input>0&&geometry.cardBottom<=geometry.inputTop+1,JSON.stringify(geometry));
+  await p.setViewportSize({width:320,height:568});
+  await p.waitForFunction(()=>{const l=document.getElementById("left"),c=document.getElementById("lightObCard");return c.getBoundingClientRect().height>l.getBoundingClientRect().height*.4;});
+  geometry=await measure();
+  assert.ok(geometry.focus&&geometry.card>geometry.left*.4&&geometry.log>=64&&geometry.input>0&&geometry.cardBottom<=geometry.inputTop+1,JSON.stringify(geometry));
+  await p.locator('[data-light-ob-choice="defense-2"]').scrollIntoViewIfNeeded();
+  assert.ok(await p.locator('[data-light-ob-choice="defense-2"]').isVisible());
+  await p.setViewportSize({width:390,height:844});
+  console.log(tree+" LIGHT_OB_EXPANDED_DISPUTE_GEOMETRY_BROWSER_PASS");
   assert.equal(await p.locator("#mobileTabDm").isVisible(),false);
   assert.equal(await p.locator("#mobileTabEvents").isVisible(),false);
   assert.equal(await p.locator("#lightObCard textarea").count(),0);
@@ -90,6 +110,8 @@ async function run(browser,tree){
   await p.reload({waitUntil:"domcontentloaded"});await waitPhase(p,"choosing");
   await p.locator('[data-light-ob-choice="attack-1"]').waitFor({state:"visible"});
   assert.equal(await p.locator('[data-light-ob-choice="attack-1"]').getAttribute("aria-pressed"),"true");
+  assert.equal(await p.evaluate(()=>document.getElementById("app").hasAttribute("data-chat-focus")),true);
+  assert.equal(await p.locator("#chatFocusHint").isVisible(),false);
   assert.equal(await row(p,"greeting").count(),1);
   assert.equal(await row(p,"reply").locator(".txt").textContent(),literalLessonReply);
   console.log(tree+" LIGHT_OB_LITERAL_TEXT_BROWSER_PASS");
@@ -115,6 +137,9 @@ async function run(browser,tree){
   console.log(tree+" LIGHT_OB_REVEAL_PAUSE_RELOAD_BROWSER_PASS");
   await p.waitForFunction(()=>Game.__S.progress.lightOnboarding.sceneClosed===true,null,{timeout:15000});
   await row(p,"farewell").waitFor({state:"visible"});
+  // The normal panels are accessible after the player's own collapse, never a forced collapse.
+  assert.equal(await p.evaluate(()=>document.getElementById("app").hasAttribute("data-chat-focus")),true);
+  await p.locator("#chatFocusToggle").tap();
   const coin=p.locator('#balance [data-profile-stat="points"] .emiaCoin');
   assert.equal(await coin.textContent(),"Е");
   const info=await coin.evaluate(el=>({bg:getComputedStyle(el).backgroundImage,aria:el.getAttribute("aria-label"),w:el.getBoundingClientRect().width,h:el.getBoundingClientRect().height}));

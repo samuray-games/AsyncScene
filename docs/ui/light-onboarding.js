@@ -207,8 +207,13 @@
       mountedChallenge=true;
       requestAnimationFrame(()=>{
         if(record()?.phase!=="choosing"||!active())return;
-        UI.selectMobilePanel?.("battles");
-        UI.ensurePanelExpanded?.("battles");
+        // The training card is already inside chat; switching lower panels
+        // on mobile would collapse the full-screen chat.
+        if(UI.isMobilePanelMode?.()===true)UI.focusMobileChat?.();
+        else {
+          UI.selectMobilePanel?.("battles");
+          UI.ensurePanelExpanded?.("battles");
+        }
         card.scrollIntoView?.({block:"nearest"});
       });
     }
