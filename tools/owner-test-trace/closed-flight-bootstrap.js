@@ -8,6 +8,7 @@
  const OPT="polemia.ownerFlight.test.v1.enabled",PREFIX="polemia.ownerFlight.test.v1.slot.";
  const MAX_EVENTS=1000,MAX_BYTES=400000,SLOTS=4,TTL=30*24*60*60*1000;
  let session=null,observer=null,flushTimer=null,entry=null,ownReady=false,disabledReason="",toggle=null,status=null,maintenanceTimer=null,pausedForMode=false,manualStop=false,localScopeProof=null;
+ let controlBox=null,observedStart=null,startVisibilityObserver=null;
  const storage=()=>window.localStorage;
  const opted=()=>{try{return storage().getItem(OPT)==="on";}catch(_){return false;}};
  function update(){if(!toggle||!status)return;toggle.textContent=opted()?"Выключить запись теста":"Включить запись теста";status.textContent=disabledReason||(!session?"Запись выключена":ownReady?"Запись включена: локальная игра":"Запись включена: запуск");}
@@ -126,13 +127,44 @@
   const on=!manualStop&&opted();let delay;try{delay=on?1000:Math.min(2147483647,Math.max(1,expiry-nowRetention()));}catch(_){if(!manualStop)unavailable();return;}
   if(on||Number.isFinite(expiry))maintenanceTimer=window.setTimeout(()=>{maintenanceTimer=null;scheduleMaintenance();},delay);
  }
+ // #659 start modal is a maximum-z-index stacking context. Keep the
+ // same real button inside its own context while the modal is visible,
+ // without changing any modal, card, input, or Start control.
+ function placeControl(){
+  if(!controlBox||!document.body)return;
+  try{
+   const screen=document.getElementById?.("startScreen")||null;
+   if(screen!==observedStart){
+    startVisibilityObserver?.disconnect();startVisibilityObserver=null;observedStart=screen;
+    if(screen&&typeof window.MutationObserver==="function"){
+     startVisibilityObserver=new window.MutationObserver(placeControl);
+     startVisibilityObserver.observe(screen,{attributes:true,attributeFilter:["hidden","class","style","aria-hidden"]});
+    }
+   }
+   const styles=screen?window.getComputedStyle?.(screen):null;
+   const modal=!!screen&&!screen.hidden&&!screen.classList?.contains("hidden")&&
+     styles?.display!=="none"&&styles?.visibility!=="hidden"&&screen.getAttribute?.("aria-hidden")!=="true";
+   const target=modal?screen:document.body;
+   const base="right:8px;top:max(8px,env(safe-area-inset-top));padding:4px;background:#222;color:#fff;font:12px sans-serif;max-width:min(200px,calc(100vw - 16px));box-sizing:border-box;pointer-events:auto;text-align:left";
+   const style=(modal?"position:absolute;z-index:3;":"position:fixed;z-index:2147483646;")+base;
+   if(controlBox.parentNode!==target)target.appendChild(controlBox);
+   if(controlBox.style.cssText!==style)controlBox.style.cssText=style;
+  }catch(_){}
+ }
  function mount(){
   if(toggle||!document.body)return;
-  const box=document.createElement("div");box.id="ownerFlightTestControl";
+  const box=document.createElement("div");box.id="ownerFlightTestControl";controlBox=box;
   box.setAttribute("role","group");box.setAttribute("aria-label","Локальная запись теста");
-  box.style.cssText="position:fixed;z-index:2147483646;right:4px;bottom:4px;padding:4px;background:#222;color:#fff;font:12px sans-serif;max-width:200px";
-  toggle=document.createElement("button");toggle.type="button";toggle.addEventListener("click",event=>{if(event.isTrusted!==true)return;opted()?stopByUser():enableByUser();});
-  status=document.createElement("div");status.setAttribute("role","status");box.append(toggle,status);document.body.appendChild(box);update();
+  toggle=document.createElement("button");toggle.type="button";toggle.style.cssText="min-height:44px;pointer-events:auto";toggle.addEventListener("click",event=>{if(event.isTrusted!==true)return;opted()?stopByUser():enableByUser();});
+  status=document.createElement("div");status.setAttribute("role","status");box.append(toggle,status);
+  placeControl();update();
+  // Native hidden/entered lifecycle and direct modal recreation only, never
+  // reading or observing arbitrary player content.
+  window.addEventListener("stage7:player-entered-game",placeControl);
+  if(typeof window.MutationObserver==="function"){
+   const bodyObserver=new window.MutationObserver(placeControl);
+   bodyObserver.observe(document.body,{childList:true});
+  }
  }
  // No generic event API. Only actual closed ordinary boot callsites are bound.
  const hooks=Object.freeze({

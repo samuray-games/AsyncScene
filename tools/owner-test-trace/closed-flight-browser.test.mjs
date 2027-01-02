@@ -49,6 +49,7 @@ for(const mirror of ["docs","AsyncScene/Web"])test("R1012 R2 genuine full game c
   await context.route("**/*",route=>{const u=new URL(route.request().url());return u.origin===origin?route.continue():route.abort("blockedbyclient");});
   const page=await context.newPage();await page.goto(origin+"/AsyncScene/",{waitUntil:"domcontentloaded"});
   const toggle=page.locator("#ownerFlightTestControl button");await toggle.waitFor({state:"visible"});
+  await page.locator("#startScreen #ownerFlightTestControl button").waitFor({state:"visible"});
   assert.equal((await rows(page)).enabled,null);assert.equal((await rows(page)).slots.length,0);
   await toggle.click();assert.equal((await rows(page)).enabled,"on");
   await page.reload({waitUntil:"domcontentloaded"});
@@ -66,6 +67,7 @@ for(const mirror of ["docs","AsyncScene/Web"])test("R1012 R2 genuine full game c
   await page.locator("#btnStart").tap();
   await page.waitForFunction(({PREFIX})=>Array.from({length:4},(_,i)=>JSON.parse(localStorage.getItem(PREFIX+i)||"null")).some(s=>s?.events?.some(e=>e.eventCode==="BOOT.READY"&&e.outcome==="OK")&&s.events.some(e=>e.eventCode==="IDENTITY.ENTRY"&&e.phase==="END"&&e.outcome==="OK")),{PREFIX},{timeout:30000});
   await page.waitForFunction(()=>window.__closedOwnerFlightHooksV1?.localSessionConfirmed?.()===true&&window.Game?.__S?.flags?.started===true);
+  await page.waitForFunction(()=>document.getElementById("ownerFlightTestControl")?.parentNode===document.body);
   const before=checkTrace(await rows(page));assert.ok(!JSON.stringify(before).includes("Fictional_trace_player"));const newest=before.slots.at(-1);assert.ok(newest.events.some(r=>r.eventCode==="WORLD.RESTORE"));assert.ok(newest.events.some(r=>r.eventCode==="BOOT.LOAD"));
   // Real existing visible game button only. No forced click, fake user event,
   // arbitrary handler invocation or invented onscreen state.

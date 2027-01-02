@@ -13,14 +13,20 @@ class E{
  constructor(){this.events=new Map();this.children=[];this.style={};this.textContent="";this.attrs={};}
  setAttribute(k,v){this.attrs[k]=v;}
  getAttribute(k){return this.attrs[k]??null;}
- append(...nodes){this.children.push(...nodes);}
+ append(...nodes){for(const n of nodes){if(n.parentNode)n.parentNode.children=n.parentNode.children.filter(x=>x!==n);n.parentNode=this;this.children.push(n);}}
  appendChild(node){this.append(node);}
  addEventListener(n,f){if(!this.events.has(n))this.events.set(n,new Set());this.events.get(n).add(f);}
  removeEventListener(n,f){this.events.get(n)?.delete(f);}
  fire(n,e={}){for(const fn of [...(this.events.get(n)||[])])fn(e);}
 }
-function page({store=new Map(),hostname="localhost",marker="closed-local-v1",accepted=true,wallStart=1700000000000,failOff=false}={}){
+function page({store=new Map(),hostname="localhost",marker="closed-local-v1",accepted=true,wallStart=1700000000000,failOff=false,modal=false}={}){
  const window=new E(),document=new E();document.currentScript=new E();document.currentScript.setAttribute("data-owner-flight-recorder",marker);document.body=new E();document.readyState="loading";document.createElement=()=>new E();window.document=document;window.location={hostname};
+ const screen=modal?new E():null,watchers=[];
+ if(screen){screen.id="startScreen";screen.hidden=false;screen.classList={contains:()=>false};document.body.appendChild(screen);}
+ document.getElementById=id=>id==="startScreen"?screen:null;
+ window.getComputedStyle=node=>({display:node.hidden?"none":"flex",visibility:"visible"});
+ window.MutationObserver=class{constructor(fn){this.fn=fn;}observe(node,opts){this.node=node;this.opts=opts;watchers.push(this);}disconnect(){this.node=null;}};
+ const notify=node=>{for(const watcher of watchers.filter(w=>w.node===node))watcher.fn();};
  let clock=0,wall=wallStart,timer=0;const timers=new Map();window.Date={now:()=>wall};
  window.performance={now:()=>clock,getEntriesByType:()=>[{initiatorType:"script",duration:3,name:"PRIVATE_URL_DO_NOT_CAPTURE"}]};
  const name="PRIVATE_PROFILE_DO_NOT_CAPTURE";window.Game={SocialConfig:{read:()=>({enabled:false,reason:"FLAG_OFF"})},__S:{flags:{started:false},me:{name}},_ConflictEconomy:{sumPointsSnapshot:()=>({total:0})}};
@@ -41,8 +47,8 @@ function page({store=new Map(),hostname="localhost",marker="closed-local-v1",acc
  };
  if(accepted)establish();
  document.readyState="complete";document.fire("DOMContentLoaded");
- const control=document.body.children[0],toggle=control?.children[0],status=control?.children[1];
- return {window,document,store,toggle,status,W,key,name,establish,hooks:window.__closedOwnerFlightHooksV1,advanceWall(dt){wall+=dt;},click(id){document.fire("click",{target:{closest:()=>({id,getAttribute:()=>null,innerText:"PRIVATE_CHAT_DO_NOT_CAPTURE",value:"PRIVATE_INPUT_DO_NOT_CAPTURE"})}});},flush(){clock+=300;for(const [id,fn] of [...timers]){timers.delete(id);fn();}}};
+ const control=(screen||document.body).children[0],toggle=control?.children[0],status=control?.children[1];
+ return {window,document,store,toggle,status,control,screen,notify,W,key,name,establish,hooks:window.__closedOwnerFlightHooksV1,advanceWall(dt){wall+=dt;},click(id){document.fire("click",{target:{closest:()=>({id,getAttribute:()=>null,innerText:"PRIVATE_CHAT_DO_NOT_CAPTURE",value:"PRIVATE_INPUT_DO_NOT_CAPTURE"})}});},flush(){clock+=300;for(const [id,fn] of [...timers]){timers.delete(id);fn();}}};
 }
 function traces(store){return [...store].filter(([k])=>k.startsWith(PREFIX)).map(([,v])=>JSON.parse(v)).sort((a,b)=>a.retentionOrder-b.retentionOrder);}
 function verify(store){const rr=traces(store);assert.ok(rr.length<=4);for(const r of rr){assert.ok(JSON.stringify(r).length<=400000);assert.ok(r.events.length<=1000);assert.ok(r.events.every(x=>validate(x)===null));const out=parseTrace(r.events);assert.ok(out);assert.ok(!JSON.stringify(r).includes("PRIVATE_"));}return rr;}
@@ -105,4 +111,16 @@ test("R1013 R2 actual closed ordinary session owner proof fails closed before ma
  p.window.Game.OrdinaryProgressMode="server-owned";assert.equal(proof(),false);p.window.Game.OrdinaryProgressMode="ordinary-local";assert.equal(proof(),true);
  p.toggle.fire("click",{isTrusted:true});p.hooks.entryBegin();p.hooks.entryEnd(true);assert.ok(verify(p.store).at(-1).events.some(e=>e.eventCode==="BOOT.READY"));
  console.log("R1013_R2_ACTUAL_LOCAL_SESSION_PROOF_PASS");
+});
+test("R1017 same real control follows actual start-screen visibility, does not duplicate or alter modal",()=>{
+ const p=page({modal:true});assert.equal(p.control.parentNode,p.screen);assert.match(p.control.style.cssText,/position:absolute;z-index:3/);
+ assert.equal(p.screen.hidden,false);assert.equal(p.store.get(OPT),undefined);
+ p.toggle.fire("click",{isTrusted:false});assert.equal(p.store.get(OPT),undefined);
+ p.toggle.fire("click",{isTrusted:true});assert.equal(p.store.get(OPT),"on");
+ p.screen.hidden=true;p.window.fire("stage7:player-entered-game");assert.equal(p.control.parentNode,p.document.body);assert.match(p.control.style.cssText,/position:fixed/);
+ assert.equal(p.screen.children.length,0);assert.equal(p.document.body.children.filter(n=>n===p.control).length,1);
+ p.screen.hidden=false;p.notify(p.screen);assert.equal(p.control.parentNode,p.screen);assert.equal(p.screen.children.filter(n=>n===p.control).length,1);
+ p.screen.hidden=true;p.notify(p.screen);assert.equal(p.control.parentNode,p.document.body);
+ p.toggle.fire("click",{isTrusted:true});assert.equal(p.store.get(OPT),"off");
+ console.log("R1017_VM_MODAL_CONTROL_LIFECYCLE_PASS");
 });

@@ -30,7 +30,7 @@ const sourcePins={
 const scopePin="256a004df141a56fb4f79da5b38ed2730837a512";
 const bootPins={"docs":"174d59a29e449d3054a51bf422bf459288a76e41","AsyncScene/Web":"e4530606768d78d6c89d44cd7c4680507774086b"};
 const bundle=fs.readFileSync(path.join(dir,"closed-flight-bundle.js")),html=fs.readFileSync(path.join(dir,"closed-flight-index.html"));
-assert.equal(sha256(bundle),"6ca7356f28da4a56bb30d169323ecb2ec6ffeed06020d5d73eb5214c1fdd3362");
+assert.equal(sha256(bundle),"3fc606796e627f0a61e3b513681ef2ed94db1e7dcb7180807bdd073d73be042c");
 assert.equal(sha256(html),"887ba5603a0b0829a1f5fa43ff4196e693372ef78f5e25b07829fc487786fc85");
 assert.equal(sha256(fs.readFileSync(path.join(dir,"closed-flight-boot.patch"))),"8b9f6417f0c2a090d7ee9c658f1aa13ff095918a3073186de29f3e493bbc42e5");
 assert.equal(sha256(fs.readFileSync(path.join(dir,"closed-flight-scope.patch"))),"4846c760ee3aa0c692eaaa7f2ca38381cb195979cbeeeb9b32747ab9641d9191");
@@ -136,6 +136,7 @@ try{
  const vmRun=spawnSync(process.execPath,["--test",path.join(testDir,"closed-flight-local.test.mjs")],{cwd:testTree,env:{...process.env,POLEMIA_TEST_SCOPE_SOURCE:path.join(overlay,"docs/ordinary-world.js")},encoding:"utf8",maxBuffer:8*1024*1024});
  process.stdout.write(vmRun.stdout||"");process.stderr.write(vmRun.stderr||"");assert.equal(vmRun.status,0,"actual local session proof VM must pass");
  assert.equal((vmRun.stdout||"").split("\n").filter(line=>line==="R1013_R2_ACTUAL_LOCAL_SESSION_PROOF_PASS").length,1);
+ assert.equal((vmRun.stdout||"").split("\n").filter(line=>line==="R1017_VM_MODAL_CONTROL_LIFECYCLE_PASS").length,1);
  const engine=process.env.BROWSER_ENGINE;assert.ok(["chromium","webkit"].includes(engine));
  if(engine==="chromium")assert.ok(process.env.CHROMIUM,"existing CI Chromium executable path required");
  const run=spawnSync(process.execPath,["--test",path.join(testDir,"closed-flight-browser.test.mjs")],{
