@@ -34,6 +34,7 @@ async function run(browser,tree){
    return control.kind;
   });
   assert.equal(fitted,"installed");
+  await p.locator("#nameInput").waitFor({state:"visible"});await p.locator("#btnStart").tap();
   await row(p,"expand").waitFor({state:"visible",timeout:15000});
   await p.locator("#chatFocusToggle").tap();await p.waitForFunction(()=>document.getElementById("btnSend")?.disabled===false);
   await p.locator("#chatInput").fill("Вымышленный тест, нельзя записывать");await p.locator("#btnSend").tap();await row(p,"challenge").waitFor({state:"visible"});
