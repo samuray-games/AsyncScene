@@ -41,11 +41,38 @@
   }
   const hasRow=id=>G.__S.chat.some(m=>m.id===prefix+id);
   const initialReady=()=>hasRow("greeting")&&hasRow("expand");
+  // The prompt itself is not the action. Desktop already shows the full chat;
+  // mobile needs the actual expanded state, and both need a visible log.
+  const greetingGatePassed=()=>Number.isSafeInteger(record()?.chatExpandedAt)||record()?.reminded===true||record()?.phase!=="greeting";
+  function chatActuallyExpanded(){
+    const app=$("app"),log=$("chatLog"),toggle=$("chatFocusToggle");
+    if(!app||!log||app.hidden||log.hidden||app.hasAttribute("data-mobile-panel-focus")||!log.getClientRects?.().length)return false;
+    const rect=log.getBoundingClientRect?.(),style=root.getComputedStyle?.(log);
+    if(!rect||!(rect.width>0&&rect.height>0)||style&&(style.display==="none"||style.visibility==="hidden"||style.visibility==="collapse"||style.opacity==="0"))return false;
+    // The native mobile installer disables this toggle on the desktop layout.
+    // Do not infer visible full chat merely from a viewport width.
+    return app.hasAttribute("data-chat-focus")||(UI.isMobilePanelMode?.()===false&&toggle?.disabled===true);
+  }
+  function chatFocusChanged(){
+    if(!active()||record()?.phase!=="greeting"||!initialReady())return;
+    if(!greetingGatePassed()){
+      if(!chatActuallyExpanded())return;
+      const result=W().advanceLightOnboarding("chatExpanded",Date.now());
+      if(result.kind!=="saved"){
+        if(result.kind==="conflict")displayStatus("Сохранение изменилось в другой вкладке. Перезагрузи игру, чтобы продолжить.",()=>root.location.reload(),"Перезагрузить");
+        else displayStatus("Не удалось сохранить раскрытие чата.",chatFocusChanged);
+        return;
+      }
+      if(panel())panel().hidden=true;
+      refreshControls();
+    }
+    scheduleReminder();
+  }
   const explanationsReady=()=>lineList.every(([id])=>hasRow(id));
   const revealReady=()=>Number.isInteger(record()?.attack)&&Number.isInteger(record()?.defense)&&explanationsReady();
   function refreshControls(){
     const send=$("btnSend");
-    if(send&&active()&&record()?.phase==="greeting"&&!initialReady()){send.disabled=true;send.dataset.lightObWaiting="1";}
+    if(send&&active()&&record()?.phase==="greeting"&&(!initialReady()||!greetingGatePassed())){send.disabled=true;send.dataset.lightObWaiting="1";}
     else if(send?.dataset.lightObWaiting==="1"){send.disabled=false;delete send.dataset.lightObWaiting;}
     const reveal=$("lightObReveal");if(reveal&&record()?.phase==="choosing")reveal.disabled=!revealReady();
   }
@@ -82,7 +109,7 @@
       if(indicator)indicator.hidden=!newMessages;
       UI.renderChatSmart?.();
       refreshControls();
-      if(id==="expand"&&record()?.phase==="greeting")scheduleReminder();
+      if(id==="expand"&&record()?.phase==="greeting")chatFocusChanged();
       syncMessages();
     },800+Math.floor(Math.random()*1001));
   }
@@ -103,9 +130,9 @@
   }
   function scheduleReminder(){
     clearTimeout(timer);
-    if(record()?.phase!=="greeting"||record().reminded||!initialReady())return;
+    if(record()?.phase!=="greeting"||record().reminded||!initialReady()||!greetingGatePassed())return;
     timer=setTimeout(()=>{
-      if(record()?.phase!=="greeting"||record().reminded)return;
+      if(record()?.phase!=="greeting"||record().reminded||!greetingGatePassed())return;
       const S=G.__S,name=S.me.name;
       const added=emit("reminder",name+", а ты чо не здороваешься?");
       const result=added?W().advanceLightOnboarding("reminder",Date.now()):{kind:"unavailable"};
@@ -121,7 +148,7 @@
   }
   function handleReply(text){
     if(!active())return false;
-    if(record().phase!=="greeting"||!initialReady())return true;
+    if(record().phase!=="greeting"||!initialReady()||!greetingGatePassed())return true;
     if(!String(text||"").trim())return true;
     const inp=$("chatInput"),S=G.__S;
     const previousLength=S.chat.length;
@@ -249,11 +276,11 @@
     updatePhase();
     if(record().phase==="done")closeScene();
     else {
-      if(record().phase==="greeting")scheduleReminder();
+      if(record().phase==="greeting")chatFocusChanged();
       else if(record().phase==="choosing")renderChoices();
       syncMessages();
     }
     return true;
   }
-  G.LightOnboardingUI=Object.freeze({active,canChallenge,handleReply,beginChallenge,resume});
+  G.LightOnboardingUI=Object.freeze({active,canChallenge,handleReply,beginChallenge,resume,chatFocusChanged});
 })(window);

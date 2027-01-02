@@ -559,6 +559,7 @@ window.Game = window.Game || {};
     button.setAttribute("aria-label", next ? "Свернуть чат" : "Развернуть чат");
     button.title = next ? "Свернуть чат" : "Развернуть чат";
     syncChatHint();
+    if(next)Game.LightOnboardingUI?.chatFocusChanged?.();
     if (log) window.requestAnimationFrame(() => {
       log.scrollTop = wasAtBottom ? log.scrollHeight : scrollTop;
     });
@@ -638,6 +639,7 @@ window.Game = window.Game || {};
       syncA11yAndVisibility();
       syncLegacyPresentation();
       if (Game.UI && typeof Game.UI.ensureMobilePinnedChatLayout === "function") Game.UI.ensureMobilePinnedChatLayout();
+      Game.LightOnboardingUI?.chatFocusChanged?.();
     };
     if (mq && mq.addEventListener) mq.addEventListener("change", onViewportChange);
     else if (mq && mq.addListener) mq.addListener(onViewportChange);

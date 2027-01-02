@@ -29,6 +29,7 @@ test("real native light onboarding then first natural ordinary dispute, both ini
   G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};
   const id=G.LightOnboardingState.ID;
   assert.equal(W.beginLightOnboarding().kind,"saved");
+  assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
   for(const [event,value] of [["reply","hi"],["challenge",id],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
   assert.equal(G.Conflict.settleLightOnboarding().ok,true);
   assert.equal(S.progress.miniOnboarding,undefined);
@@ -70,6 +71,7 @@ test("actual native NPC incoming DM learned only from open thread, persisted wit
  const name="Fictional private mini",f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,S=f.s,M=G.MiniOnboarding;
  G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};const id=G.LightOnboardingState.ID;
  assert.equal(W.beginLightOnboarding().kind,"saved");
+ assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
  for(const [event,value] of [["reply","hi"],["challenge",id],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
  assert.equal(G.Conflict.settleLightOnboarding().ok,true);
  G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:id,sourceTag:"light_onboarding"});
@@ -101,6 +103,7 @@ test("Memologist sticker: existing ordinary sender, separate NPC provenance and 
  G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};const guide=G.LightOnboardingState.ID;
  assert.equal(W.beginLightOnboarding().kind,"saved");const meme=S.players.npc_meme;
  assert.equal(O.maybeNpcChatSticker(meme),false);
+ assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
  for(const [event,value] of [["reply","hi"],["challenge",guide],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
  assert.equal(G.Conflict.settleLightOnboarding().ok,true);
  G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:guide,sourceTag:"light_onboarding"});
@@ -136,6 +139,7 @@ test("Memologist native private sticker: real typed peer, visible ordinary conte
  G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};const guide=G.LightOnboardingState.ID;
  assert.equal(W.beginLightOnboarding().kind,"saved");const n=S.players.npc_meme;
  assert.equal(O.maybeNpcDmSticker(n),false);
+ assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
  for(const [event,value] of [["reply","hi"],["challenge",guide],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
  assert.equal(G.Conflict.settleLightOnboarding().ok,true);G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:guide,sourceTag:"light_onboarding"});assert.equal(W.closeLightOnboardingScene().kind,"saved");
  const peer=S.players.npc_meme,balance=G._ConflictEconomy.sumPointsSnapshot().total,lastPlayer=S.lastPlayerMessageAt,rep=S.rep;S.dm.open=true;S.dm.activeId=peer.id;S.dm.withId=peer.id;
@@ -170,6 +174,7 @@ test("normal native NPC event scheduler creates a real viewer event without play
  const name="Fictional viewer probe",f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,S=f.s;
  G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};
  const guide=G.LightOnboardingState.ID;assert.equal(W.beginLightOnboarding().kind,"saved");
+ assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
  for(const [event,value] of [["reply","hi"],["challenge",guide],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
  assert.equal(G.Conflict.settleLightOnboarding().ok,true);
  G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:guide,sourceTag:"light_onboarding"});
@@ -199,6 +204,7 @@ test("actual first ordinary money ledger rows at saved checkpoint",()=>{
  const name="Fictional receipt "+incoming+" "+desired,f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,S=f.s;
  G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};const id=G.LightOnboardingState.ID;
  assert.equal(W.beginLightOnboarding().kind,"saved");
+ assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
  for(const [event,value] of [["reply","hi"],["challenge",id],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
  assert.equal(G.Conflict.settleLightOnboarding().ok,true);
  G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:id,sourceTag:"light_onboarding"});assert.equal(W.closeLightOnboardingScene().kind,"saved");
@@ -250,6 +256,7 @@ test("actual ordinary first draw seven-vote receipt, each initiator and result",
  const name="Fictional crowd receipt "+incoming+" "+selectedSeed,f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,S=f.s;
  G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};const id=G.LightOnboardingState.ID;
  assert.equal(W.beginLightOnboarding().kind,"saved");
+ assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
  for(const [event,value] of [["reply","hi"],["challenge",id],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
  assert.equal(G.Conflict.settleLightOnboarding().ok,true);
  G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:id,sourceTag:"light_onboarding"});assert.equal(W.closeLightOnboardingScene().kind,"saved");
@@ -290,6 +297,7 @@ test("actual ordinary crowd timeout omits unverified amounts",()=>{
  const name="Fictional crowd receipt",f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,S=f.s;
  G.Stage7FirstExperience={isPending:()=>false};G.Stage715Demo={isActive:()=>false};const id=G.LightOnboardingState.ID;
  assert.equal(W.beginLightOnboarding().kind,"saved");
+ assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
  for(const [event,value] of [["reply","hi"],["challenge",id],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
  assert.equal(G.Conflict.settleLightOnboarding().ok,true);
  G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:id,sourceTag:"light_onboarding"});assert.equal(W.closeLightOnboardingScene().kind,"saved");

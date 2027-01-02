@@ -18,6 +18,9 @@ const row=(p,id)=>p.locator('[data-msg-id="light-ob-v1:'+id+'"]');
 async function completeLight(p,url){
  await p.goto(url,{waitUntil:"domcontentloaded"});
  await row(p,"expand").waitFor({state:"visible",timeout:15000});
+ const focus=p.locator("#chatFocusToggle");
+ if(await focus.isEnabled()&&await p.evaluate(()=>!document.getElementById("app").hasAttribute("data-chat-focus")))await focus.tap();
+ await p.waitForFunction(()=>document.getElementById("btnSend")?.disabled===false);
  await p.locator("#chatInput").fill("Привет");await p.locator("#btnSend").tap();await row(p,"challenge").waitFor({state:"visible"});
  await row(p,"challenge").tap();await p.locator('[data-chat-challenge-action="confirm"]').tap();
  await p.locator('[data-light-ob-choice="attack-1"]').tap();await p.locator('[data-light-ob-choice="defense-2"]').tap();

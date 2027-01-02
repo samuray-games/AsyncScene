@@ -32,6 +32,8 @@ const freshContext=async(browser,origin,old=false)=>{
 const waitPhase=(p,phase)=>p.waitForFunction(phase=>Game?.__S?.progress?.lightOnboarding?.phase===phase,phase,{timeout:15000});
 const row=(p,id)=>p.locator('[data-msg-id="light-ob-v1:'+id+'"]');
 async function answer(page,text="Привет"){
+ if(await page.locator("#btnSend").isDisabled()&&await page.evaluate(()=>!document.getElementById("app").hasAttribute("data-chat-focus")))await page.locator("#chatFocusToggle").tap();
+ await page.waitForFunction(()=>document.getElementById("btnSend")?.disabled===false);
  await page.locator("#chatInput").fill(text);
  await page.locator("#btnSend").tap();
  await waitPhase(page,"challenge");
@@ -47,11 +49,12 @@ async function run(browser,tree){
   await waitPhase(p,"greeting");await row(p,"greeting").waitFor({state:"visible"});
   assert.ok(await row(p,"greeting").innerText().then(x=>x.includes("Райхан")));
   await row(p,"expand").waitFor({state:"visible"});
-  await p.waitForFunction(()=>document.getElementById("btnSend")?.disabled===false);
+  assert.equal(await p.locator("#btnSend").isDisabled(),true);
   const observed=await p.evaluate(()=>lightObVisibleTimes["light-ob-v1:expand"]-lightObVisibleTimes["light-ob-v1:greeting"]);
   assert.ok(observed>=650,"guide greeting/expand were not delivered separately: "+observed);
   assert.equal(await p.evaluate(()=>Game.__S.battles.length),0);
   await p.locator("#chatFocusToggle").tap();
+  await p.waitForFunction(()=>document.getElementById("btnSend")?.disabled===false);
   const initialChat=await p.evaluate(()=>Game.__S.chat.map(x=>x.id));
   const oldLastPlayerAt=await p.evaluate(()=>Game.__S.lastPlayerMessageAt??null);
   const literalLessonReply="Привет Кен и Мика";
@@ -140,7 +143,13 @@ async function run(browser,tree){
  const idle=await freshContext(browser,origin);
  try{
   const p=await idle.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});await waitPhase(p,"greeting");
+  await row(p,"expand").waitFor({state:"visible"});
+  await p.waitForTimeout(10500);
+  assert.equal(await row(p,"reminder").count(),0);assert.equal(await row(p,"challenge").count(),0);
+  assert.equal(await p.locator("#btnSend").isDisabled(),true);
+  await p.locator("#chatFocusToggle").tap();
   await row(p,"reminder").waitFor({state:"visible",timeout:16000});
+  assert.ok(await p.evaluate(()=>Date.now()-Game.__S.progress.lightOnboarding.chatExpandedAt>=9900));
   await answer(p);assert.equal(await row(p,"reminder").count(),1);
   console.log(tree+" LIGHT_OB_REMINDER_ONCE_BROWSER_PASS");
   // A second genuine, uninterrupted browser run: no reload after choosing.
