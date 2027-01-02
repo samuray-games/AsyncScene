@@ -1,0 +1,87 @@
+// Test-only exact base overlay. No files in the checkout are written.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
+import {execFileSync,spawnSync} from "node:child_process";
+import {createHash} from "node:crypto";
+import assert from "node:assert/strict";
+import {buildBundle,buildIndex} from "./closed-flight-build.mjs";
+const BASE="871e1aef9c90eedc61f1e5a2876fd18f6a602dc8",trees=["docs","AsyncScene/Web"];
+const dir=path.dirname(fileURLToPath(import.meta.url)),repo=path.resolve(dir,"../..");
+const git=(...args)=>execFileSync("git",args,{cwd:repo,maxBuffer:32*1024*1024});
+const blob=bytes=>createHash("sha1").update(Buffer.from("blob "+bytes.length+"\0")).update(bytes).digest("hex");
+const sha256=bytes=>createHash("sha256").update(bytes).digest("hex");
+const toolFiles=["closed-flight-boot.patch","closed-flight-bootstrap.js","closed-flight-browser.test.mjs","closed-flight-build.mjs","closed-flight-bundle.js","closed-flight-index.html","closed-flight-local.test.mjs","closed-flight-runner.mjs"];
+const sourcePins={
+ "docs/index.html":"3a40c98fbf62342809709b5df0d74971f939bfd8",
+ "AsyncScene/Web/index.html":"3a40c98fbf62342809709b5df0d74971f939bfd8",
+ "docs/ui/ui-boot.js":"ee236c496dc8f58e7674ce09c7dd327c6a4934d8",
+ "AsyncScene/Web/ui/ui-boot.js":"977741c9ae51c5fa11f5397e3681ea0da0ad664d",
+ "tools/owner-test-trace/recorder.mjs":"c404446aa2941f55a92baaaee01ae1f62de94f7b",
+ "tools/owner-test-trace/trace-parser.mjs":"837603ba8badd228a30d277ff3d93807ccea95cf",
+ "tools/owner-test-trace/browser-observers.mjs":"010424b33c96d6170d77e0bf381014c0a77225f3",
+ "tools/owner-test-trace/browser-trace-check.cjs":"f400bffe12f8bf36f656bb257a3bc89050097e0b",
+ "package.json":"5f039e31a08d27f60fc74b3c165d91c63f353473",
+ "package-lock.json":"097a8718603ec576fcb62a7007593a20649a4526"
+};
+const bootPins={"docs":"f51ce26a88aaa9cb21894692b46255bea0697db4","AsyncScene/Web":"05969960ad0c8995967c0090846d5b49124ed835"};
+const bundle=fs.readFileSync(path.join(dir,"closed-flight-bundle.js")),html=fs.readFileSync(path.join(dir,"closed-flight-index.html"));
+assert.equal(sha256(bundle),"fab8aec49fe8709cae4986d740673f395df46a97a1bc96ff48bb8ecf3f91526e");
+assert.equal(sha256(html),"559c865dd9f3b6281a99a5da00cd16782b54dad975dc64b5b0705293eeba7dde");
+assert.equal(sha256(fs.readFileSync(path.join(dir,"closed-flight-boot.patch"))),"8189b7a3fd01fcb2bb712b0d368e2e8c999b3dc52ddfa62095c8bd955824a5a1");
+const head=git("rev-parse","HEAD").toString().trim();assert.equal(head,process.env.EXPECTED_SHA,"exact checked-out candidate revision required");
+git("cat-file","-e",BASE+"^{commit}");git("merge-base","--is-ancestor",BASE,head);
+assert.equal(git("rev-parse",BASE+":.github/workflows/owner-test-trace.yml").toString().trim(),"7dbc21d3f1ce8062edff11a0ac932803fa6b69cf");
+const changes=git("diff","--name-status","--no-renames",BASE,head).toString().trim().split("\n").filter(Boolean);
+const expected=toolFiles.map(n=>"A\ttools/owner-test-trace/"+n);
+// A later explicitly reviewed workflow addition may be in the same candidate.
+// This runner does not authorize, generate or change that workflow.
+const workflow="M\t.github/workflows/owner-test-trace.yml";
+assert.deepEqual(changes.filter(x=>x!==workflow).sort(),expected.sort());
+assert.equal(git("diff","--name-only","HEAD").toString().trim(),"","tracked working tree must be clean");
+for(const [file,expectedHash] of Object.entries(sourcePins)){
+ for(const ref of [BASE,head])assert.equal(git("rev-parse",ref+":"+file).toString().trim(),expectedHash,file);
+ assert.equal(blob(fs.readFileSync(path.join(repo,file))),expectedHash,file+" working bytes");
+}
+assert.deepEqual(Buffer.from(buildBundle()),bundle,"canonical rebuild must match exact bundle");
+assert.deepEqual(Buffer.from(buildIndex(fs.readFileSync(path.join(repo,"docs/index.html"),"utf8"))),html,"exact index rebuild");
+const inventory=git("ls-tree","-r","-z",BASE,"--",...trees);
+assert.deepEqual(git("ls-tree","-r","-z",head,"--",...trees),inventory,"entire two game trees unchanged");
+const records=inventory.toString().split("\0").filter(Boolean).map(line=>{
+ const match=/^(100644|100755) blob ([0-9a-f]{40})\t(.+)$/.exec(line);
+ if(!match)throw Error("Unsupported nonordinary game tree entry");return {hash:match[2],name:match[3]};
+});
+assert.ok(records.length>100,"full actual game source required");
+const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"polemia-closed-flight-ci-"));
+try{
+ const tar=path.join(tmp,"source.tar"),overlay=path.join(tmp,"overlay");fs.mkdirSync(overlay);
+ git("archive","--format=tar","--output="+tar,BASE,...trees);
+ execFileSync("tar",["-xf",tar,"-C",overlay]);
+ const names=[];
+ function walk(rel){for(const item of fs.readdirSync(path.join(overlay,rel),{withFileTypes:true})){const n=rel?rel+"/"+item.name:item.name;if(item.isDirectory())walk(n);else if(item.isFile())names.push(n);else throw Error("unexpected nonordinary archive path");}}
+ walk("");assert.deepEqual(names.sort(),records.map(x=>x.name).sort(),"no missing or extra archive files");
+ for(const {name,hash} of records)assert.equal(blob(fs.readFileSync(path.join(overlay,name))),hash,name);
+ const patch=path.join(dir,"closed-flight-boot.patch");
+ execFileSync("git",["apply","--check",patch],{cwd:overlay});
+ execFileSync("git",["apply",patch],{cwd:overlay});
+ for(const tree of trees){
+  assert.equal(blob(fs.readFileSync(path.join(overlay,tree,"ui/ui-boot.js"))),bootPins[tree],tree+" exact reviewed boot overlay");
+  fs.writeFileSync(path.join(overlay,tree,"index.html"),html);
+  fs.writeFileSync(path.join(overlay,tree,"owner-flight-recorder.closed-local.js"),bundle,{flag:"wx"});
+ }
+ // All original files except the two precise overlays remain exact.
+ for(const {name,hash} of records){
+  if(trees.some(t=>name===t+"/index.html"||name===t+"/ui/ui-boot.js"))continue;
+  assert.equal(blob(fs.readFileSync(path.join(overlay,name))),hash,name);
+ }
+ console.log("R1012_R2_EXACT_DISPOSABLE_OVERLAY_PASS",records.length,sha256(inventory));
+ const engine=process.env.BROWSER_ENGINE;assert.ok(["chromium","webkit"].includes(engine));
+ if(engine==="chromium")assert.ok(process.env.CHROMIUM,"existing CI Chromium executable path required");
+ const run=spawnSync(process.execPath,["--test",path.join(dir,"closed-flight-browser.test.mjs")],{
+  cwd:repo,env:{...process.env,POLEMIA_CLOSED_FULL_GAME_ROOT:overlay,POLEMIA_BROWSER:engine},encoding:"utf8",maxBuffer:8*1024*1024
+ });
+ process.stdout.write(run.stdout||"");process.stderr.write(run.stderr||"");
+ assert.equal(run.status,0,"actual browser test must pass");
+ for(const tree of trees)assert.equal((run.stdout||"").split("\n").filter(line=>line==="R1012_R2_FULL_GAME_BROWSER_PASS "+tree+" "+engine).length,1);
+}finally{fs.rmSync(tmp,{recursive:true,force:true});}
