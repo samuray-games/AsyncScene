@@ -166,10 +166,133 @@
    bodyObserver.observe(document.body,{childList:true});
   }
  }
- // No generic event API. Only actual closed ordinary boot callsites are bound.
+ // Each synthetic operation is tracked privately; no game object, identifier,
+ // outcome winner, authored text, amount, role, or vote data reaches this layer.
+ const battleOperations=new WeakMap();
+ function beginBattle(code){
+  if(!active()||!ownLocalSession())return null;
+  const token=operation();if(!token)return null;
+  const state={code,phase:"started",settle:false,archive:false,checkpoint:false};
+  if(!record("client",code,token,{phase:"START",outcome:"PENDING",reason:"NONE"}))return null;
+  battleOperations.set(token,state);return token;
+ }
+ function endBattle(token,code,result){
+  if(!active())return false;
+  if(!ownLocalSession()&&result==="ok")result="unknown";
+  const state=battleOperations.get(token);if(!state||state.code!==code||state.phase!=="started")return false;
+  const map={ok:["OK","NONE"],denied:["DENIED","INVALID_STATE"],error:["FAIL","INTERNAL"],skip:["SKIPPED","NOT_APPLICABLE"],unknown:["UNKNOWN","NO_EVIDENCE"]};
+  if(!Object.hasOwn(map,result))return false;
+  state.phase=result;if(result!=="ok"||code==="BATTLE.ADMIT")battleOperations.delete(token);
+  return record("client",code,token,{phase:"END",outcome:map[result][0],reason:map[result][1]});
+ }
+ function startSettlement(token){
+  if(!active()||!ownLocalSession())return false;
+  const state=battleOperations.get(token);if(!state||state.code!=="BATTLE.COMMIT"||state.phase!=="ok"||state.settle)return false;
+  state.settle=true;return record("client","BATTLE.SETTLE",token,{phase:"START",outcome:"PENDING",reason:"NONE"});
+ }
+ function beginTerminalPart(token,part,code){
+  if(!active()||!ownLocalSession())return false;
+  const state=battleOperations.get(token);if(!state?.settle||state[part]!==false)return false;
+  state[part]="started";return record("client",code,token,{phase:"START",outcome:"PENDING",reason:"NONE"});
+ }
+ function endTerminalPart(token,part,code,result){
+  if(!active())return false;
+  if(!ownLocalSession()&&result==="saved")result="unknown";
+  const state=battleOperations.get(token);if(!state?.settle||state[part]!=="started")return false;
+  const map={saved:["OK","NONE"],pending:["UNKNOWN","NO_EVIDENCE"],conflict:["FAIL","CONFLICT"],unavailable:["FAIL","UNAVAILABLE"],error:["FAIL","INTERNAL"],unknown:["UNKNOWN","NO_EVIDENCE"]};
+  if(!Object.hasOwn(map,result))return false;
+  state[part]=result;return record("client",code,token,{phase:"END",outcome:map[result][0],reason:map[result][1]});
+ }
+ function endSettlement(token){
+  if(!active())return false;
+  const state=battleOperations.get(token);if(!state?.settle)return false;
+  const outcome=ownLocalSession()&&state.archive==="saved"&&state.checkpoint==="saved"?"OK":[state.archive,state.checkpoint].some(x=>["conflict","unavailable","error"].includes(x))?"FAIL":"UNKNOWN";
+  const reason=outcome==="OK"?"NONE":outcome==="FAIL"?"SAVE_FAILED":"NO_EVIDENCE";
+  battleOperations.delete(token);return record("client","BATTLE.SETTLE",token,{phase:"END",outcome,reason});
+ }
+ // Own composer stages share this recorder and operation sequence. Native
+ // message rows/IDs are never passed here; only opaque tokens and coarse enums.
+ const ownMessageOperations=new WeakMap();
+ const ownMessageCodes=Object.freeze({public:"UI.OWN_PUBLIC_APPEND",dm:"UI.OWN_DM_APPEND"});
+ function ownMessageScope(){
+  try{return window.location?.protocol==="http:"&&!!window.location?.port&&
+   window.Game?.__S?.me?.id==="me"&&window.Game.__S.me.name==="Fictional_owner_trace"&&
+   window.Game?.LightOnboardingUI?.active?.()!==true&&ownLocalSession();}catch(_){return false;}
+ }
+ function beginOwnMessage(channel){
+  if(!active()||!ownMessageScope()||!Object.hasOwn(ownMessageCodes,channel))return null;
+  const token=operation();if(!token)return null;
+  const state={code:ownMessageCodes[channel],append:"started",capture:false,readback:false};
+  if(!record("client",state.code,token,{phase:"START",outcome:"PENDING",reason:"NONE"}))return null;
+  ownMessageOperations.set(token,state);return token;
+ }
+ function endOwnAppend(token,result){
+  if(!active())return false;
+  const state=ownMessageOperations.get(token);if(!state||state.append!=="started"||!["ok","unknown"].includes(result))return false;
+  if(result==="ok"&&!ownMessageScope())result="unknown";
+  state.append=result;
+  const recorded=record("client",state.code,token,{phase:"END",outcome:result==="ok"?"OK":"UNKNOWN",reason:result==="ok"?"NONE":"NO_EVIDENCE"});
+  return recorded&&result==="ok";
+ }
+ function ownMessageMissingReadback(token){return record("client","WORLD.CHECKPOINT_READBACK",token,{phase:"OBSERVE",outcome:"UNKNOWN",reason:"NO_EVIDENCE"});}
+ function noOwnCapture(token){
+  const state=ownMessageOperations.get(token);if(!state||state.capture!==false)return false;
+  ownMessageOperations.delete(token);
+  if(!active()||!ownMessageScope())return false;
+  const recorded=record("client","WORLD.CHECKPOINT",token,{phase:"SKIP",outcome:"SKIPPED",reason:"NOT_APPLICABLE"});
+  if(recorded)ownMessageMissingReadback(token);return recorded;
+ }
+ function beginOwnCapture(token){
+  const state=ownMessageOperations.get(token);if(!state||state.append!=="ok"||state.capture!==false)return false;
+  if(!active()||!ownMessageScope()){ownMessageOperations.delete(token);return false;}
+  if(!record("client","WORLD.CHECKPOINT",token,{phase:"START",outcome:"PENDING",reason:"NONE"})){ownMessageOperations.delete(token);return false;}
+  state.capture="started";return true;
+ }
+ function beginOwnReadback(token){
+  const state=ownMessageOperations.get(token);if(!active()||!ownMessageScope()||state?.capture!=="started"||state.readback!==false)return false;
+  if(!record("client","WORLD.CHECKPOINT_READBACK",token,{phase:"START",outcome:"PENDING",reason:"NONE"}))return false;
+  state.readback="started";return true;
+ }
+ function endOwnReadback(token,result){
+  if(!active())return false;
+  const state=ownMessageOperations.get(token);if(!state||state.readback!=="started"||!["ok","fail","unknown"].includes(result))return false;
+  if(result==="ok"&&!ownMessageScope())result="unknown";
+  state.readback=result;
+  const map={ok:["OK","NONE"],fail:["FAIL","INVALID_STATE"],unknown:["UNKNOWN","NO_EVIDENCE"]};
+  return record("client","WORLD.CHECKPOINT_READBACK",token,{phase:"END",outcome:map[result][0],reason:map[result][1]});
+ }
+ function endOwnCapture(token,result){
+  if(!active())return false;
+  const state=ownMessageOperations.get(token);if(!state||state.capture!=="started")return false;
+  const map={saved:["OK","NONE"],pending:["UNKNOWN","NO_EVIDENCE"],conflict:["FAIL","CONFLICT"],unavailable:["FAIL","SAVE_FAILED"],error:["FAIL","INTERNAL"],unknown:["UNKNOWN","NO_EVIDENCE"]};
+  if(!Object.hasOwn(map,result))return false;
+  if(state.readback==="started")endOwnReadback(token,"unknown");
+  const stillOwn=ownMessageScope();if(result==="saved"&&!stillOwn)result="unknown";
+  ownMessageOperations.delete(token);
+  const recorded=record("client","WORLD.CHECKPOINT",token,{phase:"END",outcome:map[result][0],reason:map[result][1]});
+  if(recorded&&state.readback===false&&stillOwn)ownMessageMissingReadback(token);return recorded;
+ }
+ // No generic event API. Only actual closed ordinary boot, short-dispute and own composer callsites are bound.
  const hooks=Object.freeze({
   bindOwnLocalScope(proof){if(localScopeProof===null&&typeof proof==="function")localScopeProof=proof;},
   localSessionConfirmed:()=>ownLocalSession(),
+  ownMessageBegin:beginOwnMessage,
+  ownMessageAppend:endOwnAppend,
+  ownMessageNoCapture:noOwnCapture,
+  ownMessageCaptureBegin:beginOwnCapture,
+  ownMessageReadbackBegin:beginOwnReadback,
+  ownMessageReadbackEnd:endOwnReadback,
+  ownMessageCaptureEnd:endOwnCapture,
+  admitBegin:()=>beginBattle("BATTLE.ADMIT"),
+  admitEnd:(token,result)=>endBattle(token,"BATTLE.ADMIT",result),
+  commitBegin:()=>beginBattle("BATTLE.COMMIT"),
+  commitEnd:(token,result)=>endBattle(token,"BATTLE.COMMIT",result),
+  settleBegin:startSettlement,
+  archiveBegin:token=>beginTerminalPart(token,"archive","BATTLE.ARCHIVE"),
+  archiveEnd:(token,result)=>endTerminalPart(token,"archive","BATTLE.ARCHIVE",result),
+  checkpointBegin:token=>beginTerminalPart(token,"checkpoint","WORLD.CHECKPOINT"),
+  checkpointEnd:(token,result)=>endTerminalPart(token,"checkpoint","WORLD.CHECKPOINT",result),
+  settleEnd:endSettlement,
   entryBegin(){try{if(!active()||!ownScope())return;ownReady=false;entry=operation();record("client","IDENTITY.ENTRY",entry,{phase:"START",outcome:"PENDING",reason:"NONE"});update();}catch(_){}},
   restore(kind){try{if(!active()||!ownScope())return;const result=kind==="ready"?["OK","NONE"]:kind==="missing"?["UNKNOWN","NO_EVIDENCE"]:["unavailable","recovery","new-recovery"].includes(kind)?["FAIL","UNAVAILABLE"]:["UNKNOWN","NO_EVIDENCE"];observe("WORLD.RESTORE",...result);}catch(_){}},
   entryEnd(result){try{

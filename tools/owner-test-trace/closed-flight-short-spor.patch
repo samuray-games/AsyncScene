@@ -1,0 +1,283 @@
+--- a/docs/conflict/conflict-core.js
++++ b/docs/conflict/conflict-core.js
+@@ -3619,6 +3619,15 @@
+       : {attack: playerColor, defense: opponentColor};
+   }
+ 
++  // Closed local trace only: opaque recorder-generated token keyed by exact
++  // game object, never a battle ID, participant, or content sent to recorder.
++  const localFlightSettlements=new WeakMap();
++  function localFlightCall(method,...args){try{return window.__closedOwnerFlightHooksV1?.[method]?.(...args);}catch(_){return null;}}
++  function localFlightSaveKind(kind,history=false){
++    return (history?["saved-history","unchanged"].includes(kind):kind==="saved")?"saved":
++      kind==="conflict"?"conflict":kind==="unavailable"?"unavailable":
++      ["pending","incomplete","history_pending"].includes(kind)?"pending":"unknown";
++  }
+   function captureOrdinaryTerminalResult(b) {
+     if (!b || b.localDraftMode !== "two-role-v1" || !b.finished || !b.resolved ||
+         b.status !== "finished" || typeof b.id !== "string") return;
+@@ -3631,13 +3640,33 @@
+     }
+     // Preserve the verified terminal card first; then reuse the existing
+     // settled-world owner, which refuses to overwrite on any unfinished work.
++    const flight=localFlightSettlements.get(b);if(flight)localFlightSettlements.delete(b);
++    let flightPart="archive";
+     try {
++      if(flight)localFlightCall("archiveBegin",flight);
+       const history=Game.Conflict?.captureOrdinaryLocalDraftHistory?.(b.id);
++      if(flight){
++        let traceHistory=localFlightSaveKind(history?.kind,true);
++        if(traceHistory==="saved"){
++          try{
++            const read=Game.OrdinaryHistory?.forState?.(Game.__S)?.read?.();
++            const matches=read?.kind==="history"?read.rows.filter(row=>row.id===b.id):[];
++            const exact=matches.length===1&&matches[0].npcName===Game.__S?.players?.[b.opponentId]?.name&&
++              matches[0].result===b.result&&JSON.stringify(matches[0].lines)===JSON.stringify(b.localDraftExchange?.sequence);
++            if(!exact)traceHistory="unknown";
++          }catch(_){traceHistory="unknown";}
++        }
++        localFlightCall("archiveEnd",flight,traceHistory);
++      }
+       if(history?.kind==="saved-history"||history?.kind==="unchanged"){
+         try{Game.MiniOnboarding?.stageBattleResult?.(b);}catch(_){}
+-        Game.OrdinaryWorld?.captureConfirmed?.();
++        flightPart="checkpoint";if(flight)localFlightCall("checkpointBegin",flight);
++        const checkpoint=Game.OrdinaryWorld?.captureConfirmed?.();
++        if(flight)localFlightCall("checkpointEnd",flight,localFlightSaveKind(checkpoint?.kind));
+       }
+-    } catch (_) {}
++    } catch (_) {
++      if(flight)localFlightCall(flightPart==="archive"?"archiveEnd":"checkpointEnd",flight,"error");
++    } finally {if(flight)localFlightCall("settleEnd",flight);}
+   }
+ 
+   // Use the existing ordinary crowd timer, NPC actions and settlement. This
+@@ -3703,13 +3732,18 @@
+     const b = (Game.__S.battles || []).find(row => row && String(row.id) === String(battleId));
+     const opponent = b && Game.__S.players && Game.__S.players[b.opponentId];
+     const draft = Game.LocalDraftDuel;
++    const flight=b?.localDraftMode==="two-role-v1"&&opponent?.npc===true&&opponent.role==="crowd"&&
++      b.opponentId!==Game.LightOnboardingState?.ID&&b.opponentId!=="npc_light_onboarding_rayhan"?localFlightCall("commitBegin"):null;
++    const finishFlight=result=>{if(flight)localFlightCall("commitEnd",flight,result);};
++    const startedFlight=()=>{if(flight&&localFlightCall("settleBegin",flight))localFlightSettlements.set(b,flight);};
++    try{
+     if (!b || b.localDraftMode !== "two-role-v1" || b.resolved || b.finished
+       || b.status !== (b.fromThem ? "pickDefense" : "pickAttack")
+       || !opponent || opponent.npc !== true || opponent.role !== "crowd" || !draft) {
+-      return {ok: false, reason: "not_pending"};
++      finishFlight("denied");return {ok: false, reason: "not_pending"};
+     }
+     const settlementColors = localDraftSettlementColors(b, opponent);
+-    if (!settlementColors) return {ok: false, reason: "settlement_rank_unavailable"};
++    if (!settlementColors){finishFlight("denied");return {ok: false, reason: "settlement_rank_unavailable"};}
+     // Snapshot the two actor ranks at reveal, before settlement can change influence.
+     // Stored reveal ranks are needed for a later ordinary crowd settlement.
+     const actorRanks = settlementColors ? Object.freeze(b.fromThem
+@@ -3718,7 +3752,7 @@
+     const ordinaryConfig=Game.SocialConfig?.read?.();
+     const canonicalRanks=Object.hasOwn(b,"localDraftNpcMoves")&&ordinaryConfig?.enabled===false&&ordinaryConfig.reason==="FLAG_OFF"&&Game.__S?.flags?.stage715Demo!==true&&["y","o","r"].includes(actorRanks?.me)&&["y","o","r"].includes(actorRanks?.npc)?actorRanks:null;
+     const exchange = draft.reveal(attack, defense, b.fromThem === true, playerLines, canonicalRanks, b.localDraftNpcMoves);
+-    if (!exchange) return {ok: false, reason: "choose_both"};
++    if (!exchange){finishFlight("denied");return {ok: false, reason: "choose_both"};}
+     b.localDraftExchange = Object.freeze({ ...exchange, actorRanks });
+     if (exchange.verdict === "draw" || exchange.authoredText === true) {
+       b.attack = null;
+@@ -3726,6 +3760,7 @@
+       b.attackHidden = false;
+       b.updatedAt = now();
+       startOrdinaryDraftCrowd(b);
++      finishFlight(b.status==="crowd"?"ok":"unknown");startedFlight();
+       return {ok: true, battle: b};
+     }
+     b.result = exchange.verdict;
+@@ -3741,9 +3776,11 @@
+     b.resultLine = exchange.verdict === "win" ? "Победа" : exchange.verdict === "lose" ? "Поражение" : "Ничья";
+     // Decisive ordinary exchanges retain the existing direct settlement.
+     if (exchange.verdict !== "draw") applyEconomyForOutcome(exchange.verdict, b, settlementColors);
++    finishFlight("ok");startedFlight();
+     const saved=captureOrdinaryTerminalResult(b);
+     if(b.opponentId==="npc_light_onboarding_rayhan")return {ok:saved?.kind==="saved",battle:b,reason:saved?.kind};
+     return {ok: true, battle: b};
++    }catch(error){finishFlight("error");throw error;}
+   };
+ 
+   C.finalize = function (battleId, outcome) {
+--- a/docs/conflict/conflict-api.js
++++ b/docs/conflict/conflict-api.js
+@@ -674,6 +674,14 @@
+ 
+      // Public wrappers (core owns state + economy)
+   startWith(opponentId, opts) {
++    let localFlightAdmission=null;
++    const endLocalFlightAdmission=result=>{try{if(localFlightAdmission)window.__closedOwnerFlightHooksV1?.admitEnd?.(localFlightAdmission,result);}catch(_){}};
++    try{
++      const peer=Game.__S?.players?.[opponentId];
++      if(opts?.inlineDraftExchange===true&&peer?.npc===true&&peer.role==="crowd"&&opponentId!==Game.LightOnboardingState?.ID&&opponentId!=="npc_light_onboarding_rayhan")
++        localFlightAdmission=window.__closedOwnerFlightHooksV1?.admitBegin?.();
++    }catch(_){}
++    try{
+     // Ensure opponent role is resolved and cached before delegating to Core
+     let resolvedOpponentRole = null;
+        if (Game.__S && Game.__S.players && opponentId) {
+@@ -683,6 +691,7 @@
+        // Economy + creation live in Core. API only coordinates UI/state.
+     const meId = (Game.__S && Game.__S.me && Game.__S.me.id) ? Game.__S.me.id : "me";
+     if (Game.SecurityPolicy && Game.SecurityPolicy.isActionBlocked(meId, "battle")) {
++      endLocalFlightAdmission("denied");
+       return { ok: false, reason: "security_blocked" };
+     }
+     let res = Core.startWith(opponentId);
+@@ -702,8 +711,11 @@
+            if (opp && opp.role) b.opponentRole = opp.role;
+          }
+        }
++       try{endLocalFlightAdmission(res?.ok===false?"denied":res?.ok===true?
++         (res.battle?.localDraftMode==="two-role-v1"&&Game.__S?.battles?.includes(res.battle)?"ok":"skip"):"unknown");}catch(_){}
+        render();
+        return res;
++    }catch(error){endLocalFlightAdmission("error");throw error;}
+      },
+ 
+      incoming(opponentId, opts) {
+--- a/AsyncScene/Web/conflict/conflict-core.js
++++ b/AsyncScene/Web/conflict/conflict-core.js
+@@ -3619,6 +3619,15 @@
+       : {attack: playerColor, defense: opponentColor};
+   }
+ 
++  // Closed local trace only: opaque recorder-generated token keyed by exact
++  // game object, never a battle ID, participant, or content sent to recorder.
++  const localFlightSettlements=new WeakMap();
++  function localFlightCall(method,...args){try{return window.__closedOwnerFlightHooksV1?.[method]?.(...args);}catch(_){return null;}}
++  function localFlightSaveKind(kind,history=false){
++    return (history?["saved-history","unchanged"].includes(kind):kind==="saved")?"saved":
++      kind==="conflict"?"conflict":kind==="unavailable"?"unavailable":
++      ["pending","incomplete","history_pending"].includes(kind)?"pending":"unknown";
++  }
+   function captureOrdinaryTerminalResult(b) {
+     if (!b || b.localDraftMode !== "two-role-v1" || !b.finished || !b.resolved ||
+         b.status !== "finished" || typeof b.id !== "string") return;
+@@ -3631,13 +3640,33 @@
+     }
+     // Preserve the verified terminal card first; then reuse the existing
+     // settled-world owner, which refuses to overwrite on any unfinished work.
++    const flight=localFlightSettlements.get(b);if(flight)localFlightSettlements.delete(b);
++    let flightPart="archive";
+     try {
++      if(flight)localFlightCall("archiveBegin",flight);
+       const history=Game.Conflict?.captureOrdinaryLocalDraftHistory?.(b.id);
++      if(flight){
++        let traceHistory=localFlightSaveKind(history?.kind,true);
++        if(traceHistory==="saved"){
++          try{
++            const read=Game.OrdinaryHistory?.forState?.(Game.__S)?.read?.();
++            const matches=read?.kind==="history"?read.rows.filter(row=>row.id===b.id):[];
++            const exact=matches.length===1&&matches[0].npcName===Game.__S?.players?.[b.opponentId]?.name&&
++              matches[0].result===b.result&&JSON.stringify(matches[0].lines)===JSON.stringify(b.localDraftExchange?.sequence);
++            if(!exact)traceHistory="unknown";
++          }catch(_){traceHistory="unknown";}
++        }
++        localFlightCall("archiveEnd",flight,traceHistory);
++      }
+       if(history?.kind==="saved-history"||history?.kind==="unchanged"){
+         try{Game.MiniOnboarding?.stageBattleResult?.(b);}catch(_){}
+-        Game.OrdinaryWorld?.captureConfirmed?.();
++        flightPart="checkpoint";if(flight)localFlightCall("checkpointBegin",flight);
++        const checkpoint=Game.OrdinaryWorld?.captureConfirmed?.();
++        if(flight)localFlightCall("checkpointEnd",flight,localFlightSaveKind(checkpoint?.kind));
+       }
+-    } catch (_) {}
++    } catch (_) {
++      if(flight)localFlightCall(flightPart==="archive"?"archiveEnd":"checkpointEnd",flight,"error");
++    } finally {if(flight)localFlightCall("settleEnd",flight);}
+   }
+ 
+   // Use the existing ordinary crowd timer, NPC actions and settlement. This
+@@ -3703,13 +3732,18 @@
+     const b = (Game.__S.battles || []).find(row => row && String(row.id) === String(battleId));
+     const opponent = b && Game.__S.players && Game.__S.players[b.opponentId];
+     const draft = Game.LocalDraftDuel;
++    const flight=b?.localDraftMode==="two-role-v1"&&opponent?.npc===true&&opponent.role==="crowd"&&
++      b.opponentId!==Game.LightOnboardingState?.ID&&b.opponentId!=="npc_light_onboarding_rayhan"?localFlightCall("commitBegin"):null;
++    const finishFlight=result=>{if(flight)localFlightCall("commitEnd",flight,result);};
++    const startedFlight=()=>{if(flight&&localFlightCall("settleBegin",flight))localFlightSettlements.set(b,flight);};
++    try{
+     if (!b || b.localDraftMode !== "two-role-v1" || b.resolved || b.finished
+       || b.status !== (b.fromThem ? "pickDefense" : "pickAttack")
+       || !opponent || opponent.npc !== true || opponent.role !== "crowd" || !draft) {
+-      return {ok: false, reason: "not_pending"};
++      finishFlight("denied");return {ok: false, reason: "not_pending"};
+     }
+     const settlementColors = localDraftSettlementColors(b, opponent);
+-    if (!settlementColors) return {ok: false, reason: "settlement_rank_unavailable"};
++    if (!settlementColors){finishFlight("denied");return {ok: false, reason: "settlement_rank_unavailable"};}
+     // Snapshot the two actor ranks at reveal, before settlement can change influence.
+     // Stored reveal ranks are needed for a later ordinary crowd settlement.
+     const actorRanks = settlementColors ? Object.freeze(b.fromThem
+@@ -3718,7 +3752,7 @@
+     const ordinaryConfig=Game.SocialConfig?.read?.();
+     const canonicalRanks=Object.hasOwn(b,"localDraftNpcMoves")&&ordinaryConfig?.enabled===false&&ordinaryConfig.reason==="FLAG_OFF"&&Game.__S?.flags?.stage715Demo!==true&&["y","o","r"].includes(actorRanks?.me)&&["y","o","r"].includes(actorRanks?.npc)?actorRanks:null;
+     const exchange = draft.reveal(attack, defense, b.fromThem === true, playerLines, canonicalRanks, b.localDraftNpcMoves);
+-    if (!exchange) return {ok: false, reason: "choose_both"};
++    if (!exchange){finishFlight("denied");return {ok: false, reason: "choose_both"};}
+     b.localDraftExchange = Object.freeze({ ...exchange, actorRanks });
+     if (exchange.verdict === "draw" || exchange.authoredText === true) {
+       b.attack = null;
+@@ -3726,6 +3760,7 @@
+       b.attackHidden = false;
+       b.updatedAt = now();
+       startOrdinaryDraftCrowd(b);
++      finishFlight(b.status==="crowd"?"ok":"unknown");startedFlight();
+       return {ok: true, battle: b};
+     }
+     b.result = exchange.verdict;
+@@ -3741,9 +3776,11 @@
+     b.resultLine = exchange.verdict === "win" ? "Победа" : exchange.verdict === "lose" ? "Поражение" : "Ничья";
+     // Decisive ordinary exchanges retain the existing direct settlement.
+     if (exchange.verdict !== "draw") applyEconomyForOutcome(exchange.verdict, b, settlementColors);
++    finishFlight("ok");startedFlight();
+     const saved=captureOrdinaryTerminalResult(b);
+     if(b.opponentId==="npc_light_onboarding_rayhan")return {ok:saved?.kind==="saved",battle:b,reason:saved?.kind};
+     return {ok: true, battle: b};
++    }catch(error){finishFlight("error");throw error;}
+   };
+ 
+   C.finalize = function (battleId, outcome) {
+--- a/AsyncScene/Web/conflict/conflict-api.js
++++ b/AsyncScene/Web/conflict/conflict-api.js
+@@ -674,6 +674,15 @@
+ 
+      // Public wrappers (core owns state + economy)
+   startWith(opponentId, opts) {
++    let localFlightAdmission=null;
++    const endLocalFlightAdmission=result=>{try{if(localFlightAdmission)window.__closedOwnerFlightHooksV1?.admitEnd?.(localFlightAdmission,result);}catch(_){}};
++    try{
++      const peer=Game.__S?.players?.[opponentId];
++      if(opts?.inlineDraftExchange===true&&peer?.npc===true&&peer.role==="crowd"&&opponentId!==Game.LightOnboardingState?.ID&&opponentId!=="npc_light_onboarding_rayhan")
++        localFlightAdmission=window.__closedOwnerFlightHooksV1?.admitBegin?.();
++    }catch(_){}
++    try{
++
+     // Ensure opponent role is resolved and cached before delegating to Core
+     let resolvedOpponentRole = null;
+        if (Game.__S && Game.__S.players && opponentId) {
+@@ -690,6 +699,7 @@
+       try {
+         console.log(`[FLOW_AUDIT] startup-blocker action=call blocker=${blockerReason}`);
+       } catch (_) {}
++      endLocalFlightAdmission("denied");
+       return { ok: false, reason: "security_blocked", blocker: blockerReason };
+     }
+     let res = Core.startWith(opponentId);
+@@ -709,8 +719,11 @@
+            if (opp && opp.role) b.opponentRole = opp.role;
+          }
+        }
++       try{endLocalFlightAdmission(res?.ok===false?"denied":res?.ok===true?
++         (res.battle?.localDraftMode==="two-role-v1"&&Game.__S?.battles?.includes(res.battle)?"ok":"skip"):"unknown");}catch(_){}
+        render();
+        return res;
++    }catch(error){endLocalFlightAdmission("error");throw error;}
+      },
+ 
+      incoming(opponentId, opts) {

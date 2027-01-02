@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import {parseTrace,validate} from "./trace-parser.mjs";
 const src=fs.readFileSync(new URL("./closed-flight-bundle.js",import.meta.url),"utf8");
 const scopePath=process.env.POLEMIA_TEST_SCOPE_SOURCE;if(!scopePath)throw Error("actual checked ordinary-world overlay required");
-const scopeBytes=fs.readFileSync(scopePath);assert.equal(createHash("sha1").update(Buffer.from("blob "+scopeBytes.length+"\0")).update(scopeBytes).digest("hex"),"256a004df141a56fb4f79da5b38ed2730837a512");const scopeSource=scopeBytes.toString("utf8");
+const scopeBytes=fs.readFileSync(scopePath);assert.equal(createHash("sha1").update(Buffer.from("blob "+scopeBytes.length+"\0")).update(scopeBytes).digest("hex"),"25f810c67d3fdabfbf633b723d8fdae961cd89dc");const scopeSource=scopeBytes.toString("utf8");
 const OPT="polemia.ownerFlight.test.v1.enabled",PREFIX="polemia.ownerFlight.test.v1.slot.";
 let nonce=0;
 class E{
@@ -48,7 +48,7 @@ function page({store=new Map(),hostname="localhost",marker="closed-local-v1",acc
  if(accepted)establish();
  document.readyState="complete";document.fire("DOMContentLoaded");
  const control=(screen||document.body).children[0],toggle=control?.children[0],status=control?.children[1];
- return {window,document,store,toggle,status,control,screen,notify,W,key,name,establish,hooks:window.__closedOwnerFlightHooksV1,advanceWall(dt){wall+=dt;},click(id){document.fire("click",{target:{closest:()=>({id,getAttribute:()=>null,innerText:"PRIVATE_CHAT_DO_NOT_CAPTURE",value:"PRIVATE_INPUT_DO_NOT_CAPTURE"})}});},flush(){clock+=300;for(const [id,fn] of [...timers]){timers.delete(id);fn();}}};
+ return {window,document,store,toggle,status,control,screen,notify,W,key,name,establish,ctx,hooks:window.__closedOwnerFlightHooksV1,advanceWall(dt){wall+=dt;},click(id){document.fire("click",{target:{closest:()=>({id,getAttribute:()=>null,innerText:"PRIVATE_CHAT_DO_NOT_CAPTURE",value:"PRIVATE_INPUT_DO_NOT_CAPTURE"})}});},flush(){clock+=300;for(const [id,fn] of [...timers]){timers.delete(id);fn();}}};
 }
 function traces(store){return [...store].filter(([k])=>k.startsWith(PREFIX)).map(([,v])=>JSON.parse(v)).sort((a,b)=>a.retentionOrder-b.retentionOrder);}
 function verify(store){const rr=traces(store);assert.ok(rr.length<=4);for(const r of rr){assert.ok(JSON.stringify(r).length<=400000);assert.ok(r.events.length<=1000);assert.ok(r.events.every(x=>validate(x)===null));const out=parseTrace(r.events);assert.ok(out);assert.ok(!JSON.stringify(r).includes("PRIVATE_"));}return rr;}
@@ -123,4 +123,74 @@ test("R1017 same real control follows actual start-screen visibility, does not d
  p.screen.hidden=true;p.notify(p.screen);assert.equal(p.control.parentNode,p.document.body);
  p.toggle.fire("click",{isTrusted:true});assert.equal(p.store.get(OPT),"off");
  console.log("R1017_VM_MODAL_CONTROL_LIFECYCLE_PASS");
+});
+
+const shortRoot=process.env.POLEMIA_TEST_SHORT_SOURCE_ROOT;
+function loadPinnedShort(p,tree){
+ if(!shortRoot)throw Error("actual short-spor source overlay required");
+ const pins={
+  "util.js":"eeed3319b9325afa3a14d3c64d120c33704dd3e5",
+  "conflict/local-draft-duel.js":"7ea4470c4969834b683823db5f3c2522f7a68987",
+  "conflict/tactical-resolver.js":"be66af4ca1075653261d37d7384108a48fe9de1a",
+  "ui/ordinary-history.js":"b97b459e262b74b1d2964588acceb24b89cf39c8",
+  "conflict/conflict-core.js":"f59aba09dfb50ceef5c1a8b44c416fa7e678f540",
+  "conflict/conflict-api.js":tree==="docs"?"904197b7805ed971efd3944c0fbf183652583a65":"87bf9c5403153f71611655ab87bf67786f1e6554"
+ };
+ const G=p.window.Game,S=G.__S;S.me.id="me";S.me.points=10;S.me.influence=0;S.battles=[];S.players={me:S.me};
+ for(const suffix of ["a","b","c","d"]){const id="PRIVATE_NPC_"+suffix;S.players[id]={id,name:"PRIVATE_NAME_"+suffix,npc:true,role:"crowd",influence:0,points:10};}
+ G.Stage7FirstExperience={isActivePending:()=>false,isPending:()=>false};G.Stage715Demo={isActive:()=>false};
+ // Synthetic rank/account dependencies only; real published short-spor
+ // core, API, tactical resolver, history owner and ordinary local session.
+ // This does not exercise actual full-game economy or full state validation.
+ G.Data={allowedColorsByInfluence:()=>["y"],tierKeyByInfluence:()=>"y1",colorFromTierKey:()=>"y",pick:a=>a[0]};
+ G._ConflictEconomy.applyStart=()=>{};G._ConflictEconomy.applyResult=()=>{};
+ Object.assign(p.ctx,{Game:G,console:{log(){},warn(){},error(){}},location:{search:""},setTimeout:p.window.setTimeout,clearTimeout:p.window.clearTimeout,setInterval:()=>1,clearInterval:()=>{}});
+ for(const [f,hash] of Object.entries(pins)){
+  const bytes=fs.readFileSync(shortRoot+"/"+tree+"/"+f);assert.equal(createHash("sha1").update(Buffer.from("blob "+bytes.length+"\0")).update(bytes).digest("hex"),hash,tree+"/"+f);
+  vm.runInContext(bytes.toString("utf8"),p.ctx,{filename:f});
+ }
+ return G;
+}
+function traceEvents(p){p.flush();return verify(p.store).flatMap(s=>s.events);}
+function pairFor(G,b,wanted){
+ for(let a=0;a<3;a++)for(let d=0;d<3;d++){
+  const verdict=G.LocalDraftDuel.judgeCanonical(a,d,b.localDraftNpcMoves.attack,b.localDraftNpcMoves.defense,{me:"y",npc:"y"})?.verdict;
+  if(wanted==="decisive"?["win","lose"].includes(verdict):verdict===wanted)return [a,d];
+ }throw Error("actual tactical fixture has no required outcome");
+}
+for(const tree of ["docs","AsyncScene/Web"])test("R1014 exact actual short-spor source trace boundary "+tree,()=>{
+ const p=page(),G=loadPinnedShort(p,tree),S=G.__S;p.toggle.fire("click",{isTrusted:true});
+ function start(suffix){const id="PRIVATE_NPC_"+suffix,r=G.Conflict.startWith(id,{inlineDraftExchange:true});assert.equal(r.ok,true);const b=r.battle;assert.equal(b.localDraftMode,"two-role-v1");b.localChatAnchor={messageId:"PRIVATE_ANCHOR_"+suffix,targetId:id};return b;}
+ const a=start("a");
+ assert.equal(G.Conflict.commitLocalDraftExchange(a.id,-1,0).ok,false);assert.equal(a.finished,false);
+ const direct=pairFor(G,a,"decisive");
+ assert.equal(G.Conflict.commitLocalDraftExchange(a.id,...direct).ok,true);assert.equal(a.finished,true);assert.equal(a.resolved,true);
+ assert.equal(G.OrdinaryHistory.forState(S).read().rows.filter(r=>r.id===a.id).length,1);
+ assert.equal(G.OrdinaryWorld.captureStatus().kind,"saved");
+ let rows=traceEvents(p),terminal=rows.find(r=>r.eventCode==="BATTLE.SETTLE"&&r.phase==="END");
+ assert.equal(terminal?.outcome,"OK");assert.ok(rows.some(r=>r.eventCode==="BATTLE.ADMIT"&&r.phase==="END"&&r.outcome==="OK"));assert.ok(rows.some(r=>r.eventCode==="BATTLE.COMMIT"&&r.phase==="END"&&r.outcome==="DENIED"));
+ for(const code of ["BATTLE.COMMIT","BATTLE.SETTLE","BATTLE.ARCHIVE","WORLD.CHECKPOINT"]){
+  assert.ok(rows.some(r=>r.operationId===terminal.operationId&&r.eventCode===code&&r.phase==="START"));
+  assert.ok(rows.some(r=>r.operationId===terminal.operationId&&r.eventCode===code&&r.phase==="END"&&r.outcome==="OK"));
+ }
+ S.me.points=0;assert.equal(G.Conflict.startWith("PRIVATE_NPC_b",{inlineDraftExchange:true}).ok,false);S.me.points=10;
+ const fail=start("b"),oldWrite=p.window.localStorage.setItem;p.window.localStorage.setItem=(k,v)=>{if(k===p.key)throw Error("fictional checkpoint write refusal");return oldWrite(k,v);};
+ assert.equal(G.Conflict.commitLocalDraftExchange(fail.id,...pairFor(G,fail,"decisive")).ok,true);assert.equal(G.OrdinaryWorld.captureStatus().kind,"unavailable");p.window.localStorage.setItem=oldWrite;
+ rows=traceEvents(p);const failed=rows.find(r=>r.eventCode==="BATTLE.SETTLE"&&r.phase==="END"&&r.outcome==="FAIL");assert.ok(failed);
+ assert.ok(rows.some(r=>r.operationId===failed.operationId&&r.eventCode==="WORLD.CHECKPOINT"&&r.phase==="END"&&r.outcome==="FAIL"));assert.ok(rows.some(r=>r.eventCode==="BATTLE.ADMIT"&&r.phase==="END"&&r.outcome==="DENIED"));
+ const pending=start("c");assert.equal(G.Conflict.commitLocalDraftExchange(pending.id,...pairFor(G,pending,"draw")).ok,true);assert.equal(pending.status,"crowd");assert.equal(pending.resolved,false);
+ rows=traceEvents(p);const open=rows.filter(r=>r.eventCode==="BATTLE.SETTLE"&&r.phase==="START").at(-1);assert.ok(open);assert.equal(rows.some(r=>r.operationId===open.operationId&&r.eventCode==="BATTLE.SETTLE"&&r.phase==="END"),false);
+ assert.ok(!JSON.stringify(rows).includes("PRIVATE_"));
+ // Actual old world owner can return saved after a localStorage silent
+ // no-op; the recorder may not call this confirmed if exact readback fails.
+ const p2=page(),G2=loadPinnedShort(p2,tree),S2=G2.__S;p2.toggle.fire("click",{isTrusted:true});
+ const retry=G2.Conflict.startWith("PRIVATE_NPC_a",{inlineDraftExchange:true});assert.equal(retry.ok,true);
+ const r2=retry.battle;r2.localChatAnchor={messageId:"PRIVATE_ANCHOR_readback",targetId:r2.opponentId};
+ const set2=p2.window.localStorage.setItem;p2.window.localStorage.setItem=(k,v)=>{if(k!==p2.key)return set2(k,v);};
+ assert.equal(G2.Conflict.commitLocalDraftExchange(r2.id,...pairFor(G2,r2,"decisive")).ok,true);
+ assert.equal(G2.OrdinaryWorld.captureStatus().kind,"saved");assert.equal(p2.hooks.localSessionConfirmed(),false);
+ const noClaim=traceEvents(p2),uncertain=noClaim.find(r=>r.eventCode==="BATTLE.SETTLE"&&r.phase==="END");
+ assert.equal(uncertain?.outcome,"UNKNOWN");assert.ok(noClaim.some(r=>r.operationId===uncertain.operationId&&r.eventCode==="WORLD.CHECKPOINT"&&r.phase==="END"&&r.outcome==="UNKNOWN"));
+ assert.equal(noClaim.some(r=>r.eventCode==="BATTLE.SETTLE"&&r.phase==="END"&&r.outcome==="OK"),false);
+ console.log("R1014_ACTUAL_SHORT_SPOR_SOURCE_BOUNDARY_PASS",tree);
 });

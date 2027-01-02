@@ -91,7 +91,8 @@ for(const mirror of ["docs","AsyncScene/Web"])test("R1012 R2 genuine full game c
   const reply=page.locator('[data-msg-id="light-ob-v1:reply"] .txt');await reply.waitFor({state:"visible"});assert.equal(await reply.textContent(),message);
   await page.locator('[data-msg-id="light-ob-v1:challenge"]').waitFor({state:"visible"});
   await page.waitForFunction(({PREFIX,oldClicks})=>Array.from({length:4},(_,i)=>JSON.parse(localStorage.getItem(PREFIX+i)||"null")).some(s=>s?.events?.some(e=>e.eventCode==="UI.CLICK"&&e.actionCode==="CHAT_SEND"&&!oldClicks.includes(s.runId+":"+e.operationId))),{PREFIX,oldClicks});
-  assert.ok(!JSON.stringify(checkTrace(await rows(page))).includes(message));
+  const greetingTrace=checkTrace(await rows(page));assert.ok(!JSON.stringify(greetingTrace).includes(message));
+  assert.equal(greetingTrace.slots.some(slot=>slot.events.some(e=>["UI.OWN_PUBLIC_APPEND","UI.OWN_DM_APPEND","WORLD.CHECKPOINT_READBACK"].includes(e.eventCode))),false,"tutorial click is not ordinary own append/checkpoint readback");
   await page.reload({waitUntil:"domcontentloaded"});
   await page.waitForFunction(()=>window.Game?.__S?.progress?.lightOnboarding?.phase==="challenge"&&window.__closedOwnerFlightHooksV1?.localSessionConfirmed?.()===true);
   const after=checkTrace(await rows(page));assert.ok(after.slots.some(s=>s.runId===newest.runId&&s.events.some(e=>e.eventCode==="UI.PAGE_HIDE")));
