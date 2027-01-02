@@ -288,12 +288,44 @@ run("normal outgoing bubble and Вызвать remember canonical chat anchor be
  rig.chatLog.children[0].onclick(event);
  const menu=rig.document.body.children.find(node=>node.classList.contains("chatChallengeMenu"));
  assert.ok(menu);
- menu.children.find(node=>node.dataset.chatChallengeAction==="confirm").onclick(event);
+ const phrase=menu.querySelector(".chatChallengePhrase");
+ assert.deepEqual(phrase.children.map(x=>[x.tagName,x.textContent]),[["BUTTON","Вызвать"],["SPAN","«Книголюб» на спор!"]]);
+ findMatching(menu,node=>node.dataset.chatChallengeAction==="confirm").onclick(event);
  assert.deepEqual(JSON.parse(JSON.stringify(state.battles[0].localChatAnchor)),{messageId:"original-outgoing",targetId:npc.id});
  Object.assign(battle,{finished:true,resolved:true,status:"finished",result:ready.result,localDraftExchange:ready.localDraftExchange});
  const restored=makeChatRig(JSON.parse(JSON.stringify(state)));restored.UI.renderChatSmart();
  assert.equal(count(restored.chatLog,"inlineNpcChatDuel"),1);
  assert.equal(count(restored.chatLog,"inlineDuelNotice"),1);
+});
+run("ordinary challenge menu uses visible names, adjacent real button and literal fallback; handlers remain separate",()=>{
+ const event={preventDefault(){},stopPropagation(){}};
+ for(const [name,caption] of [["Слабак","Слабака на спор!"],["Королева","Королеву на спор!"],["Владимир Иванович","Владимира Ивановича на спор!"],["Необычный  <ник>✨","«Необычный  <ник>✨» на спор!"]]){
+  const npc={id:"npc_fixture",name,npc:true,role:"crowd"},state={chat:[makeMessage("ordinary-caption","Реплика",{speakerId:npc.id,name})],battles:[],players:{npc_fixture:npc},me:{id:"me",name:"Сосед"}};
+  const rig=makeChatRig(state),before=JSON.stringify(state);
+  rig.UI.canStartOrdinaryNpcChatChallenge=id=>id===npc.id;
+  let starts=0;rig.UI.startOrdinaryNpcChatChallenge=()=>{starts++;return {ok:false};};
+  const menu=()=>rig.document.body.children.find(node=>node.classList.contains("chatChallengeMenu"));
+  rig.UI.renderChatSmart();rig.chatLog.children[0].onclick(event);
+  const phrase=menu().querySelector(".chatChallengePhrase"),actions=menu().querySelector(".chatChallengeActions");
+  assert.deepEqual(phrase.children.map(x=>[x.tagName,x.textContent]),[["BUTTON","Вызвать"],["SPAN",caption]]);
+  assert.deepEqual(actions.children.map(x=>[x.tagName,x.textContent]),[["BUTTON","Личка"],["BUTTON","×"]]);
+  assert.equal(phrase.children[1].innerHTML,"");assert.equal(menu().style.flexWrap,"wrap");
+  assert.ok(phrase.children[0].style.cssText.includes("min-height:44px"));assert.equal(phrase.children[0].style.minWidth,"44px");
+  assert.equal(actions.children[0].style.minHeight,"44px");assert.equal(actions.children[0].style.minWidth,"44px");
+  assert.ok(actions.children[1].style.cssText.includes("min-width:44px;min-height:44px"));
+  assert.ok(phrase.children[1].style.cssText.includes("overflow-wrap:anywhere"));
+  actions.children[1].onclick(event);assert.equal(menu(),undefined);assert.equal(starts,0);assert.deepEqual(rig.opened,[]);
+  rig.chatLog.children[0].onclick(event);menu().querySelector(".chatChallengeActions").children[0].onclick(event);
+  assert.deepEqual(rig.opened,[npc.id]);assert.equal(starts,0);assert.equal(JSON.stringify(state),before);
+ }
+ // The approved lesson remains the original three direct siblings, no ordinary DM.
+ const guide="npc_light_onboarding_rayhan",state={chat:[makeMessage("training-caption","Реплика",{speakerId:guide,name:"Райхан"})],battles:[],players:{},me:{id:"me",name:"Сосед"}};
+ const rig=makeChatRig(state);let calls=0;
+ rig.Game.LightOnboardingUI={active:()=>true,canChallenge:id=>id===guide,beginChallenge:id=>{assert.equal(id,guide);calls++;return true;}};
+ rig.UI.renderChatSmart();rig.chatLog.children[0].onclick(event);
+ const menu=rig.document.body.children.find(node=>node.classList.contains("chatChallengeMenu"));
+ assert.deepEqual(menu.children.map(x=>[x.tagName,x.textContent]),[["BUTTON","Вызвать"],["SPAN","Райхана на спор!"],["BUTTON","×"]]);
+ menu.children[0].onclick(event);assert.equal(calls,1);assert.deepEqual(rig.opened,[]);
 });
 for(const mode of [
  {name:"saved incoming",incoming:true},

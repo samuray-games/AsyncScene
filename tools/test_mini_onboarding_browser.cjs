@@ -374,6 +374,21 @@ async function run(browser,tree){
   await p.evaluate(()=>{Game.NPC.randomForChat=window.miniFixtureAmbientPick;delete window.miniFixtureAmbientPick;});
   const selector=await p.evaluate(({id,messageId})=>"#chatLog .bubble[data-speaker-id="+CSS.escape(id)+"][data-msg-id="+CSS.escape(messageId)+"]",cue);
   await p.locator(selector).first().tap();const confirm=p.locator('[data-chat-challenge-action="confirm"]');await confirm.waitFor({state:"visible"});
+  const visibleName=await p.evaluate(({id,messageId})=>Game.__S.chat.find(x=>String(x.id)===messageId&&String(x.speakerId)===id).name,cue);
+  const ordinaryNames={"Слабак":"Слабака","Грустный":"Грустного","Мемолог":"Мемолога","Рин":"Рин","Троль":"Троля","Горячий":"Горячего","Юна":"Юну","Королева":"Королеву","Ветеран":"Ветерана"};
+  const expected=(ordinaryNames[visibleName]||"«"+visibleName+"»")+" на спор!";
+  const menu=p.locator(".chatChallengeMenu");
+  assert.equal(await confirm.innerText(),"Вызвать");
+  assert.deepEqual(await confirm.evaluate(node=>[node.nextElementSibling.tagName,node.nextElementSibling.textContent]),["SPAN",expected]);
+  assert.deepEqual(await menu.locator(".chatChallengeActions button").allTextContents(),["Личка","×"]);
+  const layout=await menu.evaluate(node=>{
+   const bounds=node.getBoundingClientRect(),caption=node.querySelector(".chatChallengePhrase span");
+   return {controls:[...node.querySelectorAll("button")].map(b=>{const r=b.getBoundingClientRect();return {width:r.width,height:r.height,inBounds:r.left>=bounds.left-1&&r.right<=bounds.right+1};}),
+    captionFits:caption.scrollWidth<=caption.clientWidth+1,captionWrap:getComputedStyle(caption).overflowWrap};
+  });
+  assert.equal(layout.controls.length,3);assert.ok(layout.controls.every(x=>x.width>=44&&x.height>=44&&x.inBounds),JSON.stringify(layout));
+  assert.equal(layout.captionFits,true);assert.equal(layout.captionWrap,"anywhere");
+  console.log(tree+" ORDINARY_CHALLENGE_CAPTION_BROWSER_PASS");
   // Control fictional move selection only; actual render, resolver, economy, timer,
   // vote and save remain real. Authored text intentionally opens existing crowd.
   await p.evaluate(({id})=>{const S=Game.__S;Game.UI.stopLoops();S.npc.lastBattleAt=Date.now();S.npc.battleCooldownMs=1e9;
