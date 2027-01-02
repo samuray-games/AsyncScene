@@ -69,15 +69,31 @@ for(const mirror of ["docs","AsyncScene/Web"])test("R1012 R2 genuine full game c
   await page.waitForFunction(()=>window.__closedOwnerFlightHooksV1?.localSessionConfirmed?.()===true&&window.Game?.__S?.flags?.started===true);
   await page.waitForFunction(()=>document.getElementById("ownerFlightTestControl")?.parentNode===document.body);
   const before=checkTrace(await rows(page));assert.ok(!JSON.stringify(before).includes("Fictional_trace_player"));const newest=before.slots.at(-1);assert.ok(newest.events.some(r=>r.eventCode==="WORLD.RESTORE"));assert.ok(newest.events.some(r=>r.eventCode==="BOOT.LOAD"));
-  // Real existing visible game button only. No forced click, fake user event,
-  // arbitrary handler invocation or invented onscreen state.
-  let picked=null;
-  for(const [id,code] of [["lightObReveal","LIGHT_OB_REVEAL"],["mobileTabDm","DM_TAB"],["mobileTabBattles","BATTLES_TAB"],["mobileTabEvents","EVENTS_TAB"],["ordinaryChatStickerBtn","CHAT_STICKER"],["ordinaryDmStickerBtn","DM_STICKER"]]){
-   const el=page.locator("#"+id);if(await el.count()===1&&await el.isVisible()&&await el.isEnabled()){await el.click({timeout:10000});picked=code;break;}
+  // The genuine first-entry scene is greeting, before the ordinary tabs
+  // or reveal are available. Follow the already established light-OB path:
+  // expand its actual chat, then send one synthetic tutorial reply using
+  // the existing allowlisted CHAT_SEND button. No invented state or action.
+  await page.waitForFunction(()=>window.Game?.__S?.progress?.lightOnboarding?.phase==="greeting");
+  await page.locator('[data-msg-id="light-ob-v1:greeting"]').waitFor({state:"visible"});
+  await page.locator('[data-msg-id="light-ob-v1:expand"]').waitFor({state:"visible"});
+  const send=page.locator("#btnSend");
+  if(await send.isDisabled()&&await page.evaluate(()=>!document.getElementById("app").hasAttribute("data-chat-focus"))){
+   const expand=page.locator("#chatFocusToggle");await expand.waitFor({state:"visible"});await expand.tap();
   }
-  assert.ok(picked,"no actual visible allowlisted game button reached");
-  await page.waitForFunction(({PREFIX,picked})=>Array.from({length:4},(_,i)=>JSON.parse(localStorage.getItem(PREFIX+i)||"null")).some(s=>s?.events?.some(e=>e.eventCode==="UI.CLICK"&&e.actionCode===picked)),{PREFIX,picked});
+  await page.waitForFunction(()=>document.getElementById("btnSend")?.disabled===false);
+  assert.ok(await send.isVisible());
+  const message="Привет, тестовый ответ";
+  await page.locator("#chatInput").fill(message);
+  const beforeSend=checkTrace(await rows(page));
+  const oldClicks=beforeSend.slots.flatMap(s=>s.events.filter(e=>e.eventCode==="UI.CLICK"&&e.actionCode==="CHAT_SEND").map(e=>s.runId+":"+e.operationId));
+  await send.tap();
+  await page.waitForFunction(()=>window.Game?.__S?.progress?.lightOnboarding?.phase==="challenge");
+  const reply=page.locator('[data-msg-id="light-ob-v1:reply"] .txt');await reply.waitFor({state:"visible"});assert.equal(await reply.textContent(),message);
+  await page.locator('[data-msg-id="light-ob-v1:challenge"]').waitFor({state:"visible"});
+  await page.waitForFunction(({PREFIX,oldClicks})=>Array.from({length:4},(_,i)=>JSON.parse(localStorage.getItem(PREFIX+i)||"null")).some(s=>s?.events?.some(e=>e.eventCode==="UI.CLICK"&&e.actionCode==="CHAT_SEND"&&!oldClicks.includes(s.runId+":"+e.operationId))),{PREFIX,oldClicks});
+  assert.ok(!JSON.stringify(checkTrace(await rows(page))).includes(message));
   await page.reload({waitUntil:"domcontentloaded"});
+  await page.waitForFunction(()=>window.Game?.__S?.progress?.lightOnboarding?.phase==="challenge"&&window.__closedOwnerFlightHooksV1?.localSessionConfirmed?.()===true);
   const after=checkTrace(await rows(page));assert.ok(after.slots.some(s=>s.runId===newest.runId&&s.events.some(e=>e.eventCode==="UI.PAGE_HIDE")));
   await toggle.click();assert.equal((await rows(page)).enabled,"off");
   await page.waitForTimeout(400);const stopped=checkTrace(await rows(page));
