@@ -43,11 +43,52 @@ const expected=toolFiles.map(n=>"A\ttools/owner-test-trace/"+n);
 // This runner does not authorize, generate or change that workflow.
 const workflow="M\t.github/workflows/owner-test-trace.yml";
 assert.deepEqual(changes.filter(x=>x!==workflow).sort(),expected.sort());
-assert.equal(git("diff","--name-only","HEAD").toString().trim(),"","tracked working tree must be clean");
+// npm ci on Linux removes the tracked macOS-only optional dependency and
+// refreshes npm's generated hidden lock. Do not reset or ignore source edits.
+const dirtyParts=git("diff","--name-status","--no-renames","-z","HEAD").toString().split("\0").filter(Boolean);
+assert.equal(dirtyParts.length%2,0,"tracked diff shape");
+const dirty=[];for(let i=0;i<dirtyParts.length;i+=2)dirty.push({status:dirtyParts[i],file:dirtyParts[i+1]});
+function verifyNpmNormalization(changes,{platform,exists}){
+ const optional=new Set(["LICENSE","README.md","fsevents.d.ts","fsevents.js","fsevents.node","package.json"].map(n=>"node_modules/fsevents/"+n));
+ for(const entry of changes){
+  const accepted=platform==="linux"&&((entry.status==="M"&&entry.file==="node_modules/.package-lock.json")||
+    (entry.status==="D"&&optional.has(entry.file)&&!exists(entry.file)));
+  assert.ok(accepted,"unexpected tracked change: "+entry.status+" "+entry.file);
+ }
+}
+verifyNpmNormalization(dirty,{platform:process.platform,exists:file=>fs.existsSync(path.join(repo,file))});
+if(dirty.length)console.log("R1015_KNOWN_NPM_PLATFORM_NORMALIZATION",dirty.map(x=>x.status+":"+x.file).sort().join(" "));
+else console.log("R1015_TRACKED_CHECKOUT_CLEAN");
 for(const [file,expectedHash] of Object.entries(sourcePins)){
  for(const ref of [BASE,head])assert.equal(git("rev-parse",ref+":"+file).toString().trim(),expectedHash,file);
  assert.equal(blob(fs.readFileSync(path.join(repo,file))),expectedHash,file+" working bytes");
 }
+// Verify installed runtime against the pinned root lock and every tracked
+// Playwright source byte. npm ci is the existing lock-integrity verifier.
+const lock=JSON.parse(fs.readFileSync(path.join(repo,"package-lock.json"),"utf8"));
+const hidden=JSON.parse(fs.readFileSync(path.join(repo,"node_modules/.package-lock.json"),"utf8"));
+assert.equal(lock.packages?.["node_modules/fsevents"]?.optional,true);
+assert.deepEqual(lock.packages["node_modules/fsevents"].os,["darwin"]);
+function verifyLockedRuntimePackage(name,expectedVersion,rootLock,installedLock,metadata){
+ const key="node_modules/"+name,ref=rootLock.packages?.[key],actual=installedLock.packages?.[key];
+ assert.ok(ref&&actual&&metadata,"required installed locked runtime "+name);
+ assert.equal(ref.version,expectedVersion);assert.equal(metadata.name,name);assert.equal(metadata.version,ref.version);
+ for(const field of ["version","resolved","integrity"])assert.equal(actual[field],ref[field],name+" installed lock "+field);
+}
+for(const name of ["playwright","playwright-core"]){
+ const packagePath=path.join(repo,"node_modules",name);
+ assert.equal(fs.realpathSync(packagePath),packagePath,"runtime package must be actual checkout install");
+ verifyLockedRuntimePackage(name,"1.58.2",lock,hidden,JSON.parse(fs.readFileSync(path.join(packagePath,"package.json"),"utf8")));
+ const entries=git("ls-tree","-r","-z",head,"--","node_modules/"+name).toString().split("\0").filter(Boolean);
+ assert.ok(entries.length>0,"tracked pinned runtime files required");
+ for(const entry of entries){
+  const match=/^(100644|100755) blob ([0-9a-f]{40})\t(.+)$/.exec(entry);assert.ok(match,"unexpected runtime file type");
+  const file=path.join(repo,match[3]);assert.ok(fs.lstatSync(file).isFile());assert.equal(blob(fs.readFileSync(file)),match[2],match[3]);
+ }
+}
+if(process.platform==="linux")assert.equal(fs.existsSync(path.join(repo,"node_modules/fsevents")),false,"macOS optional package must not be installed");
+for(const file of toolFiles){const rel="tools/owner-test-trace/"+file;assert.equal(blob(fs.readFileSync(path.join(repo,rel))),git("rev-parse",head+":"+rel).toString().trim(),rel+" exact committed bytes");}
+console.log("R1015_PINNED_INSTALLED_RUNTIME_PASS");
 assert.deepEqual(Buffer.from(buildBundle()),bundle,"canonical rebuild must match exact bundle");
 assert.deepEqual(Buffer.from(buildIndex(fs.readFileSync(path.join(repo,"docs/index.html"),"utf8"))),html,"exact index rebuild");
 const inventory=git("ls-tree","-r","-z",BASE,"--",...trees);
@@ -81,13 +122,24 @@ try{
   assert.equal(blob(fs.readFileSync(path.join(overlay,name))),hash,name);
  }
  console.log("R1012_R2_EXACT_DISPOSABLE_OVERLAY_PASS",records.length,sha256(inventory));
- const vmRun=spawnSync(process.execPath,["--test",path.join(dir,"closed-flight-local.test.mjs")],{cwd:repo,env:{...process.env,POLEMIA_TEST_SCOPE_SOURCE:path.join(overlay,"docs/ordinary-world.js")},encoding:"utf8",maxBuffer:8*1024*1024});
+ const testTree=path.join(tmp,"test-source");fs.mkdirSync(testTree);
+ const testTar=path.join(tmp,"test-source.tar");
+ git("archive","--format=tar","--output="+testTar,head,"tools/owner-test-trace");
+ execFileSync("tar",["-xf",testTar,"-C",testTree]);
+ const testEntries=git("ls-tree","-r","-z",head,"--","tools/owner-test-trace").toString().split("\0").filter(Boolean);
+ for(const entry of testEntries){
+  const match=/^(100644|100755) blob ([0-9a-f]{40})\t(.+)$/.exec(entry);assert.ok(match,"unexpected test source type");
+  const file=path.join(testTree,match[3]);assert.ok(fs.lstatSync(file).isFile());assert.equal(blob(fs.readFileSync(file)),match[2],match[3]);
+ }
+ fs.symlinkSync(path.join(repo,"node_modules"),path.join(testTree,"node_modules"),"dir");
+ const testDir=path.join(testTree,"tools/owner-test-trace");
+ const vmRun=spawnSync(process.execPath,["--test",path.join(testDir,"closed-flight-local.test.mjs")],{cwd:testTree,env:{...process.env,POLEMIA_TEST_SCOPE_SOURCE:path.join(overlay,"docs/ordinary-world.js")},encoding:"utf8",maxBuffer:8*1024*1024});
  process.stdout.write(vmRun.stdout||"");process.stderr.write(vmRun.stderr||"");assert.equal(vmRun.status,0,"actual local session proof VM must pass");
  assert.equal((vmRun.stdout||"").split("\n").filter(line=>line==="R1013_R2_ACTUAL_LOCAL_SESSION_PROOF_PASS").length,1);
  const engine=process.env.BROWSER_ENGINE;assert.ok(["chromium","webkit"].includes(engine));
  if(engine==="chromium")assert.ok(process.env.CHROMIUM,"existing CI Chromium executable path required");
- const run=spawnSync(process.execPath,["--test",path.join(dir,"closed-flight-browser.test.mjs")],{
-  cwd:repo,env:{...process.env,POLEMIA_CLOSED_FULL_GAME_ROOT:overlay,POLEMIA_BROWSER:engine},encoding:"utf8",maxBuffer:8*1024*1024
+ const run=spawnSync(process.execPath,["--test",path.join(testDir,"closed-flight-browser.test.mjs")],{
+  cwd:testTree,env:{...process.env,POLEMIA_CLOSED_FULL_GAME_ROOT:overlay,POLEMIA_BROWSER:engine},encoding:"utf8",maxBuffer:8*1024*1024
  });
  process.stdout.write(run.stdout||"");process.stderr.write(run.stderr||"");
  assert.equal(run.status,0,"actual browser test must pass");
