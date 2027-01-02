@@ -31,6 +31,12 @@ test('bounded new guide receipt persists with exact ordinary roster and balance 
  assert.equal(W.beginLightOnboarding().kind,'unavailable');
  const k="AsyncScene_ordinary_world_v1:"+encodeURIComponent(name);
  assert.equal(JSON.parse(f.store.get(k)).checkpoint.state.players[id],undefined);
+ assert.equal(record.chatExpandedAt,null);assert.equal(record.reminderAt,0);
+ const beforeExpansion=f.store.get(k);
+ assert.equal(W.advanceLightOnboarding('reply','раньше').kind,'unavailable');
+ assert.equal(W.advanceLightOnboarding('reminder',f.clock()+10000).kind,'unavailable');
+ assert.equal(f.store.get(k),beforeExpansion);
+ assert.equal(W.advanceLightOnboarding('chatExpanded',f.clock()).kind,'saved');
  assert.equal(W.advanceLightOnboarding('reminder',f.clock()+9999).kind,'unavailable');
  assert.equal(W.advanceLightOnboarding('reminder',f.clock()+10000).kind,'saved');
  assert.equal(W.advanceLightOnboarding('reminder',f.clock()+10001).kind,'unavailable');
@@ -75,6 +81,7 @@ test('one real guide settlement, normal economy and safe card dismissal before r
   assert.equal(G.Conflict.startWith(id,{inlineDraftExchange:true}).ok,false);
   assert.equal(G.Conflict.incoming(id,{inlineDraftExchange:true}).ok,false);
   const init=f.E.sumPointsSnapshot().total,before={points:S.me.points,wins:S.me.wins,rep:S.rep,guide:S.players[id].points};
+  assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
   for(const [event,value] of [['reply','hi'],['challenge',id],['attack',a],['defense',d]])assert.equal(W.advanceLightOnboarding(event,value).kind,'saved');
   assert.equal(S.battles.length,0);assert.equal(S.me.points,before.points);
   const settled=G.Conflict.settleLightOnboarding();assert.equal(settled.ok,true,JSON.stringify(settled));
@@ -114,12 +121,14 @@ test('signed/demo paths deny new tutorial and failed save rolls back phase',()=>
  assert.equal(W.beginLightOnboarding().kind,'unavailable');assert.equal(f.store.get(key),initial);assert.equal(S.progress.lightOnboarding,undefined);
  assert.equal(S.players[G.LightOnboardingState.ID],undefined);
  f.ctx.localStorage.setItem=set;assert.equal(W.beginLightOnboarding().kind,'saved');
+ assert.equal(W.advanceLightOnboarding('chatExpanded',f.clock()).kind,'saved');
  const previous=f.store.get(key);f.ctx.localStorage.setItem=(k,v)=>{if(k===key)throw Error('blocked');set(k,v)};
  assert.equal(W.advanceLightOnboarding('reply','hi').kind,'unavailable');assert.equal(S.progress.lightOnboarding.phase,'greeting');assert.equal(f.store.get(key),previous);
 });
 test('failed terminal checkpoint never marks done; recovery settles once',()=>{
  const name='Fictional terminal fail',f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,id=G.LightOnboardingState.ID;
  assert.equal(W.beginLightOnboarding().kind,'saved');
+ assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
  for(const [event,value] of [['reply','hi'],['challenge',id],['attack',0],['defense',0]])assert.equal(W.advanceLightOnboarding(event,value).kind,'saved');
  const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(name),before=f.store.get(key),set=f.ctx.localStorage.setItem;
  f.ctx.localStorage.setItem=(k,v)=>{if(k===key)throw Error('blocked');set(k,v)};
@@ -139,6 +148,7 @@ test('failed terminal checkpoint never marks done; recovery settles once',()=>{
 test('archive-only failure after accepted settlement repairs exact history without effects',()=>{
  const name='Fictional history fail',f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,id=G.LightOnboardingState.ID;
  assert.equal(W.beginLightOnboarding().kind,'saved');
+ assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
  for(const [event,value] of [['reply','hi'],['challenge',id],['attack',1],['defense',2]])assert.equal(W.advanceLightOnboarding(event,value).kind,'saved');
  const archiveKey="AsyncScene_ordinary_npc_history_v1:"+encodeURIComponent(name),set=f.ctx.localStorage.setItem;
  f.ctx.localStorage.setItem=(k,v)=>{if(k===archiveKey)throw Error('archive blocked');set(k,v)};
@@ -163,6 +173,7 @@ test('archive-only failure after accepted settlement repairs exact history witho
 test('actual initial territory and both historical security action labels are enforced',()=>{
  const f=fresh("ordinary",undefined,"Fictional guard",1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,id=G.LightOnboardingState.ID;
  assert.equal(W.beginLightOnboarding().kind,'saved');
+ assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
  for(const [e,v] of [['reply','hi'],['challenge',id],['attack',0],['defense',0]])assert.equal(W.advanceLightOnboarding(e,v).kind,'saved');
  assert.equal(G.OrdinaryTerritory.current(),'pond');
  for(const denied of ['call','battle']){
@@ -186,6 +197,7 @@ test('deferred HTML boot dependencies for completed light-onboarding receipt and
 test('old eager boot ordering rejects completed receipt without modifying it; resolver before boot restores',()=>{
  const name='Fictional deferred-order proof',f=fresh('ordinary',undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld,id=G.LightOnboardingState.ID;
  assert.equal(W.beginLightOnboarding().kind,'saved');
+ assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
  for(const [e,v] of [['reply','hello'],['challenge',id],['attack',1],['defense',2]])assert.equal(W.advanceLightOnboarding(e,v).kind,'saved');
  assert.equal(G.Conflict.settleLightOnboarding().ok,true);
  G.UI.pushChat({id:'light-ob-v1:farewell',speakerId:id,name:'Райхан',text:'иди пока поищи себе неприятности',preserveText:true});
@@ -204,6 +216,7 @@ test('R238 stale tab gets recovery reason and never pays or overwrites current o
  const name='Fictional two tabs',old=fresh("ordinary",undefined,name,1700000000000,false,true),G=old.Game,W=G.OrdinaryWorld;
  const id=G.LightOnboardingState.ID,key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(name);
  assert.equal(W.beginLightOnboarding().kind,"saved");
+ assert.equal(W.advanceLightOnboarding("chatExpanded",old.clock()).kind,"saved");
  for(const [event,value] of [["reply","hi"],["challenge",id],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
  assert.equal(old.hide().kind,"saved");
  const current=fresh("ordinary",old.store,name,old.clock()+1);
@@ -226,7 +239,11 @@ test('R238 stale tab gets recovery reason and never pays or overwrites current o
 
 function mountTimedGuide(f){
  const timers=new Map();let uid=0,resumed=0;
- f.ctx.document={getElementById:()=>null};
+ const app={hidden:false,hasAttribute:()=>false,setAttribute(){},removeAttribute(){}};
+ const log={hidden:false,getClientRects:()=>[{}],getBoundingClientRect:()=>({width:500,height:500}),addEventListener(){}};
+ const toggle={disabled:true};
+ f.ctx.innerWidth=1000;f.Game.UI.isMobilePanelMode=()=>false;
+ f.ctx.document={getElementById:id=>id==="app"?app:id==="chatLog"?log:id==="chatFocusToggle"?toggle:null};
  f.ctx.setTimeout=(fn,ms)=>{timers.set(++uid,{fn,ms,due:f.clock()+ms});return uid;};
  f.ctx.clearTimeout=id=>timers.delete(id);
  f.ctx.requestAnimationFrame=fn=>fn();
@@ -277,6 +294,7 @@ test('R238 NPC script rows have bounded independent randomized delays, reload re
 test('R238 unexpected resolver exception after creation only allows recovery; no second fee or durable partial world',()=>{
  const name="Fictional post-create exception",f=fresh("ordinary",undefined,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld;
  assert.equal(W.beginLightOnboarding().kind,"saved");
+ assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
  for(const [event,value] of [["reply","hi"],["challenge",G.LightOnboardingState.ID],["attack",1],["defense",0]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
  const key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(name),before=f.store.get(key),original=G.LocalDraftDuel;
  G.LocalDraftDuel={...original,reveal(...args){if(f.s.battles.length)throw Error("fixture: resolver failure after start");return original.reveal(...args);}};
@@ -335,6 +353,7 @@ test("R241 a retained unclaimed legacy checkpoint does not disable the new guide
   const red=Object.values(f.s.players).find(x=>x.npc===true&&x.role==="crowd"&&G.Data.allowedColorsByInfluence(x.influence,x.role)?.[0]==="r");
   assert.ok(red);assert.equal(G.OrdinaryTerritory.checkPersonal(red.id,"player",true).ok,false);
   assert.equal(f.resume.kind,"missing");assert.equal(W.beginLightOnboarding().kind,"saved");
+  assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
   for(const [event,value] of [["reply","hi"],["challenge",id],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
   assert.equal(G.Conflict.settleLightOnboarding().ok,true);assert.equal(f.s.me.points,11);assert.equal(f.s.me.wins,1);
   G.UI.pushChat({id:"light-ob-v1:farewell",name:"Райхан",text:"пока",speakerId:id,sourceTag:"light_onboarding"});
@@ -357,6 +376,7 @@ test("R241 missing newer legacy API keeps previous conservative guard and no deb
  const f=fresh("ordinary",store,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld;
  loadLegacyOnboarding(f);G.Stage7FirstExperience={isPending:G.Stage7FirstExperience.isPending};
  assert.equal(G.Stage7FirstExperience.isPending(),true);assert.equal(W.beginLightOnboarding().kind,"saved");
+ assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
  for(const [event,value] of [["reply","hi"],["challenge",G.LightOnboardingState.ID],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
  const before=store.get("AsyncScene_ordinary_world_v1:"+encodeURIComponent(name)),old=store.get(key);
  const result=G.Conflict.settleLightOnboarding();assert.equal(result.ok,false);assert.equal(result.reason,"training_legacy_pending");
@@ -368,6 +388,7 @@ test("R241 actually claimed legacy controller remains protected and no current-g
  const f=fresh("ordinary",store,name,1700000000000,false,true),G=f.Game,W=G.OrdinaryWorld;
  loadLegacyOnboarding(f);
  assert.equal(W.beginLightOnboarding().kind,"saved");
+ assert.equal(W.advanceLightOnboarding("chatExpanded",f.clock()).kind,"saved");
  for(const [event,value] of [["reply","hi"],["challenge",G.LightOnboardingState.ID],["attack",1],["defense",2]])assert.equal(W.advanceLightOnboarding(event,value).kind,"saved");
  const legacy=G.Stage7FirstExperience;
  const claim=legacy.claimResume({state:{players:{},me:{points:10}},UI:{requestRenderAll(){}},playerName:"Fictional legacy",startNormalWorld(){}});

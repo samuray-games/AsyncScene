@@ -9,7 +9,7 @@
   const exact=(o,keys)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
   function create(now,startNpc) {
     if(!nat(now)||!nat(startNpc)||!Number.isSafeInteger(now+10000))return null;
-    return {version:1,phase:"greeting",reminderAt:now+10000,reminded:false,
+    return {version:1,phase:"greeting",reminderAt:0,chatExpandedAt:null,reminded:false,
       attack:null,defense:null,battleId:null,receipt:null,historyVerified:false,sceneClosed:false,
       guide:{id:ID,name:NAME,npc:true,role:"crowd",sex:"m",points:startNpc,wins:0,influence:1}};
   }
@@ -20,7 +20,16 @@
     return done?g.points<=startNpc:g.points===startNpc;
   }
   function validRecord(r,battles,startNpc){
-    if(!exact(r,["version","phase","reminderAt","reminded","attack","defense","battleId","receipt","historyVerified","sceneClosed","guide"])||
+    const keys=["version","phase","reminderAt","reminded","attack","defense","battleId","receipt","historyVerified","sceneClosed","guide"];
+    // Legacy checkpoints had no expansion receipt; retain their established
+    // completed progress while new greeting checkpoints persist the actual gate.
+    if(r&&Object.hasOwn(r,"chatExpandedAt")){
+      keys.push("chatExpandedAt");
+      if(r.chatExpandedAt===null){
+        if(r.phase!=="greeting"||r.reminded!==false||r.reminderAt!==0)return false;
+      }else if(!nat(r.chatExpandedAt)||!Number.isSafeInteger(r.chatExpandedAt+10000)||r.reminderAt!==r.chatExpandedAt+10000)return false;
+    }
+    if(!exact(r,keys)||
       r.version!==1||!PHASES.includes(r.phase)||!nat(r.reminderAt)||typeof r.reminded!=="boolean"||typeof r.historyVerified!=="boolean"||typeof r.sceneClosed!=="boolean"||
       !Array.isArray(battles)||!validGuide(r.guide,startNpc,r.phase==="done"))return false;
     const guideBattles=battles.filter(b=>b?.opponentId===ID);
@@ -63,6 +72,10 @@
   // No credits or game mutations. The native owner decides when to persist.
   function transition(r,event,value){
     if(!r||!PHASES.includes(r.phase))return null;
+    if(r.phase==="greeting"&&event==="chatExpanded"&&!r.reminded&&(!Object.hasOwn(r,"chatExpandedAt")||r.chatExpandedAt===null)&&nat(value)&&Number.isSafeInteger(value+10000))return {...r,chatExpandedAt:value,reminderAt:value+10000};
+    // New records explicitly wait for the persisted expansion. Historical
+    // records with no field retain their original owner transition contract.
+    if(r.phase==="greeting"&&r.chatExpandedAt===null&&["reply","reminder"].includes(event))return null;
     if(r.phase==="greeting"&&event==="reminder"&&nat(value)&&value>=r.reminderAt&&!r.reminded)return {...r,reminded:true};
     if(r.phase==="greeting"&&event==="reply"&&typeof value==="string"&&value.trim())return {...r,phase:"challenge"};
     if(r.phase==="challenge"&&event==="challenge"&&value===ID)return {...r,phase:"choosing"};
