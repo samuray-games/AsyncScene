@@ -17,6 +17,8 @@ function serve(tree){
 const row=(p,id)=>p.locator('[data-msg-id="light-ob-v1:'+id+'"]');
 async function completeLight(p,url){
  await p.goto(url,{waitUntil:"domcontentloaded"});
+ await p.locator("#nameInput").waitFor({state:"visible"});
+ await p.locator("#btnStart").click();
  await row(p,"expand").waitFor({state:"visible",timeout:15000});
  const focus=p.locator("#chatFocusToggle");
  if(await focus.isEnabled()&&await p.evaluate(()=>!document.getElementById("app").hasAttribute("data-chat-focus")))await focus.tap();

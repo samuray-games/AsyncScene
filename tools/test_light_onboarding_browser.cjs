@@ -31,6 +31,22 @@ const freshContext=async(browser,origin,old=false)=>{
 };
 const waitPhase=(p,phase)=>p.waitForFunction(phase=>Game?.__S?.progress?.lightOnboarding?.phase===phase,phase,{timeout:15000});
 const row=(p,id)=>p.locator('[data-msg-id="light-ob-v1:'+id+'"]');
+async function confirmFirstForm(page,explicit=false){
+ const form=page.locator("#startScreen");await form.waitFor({state:"visible"});
+ await page.locator("#nameInput").waitFor({state:"visible"});
+ await page.locator("#startBirthYearPicker").waitFor({state:"visible"});
+ await page.waitForFunction(()=>document.getElementById("btnStart")?.textContent?.trim());
+ assert.equal(await page.evaluate(()=>Game.__S.flags.started===true||!!Game.__S.progress.lightOnboarding),false);
+ assert.equal(await page.evaluate(()=>localStorage.getItem("AsyncScene_direct_default_nickname_v1")),null);
+ if(explicit){
+  await page.locator("#nameInput").fill("Fictional_form_player");
+  assert.equal(await page.locator("#startBirthYearPicker").getAttribute("data-birth-year-value"),"90");
+  await page.locator("#startBirthYear0Up").tap();
+  for(let i=0;i<5;i++)await page.locator("#startBirthYear1Up").tap();
+  assert.equal(await page.locator("#startBirthYearPicker").getAttribute("data-birth-year-value"),"05");
+ }
+ await page.locator("#btnStart").tap();
+}
 async function answer(page,text="Привет"){
  if(await page.locator("#btnSend").isDisabled()&&await page.evaluate(()=>!document.getElementById("app").hasAttribute("data-chat-focus")))await page.locator("#chatFocusToggle").tap();
  await page.waitForFunction(()=>document.getElementById("btnSend")?.disabled===false);
@@ -46,7 +62,13 @@ async function run(browser,tree){
  const ctx=await freshContext(browser,origin);
  try{
   const p=await ctx.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});
-  await waitPhase(p,"greeting");await row(p,"greeting").waitFor({state:"visible"});
+  await confirmFirstForm(p,true);
+  await waitPhase(p,"greeting");
+  assert.equal(await p.locator("#startScreen").isVisible(),false);
+  assert.deepEqual(await p.evaluate(()=>({name:Game.__S.me.name,style:Game.Data.getUiProfile()})),{name:"Fictional_form_player",style:"zoomer"});
+  const savedStyle=await p.evaluate(()=>{const raw=JSON.parse(localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(Game.__S.me.name)));return {style:raw.checkpoint.state.uiProfile,rawYear:Object.keys(raw.checkpoint.state).some(k=>/birth|year/i.test(k))};});
+  assert.deepEqual(savedStyle,{style:"zoomer",rawYear:false});
+  console.log(tree+" LIGHT_OB_EXPLICIT_FIRST_FORM_BROWSER_PASS");await row(p,"greeting").waitFor({state:"visible"});
   assert.ok(await row(p,"greeting").innerText().then(x=>x.includes("Райхан")));
   await row(p,"expand").waitFor({state:"visible"});
   assert.equal(await p.locator("#btnSend").isDisabled(),true);
@@ -114,6 +136,8 @@ async function run(browser,tree){
   assert.equal(await p.locator("#chatFocusHint").isVisible(),false);
   assert.equal(await row(p,"greeting").count(),1);
   assert.equal(await row(p,"reply").locator(".txt").textContent(),literalLessonReply);
+  assert.deepEqual(await p.evaluate(()=>({name:Game.__S.me.name,style:Game.Data.getUiProfile()})),{name:"Fictional_form_player",style:"zoomer"});
+  assert.equal(await p.locator("#startScreen").isVisible(),false);
   console.log(tree+" LIGHT_OB_LITERAL_TEXT_BROWSER_PASS");
   assert.equal(await p.evaluate(()=>Game.__S.battles.length),0);
   await p.locator('[data-light-ob-choice="defense-2"]').tap();
@@ -167,7 +191,7 @@ async function run(browser,tree){
  }finally{await ctx.close();}
  const idle=await freshContext(browser,origin);
  try{
-  const p=await idle.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});await waitPhase(p,"greeting");
+  const p=await idle.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});await confirmFirstForm(p);await waitPhase(p,"greeting");
   await row(p,"expand").waitFor({state:"visible"});
   await p.waitForTimeout(10500);
   assert.equal(await row(p,"reminder").count(),0);assert.equal(await row(p,"challenge").count(),0);
@@ -195,7 +219,7 @@ async function run(browser,tree){
  }finally{await idle.close();}
  const stale=await freshContext(browser,origin);
  try{
-  const p=await stale.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});await waitPhase(p,"greeting");
+  const p=await stale.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});await confirmFirstForm(p);await waitPhase(p,"greeting");
   await row(p,"expand").waitFor({state:"visible"});await answer(p);
   await row(p,"challenge").tap();await p.locator('[data-chat-challenge-action="confirm"]').tap();
   await p.locator('[data-light-ob-choice="attack-0"]').tap();await p.locator('[data-light-ob-choice="defense-1"]').tap();
@@ -214,7 +238,7 @@ async function run(browser,tree){
  try{
   const legacy=JSON.stringify({schemaVersion:2,onboardingFlowVersion:3,scenarioId:"first_experience_personal_conflict_v1",stateId:"accusation",onboardingUnlocked:false,preludeComplete:false,shownMessageIds:[]});
   await retained.addInitScript(raw=>{const k="AsyncScene_first_experience_v1";if(localStorage.getItem(k)===null)localStorage.setItem(k,raw);},legacy);
-  const p=await retained.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});await waitPhase(p,"greeting");
+  const p=await retained.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});await confirmFirstForm(p);await waitPhase(p,"greeting");
   await row(p,"expand").waitFor({state:"visible"});
   assert.deepEqual(await p.evaluate(()=>[Game.Stage7FirstExperience.isPending(),Game.Stage7FirstExperience.isActivePending()]),[true,false]);
   await answer(p);await row(p,"challenge").tap();await p.locator('[data-chat-challenge-action="confirm"]').tap();
@@ -241,9 +265,10 @@ async function run(browser,tree){
     };
    },failNth);
    const p=await interrupted.newPage();await p.goto(url,{waitUntil:"domcontentloaded"});
+   await confirmFirstForm(p);
    await p.locator("#ordinaryWorldRecoveryNotice").waitFor({state:"visible"});
    const before=await p.evaluate(()=>{const name=localStorage.getItem("AsyncScene_direct_default_nickname_v1");const raw=localStorage.getItem("AsyncScene_ordinary_world_v1:"+encodeURIComponent(name));return {name,intent:localStorage.getItem("AsyncScene_light_ob_new_identity_v1"),raw:raw&&JSON.parse(raw),injected:sessionStorage.getItem("r245-failure-injected")};});
-   assert.ok(before.name&&before.intent===before.name&&before.injected==="1");
+   assert.ok(before.name&&before.injected==="1");assert.deepEqual(JSON.parse(before.intent),{name:before.name,uiProfile:"millennial"});
    if(failNth===1)assert.equal(before.raw,null);
    else assert.deepEqual([before.raw.dirty,before.raw.checkpoint],[true,null]);
    await p.reload({waitUntil:"domcontentloaded"});
