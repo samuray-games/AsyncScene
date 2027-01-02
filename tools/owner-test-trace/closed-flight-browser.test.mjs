@@ -36,6 +36,7 @@ for(const mirror of ["docs","AsyncScene/Web"])test("R1012 R2 genuine full game c
  assert.deepEqual(fs.readFileSync(path.join(dir,"index.html")),candidate("index.html"));
  assert.deepEqual(fs.readFileSync(path.join(dir,"owner-flight-recorder.closed-local.js")),candidate("owner-flight-recorder.closed-local.js"));
  const boot=fs.readFileSync(path.join(dir,"ui/ui-boot.js"),"utf8");
+ assert.ok(fs.readFileSync(path.join(dir,"ordinary-world.js"),"utf8").includes("__closedOwnerFlightHooksV1?.bindOwnLocalScope?.("));
  assert.ok(boot.includes("function startDirectGameEntry(UI)")&&boot.includes("__closedOwnerFlightHooksV1?.entryBegin?.()")&&boot.includes("__closedOwnerFlightHooksV1?.entryEnd?.(true)"));
  for(const file of ["state.js","ordinary-world.js","conflict/conflict-core.js","ui/light-onboarding.js"])assert.ok(fs.statSync(path.join(dir,file)).size>0);
  const server=serverFor(dir);await new Promise((r,j)=>{server.once("error",j);server.listen(0,"127.0.0.1",r);});
@@ -52,7 +53,7 @@ for(const mirror of ["docs","AsyncScene/Web"])test("R1012 R2 genuine full game c
   await toggle.click();assert.equal((await rows(page)).enabled,"on");
   await page.reload({waitUntil:"domcontentloaded"});
   await page.waitForFunction(({PREFIX})=>Array.from({length:4},(_,i)=>JSON.parse(localStorage.getItem(PREFIX+i)||"null")).some(s=>s?.events?.some(e=>e.eventCode==="BOOT.READY"&&e.outcome==="OK")&&s.events.some(e=>e.eventCode==="IDENTITY.ENTRY"&&e.phase==="END"&&e.outcome==="OK")),{PREFIX},{timeout:30000});
-  await page.waitForFunction(()=>window.Game?.OrdinaryWorld?.hasOrdinaryWriter?.()===true&&window.Game?.__S?.flags?.started===true);
+  await page.waitForFunction(()=>window.__closedOwnerFlightHooksV1?.localSessionConfirmed?.()===true&&window.Game?.__S?.flags?.started===true);
   const before=checkTrace(await rows(page));const newest=before.slots.at(-1);assert.ok(newest.events.some(r=>r.eventCode==="WORLD.RESTORE"));assert.ok(newest.events.some(r=>r.eventCode==="BOOT.LOAD"));
   // Real existing visible game button only. No forced click, fake user event,
   // arbitrary handler invocation or invented onscreen state.

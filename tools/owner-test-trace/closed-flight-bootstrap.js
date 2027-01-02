@@ -7,7 +7,7 @@
  const MODE="owner_test",BUILD="871e1aef9c90eedc61f1e5a2876fd18f6a602dc8";
  const OPT="polemia.ownerFlight.test.v1.enabled",PREFIX="polemia.ownerFlight.test.v1.slot.";
  const MAX_EVENTS=1000,MAX_BYTES=400000,SLOTS=4,TTL=30*24*60*60*1000;
- let session=null,observer=null,flushTimer=null,entry=null,ownReady=false,disabledReason="",toggle=null,status=null,maintenanceTimer=null,pausedForMode=false,manualStop=false;
+ let session=null,observer=null,flushTimer=null,entry=null,ownReady=false,disabledReason="",toggle=null,status=null,maintenanceTimer=null,pausedForMode=false,manualStop=false,localScopeProof=null;
  const storage=()=>window.localStorage;
  const opted=()=>{try{return storage().getItem(OPT)==="on";}catch(_){return false;}};
  function update(){if(!toggle||!status)return;toggle.textContent=opted()?"Выключить запись теста":"Включить запись теста";status.textContent=disabledReason||(!session?"Запись выключена":ownReady?"Запись включена: локальная игра":"Запись включена: запуск");}
@@ -39,7 +39,7 @@
     (G.OrdinaryProgressMode==null||G.OrdinaryProgressMode==="ordinary-local");
   }catch(_){return false;}
  }
- function ownWriter(){try{return ownScope()&&window.Game.OrdinaryWorld?.hasOrdinaryWriter?.()===true;}catch(_){return false;}}
+ function ownLocalSession(){try{return ownScope()&&typeof localScopeProof==="function"&&localScopeProof()===true;}catch(_){return false;}}
  function flush(){
   if(!active())return false;
   try{
@@ -85,13 +85,13 @@
  }
  function observe(code,outcome="UNKNOWN",reason="NONE"){return record("client",code,operation(),{phase:"OBSERVE",outcome,reason});}
  // Canonical browser observers cannot record other profiles' contents. Generic
- // resource/boot/lifecycle errors only; non-start clicks need confirmed own local writer.
+ // resource/boot/lifecycle errors only; non-start clicks need confirmed own local session (not a writer lease).
  const safeObserver={
   newOperation:()=>operation(),
   record(layer,code,token,data){
    if(!active())return false;
-   if(ownReady&&!ownWriter()){ownReady=false;update();}
-   if(code==="UI.CLICK"&&data?.actionCode!=="START"&&(!ownReady||!ownWriter()))return false;
+   if(ownReady&&!ownLocalSession()){ownReady=false;update();}
+   if(code==="UI.CLICK"&&data?.actionCode!=="START"&&(!ownReady||!ownLocalSession()))return false;
    const ok=record(layer,code,token,data);
    if(ok&&["UI.PAGE_HIDE","UI.BACKGROUND"].includes(code))flush();
    return ok;
@@ -102,7 +102,7 @@
   if(otherMode()||(pausedForMode&&!ownScope())){pauseMode();return;}
   pausedForMode=false;disabledReason="";
   if(!rotate())return;
-  observer=attachBrowserObservers({window,recorder:safeObserver,mode:MODE});ownReady=ownWriter()&&window.Game?.__S?.flags?.started===true;update();
+  observer=attachBrowserObservers({window,recorder:safeObserver,mode:MODE});ownReady=ownLocalSession()&&window.Game?.__S?.flags?.started===true;update();
  }
  function stopByUser(){
   if(active())flush();manualStop=true;pausedForMode=false;dispose();
@@ -136,11 +136,13 @@
  }
  // No generic event API. Only actual closed ordinary boot callsites are bound.
  const hooks=Object.freeze({
+  bindOwnLocalScope(proof){if(localScopeProof===null&&typeof proof==="function")localScopeProof=proof;},
+  localSessionConfirmed:()=>ownLocalSession(),
   entryBegin(){try{if(!active()||!ownScope())return;ownReady=false;entry=operation();record("client","IDENTITY.ENTRY",entry,{phase:"START",outcome:"PENDING",reason:"NONE"});update();}catch(_){}},
   restore(kind){try{if(!active()||!ownScope())return;const result=kind==="ready"?["OK","NONE"]:kind==="missing"?["UNKNOWN","NO_EVIDENCE"]:["unavailable","recovery","new-recovery"].includes(kind)?["FAIL","UNAVAILABLE"]:["UNKNOWN","NO_EVIDENCE"];observe("WORLD.RESTORE",...result);}catch(_){}},
   entryEnd(result){try{
    if(!active()||!ownScope())return;
-   const okay=result===true&&ownWriter(),outcome=okay?"OK":"FAIL",reason=okay?"NONE":"UNAVAILABLE";
+   const okay=result===true&&ownLocalSession(),outcome=okay?"OK":"FAIL",reason=okay?"NONE":"UNAVAILABLE";
    if(entry?.runId===session.runId)record("client","IDENTITY.ENTRY",entry,{phase:"END",outcome,reason});
    else observe("IDENTITY.ENTRY",outcome,reason);
    entry=null;ownReady=okay;if(okay)observe("BOOT.READY","OK");update();flush();

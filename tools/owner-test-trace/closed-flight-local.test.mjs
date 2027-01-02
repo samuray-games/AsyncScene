@@ -1,9 +1,12 @@
 import fs from "node:fs";
 import vm from "node:vm";
+import {createHash} from "node:crypto";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {parseTrace,validate} from "./trace-parser.mjs";
 const src=fs.readFileSync(new URL("./closed-flight-bundle.js",import.meta.url),"utf8");
+const scopePath=process.env.POLEMIA_TEST_SCOPE_SOURCE;if(!scopePath)throw Error("actual checked ordinary-world overlay required");
+const scopeBytes=fs.readFileSync(scopePath);assert.equal(createHash("sha1").update(Buffer.from("blob "+scopeBytes.length+"\0")).update(scopeBytes).digest("hex"),"95c159c02e8d247297f960e011fceeb2e88c7c9a");const scopeSource=scopeBytes.toString("utf8");
 const OPT="polemia.ownerFlight.test.v1.enabled",PREFIX="polemia.ownerFlight.test.v1.slot.";
 let nonce=0;
 class E{
@@ -20,20 +23,33 @@ function page({store=new Map(),hostname="localhost",marker="closed-local-v1",acc
  const window=new E(),document=new E();document.currentScript=new E();document.currentScript.setAttribute("data-owner-flight-recorder",marker);document.body=new E();document.readyState="loading";document.createElement=()=>new E();window.document=document;window.location={hostname};
  let clock=0,wall=wallStart,timer=0;const timers=new Map();window.Date={now:()=>wall};
  window.performance={now:()=>clock,getEntriesByType:()=>[{initiatorType:"script",duration:3,name:"PRIVATE_URL_DO_NOT_CAPTURE"}]};
- window.Game={SocialConfig:{read:()=>({enabled:false,reason:"FLAG_OFF"})},__S:{flags:{}},OrdinaryWorld:{hasOrdinaryWriter:()=>accepted}};
+ const name="PRIVATE_PROFILE_DO_NOT_CAPTURE";window.Game={SocialConfig:{read:()=>({enabled:false,reason:"FLAG_OFF"})},__S:{flags:{started:false},me:{name}},_ConflictEconomy:{sumPointsSnapshot:()=>({total:0})}};
  window.crypto={getRandomValues(a){a.fill(0);a[0]=++nonce;return a;}};
  window.localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>{if(k===OPT&&v==="off"&&failOff)throw Error("fictional opt-out write refusal");store.set(k,v);},removeItem:k=>store.delete(k)};
  window.setTimeout=fn=>{timers.set(++timer,fn);return timer;};window.clearTimeout=id=>timers.delete(id);
- vm.runInNewContext(src,{window});document.readyState="complete";document.fire("DOMContentLoaded");
+ const ctx=vm.createContext({window});vm.runInContext(src,ctx);vm.runInContext(scopeSource,ctx);
+ const W=window.Game.OrdinaryWorld,key="AsyncScene_ordinary_world_v1:"+encodeURIComponent(name);
+ // Actual private ordinary-world session owner over synthetic state/economy
+ // owners. No writer-proof stub or fake scope boolean.
+ W.register("state",{capture:()=>({fixture:true}),prepare:s=>s?.fixture===true?{total:0,apply(){}}:null});
+ W.register("economy",{capture:()=>({fixture:true}),prepare:e=>e?.fixture===true?{total:0,apply(){}}:null});
+ const establish=()=>{
+  store.set("AsyncScene_direct_default_nickname_v1",name);
+  assert.ok(["ready","missing"].includes(W.resumeAtBoot(name).kind));assert.equal(W.beginSession(name).kind,"saved");
+  assert.equal(window.__closedOwnerFlightHooksV1?.localSessionConfirmed?.()??false,false);
+  window.Game.__S.flags.started=true;
+ };
+ if(accepted)establish();
+ document.readyState="complete";document.fire("DOMContentLoaded");
  const control=document.body.children[0],toggle=control?.children[0],status=control?.children[1];
- return {window,document,store,toggle,status,hooks:window.__closedOwnerFlightHooksV1,advanceWall(dt){wall+=dt;},click(id){document.fire("click",{target:{closest:()=>({id,getAttribute:()=>null,innerText:"PRIVATE_CHAT_DO_NOT_CAPTURE",value:"PRIVATE_INPUT_DO_NOT_CAPTURE"})}});},flush(){clock+=300;for(const [id,fn] of [...timers]){timers.delete(id);fn();}}};
+ return {window,document,store,toggle,status,W,key,name,establish,hooks:window.__closedOwnerFlightHooksV1,advanceWall(dt){wall+=dt;},click(id){document.fire("click",{target:{closest:()=>({id,getAttribute:()=>null,innerText:"PRIVATE_CHAT_DO_NOT_CAPTURE",value:"PRIVATE_INPUT_DO_NOT_CAPTURE"})}});},flush(){clock+=300;for(const [id,fn] of [...timers]){timers.delete(id);fn();}}};
 }
 function traces(store){return [...store].filter(([k])=>k.startsWith(PREFIX)).map(([,v])=>JSON.parse(v)).sort((a,b)=>a.retentionOrder-b.retentionOrder);}
 function verify(store){const rr=traces(store);assert.ok(rr.length<=4);for(const r of rr){assert.ok(JSON.stringify(r).length<=400000);assert.ok(r.events.length<=1000);assert.ok(r.events.every(x=>validate(x)===null));const out=parseTrace(r.events);assert.ok(out);assert.ok(!JSON.stringify(r).includes("PRIVATE_"));}return rr;}
 test("default disabled, exact closed local marker only, toggle event simulated",()=>{
- for(const bad of [{hostname:"other.invalid"},{marker:"wrong"}]){const p=page(bad);assert.equal(p.hooks,undefined);assert.equal(p.toggle,undefined);assert.equal(p.store.size,0);}
- const p=page();assert.equal(p.store.size,0);p.click("btnSend");p.flush();assert.equal(p.store.size,0);
- p.toggle.fire("click",{isTrusted:false});assert.equal(p.store.size,0);
+ for(const bad of [{hostname:"other.invalid"},{marker:"wrong"}]){const p=page(bad);assert.equal(p.hooks,undefined);assert.equal(p.toggle,undefined);assert.equal(traces(p.store).length,0);assert.equal(p.store.get(OPT),undefined);}
+ const p=page();assert.equal(traces(p.store).length,0);assert.equal(p.store.get(OPT),undefined);p.click("btnSend");p.flush();assert.equal(traces(p.store).length,0);assert.equal(p.store.get(OPT),undefined);
+ p.toggle.fire("click",{isTrusted:false});assert.equal(traces(p.store).length,0);assert.equal(p.store.get(OPT),undefined);
  p.toggle.fire("click",{isTrusted:true});assert.equal(p.store.get(OPT),"on");
  p.hooks.entryBegin();p.hooks.restore("ready");p.hooks.entryEnd(true);p.click("btnSend");p.window.fire("error",{message:"PRIVATE_ERROR_DO_NOT_CAPTURE",target:p.window});p.document.hidden=true;p.document.fire("visibilitychange");p.flush();
  const rows=verify(p.store)[0].events;assert.ok(rows.some(e=>e.eventCode==="BOOT.LOAD"&&e.outcome==="UNKNOWN"));
@@ -65,8 +81,8 @@ test("R2 30-day retention includes OFF reload and exact non-sliding boundary",()
  const p=page({wallStart:start});p.toggle.fire("click",{isTrusted:true});p.hooks.entryBegin();p.hooks.entryEnd(true);
  p.advanceWall(TTL-1);p.click("btnStart");p.flush();const one=verify(p.store);assert.equal(one.length,1);assert.equal(one[0].retentionStartedAt,start);
  assert.ok(one[0].events.every(e=>!Object.hasOwn(e,"retentionStartedAt")&&!Object.hasOwn(e,"timestamp")));
- p.toggle.fire("click",{isTrusted:true});assert.equal(p.store.get(OPT),"off");
- const before=page({store:p.store,wallStart:start+TTL-1});assert.equal(traces(before.store).length,1);
+ p.toggle.fire("click",{isTrusted:true});assert.equal(p.store.get(OPT),"off");p.window.fire("pagehide");
+ const before=page({store:p.store,wallStart:start+TTL-1});assert.equal(traces(before.store).length,1);before.window.fire("pagehide");
  const at=page({store:p.store,wallStart:start+TTL});assert.equal(traces(at.store).length,0);assert.equal(at.store.get(OPT),"off");at.click("btnStart");at.flush();assert.equal(traces(at.store).length,0);
  // Active page rolls over an expired segment, not extends its age.
  const active=page({wallStart:start});active.toggle.fire("click",{isTrusted:true});const old=traces(active.store)[0].runId;
@@ -78,4 +94,15 @@ test("R2 failed OFF write stops this page honestly, no automatic resume",()=>{
  p.toggle.fire("click",{isTrusted:true});assert.equal(p.store.get(OPT),"on");assert.match(p.status.textContent,/отключение не сохранено/);const before=JSON.stringify(traces(p.store));
  p.window.Game.OrdinaryProgressMode="server-owned";p.flush();p.window.Game.OrdinaryProgressMode="ordinary-local";p.flush();p.window.fire("error",{target:p.window});p.click("btnStart");p.hooks.entryEnd(true);p.flush();assert.equal(JSON.stringify(traces(p.store)),before);
  console.log("R1012_R2_VM_OFF_FAILURE_HONEST_PASS");
+});
+
+test("R1013 R2 actual closed ordinary session owner proof fails closed before marker, stale profile and other mode",()=>{
+ const p=page({accepted:false});const proof=p.hooks.localSessionConfirmed;assert.equal(proof(),false);
+ p.establish();assert.equal(proof(),true);const raw=p.store.get(p.key);assert.ok(raw);assert.equal(JSON.parse(raw).dirty,true);
+ p.store.set(p.key,"PRIVATE_STALE_VALUE");assert.equal(proof(),false);p.store.set(p.key,raw);assert.equal(proof(),true);
+ p.window.Game.__S.me.name="PRIVATE_DIFFERENT_PROFILE";assert.equal(proof(),false);p.window.Game.__S.me.name=p.name;assert.equal(proof(),true);
+ p.window.Game.__S.flags.stage715Demo=true;assert.equal(proof(),false);p.window.Game.__S.flags.stage715Demo=false;assert.equal(proof(),true);
+ p.window.Game.OrdinaryProgressMode="server-owned";assert.equal(proof(),false);p.window.Game.OrdinaryProgressMode="ordinary-local";assert.equal(proof(),true);
+ p.toggle.fire("click",{isTrusted:true});p.hooks.entryBegin();p.hooks.entryEnd(true);assert.ok(verify(p.store).at(-1).events.some(e=>e.eventCode==="BOOT.READY"));
+ console.log("R1013_R2_ACTUAL_LOCAL_SESSION_PROOF_PASS");
 });
