@@ -15,7 +15,8 @@
 @media(max-width:860px){
  #app[data-light-ob-phase="choosing"]{--mobile-chat-height:64svh}
  #app[data-light-ob-phase="choosing"] #lightObCard{max-height:56%}
- #app[data-light-ob-phase="choosing"][data-chat-focus] #chatLog{flex:1 1 0;min-height:64px}
+ /* renderAll writes flex:1 1 auto inline; only the expanded lesson needs a zero basis. */
+ #app[data-light-ob-phase="choosing"][data-chat-focus] #chatLog{flex:1 1 0!important;min-height:64px}
  #app[data-light-ob-phase="choosing"][data-chat-focus] #lightObCard{flex:3 1 0;min-height:0;max-height:72%}
  #app[data-light-ob-phase="choosing"] #mobilePanelShell{z-index:30}
 }
