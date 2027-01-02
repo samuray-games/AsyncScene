@@ -33,7 +33,7 @@
   function scriptRows(){
     const r=record(),name=G.__S.me.name;
     const rows=[["greeting","всем привет в этом чатике!"],["expand",name+" кстати разверни чат, так удобнее"]];
-    if(r.reminded&&r.phase==="greeting")rows.push(["reminder",name+", а ты чо не здороваешься?"]);
+    if(r.reminded&&r.phase==="greeting")rows.push(["reminder","ну молодец, а чо не здороваешься слыш?"]);
     if(r.phase!=="greeting")rows.push(["challenge","слыш а чо как грубо?! пошли пообщаемся шоль?? жми на моё имя или сообщение и вызывай на спор!"]);
     if(["choosing","done"].includes(r.phase))rows.push(...lineList);
     if(r.phase==="done"&&r.historyVerified)rows.push(["farewell","ладно ладно ниари, но я тебе ещё припомню! иди пока поищи себе неприятности"]);
@@ -133,8 +133,8 @@
     if(record()?.phase!=="greeting"||record().reminded||!initialReady()||!greetingGatePassed())return;
     timer=setTimeout(()=>{
       if(record()?.phase!=="greeting"||record().reminded||!greetingGatePassed())return;
-      const S=G.__S,name=S.me.name;
-      const added=emit("reminder",name+", а ты чо не здороваешься?");
+      const S=G.__S;
+      const added=emit("reminder","ну молодец, а чо не здороваешься слыш?");
       const result=added?W().advanceLightOnboarding("reminder",Date.now()):{kind:"unavailable"};
       if(result.kind==="saved"){
         const indicator=$("lightObJump");if(indicator)indicator.hidden=!newMessages;
