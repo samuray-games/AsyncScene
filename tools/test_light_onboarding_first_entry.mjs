@@ -19,19 +19,31 @@ function fresh(mode="ordinary", existingStore, name="Fictional player", initialC
 
 const bootSource=fs.readFileSync(new URL('../'+tree+'/ui/ui-boot.js',import.meta.url),'utf8');
 const nicknameSource=bootSource.slice(bootSource.indexOf('  const DEFAULT_NICKNAME_KEY'),bootSource.indexOf('  // Boot must run only'));
-const directSource=bootSource.slice(bootSource.indexOf('  function startDirectGameEntry(UI)'),bootSource.indexOf('  function startGame(UI)'));
-const NICK="AsyncScene_direct_default_nickname_v1",KEY="AsyncScene_ordinary_world_v1:";
-function boot(store,failNth=0,failKey=null){
- const f=fresh("ordinary",store);let writes=0;
+const directSource=bootSource.slice(bootSource.indexOf('  function startDirectGameEntry(UI,'),bootSource.indexOf('  function installOnboardingDevHooks(UI)'));
+const configuredSource=bootSource.slice(bootSource.indexOf('  function startConfiguredGameAtBoot(UI)'),bootSource.indexOf('  function boot(UI)'));
+const profileSource=bootSource.slice(bootSource.indexOf('  function applyUiProfileBeforeEnter(UI,'),bootSource.indexOf('  function persistFirstUiProfileSelection(UI,'));
+const birthSource=bootSource.slice(bootSource.indexOf('  function readBirthYearProfileValue()'),bootSource.indexOf('  const DEFAULT_MILLENNIAL_BIRTH_YEAR'));
+const NICK="AsyncScene_direct_default_nickname_v1",KEY="AsyncScene_ordinary_world_v1:",INTENT="AsyncScene_light_ob_new_identity_v1";
+function boot(store,failNth=0,failKey=null,{confirm=true,name="Fictional_form_player",year="05"}={}){
+ const f=fresh("ordinary",store);let writes=0,formShown=0,contentApplied=0,error="";
  const set=f.ctx.localStorage.setItem;
  f.ctx.localStorage.setItem=(k,v)=>{if(k===failKey||(k.startsWith(KEY)&&++writes===failNth))throw Error("fictional write failure");set(k,v);};
- f.ctx.document={getElementById(){return null;}};
+ const input={value:name,setCustomValidity:v=>{error=v;},reportValidity(){}};
+ f.ctx.document={getElementById(id){return id==="nameInput"?input:id==="startBirthYearPicker"?{getAttribute:()=>year}:null;}};
  f.Game.UI.startLoops=()=>{f.loops=(f.loops||0)+1;};
  f.Game.UI.renderAll=()=>{};
  f.Game.LightOnboardingUI={resume:()=>!!f.s.progress.lightOnboarding};
- vm.runInContext('(function(){let directGameEntryStarted=false,directGameEntryLoopsStarted=false;const getAuthorizedStateTargets=UI=>[UI.S],markBootDiag=()=>{},ensureStartScreenHidden=()=>{},syncUiTextModeFromUiProfile=()=>{};'+nicknameSource+directSource+'window.__boot=()=>startDirectGameEntry(Game.UI);})()',f.ctx);
- const started=f.ctx.__boot();
- return {...f,started,writes};
+ Object.assign(f.ctx,{fixtureShow:()=>formShown++,fixtureContent:()=>contentApplied++});
+ vm.runInContext('(function(){const DIRECT_GAME_ENTRY_ENABLED=true;let directGameEntryStarted=false,directGameEntryLoopsStarted=false;const getAuthorizedStateTargets=UI=>[UI.S],markBootDiag=()=>{},ensureStartScreenHidden=()=>{},syncUiTextModeFromUiProfile=()=>{},ensureStartScreenVisible=fixtureShow,applyStartScreenContent=fixtureContent;'+nicknameSource+birthSource+profileSource+directSource+configuredSource+'window.__boot=()=>startDirectGameEntry(Game.UI);window.__dispatch=()=>startConfiguredGameAtBoot(Game.UI);window.__confirm=()=>confirmConfiguredStart(Game.UI);window.__needsForm=()=>newLocalStartFormRequired(Game.UI);})()',f.ctx);
+ const needs=f.ctx.__needsForm();
+ let started=false;
+ if(needs){
+  assert.equal(f.ctx.__boot(),false,"ordinary first start is not authorized until explicit form confirmation");
+  assert.equal(f.ctx.__dispatch(),true);assert.equal(formShown,1);assert.equal(contentApplied,1);
+  assert.notEqual(f.s.flags.started,true);assert.equal(store.has(NICK),false);assert.equal(store.has(INTENT),false);assert.equal(writes,0);
+  if(confirm)started=f.ctx.__confirm();
+ }else started=f.ctx.__boot();
+ return {...f,started,writes,formShown,error};
 }
 test('exact boot seam preserves first tutorial intent after interruptions',()=>{
  const normal=boot(new Map());
@@ -77,4 +89,28 @@ test("intent and nickname storage failure, exact stale marker, old world",()=>{
  const old=boot(different.store);
  assert.equal(old.started,true);assert.equal(old.s.progress.lightOnboarding,undefined);assert.equal(old.s.me.points,10);
  console.log(tree+" LIGHT_OB_FIRST_IDENTITY_STORAGE_NATIVE_PASS");
+});
+
+test("explicit first form persists nickname and supported style, not birth digits; returning and interrupted profiles do not show it",()=>{
+ const freshStore=new Map(),closed=boot(freshStore,0,null,{confirm:false});
+ assert.equal(closed.formShown,1);assert.equal(closed.started,false);assert.equal(freshStore.size,0);
+ const invalid=boot(new Map(),0,null,{name:"bad name"});assert.equal(invalid.started,false);assert.ok(invalid.error);assert.equal(invalid.store.has(NICK),false);
+ const name="Fictional_form_player",style="zoomer",one=boot(new Map(),0,NICK,{name,year:"05"});
+ assert.equal(one.started,false);assert.deepEqual(JSON.parse(one.store.get(INTENT)),{name,uiProfile:style});
+ assert.equal(one.store.has(NICK),false);
+ const resumed=boot(one.store,0,null,{name:"Different_name",year:"88",confirm:false});
+ assert.equal(resumed.started,true);assert.equal(resumed.formShown,0);assert.equal(resumed.s.me.name,name);assert.equal(resumed.s.save.uiProfile,style);assert.equal(resumed.Game.Data.getUiProfile(),style);
+ assert.equal(resumed.store.has(INTENT),false);assert.equal(resumed.hide().kind,"saved");
+ const checkpoint=JSON.parse(resumed.store.get(KEY+encodeURIComponent(name))).checkpoint;
+ assert.equal(checkpoint.state.uiProfile,style);assert.equal(Object.keys(checkpoint.state).some(k=>/birth|year/i.test(k)),false);
+ assert.equal(JSON.stringify(checkpoint.state).includes('"birthYear"'),false);
+ const reopened=boot(resumed.store,0,null,{name:"Different_name",year:"88",confirm:false});
+ assert.equal(reopened.started,true);assert.equal(reopened.formShown,0);assert.equal(reopened.s.me.name,name);assert.equal(reopened.s.save.uiProfile,style);assert.equal(reopened.Game.Data.getUiProfile(),style);
+ const legacy=boot(new Map([[INTENT,"Legacy_pending_name"]]),0,null,{confirm:false});
+ assert.equal(legacy.started,true);assert.equal(legacy.formShown,0);assert.equal(legacy.s.me.name,"Legacy_pending_name");assert.equal(legacy.s.progress.lightOnboarding.phase,"greeting");
+ assert.equal(legacy.store.has(INTENT),false);
+ const generated=boot(new Map(),0,null,{name:"",year:"90"});assert.equal(generated.started,true);assert.ok(generated.store.get(NICK));assert.equal(generated.s.progress.lightOnboarding.phase,"greeting");
+ const orphanName="Fictional_orphan",old=boot(new Map([[NICK,orphanName]]));assert.equal(old.hide().kind,"saved");old.store.delete(NICK);
+ const orphan=boot(old.store,0,null,{name:orphanName});assert.equal(orphan.started,true);assert.equal(orphan.s.me.name,orphanName);assert.equal(orphan.s.progress.lightOnboarding,undefined);assert.equal(orphan.store.has(INTENT),false);
+ console.log(tree+" LIGHT_OB_EXPLICIT_FORM_STYLE_NATIVE_PASS");
 });

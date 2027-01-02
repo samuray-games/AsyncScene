@@ -113,6 +113,27 @@ window.Game = window.Game || {};
     return name;
   }
 
+  function newLocalStartFormRequired(UI) {
+    const G=window.Game||{},S=G.__S||UI?.S;
+    const existing=(typeof S?.me?.name==="string"&&S.me.name.trim())||
+      (typeof S?.players?.me?.name==="string"&&S.players.me.name.trim())||"";
+    return !!S&&!existing&&G.OrdinaryWorld?.lightOnboardingFormRequired?.()===true;
+  }
+
+  function confirmConfiguredStart(UI) {
+    if(!newLocalStartFormRequired(UI))return startGame(UI);
+    const name=getStartName(UI,false);
+    const input=document.getElementById("nameInput");
+    if(input?.setCustomValidity)input.setCustomValidity("");
+    if(!/^[\p{L}\p{N}_-]{1,64}$/u.test(name)){
+      if(input?.setCustomValidity){input.setCustomValidity("Ник: буквы, цифры, дефис или подчёркивание.");input.reportValidity?.();}
+      return false;
+    }
+    const selected=applyUiProfileBeforeEnter(UI,readBirthYearProfileValue());
+    const uiProfile=selected==="default"?"millennial":selected;
+    return startGame(UI,{name,uiProfile});
+  }
+
   // Boot must run only when:
   // 1) DOM is ready
   // 2) Game.UI is already defined (ui-core.js loaded)
@@ -1277,6 +1298,7 @@ window.Game = window.Game || {};
         if (e && typeof e.preventDefault === "function") e.preventDefault();
       } catch (_) {}
       try {
+        if(DIRECT_GAME_ENTRY_ENABLED)return confirmConfiguredStart(UI);
         const uiProfile = applyUiProfileBeforeEnter(UI, readUiProfileResolverValue());
         if (UI && UI.S) {
           UI.S.flags = UI.S.flags || {};
@@ -1398,9 +1420,10 @@ window.Game = window.Game || {};
     return false;
   }
 
-  function startDirectGameEntry(UI) {
+  function startDirectGameEntry(UI, firstForm=null) {
     if (directGameEntryStarted) return true;
     if (!UI || !UI.S) return false;
+    if(newLocalStartFormRequired(UI)!==!!firstForm)return false;
 
     const G = window.Game || {};
     try {
@@ -1434,10 +1457,10 @@ window.Game = window.Game || {};
       const W=G.OrdinaryWorld;
       if(firstLocalIdentity&&G.SocialConfig?.read?.()?.reason==="FLAG_OFF"&&S.flags?.stage715Demo!==true){
         if(!G.LightOnboardingUI)return blockOrdinaryStart("unavailable");
-        const prepared=W?.prepareLightOnboardingIdentity?.(getStartName(UI,false));
+        const prepared=W?.prepareLightOnboardingIdentity?.(firstForm?.name??getStartName(UI,false),firstForm?.uiProfile??null);
         if(prepared?.kind!=="saved")return blockOrdinaryStart("unavailable");
         playerName=prepared.name;
-      }else playerName=storedPlayerName||getStartName(UI,true);
+      }else playerName=storedPlayerName||W?.existingLocalIdentity?.()||getStartName(UI,true);
       const ordinaryCheckpoint=W?.resumeAtBoot?.(playerName);
       const intent=W?.lightOnboardingIntent?.(playerName);
       if(intent==="unavailable"||(intent==="pending"&&(!G.LightOnboardingUI||(ordinaryCheckpoint?.kind==="ready"&&!S.progress?.lightOnboarding))))return blockOrdinaryStart("unavailable");
@@ -1454,7 +1477,9 @@ window.Game = window.Game || {};
         const normalize = (value) => typeof Data.normalizeUiProfile === "function"
           ? Data.normalizeUiProfile(value)
           : String(value || "").trim().toLowerCase();
+        const pendingStyle=W?.lightOnboardingUiProfile?.(playerName);
         const candidates = [];
+        if(pendingStyle)candidates.push(pendingStyle);
         stateTargets.forEach((state) => {
           if (!state || typeof state !== "object") return;
           candidates.push(state.save && state.save.uiProfile);
@@ -1471,6 +1496,12 @@ window.Game = window.Game || {};
         if (typeof Data.setUiProfile === "function") Data.setUiProfile(uiProfile);
         else Data.UI_PROFILE = uiProfile;
         syncUiTextModeFromUiProfile(uiProfile);
+        if(pendingStyle||firstForm?.uiProfile){
+          stateTargets.forEach(state=>{
+            state.save={...state.save,uiProfile};
+            state.flags={...state.flags,uiProfile};
+          });
+        }
       }
 
       stateTargets.forEach((state) => {
@@ -1510,8 +1541,8 @@ window.Game = window.Game || {};
     }
   }
 
-  function startGame(UI) {
-    if (DIRECT_GAME_ENTRY_ENABLED) return startDirectGameEntry(UI);
+  function startGame(UI, firstForm=null) {
+    if (DIRECT_GAME_ENTRY_ENABLED) return startDirectGameEntry(UI,firstForm);
     let startHidden = false;
     try {
       const G = window.Game || {};
@@ -9288,6 +9319,11 @@ window.Game = window.Game || {};
 
   function startConfiguredGameAtBoot(UI) {
     if (!DIRECT_GAME_ENTRY_ENABLED) return false;
+    if(newLocalStartFormRequired(UI)){
+      ensureStartScreenVisible(UI);
+      applyStartScreenContent(UI);
+      return true;
+    }
     if (startGame(UI)) return true;
     // Keep a usable start screen if normal initialization fails; do not claim tutorial completion.
     ensureStartScreenVisible(UI);

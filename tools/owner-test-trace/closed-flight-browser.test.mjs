@@ -1,4 +1,4 @@
-// Explicit CI prerequisite: exact complete main871e1aef closed-local overlay,
+// Explicit CI prerequisite: exact complete main014869c3 closed-local overlay,
 // both actual mirrored game roots. No fake DOM, no external requests.
 // POLEMIA_CLOSED_FULL_GAME_ROOT = project root containing docs and AsyncScene/Web.
 // Run only in existing approved CI/browser environment; do not install/download.
@@ -37,7 +37,7 @@ for(const mirror of ["docs","AsyncScene/Web"])test("R1012 R2 genuine full game c
  assert.deepEqual(fs.readFileSync(path.join(dir,"owner-flight-recorder.closed-local.js")),candidate("owner-flight-recorder.closed-local.js"));
  const boot=fs.readFileSync(path.join(dir,"ui/ui-boot.js"),"utf8");
  assert.ok(fs.readFileSync(path.join(dir,"ordinary-world.js"),"utf8").includes("__closedOwnerFlightHooksV1?.bindOwnLocalScope?.("));
- assert.ok(boot.includes("function startDirectGameEntry(UI)")&&boot.includes("__closedOwnerFlightHooksV1?.entryBegin?.()")&&boot.includes("__closedOwnerFlightHooksV1?.entryEnd?.(true)"));
+ assert.ok(boot.includes("function startDirectGameEntry(UI, firstForm=null) {")&&boot.includes("__closedOwnerFlightHooksV1?.entryBegin?.()")&&boot.includes("__closedOwnerFlightHooksV1?.entryEnd?.(true)"));
  for(const file of ["state.js","ordinary-world.js","conflict/conflict-core.js","ui/light-onboarding.js"])assert.ok(fs.statSync(path.join(dir,file)).size>0);
  const server=serverFor(dir);await new Promise((r,j)=>{server.once("error",j);server.listen(0,"127.0.0.1",r);});
  const origin="http://127.0.0.1:"+server.address().port;
@@ -52,9 +52,21 @@ for(const mirror of ["docs","AsyncScene/Web"])test("R1012 R2 genuine full game c
   assert.equal((await rows(page)).enabled,null);assert.equal((await rows(page)).slots.length,0);
   await toggle.click();assert.equal((await rows(page)).enabled,"on");
   await page.reload({waitUntil:"domcontentloaded"});
+  // #659 requires the actual first-run form. No preseeded identity or
+  // simulated game state; choose only a fictional name via genuine controls.
+  await page.locator("#startScreen").waitFor({state:"visible"});
+  await page.locator("#nameInput").waitFor({state:"visible"});
+  await page.locator("#startBirthYearPicker").waitFor({state:"visible"});
+  await page.waitForFunction(()=>document.getElementById("btnStart")?.textContent?.trim());
+  assert.equal(await page.evaluate(()=>window.__closedOwnerFlightHooksV1?.localSessionConfirmed?.()),false);
+  assert.equal(await page.evaluate(()=>window.Game.__S.flags.started===true),false);
+  assert.equal(await page.evaluate(()=>localStorage.getItem("AsyncScene_direct_default_nickname_v1")),null);
+  assert.equal((await rows(page)).slots.some(s=>s.events.some(e=>e.eventCode==="BOOT.READY"&&e.outcome==="OK")),false);
+  await page.locator("#nameInput").fill("Fictional_trace_player");
+  await page.locator("#btnStart").tap();
   await page.waitForFunction(({PREFIX})=>Array.from({length:4},(_,i)=>JSON.parse(localStorage.getItem(PREFIX+i)||"null")).some(s=>s?.events?.some(e=>e.eventCode==="BOOT.READY"&&e.outcome==="OK")&&s.events.some(e=>e.eventCode==="IDENTITY.ENTRY"&&e.phase==="END"&&e.outcome==="OK")),{PREFIX},{timeout:30000});
   await page.waitForFunction(()=>window.__closedOwnerFlightHooksV1?.localSessionConfirmed?.()===true&&window.Game?.__S?.flags?.started===true);
-  const before=checkTrace(await rows(page));const newest=before.slots.at(-1);assert.ok(newest.events.some(r=>r.eventCode==="WORLD.RESTORE"));assert.ok(newest.events.some(r=>r.eventCode==="BOOT.LOAD"));
+  const before=checkTrace(await rows(page));assert.ok(!JSON.stringify(before).includes("Fictional_trace_player"));const newest=before.slots.at(-1);assert.ok(newest.events.some(r=>r.eventCode==="WORLD.RESTORE"));assert.ok(newest.events.some(r=>r.eventCode==="BOOT.LOAD"));
   // Real existing visible game button only. No forced click, fake user event,
   // arbitrary handler invocation or invented onscreen state.
   let picked=null;

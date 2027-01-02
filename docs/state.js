@@ -4846,12 +4846,15 @@ window.Game = window.Game || {};
     const ordinaryDmHistory=Game.OrdinaryStickers?.captureDmHistory?.(State);
     if(ordinaryDmHistory&&Object.keys(ordinaryDmHistory).length)data.ordinaryDmHistory=worldCopy(ordinaryDmHistory);
     data.progress=worldCopy(State.progress);delete data.progress.onboardingSeen;
+    // Persist only the selected presentation style, never its birth-year input.
+    if(Game.OrdinaryWorld?.validUiProfile?.(State.save?.uiProfile))data.uiProfile=State.save.uiProfile;
     return data;
   }
   let checkpointStateIssue=null;
   function prepareOrdinaryWorldState(data,name){
     checkpointStateIssue="canonical-player";
     if(!data||data.me?.id!=="me"||data.me.name!==name||!worldInt(data.me.points)||!worldInt(data.me.wins)||!worldInt(data.me.winsSinceInfluence)||!worldInt(data.me.influence)||!worldInt(data.rep)||!worldInt(data.influence)||!data.players||!data.progress||Object.hasOwn(data.progress,"onboardingSeen"))return null;
+    if(Object.hasOwn(data,"uiProfile")&&!Game.OrdinaryWorld?.validUiProfile?.(data.uiProfile))return null;
     checkpointStateIssue="settled-records";
     if(!Array.isArray(data.chat)||!Array.isArray(data.battles)||!Array.isArray(data.events)||data.chat.length>200||!data.battles.every(b=>b?.finished===true&&b.resolved===true)||!data.events.every(e=>e?.canonicalNpcRound===true?e.canonicalNpcStage==="complete":e?.state==="resolved"))return null;
     if(Object.keys(data.jailed||{}).length||Object.keys(data.victimByRole||{}).length)return null;
@@ -4950,6 +4953,10 @@ window.Game = window.Game || {};
       if(staged.ordinaryDmHistory)State.dm.logs={...(State.dm.logs||{}),...staged.ordinaryDmHistory};
       State.provocationCooldowns=State.battleProvocationCooldowns;
       State.progress={...staged.progress,onboardingSeen:readPersistedOnboardingSeen()};
+      if(Object.hasOwn(staged,"uiProfile")){
+        State.save={...State.save,uiProfile:staged.uiProfile};
+        State.flags={...State.flags,uiProfile:staged.uiProfile};
+      }
       if(State.progress.lightOnboarding&&!attachLightOnboardingGuide(State.progress.lightOnboarding))throw Error("light onboarding guide restore");
     }};
   }

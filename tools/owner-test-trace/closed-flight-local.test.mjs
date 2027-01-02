@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import {parseTrace,validate} from "./trace-parser.mjs";
 const src=fs.readFileSync(new URL("./closed-flight-bundle.js",import.meta.url),"utf8");
 const scopePath=process.env.POLEMIA_TEST_SCOPE_SOURCE;if(!scopePath)throw Error("actual checked ordinary-world overlay required");
-const scopeBytes=fs.readFileSync(scopePath);assert.equal(createHash("sha1").update(Buffer.from("blob "+scopeBytes.length+"\0")).update(scopeBytes).digest("hex"),"95c159c02e8d247297f960e011fceeb2e88c7c9a");const scopeSource=scopeBytes.toString("utf8");
+const scopeBytes=fs.readFileSync(scopePath);assert.equal(createHash("sha1").update(Buffer.from("blob "+scopeBytes.length+"\0")).update(scopeBytes).digest("hex"),"256a004df141a56fb4f79da5b38ed2730837a512");const scopeSource=scopeBytes.toString("utf8");
 const OPT="polemia.ownerFlight.test.v1.enabled",PREFIX="polemia.ownerFlight.test.v1.slot.";
 let nonce=0;
 class E{

@@ -1,19 +1,19 @@
 --- a/docs/ui/ui-boot.js
 +++ b/docs/ui/ui-boot.js
-@@ -1405,3 +1405,4 @@
+@@ -1428,3 +1428,4 @@
      const G = window.Game || {};
 +    try{window.__closedOwnerFlightHooksV1?.entryBegin?.();}catch(_){}
      try {
        const S = G.__S && typeof G.__S === "object" ? G.__S : UI.S;
-@@ -1418,2 +1419,3 @@
+@@ -1441,2 +1442,3 @@
        const blockOrdinaryStart=kind=>{
 +        try{window.__closedOwnerFlightHooksV1?.entryEnd?.(false);}catch(_){}
          markBootDiag("ORDINARY_WORLD_CHECKPOINT_UNAVAILABLE");
-@@ -1441,2 +1443,3 @@
+@@ -1464,2 +1466,3 @@
        const ordinaryCheckpoint=W?.resumeAtBoot?.(playerName);
 +      try{window.__closedOwnerFlightHooksV1?.restore?.(ordinaryCheckpoint?.kind);}catch(_){}
        const intent=W?.lightOnboardingIntent?.(playerName);
-@@ -1505,4 +1508,6 @@
+@@ -1536,4 +1539,6 @@
        directGameEntryStarted = true;
 +      try{window.__closedOwnerFlightHooksV1?.entryEnd?.(true);}catch(_){}
        return true;
@@ -22,20 +22,20 @@
        markBootDiag(`DIRECT_GAME_ENTRY_EXCEPTION:${err && err.message ? err.message : String(err)}`);
 --- a/AsyncScene/Web/ui/ui-boot.js
 +++ b/AsyncScene/Web/ui/ui-boot.js
-@@ -1401,3 +1401,4 @@
+@@ -1424,3 +1424,4 @@
      const G = window.Game || {};
 +    try{window.__closedOwnerFlightHooksV1?.entryBegin?.();}catch(_){}
      try {
        const S = G.__S && typeof G.__S === "object" ? G.__S : UI.S;
-@@ -1414,2 +1415,3 @@
+@@ -1437,2 +1438,3 @@
        const blockOrdinaryStart=kind=>{
 +        try{window.__closedOwnerFlightHooksV1?.entryEnd?.(false);}catch(_){}
          markBootDiag("ORDINARY_WORLD_CHECKPOINT_UNAVAILABLE");
-@@ -1437,2 +1439,3 @@
+@@ -1460,2 +1462,3 @@
        const ordinaryCheckpoint=W?.resumeAtBoot?.(playerName);
 +      try{window.__closedOwnerFlightHooksV1?.restore?.(ordinaryCheckpoint?.kind);}catch(_){}
        const intent=W?.lightOnboardingIntent?.(playerName);
-@@ -1501,4 +1504,6 @@
+@@ -1532,4 +1535,6 @@
        directGameEntryStarted = true;
 +      try{window.__closedOwnerFlightHooksV1?.entryEnd?.(true);}catch(_){}
        return true;

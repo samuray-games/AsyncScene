@@ -188,7 +188,7 @@ function attachBrowserObservers({window,recorder,mode}){
  const document=window.document;
  if(document?.currentScript?.getAttribute("data-owner-flight-recorder")!=="closed-local-v1"||
    !["localhost","127.0.0.1"].includes(window.location?.hostname))return;
- const MODE="owner_test",BUILD="871e1aef9c90eedc61f1e5a2876fd18f6a602dc8";
+ const MODE="owner_test",BUILD="014869c335ccfaaebeead1610e8b82a52c57f487";
  const OPT="polemia.ownerFlight.test.v1.enabled",PREFIX="polemia.ownerFlight.test.v1.slot.";
  const MAX_EVENTS=1000,MAX_BYTES=400000,SLOTS=4,TTL=30*24*60*60*1000;
  let session=null,observer=null,flushTimer=null,entry=null,ownReady=false,disabledReason="",toggle=null,status=null,maintenanceTimer=null,pausedForMode=false,manualStop=false,localScopeProof=null;

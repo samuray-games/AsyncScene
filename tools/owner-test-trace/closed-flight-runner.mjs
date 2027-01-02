@@ -7,36 +7,36 @@ import {execFileSync,spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
 import {buildBundle,buildIndex} from "./closed-flight-build.mjs";
-const BASE="871e1aef9c90eedc61f1e5a2876fd18f6a602dc8",trees=["docs","AsyncScene/Web"];
+const BASE="014869c335ccfaaebeead1610e8b82a52c57f487",trees=["docs","AsyncScene/Web"];
 const dir=path.dirname(fileURLToPath(import.meta.url)),repo=path.resolve(dir,"../..");
 const git=(...args)=>execFileSync("git",args,{cwd:repo,maxBuffer:32*1024*1024});
 const blob=bytes=>createHash("sha1").update(Buffer.from("blob "+bytes.length+"\0")).update(bytes).digest("hex");
 const sha256=bytes=>createHash("sha256").update(bytes).digest("hex");
 const toolFiles=["closed-flight-boot.patch","closed-flight-bootstrap.js","closed-flight-browser.test.mjs","closed-flight-build.mjs","closed-flight-bundle.js","closed-flight-index.html","closed-flight-local.test.mjs","closed-flight-runner.mjs","closed-flight-scope.patch"];
 const sourcePins={
- "docs/index.html":"3a40c98fbf62342809709b5df0d74971f939bfd8",
- "AsyncScene/Web/index.html":"3a40c98fbf62342809709b5df0d74971f939bfd8",
- "docs/ordinary-world.js":"e867cef8c5de5f67d406a3012ad57690083bca37",
- "AsyncScene/Web/ordinary-world.js":"e867cef8c5de5f67d406a3012ad57690083bca37",
- "docs/ui/ui-boot.js":"ee236c496dc8f58e7674ce09c7dd327c6a4934d8",
- "AsyncScene/Web/ui/ui-boot.js":"977741c9ae51c5fa11f5397e3681ea0da0ad664d",
+ "docs/index.html":"31bd28b3db25e9d59f56a7b0e5346b8bee45de92",
+ "AsyncScene/Web/index.html":"31bd28b3db25e9d59f56a7b0e5346b8bee45de92",
+ "docs/ordinary-world.js":"b959e96e3b0a1bbe18a3abe4b67ac0927ff28593",
+ "AsyncScene/Web/ordinary-world.js":"b959e96e3b0a1bbe18a3abe4b67ac0927ff28593",
+ "docs/ui/ui-boot.js":"4a712133d40814533dfcb8a64c956732edb74785",
+ "AsyncScene/Web/ui/ui-boot.js":"c792abe5e44079d60a93ca385f2d12fb3f0ac693",
  "tools/owner-test-trace/recorder.mjs":"c404446aa2941f55a92baaaee01ae1f62de94f7b",
  "tools/owner-test-trace/trace-parser.mjs":"837603ba8badd228a30d277ff3d93807ccea95cf",
  "tools/owner-test-trace/browser-observers.mjs":"010424b33c96d6170d77e0bf381014c0a77225f3",
- "tools/owner-test-trace/browser-trace-check.cjs":"f400bffe12f8bf36f656bb257a3bc89050097e0b",
+ "tools/owner-test-trace/browser-trace-check.cjs":"e2ab607bfcff6c88b9377c5fd0219c94286ba606",
  "package.json":"5f039e31a08d27f60fc74b3c165d91c63f353473",
  "package-lock.json":"097a8718603ec576fcb62a7007593a20649a4526"
 };
-const scopePin="95c159c02e8d247297f960e011fceeb2e88c7c9a";
-const bootPins={"docs":"f51ce26a88aaa9cb21894692b46255bea0697db4","AsyncScene/Web":"05969960ad0c8995967c0090846d5b49124ed835"};
+const scopePin="256a004df141a56fb4f79da5b38ed2730837a512";
+const bootPins={"docs":"174d59a29e449d3054a51bf422bf459288a76e41","AsyncScene/Web":"e4530606768d78d6c89d44cd7c4680507774086b"};
 const bundle=fs.readFileSync(path.join(dir,"closed-flight-bundle.js")),html=fs.readFileSync(path.join(dir,"closed-flight-index.html"));
-assert.equal(sha256(bundle),"6565cf840c864113cacef9a07a814daa7b2c9750da1f1ff5a9a8f86b60c8bc5e");
-assert.equal(sha256(html),"559c865dd9f3b6281a99a5da00cd16782b54dad975dc64b5b0705293eeba7dde");
-assert.equal(sha256(fs.readFileSync(path.join(dir,"closed-flight-boot.patch"))),"8189b7a3fd01fcb2bb712b0d368e2e8c999b3dc52ddfa62095c8bd955824a5a1");
-assert.equal(sha256(fs.readFileSync(path.join(dir,"closed-flight-scope.patch"))),"dd883cbdcec438b0690597713db9cf0f7b867d0a6805c534a7db1a9d499c20bc");
+assert.equal(sha256(bundle),"6ca7356f28da4a56bb30d169323ecb2ec6ffeed06020d5d73eb5214c1fdd3362");
+assert.equal(sha256(html),"887ba5603a0b0829a1f5fa43ff4196e693372ef78f5e25b07829fc487786fc85");
+assert.equal(sha256(fs.readFileSync(path.join(dir,"closed-flight-boot.patch"))),"8b9f6417f0c2a090d7ee9c658f1aa13ff095918a3073186de29f3e493bbc42e5");
+assert.equal(sha256(fs.readFileSync(path.join(dir,"closed-flight-scope.patch"))),"4846c760ee3aa0c692eaaa7f2ca38381cb195979cbeeeb9b32747ab9641d9191");
 const head=git("rev-parse","HEAD").toString().trim();assert.equal(head,process.env.EXPECTED_SHA,"exact checked-out candidate revision required");
 git("cat-file","-e",BASE+"^{commit}");git("merge-base","--is-ancestor",BASE,head);
-assert.equal(git("rev-parse",BASE+":.github/workflows/owner-test-trace.yml").toString().trim(),"7dbc21d3f1ce8062edff11a0ac932803fa6b69cf");
+assert.equal(git("rev-parse",BASE+":.github/workflows/owner-test-trace.yml").toString().trim(),"b077251acdeed51e926cdd556f07cd71dd35b05e");
 const changes=git("diff","--name-status","--no-renames",BASE,head).toString().trim().split("\n").filter(Boolean);
 const expected=toolFiles.map(n=>"A\ttools/owner-test-trace/"+n);
 // A later explicitly reviewed workflow addition may be in the same candidate.
